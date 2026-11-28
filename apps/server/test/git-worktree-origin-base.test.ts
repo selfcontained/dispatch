@@ -24,7 +24,7 @@ describe("origin-qualified worktree bases", () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), "dispatch-origin-base-"));
     repo = path.join(tempRoot, "repo");
     const origin = path.join(tempRoot, "origin.git");
-    await runCommand("git", ["init", "--bare", origin]);
+    await runCommand("git", ["init", "--bare", "-b", "main", origin]);
     await runCommand("git", ["init", "-b", "main", repo]);
     await git("config", "user.name", "Dispatch Test");
     await git("config", "user.email", "dispatch@example.test");
@@ -46,6 +46,13 @@ describe("origin-qualified worktree bases", () => {
   it("plans and cleans a master-default worktree without a base override", async () => {
     await git("branch", "-m", "main", "master");
     await git("push", "origin", "master");
+    await git(
+      "--git-dir",
+      path.join(tempRoot, "origin.git"),
+      "symbolic-ref",
+      "HEAD",
+      "refs/heads/master"
+    );
     await git("push", "origin", ":main");
     await git(
       "symbolic-ref",
