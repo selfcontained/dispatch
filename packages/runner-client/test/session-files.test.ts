@@ -94,9 +94,8 @@ describe("session file routing", () => {
     });
   });
 
-  it("does not retry an uncertain Local mutation or an aborted read", async () => {
+  it("does not retry an uncertain Local mutation", async () => {
     const fallback = { put: vi.fn(), get: vi.fn() };
-    const abort = new AbortController();
     const error = new RunnerCallError({
       code: "unknown_outcome",
       message: "Lost",
@@ -107,11 +106,6 @@ describe("session file routing", () => {
           throw error;
         }) as Runner["call"],
         sendBlob: vi.fn(async () => {}),
-        getFile: vi.fn(async (_input, signal) => {
-          expect(signal).toBe(abort.signal);
-          abort.abort();
-          throw error;
-        }),
       },
       bound: async () => true,
       fallback,
@@ -120,10 +114,34 @@ describe("session file routing", () => {
     await expect(
       transfer.upload({ ...input, blob: "token" }, file())
     ).rejects.toBe(error);
-    await expect(
-      transfer.download({ session, path: "/tmp/source" }, abort.signal)
-    ).rejects.toBe(error);
     expect(fallback.put).not.toHaveBeenCalled();
-    expect(fallback.get).not.toHaveBeenCalled();
+  });
+
+  it("reads Local bytes once in place without probing or calling a child", async () => {
+    const bytes = Buffer.from("same buffer");
+    const peer = { call: vi.fn(), getFile: vi.fn() };
+    const bound = vi.fn();
+    const get = vi.fn(async () => bytes);
+    const transfer = localSessionFiles({
+      peer,
+      bound,
+      fallback: { put: vi.fn(), get },
+      mayWrite: vi.fn(),
+    });
+    expect(
+      (await transfer.download({ session, path: "../source" })).bytes
+    ).toBe(bytes);
+    expect(get).toHaveBeenCalledExactlyOnceWith("../source");
+    expect(bound).not.toHaveBeenCalled();
+    expect(peer.call).not.toHaveBeenCalled();
+    expect(peer.getFile).not.toHaveBeenCalled();
+    const error = Object.assign(new Error("native refusal"), {
+      code: "EACCES",
+      path: "../source",
+    });
+    get.mockRejectedValueOnce(error);
+    await expect(
+      transfer.download({ session, path: "../source" })
+    ).rejects.toBe(error);
   });
 });

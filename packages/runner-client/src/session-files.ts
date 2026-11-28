@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
-import { posix, basename, isAbsolute } from "node:path";
+import { posix, basename } from "node:path";
 import {
   RunnerCallError,
   pathFromWire,
@@ -174,7 +174,6 @@ type LocalFilePeer = Pick<Runner, "call"> & {
     id: string,
     source: { path: string; inPlace: { mustExist: boolean } }
   ): Promise<void>;
-  getFile?(input: Req<"files.get">, signal?: AbortSignal): Promise<Buffer>;
 };
 /** Local transport compatibility belongs here, including its in-place and recovery I/O. */
 export function localSessionFiles(options: {
@@ -218,57 +217,11 @@ export function localSessionFiles(options: {
         path: pathFromWire(await fallback.put(file.path, file.purpose)),
       };
     },
-    async download(input, signal) {
-      let bytes: Buffer | undefined;
-      if (
-        input.path &&
-        peer?.getFile &&
-        (await options.bound(input.session, signal))
-      ) {
-        try {
-          bytes = await peer.getFile(
-            {
-              ...input,
-              path: isAbsolute(input.path)
-                ? input.path
-                : `${process.cwd()}/${input.path}`,
-            },
-            signal
-          );
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          const details = error instanceof RunnerCallError && error.details;
-          if (
-            details &&
-            typeof details === "object" &&
-            !Array.isArray(details) &&
-            typeof details.errno === "string"
-          )
-            throw Object.assign(
-              new Error(
-                typeof details.path === "string"
-                  ? error.message.replace(
-                      `'${details.path}'`,
-                      `'${input.path}'`
-                    )
-                  : error.message
-              ),
-              {
-                code: details.errno,
-                ...(typeof details.nativeErrno === "number" && {
-                  errno: details.nativeErrno,
-                }),
-                ...(typeof details.syscall === "string" && {
-                  syscall: details.syscall,
-                }),
-                ...(typeof details.path === "string" && { path: input.path }),
-              }
-            );
-          // Reads can be repeated locally after loss, an old inline-only peer,
-          // or an unavailable binding. This preserves Local's recovery behavior.
-        }
-      }
-      bytes ??= await fallback.get(input.path);
+    async download(input) {
+      // The Local workload shares this filesystem. Preserve its native read:
+      // no socket round trip, binding probe, byte copy, cap, or error translation.
+      // Inline/streamed contract reads remain available on the child transport.
+      const bytes = await fallback.get(input.path);
       return { bytes, name: basename(input.path), digest: "" };
     },
   };

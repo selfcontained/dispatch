@@ -5,7 +5,7 @@
  * rules: the path comes back unchanged, a missing prompt file fails, a
  * listed reference keeps its path). With no child, one that is not ready or
  * holds no binding, or one that dies mid-call, the same port runs in
- * process with the same answers. A get streams through the child when bound, with the same native fallback.
+ * process with the same answers. Gets always read in place with native cost and errors.
  */
 import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
@@ -229,21 +229,20 @@ describe("files.put on the local runner", () => {
 });
 
 describe("files.get on the local runner", () => {
-  it("streams through the bound child, with no in-process read", async () => {
+  it("reads in place once, without a binding probe or socket transfer", async () => {
     const file = path.join(root, "share.bin");
     const bytes = Buffer.from([0, 1, 2, 255]);
     writeFileSync(file, bytes);
     const read = vi.spyOn(sessionFilesWorkload, "get");
     const transfer = vi.spyOn(session, "getFile");
     try {
+      ops = [];
       expect(await getSessionFile(runner(session), handle, file)).toEqual(
         bytes
       );
-      expect(transfer).toHaveBeenCalledWith(
-        { session: handle, path: file },
-        undefined
-      );
-      expect(read).not.toHaveBeenCalled();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledExactlyOnceWith(file);
+      expect(ops).toEqual([]);
     } finally {
       read.mockRestore();
       transfer.mockRestore();
@@ -281,7 +280,7 @@ describe("files.get on the local runner", () => {
     ).rejects.toMatchObject({ code: empty.code, message: empty.message });
   });
 
-  it("forwards cancellation through the session wrapper and closes the source", async () => {
+  it("preserves cancellation on explicit contract socket reads", async () => {
     const source = new PassThrough();
     const closed = vi.fn(async () => {
       source.destroy();
@@ -292,10 +291,9 @@ describe("files.get on the local runner", () => {
     const fallback = vi.spyOn(sessionFilesWorkload, "get");
     const abort = new AbortController();
     try {
-      const pending = runner(session).call(
-        "files.get",
+      const pending = session.getFile(
         { session: handle, path: path.join(root, "blocked") },
-        { signal: abort.signal }
+        abort.signal
       );
       const rejected = expect(pending).rejects.toBeDefined();
       await vi.waitFor(() => expect(open).toHaveBeenCalled());
