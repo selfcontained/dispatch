@@ -1,3 +1,4 @@
+import type { InPlaceFile } from "@dispatch/runner-protocol/in-process";
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { posix, basename } from "node:path";
@@ -89,6 +90,30 @@ export function takeSessionFileBytes(blob: string): Buffer | undefined {
   return bytes;
 }
 
+const IN_PLACE_PREFIX = "dispatch-session-file-in-place:";
+const inPlaceReads = new Map<string, InPlaceFile<Buffer>>();
+
+/** Consume either a transport-owned in-place reference, native bytes, or wire base64. */
+export function readSessionFileBlob(blob: string): Promise<Buffer> {
+  const file = inPlaceReads.get(blob);
+  if (file) {
+    inPlaceReads.delete(blob);
+    return file.read();
+  }
+  if (blob.startsWith(IN_PLACE_PREFIX))
+    return Promise.reject(
+      new RunnerCallError({ code: "invalid", message: "Unknown session file." })
+    );
+  return Promise.resolve(
+    takeSessionFileBytes(blob) ?? Buffer.from(blob, "base64")
+  );
+}
+
+type SessionFileDownload = { name: string; digest: string } & (
+  | { bytes: Buffer }
+  | { inPlace: InPlaceFile<Buffer> }
+);
+
 /** Transport-owned I/O; callers and reference deduplication are shared. */
 export type SessionFileTransfer = {
   copyReferences: boolean;
@@ -102,7 +127,7 @@ export type SessionFileTransfer = {
   download(
     input: Req<"files.get">,
     signal?: AbortSignal
-  ): Promise<{ bytes: Buffer; name: string; digest: string }>;
+  ): Promise<SessionFileDownload>;
 };
 const references = new WeakMap<
   object,
@@ -133,15 +158,20 @@ export function withSessionFiles(
           message: "Invalid session file binding.",
         });
       if (op === "files.get") {
-        const { bytes, name, digest } = await transfer.download(
+        const result = await transfer.download(
           input as Req<"files.get">,
           options?.signal
         );
+        let blob: string;
+        if ("inPlace" in result) {
+          blob = IN_PLACE_PREFIX + randomUUID();
+          inPlaceReads.set(blob, result.inPlace);
+        } else blob = sessionFileBytesBlob(result.bytes);
         return {
-          name,
-          size: bytes.length,
-          digest,
-          blob: sessionFileBytesBlob(bytes),
+          name: result.name,
+          size: "inPlace" in result ? result.inPlace.size : result.bytes.length,
+          digest: result.digest,
+          blob,
         } as Res<K>;
       }
       const put = input as Req<"files.put">;
@@ -185,6 +215,7 @@ export function localSessionFiles(options: {
   fallback: {
     put(source: string, purpose: SessionFileBlob["purpose"]): Promise<string>;
     get(source: string): Promise<Buffer>;
+    reference?(source: string): Promise<InPlaceFile<Buffer> | null>;
   };
   mayWrite(): void;
 }): SessionFileTransfer {
@@ -221,8 +252,11 @@ export function localSessionFiles(options: {
       // The Local workload shares this filesystem. Preserve its native read:
       // no socket round trip, binding probe, byte copy, cap, or error translation.
       // Inline/streamed contract reads remain available on the child transport.
-      const bytes = await fallback.get(input.path);
-      return { bytes, name: basename(input.path), digest: "" };
+      const inPlace = await fallback.reference?.(input.path);
+      const result = inPlace
+        ? { inPlace }
+        : { bytes: await fallback.get(input.path) };
+      return { ...result, name: basename(input.path), digest: "" };
     },
   };
 }

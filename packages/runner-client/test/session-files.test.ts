@@ -6,6 +6,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import {
+  readSessionFileBlob,
   localSessionFiles,
   withSessionFiles,
   withSessionFileBlob,
@@ -128,9 +129,8 @@ describe("session file routing", () => {
       fallback: { put: vi.fn(), get },
       mayWrite: vi.fn(),
     });
-    expect(
-      (await transfer.download({ session, path: "../source" })).bytes
-    ).toBe(bytes);
+    const result = await transfer.download({ session, path: "../source" });
+    expect("bytes" in result && result.bytes).toBe(bytes);
     expect(get).toHaveBeenCalledExactlyOnceWith("../source");
     expect(bound).not.toHaveBeenCalled();
     expect(peer.call).not.toHaveBeenCalled();
@@ -143,5 +143,46 @@ describe("session file routing", () => {
     await expect(
       transfer.download({ session, path: "../source" })
     ).rejects.toBe(error);
+  });
+  it("hands back an in-place get reference with real metadata before reading bytes", async () => {
+    const bytes = Buffer.from("same buffer");
+    const read = vi.fn(async () => bytes);
+    const reference = vi.fn(async (path: string) => ({
+      path,
+      size: bytes.length,
+      read,
+    }));
+    const get = vi.fn();
+    const bound = vi.fn();
+    const peer = { call: vi.fn(), getFile: vi.fn() };
+    const runner = withSessionFiles(
+      base,
+      "agt_files",
+      localSessionFiles({
+        peer,
+        bound,
+        fallback: { put: vi.fn(), get, reference },
+        mayWrite: vi.fn(),
+      })
+    );
+    const reply = await runner.call("files.get", {
+      session,
+      path: "../source",
+    });
+    expect(reply).toMatchObject({
+      name: "source",
+      size: bytes.length,
+      digest: "",
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(bound).not.toHaveBeenCalled();
+    expect(peer.call).not.toHaveBeenCalled();
+    expect(peer.getFile).not.toHaveBeenCalled();
+    expect(await readSessionFileBlob(reply.blob)).toBe(bytes);
+    expect(read).toHaveBeenCalledTimes(1);
+    await expect(readSessionFileBlob(reply.blob)).rejects.toMatchObject({
+      code: "invalid",
+    });
   });
 });

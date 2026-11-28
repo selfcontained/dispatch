@@ -4,6 +4,7 @@ export {
   sessionFileBlob,
   sessionFileBytesBlob,
   takeSessionFileBytes,
+  readSessionFileBlob,
   type SessionFileSource,
   type SessionFileBlob,
 } from "../runners/local.js";

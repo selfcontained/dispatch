@@ -1,3 +1,5 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 /*
  * Session files on the local runner. A put goes to the child when it is
  * ready and holds the session: the socket passes the file's path in place,
@@ -40,6 +42,7 @@ import {
 import { createLocalCheckoutRunner } from "../src/runners/local.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
+import { readSessionFileBlob } from "../src/files/session-file-blob.js";
 
 const description = {
   runnerId: runnerIdFromWire("local"),
@@ -248,6 +251,65 @@ describe("files.get on the local runner", () => {
       transfer.mockRestore();
     }
   });
+
+  it("returns a sized in-place get reference before allocating file bytes", async () => {
+    const file = path.join(root, "deferred.bin");
+    writeFileSync(file, "in place");
+    const read = vi.spyOn(sessionFilesWorkload, "get");
+    const transfer = vi.spyOn(session, "getFile");
+    try {
+      ops = [];
+      const reply = await runner(session).call("files.get", {
+        session: handle,
+        path: file,
+      });
+      expect(reply).toMatchObject({
+        name: "deferred.bin",
+        size: 8,
+        digest: "",
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(ops).toEqual([]);
+      expect((await readSessionFileBlob(reply.blob)).toString()).toBe(
+        "in place"
+      );
+      expect(read).toHaveBeenCalledExactlyOnceWith(file);
+    } finally {
+      read.mockRestore();
+      transfer.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps native FIFO reads and reports their actual byte length",
+    async () => {
+      const file = path.join(root, "named-pipe");
+      execFileSync("mkfifo", [file]);
+      const writer = spawn(
+        process.execPath,
+        [
+          "-e",
+          "require('node:fs').writeFileSync(process.argv[1], 'fifo')",
+          file,
+        ],
+        { stdio: "ignore" }
+      );
+      const exited = once(writer, "exit");
+      try {
+        const reply = await runner(session).call("files.get", {
+          session: handle,
+          path: file,
+        });
+        expect(reply.size).toBe(4);
+        expect((await readSessionFileBlob(reply.blob)).toString()).toBe("fifo");
+      } finally {
+        if (writer.exitCode === null && writer.signalCode === null)
+          writer.kill("SIGTERM");
+        await exited;
+      }
+    }
+  );
 
   it("preserves symlink traversal, relative paths, and native error metadata", async () => {
     const nested = path.join(root, "nested");

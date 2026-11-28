@@ -813,6 +813,22 @@ export const sessionFilesWorkload = {
     if (purpose === "prompt") await stat(source);
     return source;
   },
+  async reference(source: string): Promise<{
+    path: string;
+    size: number;
+    read(): Promise<Buffer>;
+  } | null> {
+    // No bytes cross the transfer wrapper. If metadata cannot be read,
+    // let the native read below produce its original error and syscall.
+    const file = await stat(source).catch(() => null);
+    return file?.isFile()
+      ? {
+          path: source,
+          size: file.size,
+          read: () => sessionFilesWorkload.get(source),
+        }
+      : null;
+  },
   get(source: string): Promise<Buffer> {
     return readFile(source);
   },

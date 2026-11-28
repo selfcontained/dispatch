@@ -71,6 +71,13 @@ export interface LaunchFolderProbes {
   remoteHeads(request: Req<"git.remoteHeads">): Promise<Res<"git.remoteHeads">>;
 }
 
+/** A file already visible to this process: bytes are read only when consumed. */
+export type InPlaceFile<Bytes extends Uint8Array> = {
+  path: string;
+  size: number;
+  read(): Promise<Bytes>;
+};
+
 export interface InProcessPorts<Bytes extends Uint8Array> {
   launchProbes: LaunchFolderProbes;
   checkoutWorkload: {
@@ -111,6 +118,7 @@ export interface InProcessPorts<Bytes extends Uint8Array> {
   sessionFilesWorkload: {
     put(source: string, purpose: "prompt" | "reference"): Promise<string>;
     get(source: string): Promise<Bytes>;
+    reference?(source: string): Promise<InPlaceFile<Bytes> | null>;
   };
   localEnginePort(bins?: EngineBins): InProcessEngines;
   hostCommand(): string[];
