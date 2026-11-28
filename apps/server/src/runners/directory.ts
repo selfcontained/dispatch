@@ -26,28 +26,12 @@ import {
   type Runners,
 } from "@dispatch/runner-protocol/contract";
 import type { RemoteRunnerService } from "../agents/remote/service.js";
-import type { AgentRecord } from "../agents/types.js";
 import { controllerPlacement, LOCAL_RUNNER_ID } from "./placement.js";
 import { typedTerminal } from "../terminal/typed.js";
-import { createLocalCheckoutRunner } from "./local.js";
+import { createLocalCheckoutRunner, type CheckoutSession } from "./local.js";
+export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
 
-export type CheckoutSession = Pick<
-  AgentRecord,
-  "id" | "cwd" | "worktreePath" | "workspacePath" | "placement"
-> & {
-  /** Older rows found their worktree through Git; Changes reads it. */
-  worktreeBranch?: string | null;
-  gitContext?: {
-    worktreePath: string;
-    isWorktree: boolean;
-    repoRoot?: string;
-  } | null;
-  /** Where the session was launched, as the row records it. */
-  launchCwd?: string | null;
-  /** Managed from a repository source, including before binding is recorded. */
-  repositorySource?: boolean;
-};
 export type CheckoutCommandRunners = {
   /**
    * The app's local runner. Checkout commands no longer go through it (T14):

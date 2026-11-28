@@ -12,7 +12,8 @@
     "./host-client": "./src/host-client.ts",
     "./host-framing": "./src/host-framing.ts",
     "./session/operations": "./src/session/operations.ts",
-    "./session-files": "./src/session-files.ts"
+    "./session-files": "./src/session-files.ts",
+    "./checkout": "./src/checkout.ts"
   },
   "files": [
     "src"

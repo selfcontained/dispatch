@@ -4,7 +4,6 @@ import {
   type Req,
   type Res,
 } from "@dispatch/runner-protocol/contract";
-import { AgentError } from "../agents/errors.js";
 
 // Main also trims a trailing backslash on POSIX.
 function normalizedDirectory(value: string) {
@@ -19,14 +18,15 @@ export async function selectWorkspaceFromResolution(
   resolvePath: (
     raw: string,
     options: Omit<Req<"path.resolve">, "path">
-  ) => Promise<Res<"path.resolve">>
+  ) => Promise<Res<"path.resolve">>,
+  invalidWorkspace: (message: string) => Error
 ) {
   const found = await resolvePath(requested, { canonical: [home] }).catch(
     () => null
   );
-  if (!found?.exists) throw new AgentError(requested + " does not exist.", 400);
+  if (!found?.exists) throw invalidWorkspace(requested + " does not exist.");
   if (!found.isDirectory)
-    throw new AgentError(requested + " is not a directory.", 400);
+    throw invalidWorkspace(requested + " is not a directory.");
   const canonical = found.canonicalPath
     ? displayPath(found.canonicalPath)
     : requested;
@@ -35,7 +35,7 @@ export async function selectWorkspaceFromResolution(
   const facts =
     directory === canonical ? found : await resolvePath(directory, {});
   if (facts.gitFailed)
-    throw new AgentError("Could not read git state in " + directory + ".", 400);
+    throw invalidWorkspace("Could not read git state in " + directory + ".");
   const workspace = facts.git ? displayPath(facts.git.worktreePath) : directory;
   const canonicalHome = found.canonical?.[0];
   return {
