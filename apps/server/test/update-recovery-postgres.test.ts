@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   mkdtemp,
   readFile,
@@ -190,6 +190,66 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       await other.end();
     }
   });
+  it("drains only this recovery's closed backends before enforcing the connection guard", async () => {
+    await sourceSessionsGone();
+    const end = pg.Client.prototype.end as (this: pg.Client) => Promise<void>;
+    const query = pg.Client.prototype.query;
+    const pending = new Set<pg.Client>();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const drains: Promise<void>[] = [];
+    let observedClosing = 0;
+    const release = async () => {
+      const clients = [...pending];
+      pending.clear();
+      await Promise.all(clients.map((client) => end.call(client)));
+    };
+    // Deterministically model end() resolving before the server notices its
+    // disconnect. Real PostgreSQL backends remain visible until the guard
+    // has observed them; no query result or operation outcome is faked.
+    const ending = vi
+      .spyOn(pg.Client.prototype, "end")
+      .mockImplementation(function (this: pg.Client) {
+        pending.add(this);
+        return Promise.resolve();
+      });
+    const querying = vi
+      .spyOn(pg.Client.prototype, "query")
+      .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const result = (
+          query as (...args: unknown[]) => Promise<pg.QueryResult>
+        ).apply(this, args);
+        return result.then((value) => {
+          if (typeof args[0] === "string" && args[0].includes("AS sessions")) {
+            if (value.rows[0]?.sessions.length) observedClosing++;
+            timers.push(
+              setTimeout(() => {
+                drains.push(release());
+              }, 20)
+            );
+          }
+          return value;
+        });
+      } as never);
+    try {
+      const file = path.join(directory, "delayed-disconnect.dump");
+      const result = await createPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        outputPath: file,
+      });
+      expect(result.databaseOid).toMatch(/^[0-9]+$/);
+      expect((await readFile(file)).subarray(0, 5).toString()).toBe("PGDMP");
+      expect(observedClosing).toBeGreaterThan(0);
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
+      ending.mockRestore();
+      querying.mockRestore();
+      await release();
+      await Promise.all(drains);
+    }
+  }, 60_000);
+
   it("creates a private custom archive and verifies an actual disposable restore", async () => {
     // The previous test closed its client, but the server may still be
     // processing that disconnect.
