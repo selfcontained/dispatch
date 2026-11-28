@@ -1,3 +1,7 @@
+import {
+  recordedCheckoutDirectory,
+  recordedDiffDirectory,
+} from "../runners/local.js";
 import { controllerPlacement, enrolledRunnerId } from "../runners/placement.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
 import path from "node:path";
@@ -28,18 +32,10 @@ export type WorkspaceTargetAgent = {
   } | null;
 };
 
-export function recordedCheckoutDirectory(agent: WorkspaceTargetAgent) {
-  return agent.workspacePath ?? agent.worktreePath ?? agent.cwd;
-}
-
-export function recordedDiffDirectory(agent: WorkspaceTargetAgent) {
-  return (
-    agent.workspacePath ??
-    agent.worktreePath ??
-    (agent.gitContext?.isWorktree ? agent.gitContext.worktreePath : null) ??
-    agent.cwd
-  );
-}
+export {
+  recordedCheckoutDirectory,
+  recordedDiffDirectory,
+} from "../runners/local.js";
 
 /** Resolve a directory on the controller. */
 export function resolveLaunchLocation(directory: string): string {

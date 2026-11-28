@@ -1,3 +1,5 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 /*
  * Session files on the local runner. A put goes to the child when it is
  * ready and holds the session: the socket passes the file's path in place,
@@ -5,7 +7,7 @@
  * rules: the path comes back unchanged, a missing prompt file fails, a
  * listed reference keeps its path). With no child, one that is not ready or
  * holds no binding, or one that dies mid-call, the same port runs in
- * process with the same answers. A get streams through the child when bound, with the same native fallback.
+ * process with the same answers. Gets always read in place with native cost and errors.
  */
 import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
@@ -40,6 +42,7 @@ import {
 import { createLocalCheckoutRunner } from "../src/runners/local.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
+import { readSessionFileBlob } from "../src/files/session-file-blob.js";
 
 const description = {
   runnerId: runnerIdFromWire("local"),
@@ -229,26 +232,84 @@ describe("files.put on the local runner", () => {
 });
 
 describe("files.get on the local runner", () => {
-  it("streams through the bound child, with no in-process read", async () => {
+  it("reads in place once, without a binding probe or socket transfer", async () => {
     const file = path.join(root, "share.bin");
     const bytes = Buffer.from([0, 1, 2, 255]);
     writeFileSync(file, bytes);
     const read = vi.spyOn(sessionFilesWorkload, "get");
     const transfer = vi.spyOn(session, "getFile");
     try {
+      ops = [];
       expect(await getSessionFile(runner(session), handle, file)).toEqual(
         bytes
       );
-      expect(transfer).toHaveBeenCalledWith(
-        { session: handle, path: file },
-        undefined
-      );
-      expect(read).not.toHaveBeenCalled();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledExactlyOnceWith(file);
+      expect(ops).toEqual([]);
     } finally {
       read.mockRestore();
       transfer.mockRestore();
     }
   });
+
+  it("returns a sized in-place get reference before allocating file bytes", async () => {
+    const file = path.join(root, "deferred.bin");
+    writeFileSync(file, "in place");
+    const read = vi.spyOn(sessionFilesWorkload, "get");
+    const transfer = vi.spyOn(session, "getFile");
+    try {
+      ops = [];
+      const reply = await runner(session).call("files.get", {
+        session: handle,
+        path: file,
+      });
+      expect(reply).toMatchObject({
+        name: "deferred.bin",
+        size: 8,
+        digest: "",
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(transfer).not.toHaveBeenCalled();
+      expect(ops).toEqual([]);
+      expect((await readSessionFileBlob(reply.blob)).toString()).toBe(
+        "in place"
+      );
+      expect(read).toHaveBeenCalledExactlyOnceWith(file);
+    } finally {
+      read.mockRestore();
+      transfer.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps native FIFO reads and reports their actual byte length",
+    async () => {
+      const file = path.join(root, "named-pipe");
+      execFileSync("mkfifo", [file]);
+      const writer = spawn(
+        process.execPath,
+        [
+          "-e",
+          "require('node:fs').writeFileSync(process.argv[1], 'fifo')",
+          file,
+        ],
+        { stdio: "ignore" }
+      );
+      const exited = once(writer, "exit");
+      try {
+        const reply = await runner(session).call("files.get", {
+          session: handle,
+          path: file,
+        });
+        expect(reply.size).toBe(4);
+        expect((await readSessionFileBlob(reply.blob)).toString()).toBe("fifo");
+      } finally {
+        if (writer.exitCode === null && writer.signalCode === null)
+          writer.kill("SIGTERM");
+        await exited;
+      }
+    }
+  );
 
   it("preserves symlink traversal, relative paths, and native error metadata", async () => {
     const nested = path.join(root, "nested");
@@ -281,7 +342,7 @@ describe("files.get on the local runner", () => {
     ).rejects.toMatchObject({ code: empty.code, message: empty.message });
   });
 
-  it("forwards cancellation through the session wrapper and closes the source", async () => {
+  it("preserves cancellation on explicit contract socket reads", async () => {
     const source = new PassThrough();
     const closed = vi.fn(async () => {
       source.destroy();
@@ -292,10 +353,9 @@ describe("files.get on the local runner", () => {
     const fallback = vi.spyOn(sessionFilesWorkload, "get");
     const abort = new AbortController();
     try {
-      const pending = runner(session).call(
-        "files.get",
+      const pending = session.getFile(
         { session: handle, path: path.join(root, "blocked") },
-        { signal: abort.signal }
+        abort.signal
       );
       const rejected = expect(pending).rejects.toBeDefined();
       await vi.waitFor(() => expect(open).toHaveBeenCalled());
