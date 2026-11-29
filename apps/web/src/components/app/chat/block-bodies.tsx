@@ -80,7 +80,7 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { Hint } from "@/components/ui/tooltip";
-import { formatRelativeTime, formatTimeUntil } from "@/lib/format";
+import { formatDayTime, formatRelativeTime } from "@/lib/format";
 import { useSubmitSecret } from "@/hooks/use-stream";
 import { cn } from "@/lib/utils";
 
@@ -707,6 +707,7 @@ export function SecretBlockBody({
   // otherwise mirror a controlled value into the DOM's value attribute.
   const inputRef = useRef<HTMLInputElement>(null);
   const [hasValue, setHasValue] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
   const { submit, pending, error } = useSubmitSecret(block.streamId);
   const submission = block.state?.submission;
@@ -760,7 +761,7 @@ export function SecretBlockBody({
               <span className="font-normal" data-testid="chat-secret-lifetime">
                 {deletion
                   ? `· file deleted ${formatRelativeTime(deletion.at)}`
-                  : `· file deletes ${formatTimeUntil(submission.expiresAt)}`}
+                  : `· file deletes ${formatDayTime(submission.expiresAt)}`}
               </span>
             ) : null}
           </div>
@@ -783,8 +784,23 @@ export function SecretBlockBody({
                 type={shown ? "text" : "password"}
                 ref={inputRef}
                 defaultValue=""
-                onChange={(event) => setHasValue(event.target.value !== "")}
-                autoComplete="new-password"
+                onChange={(event) => {
+                  setHasValue(event.target.value !== "");
+                  setPasteError(null);
+                }}
+                onPaste={(event) => {
+                  // A password field drops line breaks, which would corrupt
+                  // a key file without any sign.
+                  // A trailing newline from a copied key is fine to drop.
+                  const pasted = event.clipboardData
+                    .getData("text")
+                    .replace(/^[\r\n]+|[\r\n]+$/g, "");
+                  if (/[\r\n]/.test(pasted)) {
+                    event.preventDefault();
+                    setPasteError("Multi-line values aren't supported.");
+                  }
+                }}
+                autoComplete="one-time-code"
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -809,13 +825,13 @@ export function SecretBlockBody({
               {formatTtl(block.data.ttlSeconds)}, when the agent stops, or when
               Dispatch restarts.
             </p>
-            {error ? (
+            {pasteError || error ? (
               <p
                 role="alert"
                 className="text-label-sm text-danger"
                 data-testid="chat-secret-error"
               >
-                {error}
+                {pasteError ?? error}
               </p>
             ) : null}
           </BlockBody>
