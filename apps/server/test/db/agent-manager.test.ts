@@ -4806,22 +4806,26 @@ describe("AgentManager", () => {
       });
       const agent = await Promise.race([
         creation,
-        new Promise<never>((_, reject) =>
-          setTimeout(async () => {
-            const row = await pool.query(
-              "SELECT id FROM agents WHERE cwd = $1",
-              [root]
-            );
-            id = row.rows[0]?.id;
-            const diagnostic = id
-              ? await readFile(
-                  path.join(root, "hosts", id, "host.log"),
-                  "utf8"
-                ).catch(() => "no host log")
-              : "no row";
-            reject(new Error("Real host launch timed out: " + diagnostic));
-          }, 15_000)
-        ),
+        new Promise<never>((_, reject) => {
+          startupTimer = setTimeout(async () => {
+            try {
+              const row = await pool.query(
+                "SELECT id FROM agents WHERE cwd = $1",
+                [root]
+              );
+              id = row.rows[0]?.id;
+              const diagnostic = id
+                ? await readFile(
+                    path.join(root, "hosts", id, "host.log"),
+                    "utf8"
+                  ).catch(() => "no host log")
+                : "no row";
+              reject(new Error("Real host launch timed out: " + diagnostic));
+            } catch (error) {
+              reject(error);
+            }
+          }, 15_000);
+        }),
       ]);
       clearTimeout(startupTimer);
       id = agent.id;
