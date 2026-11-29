@@ -811,14 +811,17 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
     agentLifecycleRuntime.stopReconcileLoop();
     stopRetentionSweep?.();
     stopRetentionSweep = null;
+    // Only a process that swept at start (and so owns the root) sweeps
+    // again here — before the update's state backup, so none is copied.
+    const ownsSecrets = stopSecretExpiry !== null;
     stopSecretExpiry?.();
     stopSecretExpiry = null;
-    // Before the update's state backup, so no secret is copied into it.
-    await streamService
-      .sweepSecrets()
-      .catch((err: unknown) =>
-        app.log.warn({ err }, "could not sweep secrets")
-      );
+    if (ownsSecrets)
+      await streamService
+        .sweepSecrets()
+        .catch((err: unknown) =>
+          app.log.warn({ err }, "could not sweep secrets")
+        );
     authRuntime.stopSessionCleanupTimer();
     autoCheckRuntime.stopScheduler();
     await pullRequests.stop();
@@ -1529,11 +1532,15 @@ async function cleanupAppResources(): Promise<void> {
   agentLifecycleRuntime.stopReconcileLoop();
   stopRetentionSweep?.();
   stopRetentionSweep = null;
+  const ownsSecrets = stopSecretExpiry !== null;
   stopSecretExpiry?.();
   stopSecretExpiry = null;
-  await streamService
-    .sweepSecrets()
-    .catch((err: unknown) => app.log.warn({ err }, "could not sweep secrets"));
+  if (ownsSecrets)
+    await streamService
+      .sweepSecrets()
+      .catch((err: unknown) =>
+        app.log.warn({ err }, "could not sweep secrets")
+      );
   authRuntime.stopSessionCleanupTimer();
   autoCheckRuntime.stopScheduler();
   await pullRequests.stop();

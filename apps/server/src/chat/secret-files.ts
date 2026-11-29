@@ -13,6 +13,8 @@ import path from "node:path";
 import { BLOCK_SECRET_NAME_PATTERN } from "@dispatch/shared";
 
 const AGENT_DIR_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+/** What the sweep may remove: agent ids are `agt_` + 12 hex. */
+const SWEEP_DIR_PATTERN = /^agt_[A-Za-z0-9_-]{1,124}$/;
 const BLOCK_DIR_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -76,8 +78,8 @@ export class SecretFiles {
   }
 
   /**
-   * Remove every secret: the agent directories this class writes, never
-   * the root or anything else in it.
+   * Remove every secret: the agent directories this class writes (`agt_*`
+   * holding only request directories), never the root or anything else.
    */
   async sweep(): Promise<void> {
     let entries: string[];
@@ -88,10 +90,12 @@ export class SecretFiles {
       throw error;
     }
     for (const entry of entries) {
-      if (!AGENT_DIR_PATTERN.test(entry)) continue;
+      if (!SWEEP_DIR_PATTERN.test(entry)) continue;
       const full = path.join(this.root, entry);
       const info = await lstat(full).catch(() => null);
       if (!info?.isDirectory()) continue;
+      const children = await readdir(full).catch(() => null);
+      if (!children?.every((child) => BLOCK_DIR_PATTERN.test(child))) continue;
       await rm(full, { recursive: true, force: true });
     }
   }

@@ -353,7 +353,14 @@ describe("secret cleanup", () => {
     const unrelated = path.join(root, "notes.txt");
     await writeFile(unrelated, "keep");
     await mkdir(path.join(root, ".hidden"));
+    await mkdir(path.join(root, "Documents", "notes"), { recursive: true });
+    // agt_-named but holding something that isn't a request directory.
+    await mkdir(path.join(root, "agt_lookalike", "photos"), {
+      recursive: true,
+    });
     await svc.sweepSecrets();
+    expect(await exists(path.join(root, "Documents", "notes"))).toBe(true);
+    expect(await exists(path.join(root, "agt_lookalike", "photos"))).toBe(true);
     expect(await exists(filePath)).toBe(false);
     expect(await exists(path.join(root, A))).toBe(false);
     expect(await readFile(unrelated, "utf8")).toBe("keep");
