@@ -136,6 +136,34 @@ it("keeps an unsaved description open when cached task fields change", async () 
       </QueryClientProvider>
     </MemoryRouter>
   );
+  act(() => {
+    client.setQueryData(taskKeys.detail(detail.id), {
+      ...detail,
+      launching: { templateId: "template", at: detail.createdAt },
+    });
+  });
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("combobox", { name: "Assignee" })
+        .hasAttribute("disabled")
+    ).toBe(true)
+  );
+  expect(
+    screen.getByText(
+      "An agent is launching. Wait before starting or assigning another agent."
+    )
+  ).toBeTruthy();
+  act(() => {
+    client.setQueryData(taskKeys.detail(detail.id), detail);
+  });
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("combobox", { name: "Assignee" })
+        .hasAttribute("disabled")
+    ).toBe(false)
+  );
   fireEvent.click(screen.getByRole("button", { name: "Original description" }));
   const textarea = screen.getByRole("textbox");
   fireEvent.change(textarea, { target: { value: "My unsaved draft" } });

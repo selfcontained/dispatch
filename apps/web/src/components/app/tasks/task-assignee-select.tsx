@@ -34,6 +34,7 @@ export function AssigneeSelect({
   templates = [],
   onLaunchTemplate,
   className,
+  disabled = false,
 }: {
   value: string | null;
   agents: Agent[];
@@ -45,6 +46,7 @@ export function AssigneeSelect({
   templates?: ReadonlyArray<{ id: string; name: string }>;
   onLaunchTemplate?: (templateId: string) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   const options = assigneeOptions(agents, projectId, value);
   // Without an item of its own, an archived assignee would show as a blank.
@@ -56,6 +58,7 @@ export function AssigneeSelect({
   const canLaunch = Boolean(onNew || (onLaunchTemplate && templates.length));
   return (
     <Select
+      disabled={disabled}
       value={value ?? UNASSIGNED}
       onValueChange={(next) => {
         if (next === NEW_AGENT) {

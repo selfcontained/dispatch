@@ -21,6 +21,7 @@ vi.mock("@/hooks/use-tasks", () => ({
 afterEach(() => {
   cleanup();
   update.mockReset();
+  vi.mocked(toast.error).mockClear();
 });
 const task = {
   id: "t1",
@@ -56,22 +57,25 @@ it("shows capacity refusal without offering an agent relaunch", async () => {
   expect(String(options?.error)).toContain("Ready is full");
   expect(screen.queryByRole("button", { name: "Move and launch" })).toBeNull();
 });
-it("only offers relaunch for agent_working and explains a capacity race on confirmation", async () => {
-  update
-    .mockRejectedValueOnce(new ApiError(409, "Agent working", "agent_working"))
-    .mockRejectedValueOnce(
-      new ApiError(409, "Ready is now full.", "column_capacity_exceeded")
+it.each(["agent_working", "agent_launching"])(
+  "explains %s without offering a duplicate launch",
+  async (code) => {
+    const error = new ApiError(409, "Wait for the current agent.", code);
+    update.mockRejectedValueOnce(error);
+    render(<Harness />);
+    fireEvent.click(screen.getByText("Move"));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("Couldn’t move"),
+        expect.objectContaining({ error })
+      )
     );
-  render(<Harness />);
-  fireEvent.click(screen.getByText("Move"));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Move and launch" })
-  );
-  expect(await screen.findByText("Ready is now full.")).toBeTruthy();
-  expect(update).toHaveBeenLastCalledWith(
-    expect.objectContaining({ confirmRelaunch: true })
-  );
-});
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("button", { name: "Move and launch" })
+    ).toBeNull();
+  }
+);
 
 it("moves a task override directly without a preview or revision guard", async () => {
   update.mockResolvedValue(task);

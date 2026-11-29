@@ -1,3 +1,4 @@
+import { TaskLaunching } from "./task-launching";
 import { useTaskDrawerTarget } from "./use-task-drawer-target";
 import { DrawerFrame } from "../drawer";
 import { Sheet, SheetClose, type SheetProps } from "@/components/ui/sheet";
@@ -231,6 +232,11 @@ export function TaskDetailPanel({
   const [title, setTitle] = useState("");
   const [editingBody, setEditingBody] = useState(false);
   const [body, setBody] = useState("");
+  const assigneeWorking = agents.some(
+    (agent) =>
+      agent.id === task?.assignedAgentId &&
+      (agent.status === "running" || agent.status === "creating")
+  );
   const [launchOpen, setLaunchOpen] = useState(false);
   const { enabledAgentTypes } = useDashboardContext();
   const queryClient = useQueryClient();
@@ -444,19 +450,32 @@ export function TaskDetailPanel({
                       <span className="text-body-sm text-muted-foreground">
                         Assignee
                       </span>
-                      <AssigneeSelect
-                        value={task.assignedAgentId}
-                        agents={agents}
-                        projectId={projectId}
-                        onChange={(assignedAgentId) =>
-                          actions.update.mutate({ id, assignedAgentId })
-                        }
-                        onNew={() => setLaunchOpen(true)}
-                        templates={projectTemplates}
-                        onLaunchTemplate={(templateId) =>
-                          actions.launch.mutate({ id, templateId })
-                        }
-                      />
+                      <div className="min-w-0">
+                        {task.launching && (
+                          <TaskLaunching task={task} columns={columns} />
+                        )}
+                        <AssigneeSelect
+                          disabled={!!task.launching || assigneeWorking}
+                          value={task.assignedAgentId}
+                          agents={agents}
+                          projectId={projectId}
+                          onChange={(assignedAgentId) =>
+                            actions.update.mutate({ id, assignedAgentId })
+                          }
+                          onNew={() => setLaunchOpen(true)}
+                          templates={projectTemplates}
+                          onLaunchTemplate={(templateId) =>
+                            actions.launch.mutate({ id, templateId })
+                          }
+                        />
+                        {(task.launching || assigneeWorking) && (
+                          <p className="mt-1 text-body-sm text-muted-foreground">
+                            {task.launching
+                              ? "An agent is launching. Wait before starting or assigning another agent."
+                              : "Stop the assigned agent before replacing it."}
+                          </p>
+                        )}
+                      </div>
                       <span className="text-body-sm text-muted-foreground">
                         Created
                       </span>
