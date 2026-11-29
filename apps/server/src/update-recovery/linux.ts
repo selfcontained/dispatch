@@ -587,7 +587,12 @@ async function effects(
     checkpoint: async (tx) => {
       const { inventory, files } = await inventoryState(
         [installation.stateRoot],
-        [installation.runtime, path.join(installation.stateRoot, "cache")]
+        [
+          installation.runtime,
+          path.join(installation.stateRoot, "cache"),
+          // Short-lived secret values never go into a backup.
+          path.join(installation.stateRoot, "files-secrets"),
+        ]
       );
       const inventoryPath = path.join(work, "inventory.json");
       await writeAtomic(inventoryPath, JSON.stringify(inventory));

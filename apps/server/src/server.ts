@@ -68,7 +68,7 @@ import {
   validateAgentMcpToken,
   validateJobMcpToken,
 } from "./auth.js";
-import { loadConfig } from "./config.js";
+import { defaultSecretsRoot, loadConfig } from "./config.js";
 import { registerBrowserOriginProtection } from "./browser-origin.js";
 import { createPool, createServiceResourcesProbePool } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -603,7 +603,7 @@ const routingShadow = new RoutingShadow(
 );
 const streamService = new StreamService({
   secrets: new SecretFiles(
-    config.secretsRoot ?? path.join(path.dirname(config.filesRoot), "secrets")
+    config.secretsRoot ?? defaultSecretsRoot(config.filesRoot)
   ),
   routingShadow,
   onTaskActivity: (id) => taskWatches.schedule(id),
@@ -622,7 +622,10 @@ const streamService = new StreamService({
       streamId: block.streamId,
       threadId: block.threadId,
       blockId: block.id,
-      kind: block.kind === "form" ? "form" : "question",
+      kind:
+        block.kind === "form" || block.kind === "secret"
+          ? block.kind
+          : "question",
     }),
   onAgentAsk: (agentId, block): Promise<void> =>
     slackThreadReplies.agentAsked(agentId, block),
@@ -810,6 +813,12 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
     stopRetentionSweep = null;
     stopSecretExpiry?.();
     stopSecretExpiry = null;
+    // Before the update's state backup, so no secret is copied into it.
+    await streamService
+      .sweepSecrets()
+      .catch((err: unknown) =>
+        app.log.warn({ err }, "could not sweep secrets")
+      );
     authRuntime.stopSessionCleanupTimer();
     autoCheckRuntime.stopScheduler();
     await pullRequests.stop();
@@ -1522,6 +1531,9 @@ async function cleanupAppResources(): Promise<void> {
   stopRetentionSweep = null;
   stopSecretExpiry?.();
   stopSecretExpiry = null;
+  await streamService
+    .sweepSecrets()
+    .catch((err: unknown) => app.log.warn({ err }, "could not sweep secrets"));
   authRuntime.stopSessionCleanupTimer();
   autoCheckRuntime.stopScheduler();
   await pullRequests.stop();

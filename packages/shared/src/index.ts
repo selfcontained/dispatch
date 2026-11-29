@@ -91,12 +91,15 @@ export {
   BLOCK_TASKS_MAX,
   BLOCK_TEXT_MAX_CHARS,
   isUserInputBlock,
+  isAskBlock,
+  askReplyIds,
   isFailedParentInput,
   reviewFindings,
   reviewStatus,
 } from "./block-types.js";
 export type {
   Block,
+  AskBlock,
   BlockSecretData,
   BlockSecretDeletionReason,
   BlockSecretState,

@@ -16,6 +16,15 @@ import { ensureLocalTls } from "./local-tls.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Secrets sit beside the files root under a name tied to it
+ * (`~/.dispatch/files-secrets`), so two instances never share one and a
+ * generic directory such as `~/secrets` is never used or swept.
+ */
+export function defaultSecretsRoot(filesRoot: string): string {
+  return `${filesRoot.replace(/[\\/]+$/, "")}-secrets`;
+}
+
 export type TlsConfig = {
   cert: Buffer;
   key: Buffer;
@@ -34,7 +43,7 @@ export type AppConfig = {
   opencodeBin?: string;
   /** Per-agent host state (launch file, socket, journal, log). */
   agentStateRoot: string;
-  /** Short-lived secret files the user hands agents; beside `filesRoot`. */
+  /** Short-lived secret files the user hands agents; see `defaultSecretsRoot`. */
   secretsRoot?: string;
   agentRuntime: "acp" | "inert";
   acpAdapter?: EngineBins["adapter"];
@@ -131,13 +140,10 @@ export function loadConfig(): AppConfig {
     ),
     secretsRoot: resolveConfiguredPath(
       process.env.DISPATCH_SECRETS_ROOT ??
-        path.join(
-          path.dirname(
-            resolveConfiguredPath(
-              process.env.DISPATCH_FILES_ROOT ?? statePath("files")
-            )
-          ),
-          "secrets"
+        defaultSecretsRoot(
+          resolveConfiguredPath(
+            process.env.DISPATCH_FILES_ROOT ?? statePath("files")
+          )
         )
     ),
     agentRuntime: resolveAgentRuntime(),

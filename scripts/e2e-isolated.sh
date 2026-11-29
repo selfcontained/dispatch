@@ -102,7 +102,7 @@ cleanup() {
       exit_code=1
     fi
   fi
-  rm -rf "$DISPATCH_FILES_ROOT"
+  rm -rf "$DISPATCH_FILES_ROOT" "${DISPATCH_FILES_ROOT}-secrets"
   rm -f "$DISPATCH_RELEASE_STORE_PATH" "$DISPATCH_RELEASE_CANDIDATE_STORE_PATH"
   [ "$exit_code" -eq 0 ] || exit "$exit_code"
 }

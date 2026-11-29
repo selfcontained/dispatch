@@ -765,6 +765,34 @@ export const BLOCK_TASKS_MAX = 50;
 export const BLOCK_REACTIONS_MAX = 20;
 
 /** Questions, forms and secret requests addressed to the user remain visible across threads. */
+/** Blocks that ask for an answer: replies that settle them resume the asker's work. */
+export type AskBlock = Extract<Block, { kind: "question" | "form" | "secret" }>;
+
+export function isAskBlock(block: Block | null | undefined): block is AskBlock {
+  return (
+    block?.kind === "question" ||
+    block?.kind === "form" ||
+    block?.kind === "secret"
+  );
+}
+
+/** The replies that settled an ask: its answer or submission, and its cancellation. */
+export function askReplyIds(block: AskBlock): {
+  answer?: string;
+  cancel?: string;
+} {
+  const answer =
+    block.kind === "question"
+      ? block.state?.answer?.blockId
+      : block.state?.submission?.blockId;
+  return {
+    ...(answer ? { answer } : {}),
+    ...(block.state?.cancellation?.blockId
+      ? { cancel: block.state.cancellation.blockId }
+      : {}),
+  };
+}
+
 export function isUserInputBlock(block: Block): boolean {
   return (
     block.author.kind === "agent" &&

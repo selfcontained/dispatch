@@ -806,7 +806,8 @@ export function SecretBlockBody({
             </div>
             <p id={hintId} className="text-label-sm text-muted-foreground">
               The agent gets a private file path, not the value. Deleted after{" "}
-              {formatTtl(block.data.ttlSeconds)} or when the agent stops.
+              {formatTtl(block.data.ttlSeconds)}, when the agent stops, or when
+              Dispatch restarts.
             </p>
             {error ? (
               <p

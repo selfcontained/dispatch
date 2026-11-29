@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { isAskBlock } from "@dispatch/shared";
 import type { ClassifySteering, SteeringOutcome } from "../agents/steering.js";
 import type { RoutingSettings } from "./routing-settings.js";
 import { BlockStore, isBlockId } from "./store.js";
@@ -46,7 +47,7 @@ export async function steeringEvidence(pool: Pool, input: Input) {
     return;
   if (incoming.replyTo) {
     const parent = await store.getById(incoming.replyTo);
-    if (parent?.kind === "question" || parent?.kind === "form") return;
+    if (isAskBlock(parent)) return;
   }
   const recent = await pool.query<{ text: string }>(
     `SELECT left(text, 1200) AS text FROM blocks WHERE stream_id=$1 AND thread_id IS NOT DISTINCT FROM $2::uuid

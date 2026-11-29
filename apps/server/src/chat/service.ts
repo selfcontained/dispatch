@@ -74,6 +74,8 @@ import {
   BLOCK_SECRET_VALUE_MAX_CHARS,
   BLOCK_TASKS_MAX,
   BLOCK_TEXT_MAX_CHARS,
+  askReplyIds,
+  isAskBlock,
   reviewFindings,
 } from "@dispatch/shared";
 import type { SecretFiles } from "./secret-files.js";
@@ -904,6 +906,8 @@ export class StreamService {
   readonly store: BlockStore;
   private readonly turns: StreamStore;
   private readonly inFlightDeliveries = new Set<Promise<unknown>>();
+  /** One chain per agent: secret submit, delete, expiry and stop cleanup run in turn. */
+  private readonly secretLocks = new Map<string, Promise<unknown>>();
   private readonly turnPublishes = new Map<string, TurnPublish>();
   /** Streams being deleted (a task's): nothing new is written or delivered. */
   private readonly closingRoots = new Set<string>();
@@ -1877,81 +1881,91 @@ export class StreamService {
     value: unknown
   ): Promise<StreamAnswerResponse> {
     const files = this.secretFiles();
-    return this.withWrite(streamId, async () => {
-      const block = await this.store.getById(blockId);
-      if (
-        !block ||
-        block.streamId !== streamId ||
-        block.kind !== "secret" ||
-        block.author.kind !== "agent"
-      ) {
-        throw new StreamNotFoundError("Secret request not found.");
-      }
-      if (block.state?.submission) {
-        throw new StreamConflictError("Secret already provided.");
-      }
-      if (block.state?.cancellation) {
-        throw new StreamConflictError("Secret request was closed.");
-      }
-      if (typeof value !== "string" || value.length === 0) {
-        throw new StreamValidationError("A value is required.");
-      }
-      if (value.length > BLOCK_SECRET_VALUE_MAX_CHARS) {
-        throw new StreamValidationError(
-          `The value must be ${BLOCK_SECRET_VALUE_MAX_CHARS} characters or fewer.`
-        );
-      }
-      const agentId = block.author.agentId;
-      // A stopped agent would never receive the path and its file would
-      // sit until a sweep: refuse instead.
-      const live = await this.canDeliver(agentId, true);
-      const { name, ttlSeconds } = block.data;
-      const filePath = await files.write(agentId, name, value);
-      const at = new Date();
-      const expiresAt = new Date(at.getTime() + ttlSeconds * 1000);
-      const client = await this.deps.pool.connect();
-      let reply: Block;
-      let provided: Block | null;
-      try {
-        await client.query("BEGIN");
-        const tx = this.store.withClient(client);
-        reply = await tx.insert({
-          streamId,
-          author: USER,
-          toAgentId: agentId,
-          kind: "text",
-          threadId: block.threadId ?? block.id,
-          data: { inlineAnswer: true },
-          replyTo: block.id,
-          text: secretProvidedText(name, filePath, expiresAt),
-          delivered: live ? null : false,
-        });
-        provided = await tx.recordSecretSubmission(block.id, {
-          by: USER,
-          at: at.toISOString(),
-          blockId: reply.id,
-          path: filePath,
-          expiresAt: expiresAt.toISOString(),
-        });
-        if (!provided)
+    if (typeof value !== "string" || value.length === 0) {
+      throw new StreamValidationError("A value is required.");
+    }
+    if (value.length > BLOCK_SECRET_VALUE_MAX_CHARS) {
+      throw new StreamValidationError(
+        `The value must be ${BLOCK_SECRET_VALUE_MAX_CHARS} characters or fewer.`
+      );
+    }
+    const requested = await this.store.getById(blockId);
+    if (
+      !requested ||
+      requested.streamId !== streamId ||
+      requested.kind !== "secret" ||
+      requested.author.kind !== "agent"
+    ) {
+      throw new StreamNotFoundError("Secret request not found.");
+    }
+    const agentId = requested.author.agentId;
+    return this.withSecretLock(agentId, () =>
+      this.withWrite(streamId, async () => {
+        // Re-read under the lock: a concurrent submit or cleanup may have
+        // settled it since.
+        const block = await this.store.getById(blockId);
+        if (block?.kind !== "secret") {
+          throw new StreamNotFoundError("Secret request not found.");
+        }
+        if (block.state?.submission) {
           throw new StreamConflictError("Secret already provided.");
-        await client.query("COMMIT");
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        await files.remove(agentId, name).catch(() => undefined);
-        throw error;
-      } finally {
-        client.release();
-      }
-      await this.publishEntry(streamId, provided.id);
-      await this.publishEntry(streamId, reply.id);
-      if (live) {
+        }
+        if (block.state?.cancellation) {
+          throw new StreamConflictError("Secret request was closed.");
+        }
+        // An agent that can't take the path now would leave its file
+        // sitting unused: refuse instead.
+        await this.canDeliver(agentId, false);
+        const { name, ttlSeconds } = block.data;
+        const filePath = await files.write(agentId, block.id, name, value);
+        const at = new Date();
+        const expiresAt = new Date(at.getTime() + ttlSeconds * 1000);
+        let reply: Block;
+        let provided: Block | null;
+        try {
+          const client = await this.deps.pool.connect();
+          try {
+            await client.query("BEGIN");
+            const tx = this.store.withClient(client);
+            reply = await tx.insert({
+              streamId,
+              author: USER,
+              toAgentId: agentId,
+              kind: "text",
+              threadId: block.threadId ?? block.id,
+              data: { inlineAnswer: true },
+              replyTo: block.id,
+              text: secretProvidedText(name, filePath, expiresAt),
+            });
+            provided = await tx.recordSecretSubmission(block.id, {
+              by: USER,
+              at: at.toISOString(),
+              blockId: reply.id,
+              path: filePath,
+              expiresAt: expiresAt.toISOString(),
+            });
+            if (!provided)
+              throw new StreamConflictError("Secret already provided.");
+            await client.query("COMMIT");
+          } catch (error) {
+            await client.query("ROLLBACK").catch(() => undefined);
+            throw error;
+          } finally {
+            client.release();
+          }
+        } catch (error) {
+          // This request's own directory: no other request's file is in it.
+          await files.remove(agentId, block.id).catch(() => undefined);
+          throw error;
+        }
+        await this.publishEntry(streamId, provided.id);
+        await this.publishEntry(streamId, reply.id);
         await this.deliverBlock(reply, await this.senderOf(USER), [], {
           answers: { blockId: block.id, kind: "secret" },
         });
-      }
-      return { block: provided, reply, delivered: live ? null : false };
-    });
+        return { block: provided, reply, delivered: null };
+      })
+    );
   }
 
   /** The agent is done with a secret: its file goes now. */
@@ -1963,38 +1977,69 @@ export class StreamService {
     if (typeof name !== "string" || !BLOCK_SECRET_NAME_PATTERN.test(name)) {
       throw new StreamValidationError("name is not a secret name.");
     }
-    await files.remove(agentId, name);
-    const live = await this.store.listLiveSecrets({ agentId, name });
-    await this.recordSecretsDeleted(live, "deleted");
-    return { name, deleted: live.length > 0 };
+    return this.withSecretLock(agentId, async () => {
+      const live = await this.store.listLiveSecrets({ agentId, name });
+      for (const block of live) await files.remove(agentId, block.id);
+      await this.recordSecretsDeleted(live, "deleted");
+      return { name, deleted: live.length > 0 };
+    });
   }
 
-  /** Delete every secret past its TTL. */
+  /**
+   * Delete every secret past its TTL, and any whose agent is no longer
+   * running (it crashed or was stopped outside a Stop).
+   */
   async expireSecrets(now: Date = new Date()): Promise<number> {
     if (!this.deps.secrets) return 0;
     const files = this.deps.secrets;
-    const expired = await this.store.listLiveSecrets({
-      expiredBy: now.toISOString(),
-    });
-    for (const block of expired) {
-      if (block.kind !== "secret" || block.author.kind !== "agent") continue;
-      await files.remove(block.author.agentId, block.data.name);
+    const due = [
+      ...(
+        await this.store.listLiveSecrets({ expiredBy: now.toISOString() })
+      ).map((block) => ({ block, reason: "expired" as const })),
+      ...(await this.store.listLiveSecrets({ agentInactive: true })).map(
+        (block) => ({ block, reason: "agent_stopped" as const })
+      ),
+    ];
+    const seen = new Set<string>();
+    let removed = 0;
+    for (const { block, reason } of due) {
+      if (seen.has(block.id)) continue;
+      seen.add(block.id);
+      if (block.author.kind !== "agent") continue;
+      const agentId = block.author.agentId;
+      removed += await this.withSecretLock(agentId, async () => {
+        const current = await this.store.getById(block.id);
+        if (
+          current?.kind !== "secret" ||
+          !current.state?.submission ||
+          current.state.deletion
+        )
+          return 0;
+        await files.remove(agentId, block.id);
+        await this.recordSecretsDeleted([current], reason);
+        return 1;
+      });
     }
-    await this.recordSecretsDeleted(expired, "expired");
-    return expired.length;
+    return removed;
   }
 
   /** An agent stopped or is being archived: its secrets go with it. */
   async deleteAgentSecrets(agentId: string): Promise<void> {
     if (!this.deps.secrets) return;
-    await this.deps.secrets.removeAgent(agentId);
-    await this.recordSecretsDeleted(
-      await this.store.listLiveSecrets({ agentId }),
-      "agent_stopped"
-    );
+    const files = this.deps.secrets;
+    await this.withSecretLock(agentId, async () => {
+      await files.removeAgent(agentId);
+      await this.recordSecretsDeleted(
+        await this.store.listLiveSecrets({ agentId }),
+        "agent_stopped"
+      );
+    });
   }
 
-  /** At server start: no secret survives a restart. */
+  /**
+   * At server start and stop: no secret outlives this server process, so
+   * none is ever copied into an update's state backup.
+   */
   async sweepSecrets(): Promise<void> {
     if (!this.deps.secrets) return;
     await this.deps.secrets.sweep();
@@ -2002,6 +2047,18 @@ export class StreamService {
       await this.store.listLiveSecrets(),
       "server_restart"
     );
+  }
+
+  private withSecretLock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.secretLocks.get(agentId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.secretLocks.set(agentId, tail);
+    void tail.then(() => {
+      if (this.secretLocks.get(agentId) === tail)
+        this.secretLocks.delete(agentId);
+    });
+    return run;
   }
 
   private async recordSecretsDeleted(
@@ -4252,14 +4309,9 @@ export class StreamService {
         const answered = first.replyTo
           ? await this.store.getById(first.replyTo)
           : null;
+        const settled = isAskBlock(answered) ? askReplyIds(answered) : {};
         const structuredReply =
-          answered?.kind === "question"
-            ? answered.state?.answer?.blockId === first.id ||
-              answered.state?.cancellation?.blockId === first.id
-            : answered?.kind === "form"
-              ? answered.state?.submission?.blockId === first.id ||
-                answered.state?.cancellation?.blockId === first.id
-              : false;
+          settled.answer === first.id || settled.cancel === first.id;
         if (!structuredReply) {
           streamId = first.streamId;
           threadId = first.threadId;
@@ -4378,7 +4430,7 @@ export class StreamService {
     const answered = opener.replyTo
       ? await this.store.getById(opener.replyTo)
       : null;
-    if (answered?.kind === "question" || answered?.kind === "form") {
+    if (isAskBlock(answered)) {
       // Continue a main-stream ask in the main stream, including a child's.
       return answered.threadId ? null : { threadId: null, replyTo: null };
     }
@@ -4698,7 +4750,9 @@ export class StreamService {
       // resumes the work the ask came from rather than opening a thread.
       const closes = own.answers ?? own.cancels;
       const structuredAnswer =
-        closes?.kind === "question" || closes?.kind === "form";
+        closes?.kind === "question" ||
+        closes?.kind === "form" ||
+        closes?.kind === "secret";
       const interrupts = (own.delivery ?? block.data?.delivery) === "interrupt";
       const source: PromptSource = {
         source: "chat",
@@ -5241,17 +5295,19 @@ export class StreamService {
       : null;
     let answers: { blockId: string; kind: BlockKind } | null = null;
     let cancels: { blockId: string; kind: BlockKind } | null = null;
-    if (answered?.kind === "question") {
-      if (answered.state?.answer?.blockId === block.id) {
-        answers = { blockId: answered.id, kind: "question" };
-      } else if (answered.state?.cancellation?.blockId === block.id) {
-        cancels = { blockId: answered.id, kind: "question" };
-      }
-    } else if (answered?.kind === "form") {
-      if (answered.state?.submission?.blockId === block.id) {
-        answers = { blockId: answered.id, kind: "form" };
-      } else if (answered.state?.cancellation?.blockId === block.id) {
-        cancels = { blockId: answered.id, kind: "form" };
+    if (isAskBlock(answered)) {
+      const settled = askReplyIds(answered);
+      if (settled.answer === block.id) {
+        // The file a secret reply names is gone: sending the path again
+        // would hand the agent a dead path.
+        if (answered.kind === "secret" && answered.state?.deletion) {
+          throw new StreamConflictError(
+            "That secret's file was already deleted; the agent can request it again."
+          );
+        }
+        answers = { blockId: answered.id, kind: answered.kind };
+      } else if (settled.cancel === block.id) {
+        cancels = { blockId: answered.id, kind: answered.kind };
       }
     }
     const from = await this.senderOf(block.author);
@@ -5831,9 +5887,10 @@ function secretProvidedText(
   filePath: string,
   expiresAt: Date
 ): string {
+  const quoted = `'${filePath.replaceAll("'", `'\\''`)}'`;
   return [
     `Secret "${name}" provided: ${filePath}`,
-    `Use it as \`$(cat ${filePath})\`; don't print it. Deleted at ${expiresAt.toISOString()}, when you stop, or with delete_secret({ name: "${name}" }).`,
+    `Use it as \`"$(cat ${quoted})"\`; don't print it. Deleted at ${expiresAt.toISOString()}, when you stop, when Dispatch restarts, or with delete_secret({ name: "${name}" }). If the file is gone, request it again.`,
   ].join("\n");
 }
 

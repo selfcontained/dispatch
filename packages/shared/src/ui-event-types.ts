@@ -81,7 +81,7 @@ export type SharedUiEvent =
       agentId: string;
       agentName: string;
       /** What needs the user, which sets how the toast looks. */
-      kind: "question" | "form" | "approval" | "blocked" | "notice";
+      kind: "question" | "form" | "secret" | "approval" | "blocked" | "notice";
       message: string;
       /** The question or form to open; null opens the agent. */
       target: {
@@ -104,7 +104,7 @@ export type AttentionHistoryItem = Omit<
   Extract<SharedUiEvent, { type: "attention.toast" }>,
   "kind"
 > & {
-  kind: "question" | "form" | "approval" | "blocked";
+  kind: "question" | "form" | "secret" | "approval" | "blocked";
   createdAt: string;
   settled: boolean;
 };

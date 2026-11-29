@@ -546,7 +546,13 @@ export class BlockStore {
    * or narrowed to an agent, a name, or those expired by a time.
    */
   async listLiveSecrets(
-    filter: { agentId?: string; name?: string; expiredBy?: string } = {}
+    filter: {
+      agentId?: string;
+      name?: string;
+      expiredBy?: string;
+      /** Only those whose agent is gone, archived, or not running. */
+      agentInactive?: boolean;
+    } = {}
   ): Promise<Block[]> {
     const params: unknown[] = [];
     const where = [
@@ -567,6 +573,11 @@ export class BlockStore {
       params.push(filter.expiredBy);
       where.push(
         `(state->'submission'->>'expiresAt')::timestamptz <= $${params.length}::timestamptz`
+      );
+    }
+    if (filter.agentInactive) {
+      where.push(
+        `NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = blocks.author_agent_id AND a.deleted_at IS NULL AND a.status IN ('running', 'creating', 'stopping'))`
       );
     }
     const result = await this.db.query<BlockRow>(

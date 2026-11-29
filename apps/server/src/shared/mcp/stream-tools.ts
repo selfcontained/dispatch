@@ -575,7 +575,7 @@ export function registerStreamTools(
       "request_secret",
       {
         description:
-          "Ask the user for a secret (API key, token, password) instead of a form or asking them to paste it. They type it into a password field; you get a DISPATCH POST with only a file path. Reference the path in commands (`$(cat <path>)`); don't read or print the file. The file is deleted after ttlSeconds, when you stop, or via delete_secret. You show as Waiting until they answer.",
+          "Ask the user for a secret (API key, token, password) instead of a form or asking them to paste it. They type it into a password field; you get a DISPATCH POST with only a file path. Reference the quoted path in commands (`\"$(cat '<path>')\"`); don't read or print the file. The file is deleted after ttlSeconds, when you stop, when Dispatch restarts, or via delete_secret; request it again if it's gone. You show as Waiting until they answer.",
         inputSchema: strictObject({
           name: z
             .string()

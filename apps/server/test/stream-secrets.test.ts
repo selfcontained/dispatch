@@ -1,4 +1,12 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
@@ -17,6 +25,8 @@ import {
 import type { Block } from "@dispatch/shared";
 
 import { SecretFiles } from "../src/chat/secret-files.js";
+import { defaultSecretsRoot } from "../src/config.js";
+import { secretRequestMessage } from "../src/notifications/slack-blocks.js";
 import {
   StreamConflictError,
   StreamService,
@@ -32,9 +42,11 @@ import {
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const A = "agt_secret_svc";
+const STOPPED = "agt_secret_stopped";
 const VALUE = "sk-test-VALUE-5f0c2a91d7e34b8c";
 const AGENTS: Record<string, StreamAgent> = {
   [A]: { id: A, name: "Svc", filesDir: null, status: "running" },
+  [STOPPED]: { id: STOPPED, name: "Gone", filesDir: null, status: "running" },
 };
 
 let pool: Pool;
@@ -43,6 +55,10 @@ let files: SecretFiles;
 let svc: StreamService;
 let events: unknown[];
 let injected: string[];
+let injectedOpts: unknown[];
+let injectFails: boolean;
+/** When set, the next delivery check waits on it: holds one submit mid-flight. */
+let accessGate: Promise<void> | null;
 let logged: unknown[];
 
 function build(): StreamService {
@@ -57,9 +73,16 @@ function build(): StreamService {
       error: (obj, msg) => logged.push([obj, msg]),
     },
     delivery: {
-      access: async () => ({ mode: "live" as const }),
-      inject: async (_agentId, text) => {
+      access: async () => {
+        const gate = accessGate;
+        accessGate = null;
+        if (gate) await gate;
+        return { mode: "live" as const };
+      },
+      inject: async (_agentId, text, opts) => {
+        if (injectFails) throw new Error("host gone");
         injected.push(text);
+        injectedOpts.push(opts);
       },
       held: () => false,
       activeTurn: () => false,
@@ -102,7 +125,10 @@ async function provide(
   });
   const res = await svc.submitSecret(A, request.id, VALUE);
   await settle();
-  return { block: res.block, filePath: files.pathFor(A, "openai_key") };
+  return {
+    block: res.block,
+    filePath: files.pathFor(A, request.id, "openai_key"),
+  };
 }
 
 beforeAll(async () => {
@@ -111,6 +137,10 @@ beforeAll(async () => {
   await pool.query(
     `INSERT INTO agents (id, name, cwd, status) VALUES ($1, 'Svc', '/tmp', 'running')`,
     [A]
+  );
+  await pool.query(
+    `INSERT INTO agents (id, name, cwd, status) VALUES ($1, 'Gone', '/tmp', 'running')`,
+    [STOPPED]
   );
 });
 
@@ -127,6 +157,9 @@ beforeEach(async () => {
   files = new SecretFiles(root);
   events = [];
   injected = [];
+  injectedOpts = [];
+  injectFails = false;
+  accessGate = null;
   logged = [];
   svc = build();
 });
@@ -257,7 +290,7 @@ describe("submitting a secret", () => {
       },
     });
     await expect(offline.submitSecret(A, request.id, VALUE)).rejects.toThrow();
-    expect(await exists(files.pathFor(A, "k"))).toBe(false);
+    expect(await exists(files.pathFor(A, request.id, "k"))).toBe(false);
   });
 });
 
@@ -309,20 +342,142 @@ describe("secret cleanup", () => {
     const { block, filePath } = await provide();
     await svc.deleteAgentSecrets(A);
     expect(await exists(filePath)).toBe(false);
-    expect(await exists(path.dirname(filePath))).toBe(false);
+    expect(await exists(path.join(root, A))).toBe(false);
     expect(await deletion(block.id)).toMatchObject({
       reason: "agent_stopped",
     });
   });
 
-  it("sweeps every secret at server start", async () => {
+  it("sweeps every secret at server start, and only what it wrote", async () => {
     const { block, filePath } = await provide();
+    const unrelated = path.join(root, "notes.txt");
+    await writeFile(unrelated, "keep");
+    await mkdir(path.join(root, ".hidden"));
     await svc.sweepSecrets();
     expect(await exists(filePath)).toBe(false);
-    expect(await exists(root)).toBe(false);
+    expect(await exists(path.join(root, A))).toBe(false);
+    expect(await readFile(unrelated, "utf8")).toBe("keep");
+    expect(await exists(path.join(root, ".hidden"))).toBe(true);
     expect(await deletion(block.id)).toMatchObject({
       reason: "server_restart",
     });
+  });
+});
+
+describe("secret lifecycle races", () => {
+  it("a losing concurrent submit keeps the winner's file", async () => {
+    const request = await svc.requestSecret(A, { name: "k", label: "Key" });
+    let release!: () => void;
+    accessGate = new Promise((resolve) => (release = resolve));
+    const first = svc.submitSecret(A, request.id, "first-value");
+    const second = svc.submitSecret(A, request.id, "second-value");
+    // Let the second get as far as it can while the first is held.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    release();
+    const results = await Promise.allSettled([first, second]);
+    await settle();
+    expect(results.map((r) => r.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const file = files.pathFor(A, request.id, "k");
+    expect(await readFile(file, "utf8")).toBe("first-value");
+    expect(injected).toHaveLength(1);
+  });
+
+  it("an earlier request's expiry leaves a newer secret of the same name", async () => {
+    const first = await provide(60);
+    const again = await svc.requestSecret(A, {
+      name: "openai_key",
+      label: "OpenAI API key",
+    });
+    expect(again.id).not.toBe(first.block.id);
+    await svc.submitSecret(A, again.id, "newer-value");
+    await settle();
+    const newer = files.pathFor(A, again.id, "openai_key");
+    expect(newer).not.toBe(first.filePath);
+    expect(await svc.expireSecrets(new Date(Date.now() + 61_000))).toBe(1);
+    expect(await exists(first.filePath)).toBe(false);
+    expect(await readFile(newer, "utf8")).toBe("newer-value");
+  });
+
+  it("removes secrets of an agent that is no longer running", async () => {
+    const request = await svc.requestSecret(STOPPED, {
+      name: "k",
+      label: "Key",
+    });
+    await svc.submitSecret(STOPPED, request.id, VALUE);
+    await settle();
+    const file = files.pathFor(STOPPED, request.id, "k");
+    expect(await svc.expireSecrets()).toBe(0);
+    await pool.query(`UPDATE agents SET status = 'error' WHERE id = $1`, [
+      STOPPED,
+    ]);
+    try {
+      expect(await svc.expireSecrets()).toBe(1);
+      expect(await exists(file)).toBe(false);
+      const row = await svc.store.getById(request.id);
+      expect(row?.kind === "secret" && row.state.deletion).toMatchObject({
+        reason: "agent_stopped",
+      });
+    } finally {
+      await pool.query(`UPDATE agents SET status = 'running' WHERE id = $1`, [
+        STOPPED,
+      ]);
+    }
+  });
+
+  it("refuses to write through a symlinked secrets dir", async () => {
+    const elsewhere = await mkdtemp(
+      path.join(os.tmpdir(), "dispatch-elsewhere-")
+    );
+    try {
+      await symlink(elsewhere, root);
+      const request = await svc.requestSecret(A, { name: "k", label: "Key" });
+      await expect(svc.submitSecret(A, request.id, VALUE)).rejects.toThrow(
+        /not a directory/
+      );
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("secret delivery", () => {
+  it("resumes the agent's own conversation, not a thread under the card", async () => {
+    await provide();
+    const opts = injectedOpts[0] as {
+      source?: {
+        steeringExcluded?: boolean;
+        conversation?: { threadId: string | null };
+      };
+    };
+    expect(opts.source?.steeringExcluded).toBe(true);
+    expect(opts.source?.conversation?.threadId ?? null).toBeNull();
+    expect(injected[0]).not.toMatch(/userThreadTurn|in a thread/i);
+  });
+
+  it("quotes the path in the suggested command", async () => {
+    await provide();
+    expect(injected[0]).toMatch(/"\$\(cat '[^']+openai_key'\)"/);
+    expect(injected[0]).toMatch(/Dispatch restarts/);
+  });
+
+  it("shows the reply on the card, and won't resend a deleted path", async () => {
+    injectFails = true;
+    const { block } = await provide();
+    const feed = await svc.feed(A, { limit: 20 });
+    const card = feed.entries
+      .map((e) => (e.type === "block" ? e.block : null))
+      .find((b) => b?.id === block.id);
+    expect(card?.inputReply?.id).toBe(
+      block.kind === "secret" ? block.state.submission?.blockId : undefined
+    );
+    await svc.deleteSecret(A, "openai_key");
+    injectFails = false;
+    const replyId =
+      block.kind === "secret" ? block.state.submission!.blockId : "";
+    await expect(svc.retryDelivery(A, replyId)).rejects.toThrow(/deleted/);
   });
 });
 
@@ -377,5 +532,25 @@ describe("POST /streams/:rootId/blocks/:id/secret", () => {
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.join("")).not.toContain(VALUE);
     expect(await allRows()).not.toContain(VALUE);
+  });
+});
+
+describe("secret request surroundings", () => {
+  it("defaults the root to a directory named for the files root", () => {
+    expect(defaultSecretsRoot("/srv/app/files")).toBe("/srv/app/files-secrets");
+    expect(defaultSecretsRoot("/tmp/dispatch-files-run1/")).toBe(
+      "/tmp/dispatch-files-run1-secrets"
+    );
+  });
+
+  it("alerts Slack with a link only, never an input", () => {
+    const message = secretRequestMessage(
+      { name: "k", label: "OpenAI key", purpose: "Evals", ttlSeconds: 3600 },
+      { ref: "r", agentName: "Svc", text: "", openUrl: "https://x/agents/a" }
+    );
+    expect(
+      message.blocks.some((b) => b.type === "actions" || b.type === "input")
+    ).toBe(false);
+    expect(JSON.stringify(message.blocks)).toContain("OpenAI key");
   });
 });
