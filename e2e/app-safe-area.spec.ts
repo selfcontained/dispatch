@@ -169,7 +169,11 @@ for (const device of [
       expect(
         device.height - insets.bottom - pane!.y - pane!.height
       ).toBeLessThanOrEqual(8);
+      // The sidebar opens with a width (desktop) or slide (mobile) animation;
+      // navigate from it once it is fully on screen.
+      const sidebar = page.getByTestId("sidebar-shell");
       await open.click();
+      await expect(sidebar).toBeInViewport({ ratio: 1 });
       await page.getByTestId("settings-button").click();
       await expect(page).toHaveURL(/\/settings/);
       // Navigation remains reachable after leaving chat, including after reload.
@@ -183,6 +187,7 @@ for (const device of [
       if (device.width >= 768) await close.click();
       await insideFrame(open);
       await open.click();
+      await expect(sidebar).toBeInViewport({ ratio: 1 });
       await page.getByTestId("agents-button").click();
       await expect(page).toHaveURL(/\/agents/);
     } finally {

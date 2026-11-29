@@ -46,9 +46,13 @@ function DesktopSidebar({
   const borderSide = side === "left" ? "border-r" : "border-l";
   const innerRadius = side === "left" ? "rounded-r-lg" : "rounded-l-lg";
 
+  // overflow-clip, not overflow-hidden: a hidden box is still a scroll
+  // container, so scrolling a clipped control into view (focus, automation)
+  // mid-animation shifts the panel sideways, and the shift unwinds under the
+  // pointer as the width grows. Clip can't be scrolled.
   return (
     <div
-      className="h-full min-w-0 flex-none overflow-hidden transition-[width] duration-300 ease-out"
+      className="h-full min-w-0 flex-none overflow-clip transition-[width] duration-300 ease-out"
       style={{ width: open ? width : 0 }}
     >
       <div
