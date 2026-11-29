@@ -93,11 +93,11 @@ export async function listAttentionHistory(
 ): Promise<AttentionHistoryItem[]> {
   const { rows } = await pool.query(`SELECT * FROM (
    SELECT 'block:'||b.id AS id,b.author_agent_id AS agent_id,COALESCE(a.name,b.author_agent_id) AS agent_name,
-     b.kind,COALESCE(NULLIF(b.text,''), CASE WHEN b.kind='form' THEN COALESCE(b.data->>'title','Form')
+     b.kind,COALESCE(NULLIF(b.text,''), CASE WHEN b.kind='form' THEN COALESCE(b.data->>'title','Form') WHEN b.kind='secret' THEN b.data->>'label'
        ELSE (SELECT string_agg(option->>'label',' / ' ORDER BY ordinal) FROM jsonb_array_elements(COALESCE(b.data->'options','[]'::jsonb)) WITH ORDINALITY AS options(option,ordinal)) END) AS message,b.created_at,b.stream_id,b.thread_id,b.id::text AS block_id,
      (b.state ? 'cancellation' OR CASE WHEN b.kind='question' THEN b.state ? 'answer' ELSE b.state ? 'submission' END) AS settled
    FROM blocks b JOIN agents a ON a.id=b.author_agent_id
-   WHERE a.deleted_at IS NULL AND b.author_kind='agent' AND b.to_agent_id IS NULL AND b.kind IN ('question','form') AND b.created_at>=now()-interval '7 days'
+   WHERE a.deleted_at IS NULL AND b.author_kind='agent' AND b.to_agent_id IS NULL AND b.kind IN ('question','form','secret') AND b.created_at>=now()-interval '7 days'
    UNION ALL
    SELECT 'event:'||e.id,e.agent_id,COALESCE(a.name,e.agent_id),e.payload->>'attentionKind',e.payload->>'message',e.created_at,
      NULL::text,NULL::uuid,NULL::text,COALESCE((e.payload->>'settled')::boolean,false)
@@ -111,7 +111,7 @@ export async function listAttentionHistory(
     agentName: row.agent_name,
     kind: row.kind,
     message:
-      row.kind === "question" || row.kind === "form"
+      row.kind === "question" || row.kind === "form" || row.kind === "secret"
         ? attentionPreview(row.message ?? "")
         : row.message,
     createdAt: new Date(row.created_at).toISOString(),

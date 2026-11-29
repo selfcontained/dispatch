@@ -145,7 +145,7 @@ export type AttentionTarget = {
   streamId: string;
   threadId: string | null;
   blockId: string;
-  kind: "question" | "form";
+  kind: "question" | "form" | "secret";
 };
 
 type CreateAgentInput = {
@@ -687,6 +687,18 @@ export class AgentManager {
   private cancelSchedules?: (id: string) => Promise<void>;
   attachScheduleCancellation(cancel: (id: string) => Promise<void>): void {
     this.cancelSchedules = cancel;
+  }
+
+  /** Secrets the user handed an agent go when it stops or is archived. */
+  private deleteSecrets?: (id: string) => Promise<void>;
+  attachSecretCleanup(cleanup: (id: string) => Promise<void>): void {
+    this.deleteSecrets = cleanup;
+  }
+
+  private async releaseSecrets(id: string): Promise<void> {
+    await this.deleteSecrets?.(id).catch((err) =>
+      this.logger.warn({ err, agentId: id }, "could not delete agent secrets")
+    );
   }
 
   /** Queue one turn; see AgentRuntime.prompt. */
@@ -2298,6 +2310,7 @@ export class AgentManager {
     const force = input.force ?? false;
 
     if (agent.status === "stopped") {
+      await this.releaseSecrets(id);
       // A user Stop cancels pending update resume even while already stopped.
       await this.pool.query(
         "UPDATE agents SET last_error = NULL, updated_at = NOW() WHERE id = $1 AND status = 'stopped'",
@@ -2307,6 +2320,9 @@ export class AgentManager {
     }
 
     await this.setAgentStatus(id, "stopping", null);
+    // After the status leaves running: a submit queued behind this cleanup
+    // is then refused rather than writing a file the stop never removes.
+    await this.releaseSecrets(id);
 
     // Run repo-defined stop hook (best-effort, non-blocking)
     await runLifecycleHook("stop", agent, this.logger).catch((err) =>
@@ -2348,7 +2364,14 @@ export class AgentManager {
         "could not cancel scheduled messages"
       )
     );
-    return beginArchiveImpl(this.archiveDeps(), id, cleanupWorktree);
+    const archived = await beginArchiveImpl(
+      this.archiveDeps(),
+      id,
+      cleanupWorktree
+    );
+    // After the archive claim, so a racing submit is refused.
+    await this.releaseSecrets(id);
+    return archived;
   }
 
   async executeArchive(

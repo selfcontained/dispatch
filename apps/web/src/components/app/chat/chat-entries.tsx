@@ -78,6 +78,7 @@ import {
   type BlockStatePatch,
   FindingDetail,
   FormBlockBody,
+  SecretBlockBody,
   LinkBlockBody,
   QuestionOptions,
   ReviewBlockBody,
@@ -1108,7 +1109,11 @@ function InputSurface({
   block: Block;
   children: ReactNode;
 }): JSX.Element {
-  if (block.kind !== "question" && block.kind !== "form")
+  if (
+    block.kind !== "question" &&
+    block.kind !== "form" &&
+    block.kind !== "secret"
+  )
     return <>{children}</>;
   const resolved = Boolean(
     block.state?.cancellation ||
@@ -1214,6 +1219,15 @@ function BlockBody({
           canceling={ctx.settingBlockStateId === block.id}
           onSubmit={(values) => onSubmitForm?.(block.id, values)}
           onCancel={cancelAsk}
+        />
+      );
+    case "secret":
+      return (
+        <SecretBlockBody
+          block={block}
+          disabled={ctx.readOnly || answersDisabled}
+          canceling={ctx.settingBlockStateId === block.id}
+          onDecline={cancelAsk}
         />
       );
     case "review":

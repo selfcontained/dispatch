@@ -5,7 +5,13 @@
  * change, a reaction, a mark-read. Every write patches the react-query cache
  * optimistically and lets the stored row arrive as a `stream.entry`.
  */
-import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   INBOX_CHECKLISTS_MAX,
   INBOX_RESOURCE_POSTS_MAX,
@@ -31,6 +37,7 @@ import type {
   StreamPostResponse,
   StreamReactionRequest,
   StreamReactionResponse,
+  StreamSecretRequest,
   StreamStateRequest,
   StreamSubmitRequest,
   StreamThreadReadResponse,
@@ -704,7 +711,7 @@ export function syncAcrossStream(
     ((block.kind === "question" &&
       block.state?.answer === undefined &&
       block.state?.cancellation === undefined) ||
-      (block.kind === "form" &&
+      ((block.kind === "form" || block.kind === "secret") &&
         block.state?.submission === undefined &&
         block.state?.cancellation === undefined));
   const inputs = upsertListed(
@@ -1480,6 +1487,52 @@ export function useSubmitForm(rootId: string | null) {
     },
   });
   return useWithMintedId(mutation);
+}
+
+/**
+ * Provide a secret the agent asked for. Deliberately not a `useMutation`:
+ * its variables would keep the value in the mutation cache. Nothing
+ * optimistic either — the block shows "Provided" once the server says so.
+ */
+export function useSubmitSecret(rootId: string | null) {
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = useCallback(
+    async (blockId: string, value: string): Promise<boolean> => {
+      setPending(true);
+      setError(null);
+      try {
+        const data = await api<StreamAnswerResponse>(
+          `${blockPath(rootId, blockId)}/secret`,
+          {
+            method: "POST",
+            body: JSON.stringify({ value } satisfies StreamSecretRequest),
+          }
+        );
+        setStreamFeedData(queryClient, rootId, (old) =>
+          syncAcrossStream(
+            replaceBlock(old, data.block.id, data.block),
+            data.block
+          )
+        );
+        void queryClient.invalidateQueries({
+          queryKey: threadQueryKey(
+            rootId,
+            data.block.threadId ?? data.block.id
+          ),
+        });
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not send it.");
+        return false;
+      } finally {
+        setPending(false);
+      }
+    },
+    [queryClient, rootId]
+  );
+  return { submit, pending, error };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

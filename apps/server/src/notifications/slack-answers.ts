@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import type {
   BlockExternalOrigin,
   BlockFormData,
+  BlockSecretData,
   BlockQuestionData,
   StreamAnswerResponse,
   StreamPostResponse,
@@ -14,6 +15,7 @@ import {
   FREEFORM_CALLBACK,
   clip,
   formMessage,
+  secretRequestMessage,
   formModal,
   freeformModal,
   parseFormSubmission,
@@ -273,6 +275,30 @@ export class SlackAnswers {
     if (!binding || binding.generation !== alert.binding_generation)
       return false;
     const ref = randomUUID();
+    if (alert.kind === "secret") {
+      // Link-only, and not recorded as an answerable ask: nothing typed in
+      // Slack ever reaches the request.
+      const ctx = this.context(
+        binding,
+        alert,
+        alert.name || alert.agent_id,
+        alert.text,
+        ref
+      );
+      const message = secretRequestMessage(
+        (alert.data ?? {}) as BlockSecretData,
+        ctx
+      );
+      return this.app.postBlocks(
+        {
+          text: message.text,
+          blocks: message.blocks,
+          username: ctx.agentName,
+          ...(alert.threadTs ? { threadTs: alert.threadTs } : {}),
+        },
+        alert.binding_generation
+      );
+    }
     const kind = alert.kind === "form" ? "form" : "question";
     const data = (alert.data ?? {}) as Record<string, any>;
     const ctx = this.context(

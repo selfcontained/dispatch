@@ -22,7 +22,10 @@ import {
 import { useStreamFeedSelect } from "@/hooks/use-stream";
 
 /** A question or form the user has not answered yet. */
-export type InboxInput = Extract<Block, { kind: "question" | "form" }>;
+export type InboxInput = Extract<
+  Block,
+  { kind: "question" | "form" | "secret" }
+>;
 
 /** A link the stream produced, newest first. */
 export type InboxLink = {
@@ -68,7 +71,7 @@ export const INBOX_REVIEWS_QUERY_PREFIX = ["inbox-reviews"] as const;
 export const inboxReviewsQueryKey = (rootId: string | null) =>
   [...INBOX_REVIEWS_QUERY_PREFIX, rootId] as const;
 
-/** An agent's open question or form for people. */
+/** An agent's open question, form or secret request for people. */
 export function isOpenInput(block: Block): block is InboxInput {
   if (block.author.kind !== "agent" || block.toAgentId !== null) return false;
   const canceled = (
@@ -76,7 +79,8 @@ export function isOpenInput(block: Block): block is InboxInput {
   )?.cancellation;
   if (canceled !== undefined) return false;
   if (block.kind === "question") return block.state?.answer === undefined;
-  if (block.kind === "form") return block.state?.submission === undefined;
+  if (block.kind === "form" || block.kind === "secret")
+    return block.state?.submission === undefined;
   return false;
 }
 

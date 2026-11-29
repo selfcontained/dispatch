@@ -2,6 +2,7 @@ import type { SharedUiEvent } from "@dispatch/shared";
 import {
   Bell,
   ClipboardList,
+  KeyRound,
   type LucideIcon,
   MessageCircleQuestion,
   OctagonX,
@@ -67,6 +68,16 @@ const KIND_STYLE: Record<
     text: "text-status-done",
     hover:
       "[@media(hover:hover)]:hover:[background-image:linear-gradient(hsl(var(--status-done)/0.12),hsl(var(--status-done)/0.12))] active:[background-image:linear-gradient(hsl(var(--status-done)/0.2),hsl(var(--status-done)/0.2))]",
+  },
+  secret: {
+    label: "Secret",
+    Icon: KeyRound,
+    border: "border-status-waiting/line-strong",
+    bar: "bg-status-waiting",
+    tile: "bg-status-waiting",
+    text: "text-status-waiting",
+    hover:
+      "[@media(hover:hover)]:hover:[background-image:linear-gradient(hsl(var(--status-waiting)/0.12),hsl(var(--status-waiting)/0.12))] active:[background-image:linear-gradient(hsl(var(--status-waiting)/0.2),hsl(var(--status-waiting)/0.2))]",
   },
   approval: {
     label: "Approval",

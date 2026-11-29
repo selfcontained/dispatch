@@ -124,7 +124,7 @@ export class QuestionAlerts {
       await this.pool.query(
         `INSERT INTO question_notifications(block_id,binding_generation,due_at,next_attempt_at)
         SELECT b.id,$1,b.created_at,b.created_at
-        FROM blocks b WHERE b.created_at >= $2::timestamptz AND b.kind IN ('question','form') AND b.author_kind='agent' AND ${HUMAN_QUESTION_SQL}
+        FROM blocks b WHERE b.created_at >= $2::timestamptz AND b.kind IN ('question','form','secret') AND b.author_kind='agent' AND ${HUMAN_QUESTION_SQL}
         AND ${OPEN_INPUT_SQL} ON CONFLICT DO NOTHING`,
         [binding.generation, binding.enabledAt]
       );

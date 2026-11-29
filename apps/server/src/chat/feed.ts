@@ -1,4 +1,6 @@
 import {
+  askReplyIds,
+  isAskBlock,
   INBOX_CHECKLISTS_MAX,
   INBOX_RESOURCE_POSTS_MAX,
 } from "@dispatch/shared";
@@ -363,12 +365,7 @@ export async function attachShown(
   await attachMessageShares(db, blocks);
   // Answers are rendered on their ask, including delivery failures and attachments.
   const answered = blocks.flatMap((block) => {
-    const id =
-      block.kind === "question"
-        ? block.state?.answer?.blockId
-        : block.kind === "form"
-          ? block.state?.submission?.blockId
-          : undefined;
+    const id = isAskBlock(block) ? askReplyIds(block).answer : undefined;
     return id && isBlockId(id) ? [{ block, id }] : [];
   });
   if (answered.length) {

@@ -83,6 +83,7 @@ function threadSubject(root: Block): string {
       text: "",
       question: "a question",
       form: "a form",
+      secret: "a secret request",
       file: "a file",
       link: "a link",
       review: "a review",

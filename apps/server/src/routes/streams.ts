@@ -7,6 +7,7 @@ import type {
   ChatUnreadSummary,
   StreamAnswerRequest,
   StreamPostRequest,
+  StreamSecretRequest,
   StreamSubmitRequest,
   StreamThreadResponse,
 } from "@dispatch/shared";
@@ -454,6 +455,26 @@ export async function registerStreamRoutes(
           params.rootId ?? "",
           params.blockId ?? "",
           parsed.data
+        );
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    }
+  );
+
+  // A secret the agent asked for. The value is written to a private file
+  // and never stored, echoed or logged: request logging carries no body
+  // (see http-logging.ts), and no error below quotes it.
+  app.post(
+    "/api/v1/streams/:rootId/blocks/:blockId/secret",
+    async (request, reply) => {
+      const params = request.params as { rootId?: string; blockId?: string };
+      const body = request.body as Partial<StreamSecretRequest> | null;
+      try {
+        return await streams.submitSecret(
+          params.rootId ?? "",
+          params.blockId ?? "",
+          body?.value
         );
       } catch (error) {
         return sendError(reply, error);

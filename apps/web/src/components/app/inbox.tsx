@@ -14,6 +14,7 @@ import { ChevronRight, Monitor, GitPullRequest, InboxIcon } from "lucide-react";
 import {
   findingsSummary,
   FormBlockBody,
+  SecretBlockBody,
   QuestionOptions,
   REVIEW_STATUS,
   taskStatus,
@@ -192,6 +193,13 @@ function InboxInputCard({
           canceling={setState.isPending}
           onAnswer={onAnswer}
           onCancel={onCancel}
+        />
+      ) : block.kind === "secret" ? (
+        <SecretBlockBody
+          block={block}
+          disabled={disabledReason !== null || actionPending}
+          canceling={setState.isPending}
+          onDecline={onCancel}
         />
       ) : (
         <FormBlockBody

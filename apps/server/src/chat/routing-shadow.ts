@@ -2,6 +2,7 @@ import { ROUTING_INSTRUCTIONS } from "./routing-policy.js";
 import { summarizeRouting } from "./routing-metrics.js";
 import type { Pool } from "pg";
 import type { Block, RoutingPending } from "@dispatch/shared";
+import { isAskBlock } from "@dispatch/shared";
 import type { PromptSource } from "../agents/acp/prompt-source.js";
 import type { StreamEventRow } from "../agents/acp/stream-store.js";
 import { BlockStore, isBlockId } from "./store.js";
@@ -192,7 +193,7 @@ export async function shadowEvidence(pool: Pool, input: ShadowInput) {
     if (!opener?.replyTo) continue;
     const parent = await store.getById(opener.replyTo);
     // Any reply to an ask is excluded, even when answer state changed later.
-    if (parent?.kind === "question" || parent?.kind === "form") return null;
+    if (isAskBlock(parent)) return null;
   }
   const nearby = await pool.query<{
     id: string;
@@ -207,7 +208,7 @@ export async function shadowEvidence(pool: Pool, input: ShadowInput) {
        AND (COALESCE(jsonb_array_length(data->'mentions'), 0) = 0 OR data->'mentions' ? $3)
        AND (COALESCE(jsonb_array_length(data->'recipients'), 0) = 0 OR data->'recipients' ? $3)
        AND created_at < $4 AND NOT (id = ANY($5::uuid[]))
-       AND NOT EXISTS (SELECT 1 FROM blocks parent WHERE parent.id = blocks.reply_to AND parent.kind IN ('question', 'form'))
+       AND NOT EXISTS (SELECT 1 FROM blocks parent WHERE parent.id = blocks.reply_to AND parent.kind IN ('question', 'form', 'secret'))
      ORDER BY created_at DESC, id DESC LIMIT 3`,
     [first.streamId, first.threadId, input.agentId, first.createdAt, ids]
   );
