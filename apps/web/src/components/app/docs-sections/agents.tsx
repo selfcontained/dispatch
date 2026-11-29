@@ -204,12 +204,11 @@ export function AgentsContent() {
           return to a single pane with the unsplit control.
         </P>
         <P>
-          A toolbar above the diff carries the two ways to get the work
-          reviewed. <strong>Launch personas</strong> starts one or more persona
-          agents as children of this agent — pick the personas, agent type and
-          model, and add a focus note (see the Reviewers section).{" "}
-          <strong>Leave a review</strong> enters review mode for a review by
-          hand.
+          In the toolbar above the diff, <strong>Start review</strong> enters
+          review mode for a review by hand. The adjacent settings gear controls
+          diff display options. To launch persona reviewers, use the{" "}
+          <strong>Review</strong> button on the agent&apos;s detail card (see
+          the Reviewers section).
         </P>
         <P>
           Select one or more lines in a diff, then click the comment icon to

@@ -24,11 +24,10 @@ import {
   reviewDraftAtomFamily,
 } from "@/lib/store";
 import { useVisibleDiffFiles } from "@/hooks/use-visible-diff";
-import { PersonaLauncher } from "@/components/app/persona-launcher";
+import { ChangesSettingsPopover } from "@/components/app/changes-settings-popover";
 import { ReviewModeBar } from "@/components/app/review-mode";
 import { type Agent } from "@/components/app/types";
 import { Button } from "@/components/ui/button";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { type AgentType } from "@/lib/agent-types";
 import { FINDING_PARAM, THREAD_PARAM } from "@/lib/agent-routes";
 import {
@@ -53,64 +52,37 @@ type ChangesTabProps = {
   agentNameById?: (agentId: string) => string;
 };
 
-/**
- * The toolbar above the diff: launch personas (reviewers) as children of
- * this agent, or review the diff by hand and post it as a review block.
- */
+/** Start a hand-written review or configure the diff. */
 function ChangesToolbar({
-  agent,
-  enabledAgentTypes,
   onStartReview,
+  isMobile,
 }: {
-  agent: Agent;
-  enabledAgentTypes: AgentType[];
   onStartReview: () => void;
+  isMobile?: boolean;
 }): JSX.Element {
-  const isStopped = agent.status !== "running";
-  // The launcher's disabled and error states are tooltips, and the tab has
-  // no provider of its own above it (the sidebar card's footer does).
   return (
-    <TooltipProvider delayDuration={200}>
-      <div
-        className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1.5"
-        data-testid="changes-toolbar"
+    <div
+      className="flex items-center justify-end gap-2 border-b border-border-subtle px-3 py-1.5"
+      data-testid="changes-toolbar"
+    >
+      <Button
+        size="sm"
+        type="button"
+        variant="secondary"
+        data-testid="changes-start-review"
+        onClick={onStartReview}
       >
-        <span className="text-body-sm font-medium text-muted-foreground">
-          Review
-        </span>
-        <div className="flex-1" />
-        <Button
-          size="sm"
-          type="button"
-          variant="ghost"
-          data-testid="changes-start-review"
-          onClick={onStartReview}
-        >
-          <MessageSquarePlus />
-          Leave a review
-        </Button>
-        <PersonaLauncher
-          agent={agent}
-          enabledAgentTypes={enabledAgentTypes}
-          label="Launch personas"
-          disabled={isStopped || agent.status === "archiving"}
-          disabledReason={
-            isStopped
-              ? "Agent is stopped — start it before launching a persona."
-              : agent.status === "archiving"
-                ? "Agent is archiving."
-                : undefined
-          }
-        />
-      </div>
-    </TooltipProvider>
+        <MessageSquarePlus />
+        Start review
+      </Button>
+      <ChangesSettingsPopover isMobile={isMobile} />
+    </div>
   );
 }
 
 export const ChangesTab = memo(function ChangesTab({
   agentId,
   agent,
-  enabledAgentTypes,
   active,
   isMobile,
   onReviewPosted,
@@ -514,11 +486,7 @@ export const ChangesTab = memo(function ChangesTab({
           }}
         />
       ) : (
-        <ChangesToolbar
-          agent={agent}
-          enabledAgentTypes={enabledAgentTypes}
-          onStartReview={startReview}
-        />
+        <ChangesToolbar onStartReview={startReview} isMobile={isMobile} />
       )
     ) : null;
 

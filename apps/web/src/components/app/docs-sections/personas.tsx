@@ -72,9 +72,8 @@ Verify the result and explain any limitations.`}</CodeBlock>
           pick which.
         </P>
         <P>
-          From the UI, the <strong>Launch personas</strong> button on the
-          Changes tab (and the <strong>Review</strong> button on an agent&apos;s
-          detail card) opens a dialog where persona rows are checkboxes — select
+          From the UI, the <strong>Review</strong> button on an agent&apos;s
+          detail card opens a dialog where persona rows are checkboxes — select
           one or more and a single launch starts every selected persona as its
           own child. Alongside the agent-type picker, a <strong>Model</strong>{" "}
           selector appears for types with a curated model catalog; leave it on{" "}
@@ -204,7 +203,7 @@ issues caused or worsened by this diff.`}</CodeBlock>
         </P>
         <P>
           You can also leave a review by hand from the Changes tab:{" "}
-          <strong>Leave a review</strong> enters review mode, where each line
+          <strong>Start review</strong> enters review mode, where each line
           comment you add becomes a draft finding; <strong>Post review</strong>{" "}
           asks for a summary and posts the same kind of <Code>review</Code>{" "}
           block, addressed to the agent.

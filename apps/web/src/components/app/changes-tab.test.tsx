@@ -60,12 +60,6 @@ vi.mock("framer-motion", async (importOriginal) => {
   return createFramerMotionMock(importOriginal);
 });
 
-// The persona launcher is its own component with its own suite; here it is
-// only a button in the toolbar.
-vi.mock("@/components/app/persona-launcher", () => ({
-  PersonaLauncher: () => null,
-}));
-
 vi.mock("@/components/app/unified-diff-view", async () => {
   const React = await import("react");
   const { DiffEditorStateContext } =
@@ -1085,3 +1079,26 @@ it("keeps SVG Preview through viewport exit/reentry and collapse/reopen", async 
   ).toBe("true");
   await within(section).findByRole("img");
 });
+
+it.each([false, true])(
+  "keeps review and settings together (mobile=%s)",
+  async (isMobile) => {
+    const { store } = renderTab({ isMobile });
+    await waitForFile("src/app.ts");
+    const toolbar = within(screen.getByTestId("changes-toolbar"));
+    expect(
+      toolbar
+        .getAllByRole("button")
+        .map(
+          (button) => button.textContent || button.getAttribute("aria-label")
+        )
+    ).toEqual(["Start review", "Diff settings"]);
+    fireEvent.click(toolbar.getByRole("button", { name: "Diff settings" }));
+    expect(
+      screen.getByRole("radio", { name: "Split" }).hasAttribute("disabled")
+    ).toBe(isMobile);
+    fireEvent.click(toolbar.getByRole("button", { name: "Diff settings" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "Start review" }));
+    expect(store.get(reviewDraftAtomFamily(AGENT_ID)).reviewMode).toBe(true);
+  }
+);
