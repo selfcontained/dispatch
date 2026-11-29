@@ -473,6 +473,7 @@ export const ChangesTab = memo(function ChangesTab({
     agent && agentId ? (
       reviewMode ? (
         <ReviewModeBar
+          settings={<ChangesSettingsPopover isMobile={isMobile} />}
           agentId={agentId}
           rootId={rootId}
           drafts={draftComments}

@@ -1102,3 +1102,29 @@ it.each([false, true])(
     expect(store.get(reviewDraftAtomFamily(AGENT_ID)).reviewMode).toBe(true);
   }
 );
+
+it.each([false, true])(
+  "preserves review drafts while changing diff settings (mobile=%s)",
+  async (isMobile) => {
+    const { store } = renderTab({ isMobile });
+    await waitForFile("src/app.ts");
+    fireEvent.click(screen.getByRole("button", { name: "Start review" }));
+    callDiffViewProp(
+      "src/app.ts",
+      "onAddDraft",
+      "src/app.ts",
+      3,
+      3,
+      "Keep this draft"
+    );
+    const before = store.get(reviewDraftAtomFamily(AGENT_ID));
+    expect(before.drafts).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Diff settings" }));
+    expect(
+      screen.getByRole("radio", { name: "Split" }).hasAttribute("disabled")
+    ).toBe(isMobile);
+    fireEvent.click(screen.getByTestId("changes-hide-test-files"));
+    expect(store.get(diffHideTestFilesAtom)).toBe(true);
+    expect(store.get(reviewDraftAtomFamily(AGENT_ID))).toEqual(before);
+  }
+);

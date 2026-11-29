@@ -76,6 +76,7 @@ export function draftsToReview(
 }
 
 type ReviewModeBarProps = {
+  settings?: React.ReactNode;
   /** The agent the review is for. */
   agentId: string;
   /** The root of its lineage: the stream the review is posted into. */
@@ -90,6 +91,7 @@ type ReviewModeBarProps = {
 };
 
 export const ReviewModeBar = memo(function ReviewModeBar({
+  settings,
   agentId,
   rootId,
   drafts,
@@ -119,7 +121,7 @@ export const ReviewModeBar = memo(function ReviewModeBar({
   return (
     <>
       <div
-        className="flex items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-2 sm:gap-2"
+        className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-2 sm:gap-2"
         data-testid="review-mode-bar"
       >
         <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />
@@ -144,6 +146,7 @@ export const ReviewModeBar = memo(function ReviewModeBar({
           <Send />
           Post review
         </Button>
+        {settings}
         <IconButton size="icon-sm" label="Cancel review" onClick={handleCancel}>
           <X />
         </IconButton>
