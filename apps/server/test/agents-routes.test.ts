@@ -873,6 +873,39 @@ it("uses a task's default project and accepts explicit project choices on a runn
 });
 
 describe("task agent names", () => {
+  it("refuses New agent for a task with a working assignee before creating an agent", async () => {
+    const { ProjectStore } = await import("../src/projects/store.js");
+    const project = await new ProjectStore(ctx.pool).create({
+      name: "Protected task",
+      repoRoot: "/tmp",
+      color: "#123456",
+    });
+    const created = await authedInject("POST", "/api/v1/tasks", {
+      projectId: project.id,
+      title: "One builder",
+    });
+    const task = created.json();
+    const first = await createAgent({ taskId: task.id });
+    await ctx.pool.query("UPDATE agents SET status = 'running' WHERE id = $1", [
+      first.id,
+    ]);
+    const before = (await ctx.pool.query("SELECT id FROM agents ORDER BY id"))
+      .rows;
+    const refused = await authedInject("POST", "/api/v1/agents", {
+      taskId: task.id,
+    });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "agent_working" });
+    expect(
+      (await ctx.pool.query("SELECT id FROM agents ORDER BY id")).rows
+    ).toEqual(before);
+    expect(
+      (await authedInject("GET", `/api/v1/tasks/${task.id}`)).json()
+        .assignedAgentId
+    ).toBe(first.id);
+    await ctx.pool.query("DELETE FROM projects WHERE id = $1", [project.id]);
+  });
+
   it.each([undefined, "", "  ", "My chosen name"])(
     "uses the task title unless name %j is explicit",
     async (name) => {

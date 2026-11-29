@@ -25,7 +25,7 @@ async function seed(
   );
 }
 
-it.each([52, 64])(
+it.each([52, 65])(
   "re-encodes existing directories after %i migrations",
   async (count) => {
     const pool = await setupTestDb();

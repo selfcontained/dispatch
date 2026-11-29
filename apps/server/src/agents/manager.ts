@@ -240,7 +240,7 @@ export type AttentionTarget = {
   streamId: string;
   threadId: string | null;
   blockId: string;
-  kind: "question" | "form";
+  kind: "question" | "form" | "secret";
 };
 
 type CreateAgentInput = {
@@ -1138,6 +1138,18 @@ export class AgentManager {
       if (destination !== null && destination !== source)
         text = text.split(source).join(destination);
     return { images: prepared, text };
+  }
+
+  /** Secrets the user handed an agent go when it stops or is archived. */
+  private deleteSecrets?: (id: string) => Promise<void>;
+  attachSecretCleanup(cleanup: (id: string) => Promise<void>): void {
+    this.deleteSecrets = cleanup;
+  }
+
+  private async releaseSecrets(id: string): Promise<void> {
+    await this.deleteSecrets?.(id).catch((err) =>
+      this.logger.warn({ err, agentId: id }, "could not delete agent secrets")
+    );
   }
 
   /** Queue one turn; see AgentRuntime.prompt. */
@@ -4369,10 +4381,12 @@ export class AgentManager {
     if (await this.holds?.takeLaunch(id)) {
       if (await this.setAgentStatus(id, "stopped", null, undefined, guard))
         await this.setSetupPhase(id, null);
+      await this.releaseSecrets(id);
       return this.getRequiredAgent(id);
     }
 
     if (agent.status === "stopped") {
+      await this.releaseSecrets(id);
       // A user Stop cancels pending update resume even while already stopped.
       await this.pool.query(
         "UPDATE agents SET last_error = NULL, updated_at = NOW() WHERE id = $1 AND status = 'stopped'",
@@ -4388,6 +4402,7 @@ export class AgentManager {
         false
     ) {
       await this.setAgentStatus(id, "stopped", null, undefined, guard);
+      await this.releaseSecrets(id);
       return this.getRequiredAgent(id);
     }
 
@@ -4417,6 +4432,8 @@ export class AgentManager {
     )
       return this.getRequiredAgent(id);
 
+    // After the stopping claim, refuse secret submissions racing cleanup.
+    await this.releaseSecrets(id);
     try {
       await runLifecycleHook(
         "stop",
@@ -4594,12 +4611,14 @@ export class AgentManager {
         );
         // Archive wins over a launch held for a runner update.
         await this.holds?.takeLaunch(id);
-        return beginArchiveImpl(
+        const archived = await beginArchiveImpl(
           this.archiveDeps(),
           id,
           cleanupWorktree,
           checkoutState
         );
+        await this.releaseSecrets(id);
+        return archived;
       },
       this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id)
     );

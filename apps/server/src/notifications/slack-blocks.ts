@@ -1,5 +1,6 @@
 import type {
   BlockFormData,
+  BlockSecretData,
   BlockFormField,
   BlockQuestionData,
 } from "@dispatch/shared";
@@ -335,6 +336,30 @@ export function questionMessage(
       summary: ctx.text,
     }),
     unsupported,
+  };
+}
+
+/**
+ * A secret request: a link back to Dispatch only. The value is typed into
+ * Dispatch's own password field, never into Slack.
+ */
+export function secretRequestMessage(
+  secret: BlockSecretData,
+  ctx: AskContext
+): Adapted {
+  const body = [
+    `Asked for a secret: *${secret.label}*`,
+    ...(secret.purpose ? [secret.purpose] : []),
+    "Provide it in Dispatch; don't paste it here.",
+  ].join("\n");
+  return {
+    ...dispatchMessage({
+      header: { agentName: ctx.agentName },
+      body,
+      openUrl: ctx.openUrl,
+      summary: `Asked for a secret: ${secret.label}`,
+    }),
+    unsupported: [],
   };
 }
 

@@ -61,6 +61,15 @@ const machineExports = new Set([
 // Capabilities are limited to the resources Dispatch owns in each location.
 export const ownMachineCapabilities = new Map([
   [
+    server + "chat/secret-files.ts",
+    new Map([
+      [
+        "fs/promises",
+        "Private controller-held secret submissions and expiry cleanup",
+      ],
+    ]),
+  ],
+  [
     server + "files/session-file.ts",
     new Map([
       [
@@ -734,8 +743,8 @@ export function scanSource(file, source, declared = new Set()) {
     const locators = [...source.matchAll(/runner:\/\//gi)];
     // This migration copies placement out of historical locators once.
     const historicalBackfill =
-      file === server + "db/migrations/0066_agent_runner_id.sql" ||
-      file === server + "db/migrations/0067_saved_launch_locations.sql";
+      file === server + "db/migrations/0067_agent_runner_id.sql" ||
+      file === server + "db/migrations/0068_saved_launch_locations.sql";
     for (const _ of locators.slice(historicalBackfill ? 1 : 0))
       hit("R1 locator", "runner:// in SQL");
     return hits;

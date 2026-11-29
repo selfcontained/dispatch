@@ -4077,6 +4077,19 @@ describe("AgentManager", () => {
       const archived = await manager.beginArchive(agent.id);
       expect(archived.status).toBe("archiving");
     });
+    it("deletes the agent's secrets on stop and on archive", async () => {
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      const cleanup = vi.fn(async () => {});
+      manager.attachSecretCleanup(cleanup);
+      await manager.stopAgent(agent.id, { force: true });
+      expect(cleanup).toHaveBeenCalledWith(agent.id);
+      cleanup.mockClear();
+      await manager.beginArchive(agent.id);
+      expect(cleanup).toHaveBeenCalledWith(agent.id);
+    });
     it("should stop the host and settle open turns", async () => {
       const agent = await manager.createAgent({
         cwd: "/tmp",

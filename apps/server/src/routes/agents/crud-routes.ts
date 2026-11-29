@@ -6,6 +6,7 @@ import {
   runnerIdForPlacement,
 } from "../../runners/placement.js";
 import { isCheckoutStateId } from "@dispatch/runner-protocol";
+import { TaskError } from "../../tasks/service.js";
 import { validateAgentEffort } from "../../shared/agent-effort.js";
 import type { Effort } from "@dispatch/shared";
 import path from "node:path";
@@ -255,6 +256,10 @@ export async function registerAgentCrudRoutes(
       try {
         taskBriefing = await deps.tasks.briefingFor(body.taskId);
       } catch (error) {
+        if (error instanceof TaskError)
+          return reply
+            .code(error.status)
+            .send({ error: error.message, code: error.code });
         return reply.code(400).send({ error: errorMessage(error) });
       }
     }
@@ -448,68 +453,83 @@ export async function registerAgentCrudRoutes(
     try {
       const worktreeLocation = await getWorktreeLocation(deps.pool);
 
-      const agent = await deps.agentManager.createAgent(
-        {
-          name:
-            (typeof body.name === "string" && body.name.trim()) ||
-            taskBriefing?.name ||
-            undefined,
-          type: agentType,
-          placement: requestedPlacement,
-          cwd: typeof body.cwd === "string" ? body.cwd : "",
-          projectId:
-            typeof body.projectId === "string" ? body.projectId : undefined,
-          repository,
-          agentArgs: resolvedAgentArgs,
-          model,
-          effort,
-          fullAccess: fullAccess === true,
-          useWorktree,
-          createNewBranch,
-          worktreeBranch:
-            typeof body.worktreeBranch === "string"
-              ? body.worktreeBranch
-              : undefined,
-          baseBranch:
-            typeof body.baseBranch === "string" ? body.baseBranch : undefined,
-          pullRequest:
-            typeof body.pullRequest === "string" ? body.pullRequest : undefined,
-          worktreeLocation,
-          persona: typeof body.persona === "string" ? body.persona : undefined,
-          parentAgentId:
-            typeof body.parentAgentId === "string"
-              ? body.parentAgentId
-              : undefined,
-          personaContext:
-            typeof body.personaContext === "string"
-              ? body.personaContext
-              : undefined,
-          initialPrompt,
-          launchContext: {
-            prompt: initialPrompt,
-            links,
+      const releaseTask =
+        taskBriefing && typeof body.taskId === "string"
+          ? await deps.tasks!.reserveAgentCreation?.(body.taskId)
+          : undefined;
+      try {
+        const agent = await deps.agentManager.createAgent(
+          {
+            name:
+              (typeof body.name === "string" && body.name.trim()) ||
+              taskBriefing?.name ||
+              undefined,
+            type: agentType,
+            placement: requestedPlacement,
+            cwd: typeof body.cwd === "string" ? body.cwd : "",
+            projectId:
+              typeof body.projectId === "string" ? body.projectId : undefined,
+            repository,
+            agentArgs: resolvedAgentArgs,
+            model,
+            effort,
+            fullAccess: fullAccess === true,
+            useWorktree,
+            createNewBranch,
+            worktreeBranch:
+              typeof body.worktreeBranch === "string"
+                ? body.worktreeBranch
+                : undefined,
+            baseBranch:
+              typeof body.baseBranch === "string" ? body.baseBranch : undefined,
+            pullRequest:
+              typeof body.pullRequest === "string"
+                ? body.pullRequest
+                : undefined,
+            worktreeLocation,
+            persona:
+              typeof body.persona === "string" ? body.persona : undefined,
+            parentAgentId:
+              typeof body.parentAgentId === "string"
+                ? body.parentAgentId
+                : undefined,
+            personaContext:
+              typeof body.personaContext === "string"
+                ? body.personaContext
+                : undefined,
+            initialPrompt,
+            launchContext: {
+              prompt: initialPrompt,
+              links,
+            },
+            initialFiles: startupFiles,
+            startupReferences: taskBriefing?.references,
           },
-          initialFiles: startupFiles,
-          startupReferences: taskBriefing?.references,
-        },
-        {
-          detachLaunch: true,
-          // The task owns the agent before its engine can discover tools
-          // or run a turn, so its first task_comment finds it a member.
-          ...(taskBriefing && typeof body.taskId === "string"
-            ? {
-                beforeLaunch: (agentId: string) =>
-                  deps.tasks!.assignCreated(body.taskId as string, agentId),
-              }
-            : {}),
-        }
-      );
-      deps.publishUiEvent({
-        type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
-      });
-      return reply.code(201).send({ agent: deps.withStreamFlag(agent) });
+          {
+            detachLaunch: !taskBriefing,
+            // The task owns the agent before its engine can discover tools
+            // or run a turn, so its first task_comment finds it a member.
+            ...(taskBriefing && typeof body.taskId === "string"
+              ? {
+                  beforeLaunch: (agentId: string) =>
+                    deps.tasks!.assignCreated(body.taskId as string, agentId),
+                }
+              : {}),
+          }
+        );
+        deps.publishUiEvent({
+          type: "agent.upsert",
+          agent: deps.withStreamFlag(agent),
+        });
+        return reply.code(201).send({ agent: deps.withStreamFlag(agent) });
+      } finally {
+        releaseTask?.();
+      }
     } catch (error) {
+      if (error instanceof TaskError)
+        return reply
+          .code(error.status)
+          .send({ error: error.message, code: error.code });
       return deps.handleAgentError(reply, error);
     }
   });

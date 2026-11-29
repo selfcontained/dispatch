@@ -87,6 +87,7 @@ export type AgentRouteDeps = {
       /** Files the text names by path, handed to the created agent. */
       references?: Array<{ source: string; name: string }>;
     }>;
+    reserveAgentCreation?: (taskId: string) => Promise<() => void>;
     assignCreated: (taskId: string, agentId: string) => Promise<void>;
   };
   /** Read per click: the flag is a cold path and must not be cached stale. */

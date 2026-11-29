@@ -721,7 +721,9 @@ export function useSSE(authState: AuthState): void {
           // The stream row updates the card, but the sidebar agent cache
           // needs a fresh agent projection to clear that status immediately.
           if (
-            (block?.kind === "question" || block?.kind === "form") &&
+            (block?.kind === "question" ||
+              block?.kind === "form" ||
+              block?.kind === "secret") &&
             block.state?.cancellation !== undefined
           ) {
             void queryClient.invalidateQueries({ queryKey: ["agents"] });

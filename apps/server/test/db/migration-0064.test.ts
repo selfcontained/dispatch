@@ -14,7 +14,7 @@ let pool: Pool;
 
 beforeAll(async () => {
   pool = await setupTestDb();
-  await runMigrations({ databaseUrl: getTestDatabaseUrl(), count: 63 });
+  await runMigrations({ databaseUrl: getTestDatabaseUrl(), count: 64 });
 });
 
 afterAll(teardownTestDb);

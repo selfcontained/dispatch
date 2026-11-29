@@ -234,8 +234,8 @@ export type UpdateTaskInput = {
   assignedAgentId?: string | null;
   links?: TaskLink[];
   /**
-   * A move into a trigger column while the assigned agent is still running
-   * is refused with 409 `agent_working` unless this is set.
+   * Legacy input, accepted for compatibility. It cannot bypass the active
+   * agent guard; stop the current agent before launching a replacement.
    */
   confirmRelaunch?: boolean;
 };

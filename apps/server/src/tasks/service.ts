@@ -334,6 +334,8 @@ export function mergeLinks(
 export class TaskService {
   readonly store: TaskStore;
   private readonly projects: ProjectStore;
+  /** Refuse conflicting requests before they queue behind a slow launch. */
+  private readonly activeLaunches = new Set<string>();
   /** Per-task tail of the transition chain; see `withTaskLock`. */
   private readonly locks = new Map<string, Promise<void>>();
 
@@ -1558,6 +1560,46 @@ export class TaskService {
     }
   }
 
+  // Persisted trigger_launching events are display history, not a live lock:
+  // a process exit can leave one behind. Only this process owns reservations.
+  private refusePendingLaunch(id: string): void {
+    if (this.activeLaunches.has(id))
+      throw new TaskError(
+        "An agent is launching for this task. Wait for it to finish before starting or assigning another agent.",
+        409,
+        "agent_launching"
+      );
+  }
+
+  private async refuseWorkingAgent(
+    task: Task,
+    caller: TaskCaller
+  ): Promise<void> {
+    const working = await this.workingAgent(task, caller);
+    if (working)
+      throw new TaskError(
+        `${working.name} is still working this task. Stop the agent before replacing it.`,
+        409,
+        "agent_working",
+        { agent: { id: working.id, name: working.name } }
+      );
+  }
+
+  /** Reserve a manual create before any agent row or workspace is created. */
+  async reserveAgentCreation(id: string): Promise<() => void> {
+    this.refusePendingLaunch(id);
+    return this.withTaskLock(id, async () => {
+      this.refusePendingLaunch(id);
+      const task = await this.requireTask(id);
+      this.refusePendingLaunch(id);
+      await this.refuseWorkingAgent(task, { kind: "user" });
+      this.activeLaunches.add(id);
+      return () => {
+        this.activeLaunches.delete(id);
+      };
+    });
+  }
+
   /** The task's assignee when it is running and is not `caller` itself. */
   private async workingAgent(
     task: Task,
@@ -1583,6 +1625,12 @@ export class TaskService {
     caller: TaskCaller,
     opts: { assignSelf?: boolean } = {}
   ): Promise<Task> {
+    if (
+      input.columnId !== undefined ||
+      input.assignedAgentId !== undefined ||
+      opts.assignSelf
+    )
+      this.refusePendingLaunch(id);
     return await this.withTaskLock(id, () =>
       this.applyUpdate(id, input, caller, opts)
     );
@@ -1595,6 +1643,17 @@ export class TaskService {
     opts: { assignSelf?: boolean }
   ): Promise<Task> {
     const task = await this.requireTask(id);
+    if (
+      input.columnId !== undefined ||
+      input.assignedAgentId !== undefined ||
+      opts.assignSelf
+    )
+      this.refusePendingLaunch(id);
+    if (
+      input.assignedAgentId !== undefined &&
+      input.assignedAgentId !== task.assignedAgentId
+    )
+      await this.refuseWorkingAgent(task, caller);
     if (task.archivedAt && input.columnId !== undefined)
       throw new TaskError(
         "Restore this task before moving it.",
@@ -1725,7 +1784,15 @@ export class TaskService {
 
         // Column automation and the task's assignee can change after the
         // initial read. Apply the relaunch guard to the locked admission state.
-        if (currentColumn.trigger && !input.confirmRelaunch) {
+        if (currentColumn.trigger) {
+          if (
+            input.assignedAgentId &&
+            input.assignedAgentId !== current.assignedAgentId
+          )
+            await this.refuseWorkingAgent(
+              { ...current, assignedAgentId: input.assignedAgentId },
+              { kind: "user" }
+            );
           const working = await this.workingAgent(current, caller);
           if (working) {
             throw new TaskError(
@@ -1994,64 +2061,80 @@ export class TaskService {
   ): Promise<void> {
     const trigger = column.trigger;
     if (!trigger) return;
-    // The override changes only runtime/model, never the template.
-    const templateId = task.launchTemplateId ?? trigger.templateId;
-    const source = task.launchTemplateId ? "task" : "column";
-    // The task's own runtime intent, recorded beside the actual snapshot.
-    const runtimeOverride = task.launchAgentType
-      ? { agentType: task.launchAgentType, model: task.launchModel }
-      : undefined;
-    const system: TaskActor = { kind: "system" };
-    await this.store.insertEvent(task.id, "trigger_launching", system, {
-      templateId,
-    });
-    this.publish(task.projectId, task.id);
-    let agent: AgentRecord;
-    let configuration: TemplateRecord;
+    this.refusePendingLaunch(task.id);
+    this.activeLaunches.add(task.id);
     try {
-      const launch = await this.effectiveLaunch(task, { ...column, trigger });
-      configuration = await this.resolveLaunch(task.projectId, launch, caller);
-      agent = await this.launchFor(task, column, launch, caller, configuration);
-    } catch (error) {
-      const reason = errorMessage(error);
-      this.deps.log.warn(
-        { taskId: task.id, columnId: column.id, err: error },
-        "Task trigger launch failed"
-      );
-      await this.store.insertEvent(task.id, "trigger_failed", system, {
+      // The override changes only runtime/model, never the template.
+      const templateId = task.launchTemplateId ?? trigger.templateId;
+      const source = task.launchTemplateId ? "task" : "column";
+      // The task's own runtime intent, recorded beside the actual snapshot.
+      const runtimeOverride = task.launchAgentType
+        ? { agentType: task.launchAgentType, model: task.launchModel }
+        : undefined;
+      const system: TaskActor = { kind: "system" };
+      await this.store.insertEvent(task.id, "trigger_launching", system, {
         templateId,
-        ...(runtimeOverride ? { runtimeOverride } : {}),
-        reason,
       });
-      return;
-    }
-    await this.store.insertEvent(task.id, "trigger_launched", system, {
-      agentId: agent.id,
-      templateId,
-      columnId: column.id,
-      source,
-      ...(runtimeOverride ? { runtimeOverride } : {}),
-      configuration: { ...configuration, effort: agent.effort ?? null },
-    });
-    if (!trigger.assign) return;
-    const current = await this.store.getTask(task.id);
-    if (current?.columnId !== column.id) {
-      this.deps.log.info(
-        { taskId: task.id, agentId: agent.id, columnId: column.id },
-        "Task left the trigger's column during the launch; not assigning"
-      );
-      return;
-    }
-    try {
-      await this.assign(current, agent.id, "trigger", system, {
+      this.publish(task.projectId, task.id);
+      let agent: AgentRecord;
+      let configuration: TemplateRecord;
+      try {
+        const launch = await this.effectiveLaunch(task, { ...column, trigger });
+        configuration = await this.resolveLaunch(
+          task.projectId,
+          launch,
+          caller
+        );
+        agent = await this.launchFor(
+          task,
+          column,
+          launch,
+          caller,
+          configuration
+        );
+      } catch (error) {
+        const reason = errorMessage(error);
+        this.deps.log.warn(
+          { taskId: task.id, columnId: column.id, err: error },
+          "Task trigger launch failed"
+        );
+        await this.store.insertEvent(task.id, "trigger_failed", system, {
+          templateId,
+          ...(runtimeOverride ? { runtimeOverride } : {}),
+          reason,
+        });
+        return;
+      }
+      await this.store.insertEvent(task.id, "trigger_launched", system, {
+        agentId: agent.id,
+        templateId,
         columnId: column.id,
-        startupBriefed: true,
+        source,
+        ...(runtimeOverride ? { runtimeOverride } : {}),
+        configuration: { ...configuration, effort: agent.effort ?? null },
       });
-    } catch (error) {
-      this.deps.log.warn(
-        { taskId: task.id, agentId: agent.id, err: error },
-        "Task trigger assignment failed"
-      );
+      if (!trigger.assign) return;
+      const current = await this.store.getTask(task.id);
+      if (current?.columnId !== column.id) {
+        this.deps.log.info(
+          { taskId: task.id, agentId: agent.id, columnId: column.id },
+          "Task left the trigger's column during the launch; not assigning"
+        );
+        return;
+      }
+      try {
+        await this.assign(current, agent.id, "trigger", system, {
+          columnId: column.id,
+          startupBriefed: true,
+        });
+      } catch (error) {
+        this.deps.log.warn(
+          { taskId: task.id, agentId: agent.id, err: error },
+          "Task trigger assignment failed"
+        );
+      }
+    } finally {
+      this.activeLaunches.delete(task.id);
     }
   }
 
@@ -2109,7 +2192,10 @@ export class TaskService {
     /** The files the text names, for the created agent's session. */
     references: TaskBriefingReference[];
   }> {
+    this.refusePendingLaunch(id);
     const task = await this.requireTask(id);
+    this.refusePendingLaunch(id);
+    await this.refuseWorkingAgent(task, { kind: "user" });
     const [project, column, columns] = await Promise.all([
       this.requireProject(task.projectId),
       this.requireColumn(task.columnId),
@@ -2164,6 +2250,7 @@ export class TaskService {
   async assignCreated(id: string, agentId: string): Promise<void> {
     await this.withTaskLock(id, async () => {
       const task = await this.requireTask(id);
+      await this.refuseWorkingAgent(task, { kind: "user" });
       await this.store.upsertTaskAgent({
         taskId: id,
         agentId,
@@ -2190,32 +2277,41 @@ export class TaskService {
     input: LaunchTaskAgentInput,
     caller: TaskCaller
   ): Promise<{ agent: AgentRecord }> {
+    this.refusePendingLaunch(id);
     return await this.withTaskLock(id, async () => {
+      this.refusePendingLaunch(id);
       const task = await this.requireTask(id);
-      const project = await this.requireProject(task.projectId);
-      const launch = await this.validateTrigger(project, {
-        templateId: input.templateId,
-        agentType: input.agentType ?? null,
-        model: input.model ?? null,
-        effort: input.effort ?? null,
-      });
-      const column = await this.requireColumn(task.columnId);
-      const actor = actorOf(caller);
-      let agent: AgentRecord;
+      this.refusePendingLaunch(id);
+      await this.refuseWorkingAgent(task, { kind: "user" });
+      this.activeLaunches.add(id);
       try {
-        agent = await this.launchFor(task, column, launch, caller);
-      } catch (error) {
-        throw invalid(errorMessage(error));
+        const project = await this.requireProject(task.projectId);
+        const launch = await this.validateTrigger(project, {
+          templateId: input.templateId,
+          agentType: input.agentType ?? null,
+          model: input.model ?? null,
+          effort: input.effort ?? null,
+        });
+        const column = await this.requireColumn(task.columnId);
+        const actor = actorOf(caller);
+        let agent: AgentRecord;
+        try {
+          agent = await this.launchFor(task, column, launch, caller);
+        } catch (error) {
+          throw invalid(errorMessage(error));
+        }
+        await this.store.insertEvent(task.id, "agent_launched", actor, {
+          agentId: agent.id,
+          templateId: launch.templateId,
+        });
+        await this.assign(task, agent.id, "manual", actor, {
+          startupBriefed: true,
+        });
+        this.publish(task.projectId, task.id);
+        return { agent };
+      } finally {
+        this.activeLaunches.delete(id);
       }
-      await this.store.insertEvent(task.id, "agent_launched", actor, {
-        agentId: agent.id,
-        templateId: launch.templateId,
-      });
-      await this.assign(task, agent.id, "manual", actor, {
-        startupBriefed: true,
-      });
-      this.publish(task.projectId, task.id);
-      return { agent };
     });
   }
 

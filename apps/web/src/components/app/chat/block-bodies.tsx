@@ -32,7 +32,10 @@ import {
   CircleDot,
   ChevronLeft,
   ExternalLink,
+  Eye,
+  EyeOff,
   GitPullRequest,
+  KeyRound,
   RotateCcw,
   XCircle,
 } from "lucide-react";
@@ -78,6 +81,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { Hint } from "@/components/ui/tooltip";
 import { formatRelativeTime } from "@/lib/format";
+import { useSubmitSecret } from "@/hooks/use-stream";
 import { cn } from "@/lib/utils";
 
 import { Collapse } from "./collapse";
@@ -665,6 +669,182 @@ function formatFormValue(field: BlockFormField, value: FormValue): string {
     return option?.label ?? String(value);
   }
   return String(value);
+}
+
+// ---------------------------------------------------------------------------
+// Secrets
+// ---------------------------------------------------------------------------
+
+function formatTtl(seconds: number): string {
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return hours === 1 ? "1 hour" : `${hours} hours`;
+  }
+  const minutes = Math.round(seconds / 60);
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+}
+
+/**
+ * A secret the agent asked for: a password input while open. The value is
+ * sent once and never kept in the page's caches or shown again; once
+ * provided the block says so, and later that the file was deleted.
+ */
+export function SecretBlockBody({
+  block,
+  disabled,
+  canceling = false,
+  onDecline,
+}: {
+  block: Extract<Block, { kind: "secret" }>;
+  /** Nothing can be sent right now. */
+  disabled: boolean;
+  canceling?: boolean;
+  onDecline?: () => void;
+}): JSX.Element {
+  const inputId = useId();
+  const hintId = useId();
+  // Uncontrolled, so the value lives only in the field: React would
+  // otherwise mirror a controlled value into the DOM's value attribute.
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [hasValue, setHasValue] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const { submit, pending, error } = useSubmitSecret(block.streamId);
+  const submission = block.state?.submission;
+  const cancellation = block.state?.cancellation;
+  const open = submission === undefined && cancellation === undefined;
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const input = inputRef.current;
+    if (!open || !input?.value || pending || disabled) return;
+    if (await submit(block.id, input.value)) {
+      input.value = "";
+      setHasValue(false);
+    }
+  };
+  return (
+    <form
+      className="mt-3 w-full first:mt-0"
+      data-testid="chat-secret"
+      data-open={open ? "true" : undefined}
+      autoComplete="off"
+      onSubmit={(event) => void onSubmit(event)}
+    >
+      <BlockHeader className={open ? "mb-3" : undefined}>
+        {open ? (
+          <div
+            className="flex items-center gap-1.5 text-heading-sm"
+            data-testid="chat-needs-reply"
+          >
+            <KeyRound className="size-icon-sm shrink-0" aria-hidden="true" />
+            {block.data.label}
+          </div>
+        ) : cancellation ? (
+          <div
+            className="flex items-center gap-1.5 text-body-sm font-medium text-muted-foreground"
+            data-testid="chat-ask-canceled"
+          >
+            <XCircle className="size-icon-sm shrink-0" aria-hidden="true" />
+            {cancellation.by.kind === "user"
+              ? `Declined · ${block.data.name}`
+              : `Withdrawn · ${block.data.name}`}
+          </div>
+        ) : (
+          <div
+            className="flex flex-wrap items-center gap-x-1.5 text-body-sm font-medium text-muted-foreground"
+            data-testid="chat-secret-provided"
+          >
+            <Check className="size-icon-sm shrink-0" aria-hidden="true" />
+            <span>Provided · {block.data.name}</span>
+          </div>
+        )}
+      </BlockHeader>
+      {open ? (
+        <>
+          <BlockBody className="flex max-w-xl flex-col gap-1.5">
+            {block.data.purpose ? (
+              <p className="text-body-sm text-muted-foreground">
+                {block.data.purpose}
+              </p>
+            ) : null}
+            <label htmlFor={inputId} className="sr-only">
+              {block.data.label}
+            </label>
+            <div className="flex w-full max-w-sm items-center gap-1">
+              <Input
+                id={inputId}
+                type={shown ? "text" : "password"}
+                ref={inputRef}
+                defaultValue=""
+                onChange={(event) => {
+                  setHasValue(event.target.value !== "");
+                  setPasteError(null);
+                }}
+                onPaste={(event) => {
+                  // A password field drops line breaks, which would corrupt
+                  // a key file without any sign.
+                  // A trailing newline from a copied key is fine to drop.
+                  const pasted = event.clipboardData
+                    .getData("text")
+                    .replace(/^[\r\n]+|[\r\n]+$/g, "");
+                  if (/[\r\n]/.test(pasted)) {
+                    event.preventDefault();
+                    setPasteError("Multi-line values aren't supported.");
+                  }
+                }}
+                autoComplete="one-time-code"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                data-1p-ignore
+                data-lpignore="true"
+                disabled={disabled || pending}
+                aria-describedby={hintId}
+                data-testid="chat-secret-input"
+              />
+              <IconButton
+                type="button"
+                label={shown ? "Hide value" : "Show value"}
+                onClick={() => setShown((s) => !s)}
+                disabled={disabled || pending}
+                data-testid="chat-secret-toggle"
+              >
+                {shown ? <EyeOff /> : <Eye />}
+              </IconButton>
+            </div>
+            <p id={hintId} className="text-label-sm text-muted-foreground">
+              Saved to a private file for {formatTtl(block.data.ttlSeconds)}.
+            </p>
+            {pasteError || error ? (
+              <p
+                role="alert"
+                className="text-label-sm text-danger"
+                data-testid="chat-secret-error"
+              >
+                {pasteError ?? error}
+              </p>
+            ) : null}
+          </BlockBody>
+          <BlockFooter>
+            <Button
+              type="submit"
+              size="xs"
+              variant="primary"
+              disabled={!hasValue || pending || disabled}
+              data-testid="chat-secret-submit"
+            >
+              {pending ? "Sending…" : "Submit"}
+            </Button>
+            <CancelAskButton
+              label="Decline"
+              disabled={pending || canceling}
+              onCancel={onDecline}
+            />
+          </BlockFooter>
+        </>
+      ) : null}
+    </form>
+  );
 }
 
 /**

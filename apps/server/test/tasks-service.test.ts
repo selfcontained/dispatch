@@ -940,6 +940,10 @@ describe("column capacity", () => {
         expect(launches).toHaveLength(0);
         expect(published).toHaveLength(publishedBefore);
         expect(posts).toHaveLength(postsBefore);
+        agents.set("agt_working_capacity", {
+          ...agents.get("agt_working_capacity")!,
+          status: "stopped",
+        });
         expect(
           await build().updateTask(
             task.id,
@@ -1587,8 +1591,8 @@ describe("triggers", () => {
   });
 
   it("removes an agent from the task, unassigning it if current", async () => {
-    await insertAgent("agt_a");
-    await insertAgent("agt_idle");
+    await insertAgent("agt_a", "stopped");
+    await insertAgent("agt_idle", "stopped");
     const task = await service.createTask({ projectId, title: "t" }, USER);
     await service.updateTask(task.id, { assignedAgentId: "agt_a" }, USER);
     await service.updateTask(task.id, { assignedAgentId: "agt_idle" }, USER);
@@ -1645,6 +1649,151 @@ describe("triggers", () => {
         "trigger_launched",
       ])
     );
+  });
+
+  it.each(["stopped", "archived"])(
+    "permits reassignment after the old assignee is %s",
+    async (status) => {
+      await insertAgent("agt_old", status);
+      await insertAgent("agt_new", "running");
+      const task = await service.createTask(
+        { projectId, title: "handoff" },
+        USER
+      );
+      await service.updateTask(task.id, { assignedAgentId: "agt_old" }, USER);
+      expect(
+        (
+          await service.updateTask(
+            task.id,
+            { assignedAgentId: "agt_new" },
+            USER
+          )
+        ).assignedAgentId
+      ).toBe("agt_new");
+    }
+  );
+
+  it("refuses manual assignment over a working assignee without changing state", async () => {
+    await insertAgent("agt_first", "running", "First");
+    await insertAgent("agt_second", "running", "Second");
+    const task = await service.createTask(
+      { projectId, title: "protected" },
+      USER
+    );
+    await service.updateTask(task.id, { assignedAgentId: "agt_first" }, USER);
+    const before = await service.getTaskDetail(task.id);
+    await expect(
+      service.updateTask(
+        task.id,
+        { assignedAgentId: "agt_second", title: "changed" },
+        USER
+      )
+    ).rejects.toMatchObject({ code: "agent_working" });
+    expect(await service.getTaskDetail(task.id)).toEqual(before);
+  });
+
+  it("recovers an orphan launch marker after restart while live reservations still refuse conflicts", async () => {
+    const ready = await columnId("ready");
+    const backlog = await columnId("backlog");
+    const task = await service.createTask(
+      { projectId, title: "interrupted", columnId: ready },
+      USER
+    );
+    await service.store.insertEvent(
+      task.id,
+      "trigger_launching",
+      { kind: "system" },
+      { templateId: TEMPLATE_ID }
+    );
+    const restarted = build();
+    expect((await restarted.requireTask(task.id)).launching).not.toBeNull();
+    // A saved progress marker cannot fence a task after the owning process exits.
+    const recovered = await restarted.updateTask(
+      task.id,
+      { columnId: backlog },
+      USER
+    );
+    expect(recovered.columnId).toBe(backlog);
+    expect(recovered.launching).toBeNull();
+    expect(launches).toHaveLength(0);
+    const release = await restarted.reserveAgentCreation(task.id);
+    try {
+      await expect(
+        restarted.updateTask(task.id, { columnId: ready }, USER)
+      ).rejects.toMatchObject({ code: "agent_launching" });
+      await expect(
+        restarted.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER)
+      ).rejects.toMatchObject({ code: "agent_launching" });
+    } finally {
+      release();
+    }
+    await restarted.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER);
+    expect(launches).toHaveLength(1);
+  });
+
+  it("refuses moves, assignment and both manual launch paths during a pending trigger", async () => {
+    const ready = await withTrigger("ready");
+    const review = await withTrigger("in_review");
+    const task = await service.createTask(
+      { projectId, title: "pending" },
+      USER
+    );
+    await insertAgent("agt_second", "running", "Second");
+    let release!: () => void;
+    launchGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const moving = service.updateTask(task.id, { columnId: ready }, USER);
+    try {
+      await vi.waitFor(() => expect(launches).toHaveLength(1));
+      const before = await service.getTaskDetail(task.id);
+      for (const action of [
+        () => service.updateTask(task.id, { columnId: review }, USER),
+        () =>
+          service.updateTask(
+            task.id,
+            { assignedAgentId: "agt_second", title: "changed" },
+            USER
+          ),
+        () => service.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER),
+        () => service.reserveAgentCreation(task.id),
+        () => service.briefingFor(task.id),
+      ]) {
+        await expect(action()).rejects.toMatchObject({
+          code: "agent_launching",
+          status: 409,
+        });
+        expect(await service.getTaskDetail(task.id)).toEqual(before);
+        expect(launches).toHaveLength(1);
+      }
+    } finally {
+      release();
+      await moving;
+    }
+  });
+
+  it("reserves manual creation before launch and permits assignment after release and stop", async () => {
+    const ready = await withTrigger("ready");
+    const task = await service.createTask({ projectId, title: "manual" }, USER);
+    const release = await service.reserveAgentCreation(task.id);
+    await expect(service.reserveAgentCreation(task.id)).rejects.toMatchObject({
+      code: "agent_launching",
+    });
+    await expect(
+      service.updateTask(task.id, { columnId: ready }, USER)
+    ).rejects.toMatchObject({ code: "agent_launching" });
+    await insertAgent("agt_manual", "running", "Manual");
+    await service.assignCreated(task.id, "agt_manual");
+    release();
+    await expect(
+      service.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER)
+    ).rejects.toMatchObject({ code: "agent_working" });
+    agents.set("agt_manual", {
+      ...agents.get("agt_manual")!,
+      status: "stopped",
+    });
+    await service.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER);
+    expect(launches).toHaveLength(1);
   });
 
   it("shows a launch while it runs and clears it on success", async () => {
@@ -1744,7 +1893,7 @@ describe("triggers", () => {
     expect(again.launching).toBeNull();
   });
 
-  it("refuses to relaunch over a working agent unless confirmed", async () => {
+  it("refuses to relaunch over a working agent even when confirmed", async () => {
     const ready = await withTrigger("ready");
     const backlog = await columnId("backlog");
     const task = await service.createTask({ projectId, title: "t" }, USER);
@@ -1766,9 +1915,17 @@ describe("triggers", () => {
       )
     ).toHaveLength(1);
 
+    await expect(
+      service.updateTask(
+        task.id,
+        { columnId: ready, confirmRelaunch: true },
+        USER
+      )
+    ).rejects.toMatchObject({ code: "agent_working" });
+    agents.set(first, { ...agents.get(first)!, status: "stopped" });
     const relaunched = await service.updateTask(
       task.id,
-      { columnId: ready, confirmRelaunch: true },
+      { columnId: ready },
       USER
     );
     expect(relaunched.assignedAgentId).not.toBe(first);
@@ -1809,7 +1966,7 @@ describe("triggers", () => {
 
 describe("assignment", () => {
   it("posts manual assignment and reassignment into the task's stream", async () => {
-    await insertAgent("agt_a");
+    await insertAgent("agt_a", "stopped");
     await insertAgent("agt_b");
     // The title names another agent: the block must still go to the assignee.
     const task = await service.createTask(
@@ -1860,7 +2017,7 @@ describe("assignment", () => {
   });
 
   it("unassigning keeps the history row", async () => {
-    await insertAgent("agt_a");
+    await insertAgent("agt_a", "stopped");
     const task = await service.createTask({ projectId, title: "t" }, USER);
     await service.updateTask(task.id, { assignedAgentId: "agt_a" }, USER);
     const cleared = await service.updateTask(
@@ -1888,6 +2045,7 @@ describe("assignment", () => {
     expect(detail.assignedAgentId).toBe(agent.id);
     expect(detail.agents[0]!.role).toBe("manual");
     expect(detail.events.map((e) => e.kind)).toContain("agent_launched");
+    agents.set(agent.id, { ...agents.get(agent.id)!, status: "stopped" });
     await expect(
       service.launchAgent(task.id, { templateId: OTHER_TEMPLATE_ID }, USER)
     ).rejects.toMatchObject({ status: 400 });
@@ -2528,6 +2686,7 @@ describe("task tools", () => {
     });
     expect(stranger.isError).toBe(true);
     expect(stranger.content[0]!.text).toMatch(/not on task/);
+    agents.set("agt_tool", { ...agents.get("agt_tool")!, status: "stopped" });
     await service.updateTask(task.id, { assignedAgentId: "agt_other" }, USER);
     await call("task_comment", {
       id: task.id,
@@ -3776,7 +3935,10 @@ describe("task template overrides", () => {
     await service.updateTask(
       task.id,
       { columnId: review, confirmRelaunch: true },
-      USER
+      {
+        kind: "agent",
+        agentId: (await service.requireTask(task.id)).assignedAgentId!,
+      }
     );
     expect(launches[1]).toMatchObject({
       templateId: LEAD,
@@ -3793,7 +3955,10 @@ describe("task template overrides", () => {
     await service.updateTask(
       task.id,
       { columnId: implementation, confirmRelaunch: true },
-      USER
+      {
+        kind: "agent",
+        agentId: (await service.requireTask(task.id)).assignedAgentId!,
+      }
     );
     expect(launches[2]).toMatchObject({
       templateId: TEMPLATE_ID,
@@ -3803,7 +3968,10 @@ describe("task template overrides", () => {
     await service.updateTask(
       task.id,
       { columnId: review, confirmRelaunch: true },
-      USER
+      {
+        kind: "agent",
+        agentId: (await service.requireTask(task.id)).assignedAgentId!,
+      }
     );
     expect(launches[3]).toMatchObject({
       templateId: TEMPLATE_ID,
@@ -3953,7 +4121,9 @@ describe("task template overrides", () => {
       { launchTemplateId: null },
       USER
     );
-    const duplicate = service.updateTask(task.id, { columnId: stage }, USER);
+    const duplicate = expect(
+      service.updateTask(task.id, { columnId: stage }, USER)
+    ).rejects.toMatchObject({ code: "agent_launching" });
     expect(launches).toHaveLength(1);
     release();
     await Promise.all([moving, clearing, duplicate]);
