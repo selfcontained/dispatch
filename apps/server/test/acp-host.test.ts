@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { Duplex } from "node:stream";
 import os from "node:os";
 import net from "node:net";
@@ -1793,6 +1793,12 @@ mock.module("node:fs/promises", () => ({
       );
       const controller = new AbortController();
       let releaseImage: Promise<void> | undefined;
+      const releaseImageOpen = async () => {
+        // Opening is the gate. The host rejects a FIFO after stat(), so a
+        // data write races its close and can fail with EPIPE on Linux.
+        const writer = await open(fifo, "w");
+        await writer.close();
+      };
       try {
         if (claimed) execFileSync("mkfifo", [fifo]);
         const begin = () => {
@@ -1938,7 +1944,7 @@ mock.module("node:fs/promises", () => ({
           await f.holds.release("update-runner", attempt, "committed");
           expect(f.runtime.hasOpenTurn(f.id)).toBe(true);
           expect(sentNext()).toBe(false);
-          releaseImage = writeFile(fifo, "image");
+          releaseImage = releaseImageOpen();
           await releaseImage;
         }
         if (mode === "unclaimed" || (!unclaimed && mode !== "rotated")) {
@@ -1979,8 +1985,7 @@ mock.module("node:fs/promises", () => ({
           expect(f.runtime.isBusy(f.id)).toBe(false);
         }
       } finally {
-        if (claimed && !releaseImage)
-          void writeFile(fifo, "image").catch(() => {});
+        if (claimed && !releaseImage) void releaseImageOpen().catch(() => {});
         await f.close();
       }
     }
