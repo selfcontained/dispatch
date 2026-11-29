@@ -80,7 +80,7 @@ import {
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { Hint } from "@/components/ui/tooltip";
-import { formatDayTime, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { useSubmitSecret } from "@/hooks/use-stream";
 import { cn } from "@/lib/utils";
 
@@ -712,7 +712,6 @@ export function SecretBlockBody({
   const { submit, pending, error } = useSubmitSecret(block.streamId);
   const submission = block.state?.submission;
   const cancellation = block.state?.cancellation;
-  const deletion = block.state?.deletion;
   const open = submission === undefined && cancellation === undefined;
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -757,13 +756,6 @@ export function SecretBlockBody({
           >
             <Check className="size-icon-sm shrink-0" aria-hidden="true" />
             <span>Provided · {block.data.name}</span>
-            {submission ? (
-              <span className="font-normal" data-testid="chat-secret-lifetime">
-                {deletion
-                  ? `· file deleted ${formatRelativeTime(deletion.at)}`
-                  : `· file deletes ${formatDayTime(submission.expiresAt)}`}
-              </span>
-            ) : null}
           </div>
         )}
       </BlockHeader>
@@ -778,7 +770,7 @@ export function SecretBlockBody({
             <label htmlFor={inputId} className="sr-only">
               {block.data.label}
             </label>
-            <div className="flex items-center gap-1">
+            <div className="flex w-full max-w-sm items-center gap-1">
               <Input
                 id={inputId}
                 type={shown ? "text" : "password"}
@@ -821,9 +813,7 @@ export function SecretBlockBody({
               </IconButton>
             </div>
             <p id={hintId} className="text-label-sm text-muted-foreground">
-              The agent gets a private file path, not the value. Deleted after{" "}
-              {formatTtl(block.data.ttlSeconds)}, when the agent stops, or when
-              Dispatch restarts.
+              Saved to a private file for {formatTtl(block.data.ttlSeconds)}.
             </p>
             {pasteError || error ? (
               <p
