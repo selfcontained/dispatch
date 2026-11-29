@@ -1466,6 +1466,45 @@ describe("triggers", () => {
     expect(await service.getTaskDetail(task.id)).toEqual(before);
   });
 
+  it("recovers an orphan launch marker after restart while live reservations still refuse conflicts", async () => {
+    const ready = await columnId("ready");
+    const backlog = await columnId("backlog");
+    const task = await service.createTask(
+      { projectId, title: "interrupted", columnId: ready },
+      USER
+    );
+    await service.store.insertEvent(
+      task.id,
+      "trigger_launching",
+      { kind: "system" },
+      { templateId: TEMPLATE_ID }
+    );
+    const restarted = build();
+    expect((await restarted.requireTask(task.id)).launching).not.toBeNull();
+    // A saved progress marker cannot fence a task after the owning process exits.
+    const recovered = await restarted.updateTask(
+      task.id,
+      { columnId: backlog },
+      USER
+    );
+    expect(recovered.columnId).toBe(backlog);
+    expect(recovered.launching).toBeNull();
+    expect(launches).toHaveLength(0);
+    const release = await restarted.reserveAgentCreation(task.id);
+    try {
+      await expect(
+        restarted.updateTask(task.id, { columnId: ready }, USER)
+      ).rejects.toMatchObject({ code: "agent_launching" });
+      await expect(
+        restarted.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER)
+      ).rejects.toMatchObject({ code: "agent_launching" });
+    } finally {
+      release();
+    }
+    await restarted.launchAgent(task.id, { templateId: TEMPLATE_ID }, USER);
+    expect(launches).toHaveLength(1);
+  });
+
   it("refuses moves, assignment and both manual launch paths during a pending trigger", async () => {
     const ready = await withTrigger("ready");
     const review = await withTrigger("in_review");

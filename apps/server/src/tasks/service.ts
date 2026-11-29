@@ -1381,8 +1381,10 @@ export class TaskService {
     }
   }
 
-  private refusePendingLaunch(id: string, task?: Task): void {
-    if (this.activeLaunches.has(id) || task?.launching)
+  // Persisted trigger_launching events are display history, not a live lock:
+  // a process exit can leave one behind. Only this process owns reservations.
+  private refusePendingLaunch(id: string): void {
+    if (this.activeLaunches.has(id))
       throw new TaskError(
         "An agent is launching for this task. Wait for it to finish before starting or assigning another agent.",
         409,
@@ -1410,7 +1412,7 @@ export class TaskService {
     return this.withTaskLock(id, async () => {
       this.refusePendingLaunch(id);
       const task = await this.requireTask(id);
-      this.refusePendingLaunch(id, task);
+      this.refusePendingLaunch(id);
       await this.refuseWorkingAgent(task, { kind: "user" });
       this.activeLaunches.add(id);
       return () => {
@@ -1467,7 +1469,7 @@ export class TaskService {
       input.assignedAgentId !== undefined ||
       opts.assignSelf
     )
-      this.refusePendingLaunch(id, task);
+      this.refusePendingLaunch(id);
     if (
       input.assignedAgentId !== undefined &&
       input.assignedAgentId !== task.assignedAgentId
@@ -1999,7 +2001,7 @@ export class TaskService {
   ): Promise<{ projectId: string; text: string; name: string }> {
     this.refusePendingLaunch(id);
     const task = await this.requireTask(id);
-    this.refusePendingLaunch(id, task);
+    this.refusePendingLaunch(id);
     await this.refuseWorkingAgent(task, { kind: "user" });
     const [project, column, columns] = await Promise.all([
       this.requireProject(task.projectId),
@@ -2084,7 +2086,7 @@ export class TaskService {
     return await this.withTaskLock(id, async () => {
       this.refusePendingLaunch(id);
       const task = await this.requireTask(id);
-      this.refusePendingLaunch(id, task);
+      this.refusePendingLaunch(id);
       await this.refuseWorkingAgent(task, { kind: "user" });
       this.activeLaunches.add(id);
       try {
