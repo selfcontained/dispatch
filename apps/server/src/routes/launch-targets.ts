@@ -1,3 +1,4 @@
+import { validRepositorySearch } from "@dispatch/runner-protocol";
 import {
   modelChoicesForRunner,
   getAgentModelAvailability,
@@ -209,6 +210,37 @@ export async function registerLaunchTargetRoutes(
       })),
     };
   });
+
+  // Project identity is independent of the machine supplying GitHub access.
+  app.get(
+    `${ROOT}/repository-search`,
+    { config: { validateSuppliedAuthorization: true } },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { q } = request.query as { q?: string };
+      if (!validRepositorySearch(q))
+        return reply
+          .code(400)
+          .send({ error: "Enter a repository name or owner/name." });
+      const candidates = (await targets())
+        .filter(
+          (target) =>
+            target.status === "online" && target.location.repositorySearchUrl
+        )
+        .sort((a, b) => Number(b.id === "local") - Number(a.id === "local"));
+      for (const target of candidates) {
+        try {
+          const runner = deps.runners.for(placementForRunner(target.id));
+          const account = await runner.call("github.account", {});
+          if (account.status !== "signed-in") continue;
+          return await runner.call("github.repositories", { query: q });
+        } catch {
+          // An unavailable sign-in or carrier must not hide another runner's repos.
+        }
+      }
+      return { repositories: [] };
+    }
+  );
 
   app.get(`${ROOT}/:key/history`, async (request) => {
     const target = await selected(request);

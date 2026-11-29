@@ -1,4 +1,3 @@
-import { useLaunchTargets } from "@/hooks/use-launch-targets";
 import { useRepositoryProject } from "@/hooks/use-repository-project";
 import { RunnerRepositoryPicker } from "./runner-repository-picker";
 import {
@@ -53,16 +52,7 @@ export function ProjectEditor({
   onSaved: () => void;
 }) {
   const [source, setSource] = useState("folder");
-  const [runnerChoice, setRunnerChoice] = useState("");
   const [repository, setRepository] = useState("");
-  const targets = useLaunchTargets(
-    undefined,
-    undefined,
-    !project && source === "repository"
-  );
-  const runners = targets.list.data ?? [];
-  const runnerKey =
-    runnerChoice || runners.find((r) => r.status === "online")?.key || "";
   const repositoryAction = useRepositoryProject();
   const [name, setName] = useState(project?.name ?? "");
   const [repoRoot, setRepoRoot] = useState(project?.repoRoot ?? "");
@@ -181,36 +171,8 @@ export function ProjectEditor({
               )}
               {!project && source === "repository" ? (
                 <>
-                  <Field label="Runner">
-                    <Select
-                      value={runnerKey}
-                      onValueChange={(id) => {
-                        setRunnerChoice(id);
-                        setRepository("");
-                      }}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Choose a runner" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {runners.map((r) => (
-                          <SelectItem
-                            key={r.key}
-                            value={r.key}
-                            disabled={r.status !== "online"}
-                          >
-                            {r.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
                   <RunnerRepositoryPicker
-                    key={runnerKey}
-                    searchUrl={
-                      runners.find((r) => r.key === runnerKey)?.location
-                        .repositorySearchUrl
-                    }
+                    searchUrl="/api/v1/launch-targets/repository-search"
                     repository={repository}
                     onRepository={(url) => {
                       setRepository(url);

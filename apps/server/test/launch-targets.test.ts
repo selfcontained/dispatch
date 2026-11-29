@@ -558,3 +558,101 @@ it("reads folder history through the same target adapter only when supported", a
   });
   expect(historyReads).toHaveBeenCalledTimes(2);
 });
+
+describe("project repository lookup", () => {
+  async function lookup(
+    options: {
+      local?: string;
+      remote?: string;
+      remoteStatus?: string;
+      failLocalSearch?: boolean;
+    } = {}
+  ) {
+    const app = Fastify();
+    apps.push(app);
+    const call = vi.fn(async (id: string, op: string) => {
+      if (op === "github.account")
+        return {
+          status:
+            id === "local"
+              ? (options.local ?? "signed-in")
+              : (options.remote ?? "signed-in"),
+        };
+      if (id === "local" && options.failLocalSearch)
+        throw new Error("unavailable");
+      return {
+        repositories: [
+          { name: `${id}/repo`, url: `https://github.com/${id}/repo` },
+        ],
+      };
+    });
+    await registerLaunchTargetRoutes(app, {
+      runners: {
+        managementList: async () =>
+          [
+            {
+              id: "remote",
+              name: "Remote",
+              status: options.remoteStatus ?? "online",
+              repositoryPicker: true,
+            },
+            { id: "local", name: "Local", repositoryPicker: true },
+          ] as never,
+        for: (placement) =>
+          ({
+            describe: () => ({
+              capabilities: { sources: { directory: false, repository: true } },
+            }),
+            settings: {},
+            call: (op: string) =>
+              call(
+                sameRunner(placement, controllerPlacement) ? "local" : "remote",
+                op
+              ),
+          }) as never,
+      },
+    } as never);
+    const response = await app.inject(
+      "/api/v1/launch-targets/repository-search?q=repo"
+    );
+    return { response, call };
+  }
+
+  it("prefers Local regardless of directory ordering", async () => {
+    const { response, call } = await lookup();
+    expect(response.statusCode).toBe(200);
+    expect(response.json().repositories[0].name).toBe("local/repo");
+    expect(call.mock.calls.map(([id]) => id)).toEqual(["local", "local"]);
+  });
+
+  it.each(["signed-out", "unavailable", "pending"])(
+    "uses an online signed-in runner when Local is %s",
+    async (local) => {
+      const { response } = await lookup({ local });
+      expect(response.json().repositories[0].name).toBe("remote/repo");
+    }
+  );
+
+  it("falls back if the preferred runner cannot search", async () => {
+    const { response } = await lookup({ failLocalSearch: true });
+    expect(response.json().repositories[0].name).toBe("remote/repo");
+  });
+
+  it("returns the existing empty result when nobody is signed in", async () => {
+    const { response } = await lookup({
+      local: "signed-out",
+      remote: "signed-out",
+    });
+    expect(response.json()).toEqual({ repositories: [] });
+    expect(response.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("never contacts offline runners", async () => {
+    const { response, call } = await lookup({
+      local: "signed-out",
+      remoteStatus: "offline",
+    });
+    expect(response.json()).toEqual({ repositories: [] });
+    expect(call.mock.calls).toEqual([["local", "github.account"]]);
+  });
+});

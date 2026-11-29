@@ -21,20 +21,6 @@ const { mutateRepository, mutateProject } = vi.hoisted(() => ({
 vi.mock("@/hooks/use-repository-project", () => ({
   useRepositoryProject: () => ({ mutate: mutateRepository }),
 }));
-vi.mock("@/hooks/use-launch-targets", () => ({
-  useLaunchTargets: () => ({
-    list: {
-      data: [
-        {
-          key: "runner-a",
-          name: "Runner A",
-          status: "online",
-          location: { repositorySearchUrl: "/fixture/search" },
-        },
-      ],
-    },
-  }),
-}));
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -136,13 +122,14 @@ it("offers logo colors on an existing project and keeps the saved color until a 
   expect(colorValue()).toBe("#ec3b80");
 });
 
-it("creates a project from a repository URL on a chosen runner", async () => {
+it("creates a repository project without choosing a runner", async () => {
   mount();
   await act(async () => {});
   fireEvent.click(screen.getByRole("combobox", { name: "Source" }));
   fireEvent.click(screen.getByRole("option", { name: "Repository" }));
   await act(async () => {});
   expect(screen.queryByLabelText("Folder")).toBeNull();
+  expect(screen.queryByLabelText("Runner")).toBeNull();
   fireEvent.click(
     screen.getByRole("combobox", { name: "Project or repository" })
   );

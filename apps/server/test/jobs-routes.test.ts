@@ -781,3 +781,51 @@ it("creates and edits a Local repository-only project job without a directory", 
   expect(changed.statusCode).toBe(200);
   expect(changed.json().directory).toBe("");
 });
+
+it.each(["local", "fixture-runner"])(
+  "deletes a %s repository job by ID after its project is deleted",
+  async (runner) => {
+    const projectId = `deleted-job-project-${runner}`;
+    await ctx.pool.query(
+      "INSERT INTO projects (id, name, repo_root) VALUES ($1, 'Deleted project', NULL)",
+      [projectId]
+    );
+    const job = await createJob("orphan-job", {
+      projectId,
+      runner,
+      directory: "",
+    });
+    const templateId = job.templateId;
+    expect(
+      (await authedInject("DELETE", `/api/v1/projects/${projectId}`, {}))
+        .statusCode
+    ).toBe(200);
+    // Main retains jobs/templates and clears the template's project reference.
+    const retained = await ctx.pool.query(
+      "SELECT project_id FROM templates WHERE id=$1",
+      [templateId]
+    );
+    expect(retained.rows).toEqual([{ project_id: null }]);
+    const listed = (await authedInject("GET", "/api/v1/jobs")).json();
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: job.id, projectId: null, directory: "" }),
+      ])
+    );
+    const removed = await authedInject("DELETE", "/api/v1/jobs", {
+      jobId: job.id,
+    });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json().id).toBe(job.id);
+    expect(
+      (await ctx.pool.query("SELECT id FROM jobs WHERE id=$1", [job.id])).rows
+    ).toEqual([]);
+    expect(
+      (
+        await ctx.pool.query("SELECT id FROM templates WHERE id=$1", [
+          templateId,
+        ])
+      ).rows
+    ).toEqual([]);
+  }
+);
