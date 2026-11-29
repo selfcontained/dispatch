@@ -1254,6 +1254,8 @@ async function registerRoutes() {
     providerPlans,
     redeemCodexReset,
     tasks: {
+      reserveAgentCreation: (taskId) =>
+        taskService.reserveAgentCreation(taskId),
       briefingFor: (taskId) => taskService.briefingFor(taskId),
       assignCreated: (taskId, agentId) =>
         taskService.assignCreated(taskId, agentId),

@@ -74,6 +74,7 @@ export type AgentRouteDeps = {
     briefingFor: (
       taskId: string
     ) => Promise<{ projectId: string; text: string; name: string }>;
+    reserveAgentCreation?: (taskId: string) => Promise<() => void>;
     assignCreated: (taskId: string, agentId: string) => Promise<void>;
   };
   /** Read per click: the flag is a cold path and must not be cached stale. */

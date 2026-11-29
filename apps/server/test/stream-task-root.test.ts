@@ -369,7 +369,11 @@ describe("task stream root", () => {
       { projectId, title: "Ship it with @Helper" },
       USER
     );
-    await tasks.updateTask(task.id, { assignedAgentId: ASSIGNEE }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: ASSIGNEE },
+      { kind: "agent", agentId: HELPER }
+    );
     await settle();
     const { rows } = await pool.query(
       "SELECT author_kind, to_agent_id, text, delivered FROM blocks WHERE stream_id = $1",
@@ -391,7 +395,11 @@ describe("task stream root", () => {
     expect(prompts[0]!.text).toContain(
       "Ordinary replies stay in your own channel"
     );
-    await tasks.updateTask(task.id, { assignedAgentId: HELPER }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: HELPER },
+      { kind: "agent", agentId: ASSIGNEE }
+    );
     await settle();
     expect(prompts.map((prompt) => prompt.agentId)).toEqual([ASSIGNEE, HELPER]);
     expect(prompts[1]!.text).toContain(`You're assigned to task ${task.id}`);
@@ -554,7 +562,11 @@ describe("task stream root", () => {
 
   it("delivers an @mention to that agent on the task", async () => {
     const task = await newTask(HELPER);
-    await tasks.updateTask(task.id, { assignedAgentId: ASSIGNEE }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: ASSIGNEE },
+      { kind: "agent", agentId: HELPER }
+    );
     await settle();
     prompts = [];
     const res = await postBlock(task.id, { text: "@Helper can you check?" });
@@ -604,7 +616,11 @@ describe("task stream root", () => {
 
   it("lets another agent on the task post into its stream, and refuses others", async () => {
     const task = await newTask(HELPER);
-    await tasks.updateTask(task.id, { assignedAgentId: ASSIGNEE }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: ASSIGNEE },
+      { kind: "agent", agentId: HELPER }
+    );
     const asked = (await postBlock(task.id, { text: "Status?" })).json().block;
     await settle();
     // HELPER is on the task (an earlier assignee) though not addressed.
@@ -694,7 +710,11 @@ describe("task stream root", () => {
 
   it("task_comment posts at the top of the task's stream", async () => {
     const task = await newTask(HELPER);
-    await tasks.updateTask(task.id, { assignedAgentId: ASSIGNEE }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: ASSIGNEE },
+      { kind: "agent", agentId: HELPER }
+    );
     await settle();
     prompts = [];
     const { blockId } = await tasks.comment(task.id, ASSIGNEE, "PR is up");
@@ -959,7 +979,11 @@ describe("task stream root", () => {
     ).rows[0].id as number;
     const thread = (await postBlock(task.id, { text: "Look at this" })).json()
       .block;
-    await tasks.updateTask(task.id, { assignedAgentId: ASSIGNEE }, USER);
+    await tasks.updateTask(
+      task.id,
+      { assignedAgentId: ASSIGNEE },
+      { kind: "agent", agentId: HELPER }
+    );
     await settle();
 
     // A draft sent after the reassignment goes to the new assignee.
