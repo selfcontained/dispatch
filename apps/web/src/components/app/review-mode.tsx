@@ -4,7 +4,7 @@ import type {
   BlockFindingData,
   BlockReviewSeverity,
 } from "@dispatch/shared";
-import { CheckCircle2, MessageSquarePlus, Send, Trash2, X } from "lucide-react";
+import { CheckCircle2, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 
 import {
   Dialog,
@@ -121,7 +121,7 @@ export const ReviewModeBar = memo(function ReviewModeBar({
   return (
     <>
       <div
-        className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-2 sm:gap-2"
+        className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-1.5 sm:gap-2"
         data-testid="review-mode-bar"
       >
         <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />
@@ -137,6 +137,15 @@ export const ReviewModeBar = memo(function ReviewModeBar({
         <div className="flex-1" />
         <Button
           type="button"
+          variant="secondary"
+          size="xs"
+          aria-label="Cancel review"
+          onClick={handleCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
           variant="primary"
           size="xs"
           disabled={rootId === null}
@@ -147,9 +156,6 @@ export const ReviewModeBar = memo(function ReviewModeBar({
           Post review
         </Button>
         {settings}
-        <IconButton size="icon-sm" label="Cancel review" onClick={handleCancel}>
-          <X />
-        </IconButton>
       </div>
 
       {rootId ? (

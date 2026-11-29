@@ -1119,6 +1119,16 @@ it.each([false, true])(
     );
     const before = store.get(reviewDraftAtomFamily(AGENT_ID));
     expect(before.drafts).toHaveLength(1);
+    expect(
+      within(screen.getByTestId("review-mode-bar"))
+        .getAllByRole("button")
+        .map(
+          (button) => button.getAttribute("aria-label") ?? button.textContent
+        )
+    ).toEqual(["Cancel review", "Post review", "Diff settings"]);
+    expect(
+      screen.getByRole("button", { name: "Cancel review" }).textContent
+    ).toBe("Cancel");
     fireEvent.click(screen.getByRole("button", { name: "Diff settings" }));
     expect(
       screen.getByRole("radio", { name: "Split" }).hasAttribute("disabled")
