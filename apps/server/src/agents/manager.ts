@@ -689,6 +689,18 @@ export class AgentManager {
     this.cancelSchedules = cancel;
   }
 
+  /** Secrets the user handed an agent go when it stops or is archived. */
+  private deleteSecrets?: (id: string) => Promise<void>;
+  attachSecretCleanup(cleanup: (id: string) => Promise<void>): void {
+    this.deleteSecrets = cleanup;
+  }
+
+  private async releaseSecrets(id: string): Promise<void> {
+    await this.deleteSecrets?.(id).catch((err) =>
+      this.logger.warn({ err, agentId: id }, "could not delete agent secrets")
+    );
+  }
+
   /** Queue one turn; see AgentRuntime.prompt. */
   promptAgent(
     id: string,
@@ -2296,6 +2308,7 @@ export class AgentManager {
       )
     );
     const force = input.force ?? false;
+    await this.releaseSecrets(id);
 
     if (agent.status === "stopped") {
       // A user Stop cancels pending update resume even while already stopped.
@@ -2348,6 +2361,7 @@ export class AgentManager {
         "could not cancel scheduled messages"
       )
     );
+    await this.releaseSecrets(id);
     return beginArchiveImpl(this.archiveDeps(), id, cleanupWorktree);
   }
 

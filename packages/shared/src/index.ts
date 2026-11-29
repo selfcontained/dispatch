@@ -84,6 +84,10 @@ export {
   BLOCK_OPTIONS_MAX,
   BLOCK_REACTIONS_MAX,
   BLOCK_REVIEW_FINDINGS_MAX,
+  BLOCK_SECRET_NAME_PATTERN,
+  BLOCK_SECRET_TTL_DEFAULT_SECONDS,
+  BLOCK_SECRET_TTL_MAX_SECONDS,
+  BLOCK_SECRET_VALUE_MAX_CHARS,
   BLOCK_TASKS_MAX,
   BLOCK_TEXT_MAX_CHARS,
   isUserInputBlock,
@@ -93,6 +97,10 @@ export {
 } from "./block-types.js";
 export type {
   Block,
+  BlockSecretData,
+  BlockSecretDeletionReason,
+  BlockSecretState,
+  StreamSecretRequest,
   AgentTurnResponse,
   BlockActor,
   BlockAuthor,

@@ -501,6 +501,97 @@ export class BlockStore {
     return result.rows[0] ? toBlock(result.rows[0]) : null;
   }
 
+  /** Record a secret as provided: where its file is, never the value. */
+  async recordSecretSubmission(
+    blockId: string,
+    submission: BlockActor & {
+      blockId: string;
+      path: string;
+      expiresAt: string;
+    }
+  ): Promise<Block | null> {
+    if (!isBlockId(blockId)) return null;
+    const result = await this.db.query<BlockRow>(
+      `UPDATE blocks
+          SET state = COALESCE(state, '{}'::jsonb) || jsonb_build_object('submission', $2::jsonb),
+              updated_at = now()
+        WHERE id = $1 AND kind = 'secret'
+          AND (state IS NULL OR (state->'submission' IS NULL AND state->'cancellation' IS NULL))
+        RETURNING *`,
+      [blockId, JSON.stringify(submission)]
+    );
+    return result.rows[0] ? toBlock(result.rows[0]) : null;
+  }
+
+  /** Record that a provided secret's file is gone; once only. */
+  async recordSecretDeletion(
+    blockId: string,
+    deletion: { at: string; reason: string }
+  ): Promise<Block | null> {
+    if (!isBlockId(blockId)) return null;
+    const result = await this.db.query<BlockRow>(
+      `UPDATE blocks
+          SET state = state || jsonb_build_object('deletion', $2::jsonb),
+              updated_at = now()
+        WHERE id = $1 AND kind = 'secret'
+          AND state->'submission' IS NOT NULL AND state->'deletion' IS NULL
+        RETURNING *`,
+      [blockId, JSON.stringify(deletion)]
+    );
+    return result.rows[0] ? toBlock(result.rows[0]) : null;
+  }
+
+  /**
+   * Provided secrets whose file is not yet recorded deleted: all of them,
+   * or narrowed to an agent, a name, or those expired by a time.
+   */
+  async listLiveSecrets(
+    filter: { agentId?: string; name?: string; expiredBy?: string } = {}
+  ): Promise<Block[]> {
+    const params: unknown[] = [];
+    const where = [
+      "kind = 'secret'",
+      "author_kind = 'agent'",
+      "state->'submission' IS NOT NULL",
+      "state->'deletion' IS NULL",
+    ];
+    if (filter.agentId !== undefined) {
+      params.push(filter.agentId);
+      where.push(`author_agent_id = $${params.length}`);
+    }
+    if (filter.name !== undefined) {
+      params.push(filter.name);
+      where.push(`data->>'name' = $${params.length}`);
+    }
+    if (filter.expiredBy !== undefined) {
+      params.push(filter.expiredBy);
+      where.push(
+        `(state->'submission'->>'expiresAt')::timestamptz <= $${params.length}::timestamptz`
+      );
+    }
+    const result = await this.db.query<BlockRow>(
+      `SELECT * FROM blocks WHERE ${where.join(" AND ")} ORDER BY created_at, id`,
+      params
+    );
+    return result.rows.map(toBlock);
+  }
+
+  /** An agent's still-open request for a secret by name. */
+  async findOpenSecretRequest(
+    agentId: string,
+    name: string
+  ): Promise<Block | null> {
+    const result = await this.db.query<BlockRow>(
+      `SELECT * FROM blocks b
+        WHERE b.kind = 'secret' AND b.author_kind = 'agent'
+          AND b.author_agent_id = $1 AND b.data->>'name' = $2
+          AND ${OPEN_INPUT_SQL}
+        ORDER BY b.created_at DESC LIMIT 1`,
+      [agentId, name]
+    );
+    return result.rows[0] ? toBlock(result.rows[0]) : null;
+  }
+
   /**
    * Set the cancellation on a question or form that has neither an answer
    * (or submission) nor a cancellation yet — atomic and symmetric with
@@ -516,7 +607,7 @@ export class BlockStore {
       `UPDATE blocks
           SET state = COALESCE(state, '{}'::jsonb) || jsonb_build_object('cancellation', $2::jsonb),
               updated_at = now()
-        WHERE id = $1 AND kind IN ('question', 'form')
+        WHERE id = $1 AND kind IN ('question', 'form', 'secret')
           AND (state IS NULL OR (
             state->'answer' IS NULL
             AND state->'submission' IS NULL
@@ -1270,10 +1361,10 @@ export class BlockStore {
 }
 
 /**
- * A question with no answer or a form with no submission, and not
- * canceled either (alias `b`).
+ * A question with no answer, or a form or secret request with no
+ * submission, and not canceled either (alias `b`).
  */
-export const OPEN_INPUT_SQL = `(b.kind IN ('question', 'form')
+export const OPEN_INPUT_SQL = `(b.kind IN ('question', 'form', 'secret')
           AND (b.state IS NULL OR (
             b.state->'answer' IS NULL
             AND b.state->'submission' IS NULL

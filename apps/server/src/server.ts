@@ -24,6 +24,8 @@ import { ScheduledMessageService } from "./scheduled-messages/service.js";
 import { registerScheduledMessageRoutes } from "./routes/scheduled-messages.js";
 import { agentForClient } from "./server/agent-client-view.js";
 import path from "node:path";
+import { SecretFiles } from "./chat/secret-files.js";
+import { startSecretExpiry } from "./chat/secret-expiry.js";
 import {
   listenAdditionalHosts,
   additionalListenerAddresses,
@@ -430,6 +432,7 @@ const streamManager = new StreamManager(
 );
 const AGENT_STATUS_RECONCILE_INTERVAL_MS = 30_000;
 let stopRetentionSweep: (() => void) | null = null;
+let stopSecretExpiry: (() => void) | null = null;
 
 const ICON_COLOR_KEY = "icon_color";
 const staticTheme = createStaticThemeRuntime(embeddedStaticFiles);
@@ -495,6 +498,12 @@ const agentLifecycleRuntime = createAgentLifecycleRuntime({
   onAgentsArchived: async (agentIds) => {
     pullRequests.signal();
     for (const agentId of agentIds) {
+      // Children archived with their parent never pass beginArchive.
+      await streamService
+        .deleteAgentSecrets(agentId)
+        .catch((err: unknown) =>
+          app.log.warn({ err, agentId }, "could not delete agent secrets")
+        );
       const run = await jobService.getLatestRunForAgent(agentId);
       if (run?.continuationPending) {
         await jobService.launchPendingContinuation(run.id);
@@ -593,6 +602,9 @@ const routingShadow = new RoutingShadow(
     uiEventBroker.publish({ type: "routing.pending", streamId, pending })
 );
 const streamService = new StreamService({
+  secrets: new SecretFiles(
+    config.secretsRoot ?? path.join(path.dirname(config.filesRoot), "secrets")
+  ),
   routingShadow,
   onTaskActivity: (id) => taskWatches.schedule(id),
   pool,
@@ -670,6 +682,7 @@ const scheduledMessages = new ScheduledMessageService(
 agentManager.attachScheduleCancellation((id) =>
   scheduledMessages.cancelForAgent(id)
 );
+agentManager.attachSecretCleanup((id) => streamService.deleteAgentSecrets(id));
 agentManager.attachLaunchContextRecorder(streamService);
 agentManager.attachTurnBlocks({
   responseStarted: (input) => streamService.recordResponseStarted(input),
@@ -795,6 +808,8 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
     agentLifecycleRuntime.stopReconcileLoop();
     stopRetentionSweep?.();
     stopRetentionSweep = null;
+    stopSecretExpiry?.();
+    stopSecretExpiry = null;
     authRuntime.stopSessionCleanupTimer();
     autoCheckRuntime.stopScheduler();
     await pullRequests.stop();
@@ -1368,6 +1383,13 @@ export async function initializeApp(options?: {
         "Marked chat deliveries abandoned by the previous process as not delivered"
       );
     }
+    // No secret outlives the process that handed it out.
+    await streamService
+      .sweepSecrets()
+      .catch((err: unknown) =>
+        app.log.warn({ err }, "could not sweep secrets")
+      );
+    stopSecretExpiry = startSecretExpiry(streamService, app.log);
     await taskWatches.recover();
     await agentLifecycleRuntime.restorePendingContinuations(jobService);
     await jobService.reconcileActiveRuns();
@@ -1498,6 +1520,8 @@ async function cleanupAppResources(): Promise<void> {
   agentLifecycleRuntime.stopReconcileLoop();
   stopRetentionSweep?.();
   stopRetentionSweep = null;
+  stopSecretExpiry?.();
+  stopSecretExpiry = null;
   authRuntime.stopSessionCleanupTimer();
   autoCheckRuntime.stopScheduler();
   await pullRequests.stop();

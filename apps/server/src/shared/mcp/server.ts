@@ -114,6 +114,8 @@ const AGENT_TOOLS = new Set([
   "share_message",
   "get_thread",
   "get_conversation_context",
+  "request_secret",
+  "delete_secret",
   "get_feedback_summary",
   "get_usage",
   "redeem_codex_reset",
@@ -299,6 +301,8 @@ export type McpRequestContext = UsageCallbacks & {
     | "getMessage"
     | "getThread"
     | "getConversationContext"
+    | "requestSecret"
+    | "deleteSecret"
   >;
   sendNotify?: (agentId: string, input: NotifyInput) => Promise<NotifyResult>;
   issueLoginLink?: () => string | Promise<string>;

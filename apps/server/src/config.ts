@@ -34,6 +34,8 @@ export type AppConfig = {
   opencodeBin?: string;
   /** Per-agent host state (launch file, socket, journal, log). */
   agentStateRoot: string;
+  /** Short-lived secret files the user hands agents; beside `filesRoot`. */
+  secretsRoot?: string;
   agentRuntime: "acp" | "inert";
   acpAdapter?: EngineBins["adapter"];
   tls: TlsConfig | null;
@@ -125,6 +127,17 @@ export function loadConfig(): AppConfig {
             )
           ),
           "agents"
+        )
+    ),
+    secretsRoot: resolveConfiguredPath(
+      process.env.DISPATCH_SECRETS_ROOT ??
+        path.join(
+          path.dirname(
+            resolveConfiguredPath(
+              process.env.DISPATCH_FILES_ROOT ?? statePath("files")
+            )
+          ),
+          "secrets"
         )
     ),
     agentRuntime: resolveAgentRuntime(),

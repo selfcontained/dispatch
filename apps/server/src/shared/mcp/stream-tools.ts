@@ -11,6 +11,7 @@ import {
   BLOCK_OPTION_LABEL_MAX_CHARS,
   BLOCK_OPTIONS_MAX,
   BLOCK_REVIEW_FINDINGS_MAX,
+  BLOCK_SECRET_TTL_MAX_SECONDS,
   BLOCK_TASKS_MAX,
   BLOCK_TEXT_MAX_CHARS,
 } from "@dispatch/shared";
@@ -36,6 +37,8 @@ export type StreamToolsContext = {
     | "getMessage"
     | "getThread"
     | "getConversationContext"
+    | "requestSecret"
+    | "deleteSecret"
   >;
 };
 
@@ -559,6 +562,75 @@ export function registerStreamTools(
           return {
             content: [{ type: "text", text: jsonText(response) }],
             structuredContent: response,
+          };
+        } catch (error) {
+          return toToolError(error);
+        }
+      }
+    );
+  }
+
+  if (allowed.has("request_secret")) {
+    server.registerTool(
+      "request_secret",
+      {
+        description:
+          "Ask the user for a secret (API key, token, password) instead of a form or asking them to paste it. They type it into a password field; you get a DISPATCH POST with only a file path. Reference the path in commands (`$(cat <path>)`); don't read or print the file. The file is deleted after ttlSeconds, when you stop, or via delete_secret. You show as Waiting until they answer.",
+        inputSchema: strictObject({
+          name: z
+            .string()
+            .min(1)
+            .max(64)
+            .describe("Short file-safe handle, e.g. openai_api_key."),
+          label: z
+            .string()
+            .min(1)
+            .max(200)
+            .describe("What to enter, shown on the input."),
+          purpose: z
+            .string()
+            .max(2000)
+            .optional()
+            .describe("Why you need it, shown to the user."),
+          ttlSeconds: z
+            .int()
+            .min(60)
+            .max(BLOCK_SECRET_TTL_MAX_SECONDS)
+            .optional()
+            .describe("How long the file lives once provided. Default 3600."),
+        }),
+      },
+      async (args) => {
+        try {
+          const block = await streams.requestSecret(agentId, args);
+          const result = { id: block.id, name: args.name, status: "requested" };
+          return {
+            content: [{ type: "text", text: jsonText(result) }],
+            structuredContent: result,
+          };
+        } catch (error) {
+          return toToolError(error);
+        }
+      }
+    );
+  }
+
+  if (allowed.has("delete_secret")) {
+    server.registerTool(
+      "delete_secret",
+      {
+        description:
+          "Delete a secret file from request_secret as soon as you no longer need it.",
+        inputSchema: strictObject({
+          name: z.string().min(1).max(64).describe("The secret's name."),
+        }),
+      },
+      async (args) => {
+        try {
+          const result = await streams.deleteSecret(agentId, args.name);
+          return {
+            content: [{ type: "text", text: jsonText(result) }],
+            structuredContent: result,
           };
         } catch (error) {
           return toToolError(error);

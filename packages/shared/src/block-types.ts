@@ -40,6 +40,7 @@ export const BLOCK_KINDS = [
   "visualization_group",
   "metric",
   "chart",
+  "secret",
 ] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
@@ -157,6 +158,41 @@ export type BlockFormState = {
 };
 
 export type BlockLinkData = { url: string; title?: string };
+
+/**
+ * A secret the agent asked the user for. The value never lands here (or
+ * anywhere in the DB): the server writes it to a private file and records
+ * only where, and later that it was deleted.
+ */
+export type BlockSecretData = {
+  /** File-safe handle the agent uses to refer to it (and `delete_secret`). */
+  name: string;
+  /** What the input is for, shown as its label: "OpenAI API key". */
+  label: string;
+  /** Why the agent needs it, shown under the label. */
+  purpose?: string;
+  /** How long the file lives after the user provides it. */
+  ttlSeconds: number;
+};
+
+export type BlockSecretDeletionReason =
+  | "expired"
+  | "deleted"
+  | "agent_stopped"
+  | "server_restart";
+
+export type BlockSecretState = {
+  submission?: BlockActor & {
+    /** The reply block that carried the path to the agent. */
+    blockId: string;
+    /** Where the value was written; never the value. */
+    path: string;
+    expiresAt: string;
+  };
+  cancellation?: BlockCancellation;
+  /** The file is gone. */
+  deletion?: { at: string; reason: BlockSecretDeletionReason };
+};
 
 export type BlockReviewSeverity = "blocker" | "major" | "minor" | "nit";
 
@@ -336,6 +372,11 @@ export type BlockBody =
       kind: "form";
       data: BlockFormData & BlockDeliveryIntent;
       state: BlockFormState;
+    }
+  | {
+      kind: "secret";
+      data: BlockSecretData & BlockDeliveryIntent;
+      state: BlockSecretState;
     }
   | {
       kind: "review";
@@ -645,6 +686,18 @@ export type StreamSubmitRequest = {
 };
 
 /**
+ * Body of `POST /streams/:rootId/blocks/:id/secret` (secret blocks). The
+ * value is written to a file and never stored or echoed.
+ */
+export type StreamSecretRequest = { value: string };
+
+export const BLOCK_SECRET_VALUE_MAX_CHARS = 64_000;
+export const BLOCK_SECRET_TTL_DEFAULT_SECONDS = 3_600;
+export const BLOCK_SECRET_TTL_MAX_SECONDS = 86_400;
+/** A secret's name: a file name, so short and plain. */
+export const BLOCK_SECRET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/**
  * Body of `PATCH /streams/:rootId/blocks/:id/state`: a partial state merged
  * into the block's (a finding's status, a task's status). On a question or
  * form addressed to the user, `{ cancellation: true | "<reason>" | { reason } }`
@@ -711,12 +764,14 @@ export const BLOCK_TASKS_MAX = 50;
 /** Distinct emoji one block can carry. */
 export const BLOCK_REACTIONS_MAX = 20;
 
-/** Questions and forms addressed to the user remain visible across threads. */
+/** Questions, forms and secret requests addressed to the user remain visible across threads. */
 export function isUserInputBlock(block: Block): boolean {
   return (
     block.author.kind === "agent" &&
     block.toAgentId === null &&
-    (block.kind === "question" || block.kind === "form")
+    (block.kind === "question" ||
+      block.kind === "form" ||
+      block.kind === "secret")
   );
 }
 

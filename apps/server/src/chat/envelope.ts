@@ -294,6 +294,7 @@ const KIND_NOUN: Record<BlockKind, string> = {
   text: "post",
   question: "question",
   form: "form",
+  secret: "secret request",
   file: "file",
   link: "link",
   review: "review",
