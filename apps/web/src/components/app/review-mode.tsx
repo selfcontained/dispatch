@@ -125,7 +125,7 @@ export const ReviewModeBar = memo(function ReviewModeBar({
         data-testid="review-mode-bar"
       >
         <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />
-        <span className="whitespace-nowrap text-body-sm font-medium text-foreground">
+        <span className="sr-only whitespace-nowrap text-body-sm font-medium text-foreground sm:not-sr-only">
           Review mode
         </span>
         <Badge size="sm" tone="info" data-testid="review-mode-count">
