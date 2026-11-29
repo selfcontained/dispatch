@@ -52,6 +52,7 @@ function DesktopSidebar({
   // pointer as the width grows. Clip can't be scrolled.
   return (
     <div
+      data-testid="glass-sidebar-frame"
       className="h-full min-w-0 flex-none overflow-clip transition-[width] duration-300 ease-out"
       style={{ width: open ? width : 0 }}
     >
