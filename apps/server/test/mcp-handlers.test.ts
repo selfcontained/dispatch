@@ -6,7 +6,8 @@ import {
   forgetLearnedAgentModels,
 } from "../src/shared/agent-models.js";
 import { BUILT_IN_PERSONA_SUMMARIES } from "../src/personas/built-in.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as runnerDirectoryModule from "../src/runners/directory.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildStartupTurn } from "../src/agents/launch-guidance.js";
 
@@ -1091,6 +1092,203 @@ describe("createMcpHandlers", () => {
           cwd: "/repo/.dispatch/worktrees/abc",
         })
       );
+    });
+  });
+
+  describe("launchAgent: explicit runner selection", () => {
+    let directorySpy: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      directorySpy = vi
+        .spyOn(runnerDirectoryModule, "runnerDirectory")
+        .mockReturnValue({
+          managementList: async () => [
+            { id: "local", name: "Local" },
+            {
+              id: "runner-test",
+              name: "Runner",
+              status: "online",
+              health: {
+                sessions: 3,
+                working: 2,
+                cpuPercent: 75,
+                memoryUsed: 100,
+                memoryTotal: 200,
+              },
+              healthReceivedAt: "2026-11-29T18:00:00Z",
+            },
+            { id: "offline", name: "Offline", status: "offline" },
+            { id: "revoked", name: "Revoked", status: "revoked" },
+          ],
+          for: () => ({
+            describe: () => ({
+              capabilities: { sources: { repository: true } },
+              engines: [{ type: "claude" }],
+            }),
+          }),
+        } as any);
+      deps.agentManager.getAgent.mockResolvedValue({
+        id: "agt_test1",
+        name: "Parent",
+        cwd: "/repo",
+        projectId: "proj_parent",
+        placement: placementForRunner("local"),
+        type: "claude",
+        fullAccess: false,
+        status: "running",
+      });
+    });
+    afterEach(() => directorySpy.mockRestore());
+    it.each([
+      ["local", "runner-test"],
+      ["runner-test", "local"],
+      ["local", "local"],
+      ["runner-test", "runner-test"],
+    ])(
+      "selects %s → %s while preserving existing launch defaults",
+      async (from, runner) => {
+        const parent = await deps.agentManager.getAgent();
+        deps.agentManager.getAgent.mockResolvedValue({
+          ...parent,
+          placement: placementForRunner(from),
+        });
+        await handlers.launchAgent("agt_test1", {
+          name: "Child",
+          prompt: "work",
+          runner,
+        });
+        const input = deps.agentManager.createAgent.mock.lastCall![0];
+        expect(input).toMatchObject({
+          placement: placementForRunner(runner),
+          cwd: "/repo",
+          useWorktree: false,
+          createNewBranch: false,
+        });
+        expect(input.repository).toBeUndefined();
+        expect(input.projectId).toBeUndefined();
+        expect(input.baseBranch).toBeUndefined();
+      }
+    );
+    it("preserves explicit worktree and branch options across runners", async () => {
+      await handlers.launchAgent("agt_test1", {
+        name: "Child",
+        prompt: "work",
+        runner: "runner-test",
+        useWorktree: true,
+        createNewBranch: true,
+        baseBranch: "develop",
+        worktreeBranch: "topic",
+      });
+      expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          placement: placementForRunner("runner-test"),
+          useWorktree: true,
+          createNewBranch: true,
+          baseBranch: "develop",
+          worktreeBranch: "topic",
+        })
+      );
+    });
+    it("overrides template placement without changing its other parameters", async () => {
+      deps.templateService.getTemplate.mockResolvedValue({
+        ...templateRecord({ projectId: "proj_template" }),
+        ...resolveSavedTarget("", {
+          runner: "offline",
+          projectId: "proj_template",
+        }),
+      });
+      await handlers.launchAgent("agt_test1", {
+        name: "Child",
+        prompt: "work",
+        runner: "runner-test",
+        templateId: "tmpl_123",
+      });
+      expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          placement: placementForRunner("runner-test"),
+          projectId: "proj_template",
+          repository: { checkout: { kind: "default" } },
+          useWorktree: false,
+        })
+      );
+    });
+    it("surfaces existing target-resolution errors without falling back", async () => {
+      deps.agentManager.createAgent.mockRejectedValue(
+        new Error("Choose a project to launch on this runner.")
+      );
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "Child",
+          prompt: "work",
+          runner: "runner-test",
+        })
+      ).rejects.toThrow("Choose a project");
+      expect(deps.agentManager.createAgent).toHaveBeenCalledTimes(1);
+      expect(deps.agentManager.createAgent.mock.lastCall![0].placement).toEqual(
+        placementForRunner("runner-test")
+      );
+    });
+    it.each(["unknown", "offline", "revoked"])(
+      "rejects %s with discoverable options",
+      async (runner) => {
+        await expect(
+          handlers.launchAgent("agt_test1", {
+            name: "Child",
+            prompt: "work",
+            runner,
+          })
+        ).rejects.toThrow(
+          /Available runners: local.*runner-test.*list_runners/
+        );
+        expect(deps.agentManager.createAgent).not.toHaveBeenCalled();
+      }
+    );
+    it("rejects a caller-folder override that would silently force the caller runner", async () => {
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "Child",
+          prompt: "work",
+          runner: "runner-test",
+          cwd: "/repo",
+        })
+      ).rejects.toThrow("cannot be used with a different runner");
+    });
+    it("keeps review personas on the caller's checkout", async () => {
+      await expect(
+        handlers.launchAgent("agt_test1", {
+          name: "Review",
+          prompt: "review",
+          persona: "security",
+          runner: "runner-test",
+        })
+      ).rejects.toThrow("Review personas must read the caller's checkout");
+      expect(deps.agentManager.createAgent).not.toHaveBeenCalled();
+    });
+    it("lists counts and cached reported health, omitting unavailable resource fields", async () => {
+      deps.agentManager.listAgents.mockResolvedValue([
+        { status: "running", placement: placementForRunner("local") },
+        { status: "creating", placement: placementForRunner("runner-test") },
+        { status: "stopped", placement: placementForRunner("runner-test") },
+      ] as any);
+      const runners = await handlers.listLaunchRunners();
+      expect(runners.map((r) => r.id)).toEqual([
+        "local",
+        "runner-test",
+        "offline",
+      ]);
+      expect(runners[0].load).toEqual({ activeAgents: 1 });
+      expect(runners[1].load).toEqual({
+        activeAgents: 1,
+        sessions: 3,
+        working: 2,
+        cpuPercent: 75,
+        memoryUsed: 100,
+        memoryTotal: 200,
+        sampledAt: "2026-11-29T18:00:00Z",
+      });
+      expect(runners[1]).toMatchObject({
+        engines: [{ type: "claude" }],
+        status: "online",
+      });
     });
   });
 

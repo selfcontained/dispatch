@@ -1362,6 +1362,56 @@ describe("AgentManager", () => {
       expect(retryRuntime.launch).toHaveBeenCalledTimes(1);
     });
 
+    it("uses existing project resolution when only MCP placement changes", async () => {
+      const { call, remote } = enrolledFixture();
+      const manager = new AgentManager(pool, noopLogger, testConfig, {
+        runtime,
+        remote,
+      });
+      await pool.query(
+        "INSERT INTO agents(id,name,cwd,status,project_id,runner_id) VALUES ('placement-parent','Parent','/tmp','running',$1,'local')",
+        [target.projectId]
+      );
+      const child = await manager.createAgent({
+        name: "Child",
+        cwd: "/tmp",
+        placement: runnerPlacement,
+        parentAgentId: "placement-parent",
+        launchedByAgentId: "placement-parent",
+        useWorktree: false,
+        createNewBranch: false,
+      });
+      expect(call.mock.calls.map((args) => args.slice(0, 3))).toContainEqual([
+        testRunner,
+        "workspace.prepare",
+        expect.objectContaining({
+          session: child.id,
+          source: {
+            repository: "https://example.test/test/manager",
+            checkout: { kind: "default" },
+          },
+        }),
+      ]);
+      expect(child.projectId).toBe(target.projectId);
+      // No reverse-direction workaround: an enrolled folder is not a Local
+      // directory just because the selected runner is Local.
+      await pool.query(
+        "UPDATE agents SET runner_id=$1,cwd='/missing/remote-only-checkout' WHERE id='placement-parent'",
+        [testRunner]
+      );
+      await expect(
+        manager.createAgent({
+          name: "Back",
+          cwd: "/missing/remote-only-checkout",
+          placement: placementForRunner("local"),
+          parentAgentId: "placement-parent",
+          launchedByAgentId: "placement-parent",
+          useWorktree: false,
+          createNewBranch: false,
+        })
+      ).rejects.toThrow();
+    });
+
     it("carries MCP new and existing checkout intent to the runner launch request", async () => {
       const { call, remote } = enrolledFixture();
       const manager = new AgentManager(pool, noopLogger, testConfig, {

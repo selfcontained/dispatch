@@ -29,6 +29,7 @@ export type LaunchAgentInput = {
   templateId?: string;
   templateArgs?: Record<string, string>;
   cwd?: string;
+  runner?: string;
   child?: boolean;
   /**
    * A persona slug: the new agent runs with that persona's instructions
@@ -40,6 +41,7 @@ export type LaunchAgentInput = {
 
 export type AgentLaunchToolsContext = {
   agentId: string;
+  listLaunchRunners?: () => Promise<unknown>;
   launchAgent?: (
     agentId: string,
     input: LaunchAgentInput
@@ -51,6 +53,26 @@ export function registerAgentLaunchTools(
   allowed: Set<string>,
   context: AgentLaunchToolsContext
 ): void {
+  if (allowed.has("list_runners") && context.listLaunchRunners) {
+    server.registerTool(
+      "list_runners",
+      {
+        description:
+          "List runner IDs, status, active agent counts, and cached reported load and capabilities for launch_agent.",
+        inputSchema: {},
+      },
+      async () => {
+        try {
+          const runners = await context.listLaunchRunners!();
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(runners) }],
+          };
+        } catch (error) {
+          return toToolError(error);
+        }
+      }
+    );
+  }
   if (!allowed.has("launch_agent") || !context.launchAgent) return;
 
   const agentId = context.agentId;
@@ -60,7 +82,7 @@ export function registerAgentLaunchTools(
     "launch_agent",
     {
       description:
-        "Launch a new agent to work on a task. Call get_usage first and launch on the type it suggests: " +
+        "Launch a new agent to work on a task. Choose a runner from list_runners. Call get_usage first and launch on the type it suggests: " +
         "quotas are per provider login, so a type near its limit stalls every agent on it. The new agent runs independently " +
         "— it owns a home stream: coordinate with post using agentHome and to set to its id, and list_agents to check status. " +
         "By default the new agent is your child and appears under your card in the sidebar; " +
@@ -155,6 +177,13 @@ export function registerAgentLaunchTools(
           .describe(
             "Values for the template's args, keyed by arg name. Call get_template first — its `promptArgs` field lists them. Explicit templateArgs override inline defaults, including empty values for optional arguments. Omitted args use inline defaults; optional args without defaults render empty. Required values must be nonblank, and nonempty values must match any declared options. Free text fills exactly one remaining arg without an explicit value or default; an unrecognized key suppresses that shortcut."
           ),
+        runner: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Runner ID from list_runners (including local); omitted keeps the existing parent/template placement."
+          ),
         cwd: z
           .string()
           .optional()
@@ -174,27 +203,31 @@ export function registerAgentLaunchTools(
     },
     async (args) => {
       try {
-        const input: LaunchAgentInput = {
-          name: args.name,
-          prompt: args.prompt,
-        };
-        if (args.type !== undefined) input.type = args.type;
-        if (args.model !== undefined) input.model = args.model;
-        if (args.effort !== undefined) input.effort = args.effort;
-        if (args.useWorktree !== undefined)
-          input.useWorktree = args.useWorktree;
-        if (args.createNewBranch !== undefined)
-          input.createNewBranch = args.createNewBranch;
-        if (args.baseBranch !== undefined) input.baseBranch = args.baseBranch;
-        if (args.worktreeBranch !== undefined)
-          input.worktreeBranch = args.worktreeBranch;
-        if (args.fullAccess !== undefined) input.fullAccess = args.fullAccess;
-        if (args.templateId !== undefined) input.templateId = args.templateId;
-        if (args.templateArgs !== undefined)
-          input.templateArgs = args.templateArgs;
-        if (args.cwd !== undefined) input.cwd = args.cwd;
-        if (args.child !== undefined) input.child = args.child;
-        if (args.persona !== undefined) input.persona = args.persona;
+        // Forward only supported fields, including when invoked by a stale
+        // client with extra options the schema no longer exposes.
+        const fields = [
+          "name",
+          "prompt",
+          "type",
+          "model",
+          "effort",
+          "useWorktree",
+          "createNewBranch",
+          "baseBranch",
+          "worktreeBranch",
+          "fullAccess",
+          "templateId",
+          "templateArgs",
+          "cwd",
+          "runner",
+          "child",
+          "persona",
+        ] as const satisfies readonly (keyof LaunchAgentInput)[];
+        const input = Object.fromEntries(
+          fields
+            .filter((key) => args[key] !== undefined)
+            .map((key) => [key, args[key]])
+        ) as LaunchAgentInput;
 
         const result = await launchAgent(agentId, input);
         const text = `Launched agent "${result.name}" (${result.agentId}).`;

@@ -204,6 +204,7 @@ type McpRouteDeps = {
   mcpSetActivePersonality: unknown;
   mcpClearActivePersonality: unknown;
   mcpLaunchAgent: unknown;
+  mcpListLaunchRunners: unknown;
   mcpArchiveAgent: unknown;
   mcpJobComplete: unknown;
   mcpJobFailed: unknown;
@@ -524,6 +525,7 @@ export async function registerMcpRoutes(
       setActivePersonality: deps.mcpSetActivePersonality,
       clearActivePersonality: deps.mcpClearActivePersonality,
       launchAgent: deps.mcpLaunchAgent,
+      listLaunchRunners: deps.mcpListLaunchRunners,
       archiveAgent: deps.mcpArchiveAgent,
       // list_agents takes the caller's repository key, not its host root.
       listAgentsForAgent: (id: string) =>
@@ -644,6 +646,7 @@ export async function registerMcpRoutes(
       setActivePersonality: deps.mcpSetActivePersonality,
       clearActivePersonality: deps.mcpClearActivePersonality,
       launchAgent: deps.mcpLaunchAgent,
+      listLaunchRunners: deps.mcpListLaunchRunners,
       archiveAgent: deps.mcpArchiveAgent,
       // list_agents takes the caller's repository key, not its host root.
       listAgentsForAgent: (id: string) =>

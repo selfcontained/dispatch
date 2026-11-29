@@ -1319,6 +1319,7 @@ async function registerRoutes() {
     mcpSetActivePersonality: mcpHandlers.setActivePersonality,
     mcpClearActivePersonality: mcpHandlers.clearActivePersonality,
     mcpLaunchAgent: mcpHandlers.launchAgent,
+    mcpListLaunchRunners: mcpHandlers.listLaunchRunners,
     mcpArchiveAgent: mcpHandlers.archiveAgent,
     mcpListAgentsForAgent: mcpHandlers.listAgentsForAgent,
     pullRequests,

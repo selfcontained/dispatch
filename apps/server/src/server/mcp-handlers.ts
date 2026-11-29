@@ -1,3 +1,7 @@
+import {
+  listLaunchRunners,
+  resolveMcpRunnerTarget,
+} from "../runners/mcp-launch-target.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import path from "node:path";
 import {
@@ -402,6 +406,8 @@ async function handleLaunchAgent(
     throw new Error(`Template ${input.templateId} not found.`);
   }
   const { directory: parentCwd, location } = sessionLaunchTarget(parent);
+  const { crossRunner, placement: explicitPlacement } =
+    await resolveMcpRunnerTarget(deps.agentManager, parent, input);
   const child = input.child !== false;
   let admissionInput = {
     caller: child ? "mcpChild" : "mcpIndependent",
@@ -437,9 +443,11 @@ async function handleLaunchAgent(
   // A template launches at its saved location; a folder is a path on the
   // caller's machine.
   const templateTarget = input.cwd === undefined && template ? template : null;
-  const launchPlacement = templateTarget
-    ? targetPlacement(templateTarget)
-    : (parent.placement ?? controllerPlacement);
+  const launchPlacement =
+    explicitPlacement ??
+    (templateTarget
+      ? targetPlacement(templateTarget)
+      : (parent.placement ?? controllerPlacement));
   const selectedPersona = input.persona
     ? await resolvePersona(
         cwd === parentCwd
@@ -464,6 +472,10 @@ async function handleLaunchAgent(
       )
     : null;
   if (selectedPersona && (selectedPersona.type ?? "review") === "review") {
+    if (crossRunner)
+      throw new Error(
+        "Review personas must read the caller's checkout; omit runner or choose the caller's runner."
+      );
     if (template)
       throw new Error(
         "Review personas cannot be combined with templateId. Launch the template directly or launch the review persona without a template."
@@ -631,9 +643,9 @@ async function handleLaunchAgent(
     name: input.name,
     type: agentType as (typeof CLI_AGENT_TYPES)[number],
     cwd,
-    placement: launchPlacement,
     // As the UI launches a template: its project on its runner, if any.
     ...(templateTarget && savedTarget({ ...templateTarget, useWorktree })),
+    placement: launchPlacement,
     fullAccess,
     model,
     effort,
@@ -1160,6 +1172,8 @@ export function createMcpHandlers(deps: CreateMcpHandlersDeps) {
         level: "debug" | "info" | "warn" | "error";
       }
     ) => handleJobLog(deps, agentId, input),
+
+    listLaunchRunners: () => listLaunchRunners(deps.agentManager),
 
     launchAgent: (agentId: string, input: LaunchAgentInput) =>
       handleLaunchAgent(deps, agentId, input),

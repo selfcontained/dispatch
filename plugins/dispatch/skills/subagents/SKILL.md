@@ -27,6 +27,8 @@ agent — see the `review-workflow` and `personas` skills.
 launch_agent  prompt, ... (see the tool schema for the full option set)
 ```
 
+Use `list_runners` to discover runner IDs, status and reported load; pass `runner` to select placement (review personas stay on your runner).
+
 The prompt is the child's entire world. Write it as a standalone briefing:
 
 - What the task is, stated as a deliverable rather than a topic.
