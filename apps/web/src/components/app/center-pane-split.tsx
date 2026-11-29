@@ -1,6 +1,5 @@
 import { Split } from "lucide-react";
 
-import { ChangesSettingsPopover } from "@/components/app/changes-settings-popover";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -42,7 +41,6 @@ export function CenterPaneSplit({
   filesElement = null,
   agentElement = null,
   agentHeaderAccessory = null,
-  isMobile,
   onLayoutChange,
   onExitSplit,
 }: CenterPaneSplitProps): JSX.Element {
@@ -57,7 +55,6 @@ export function CenterPaneSplit({
     }
   };
   const accessoryFor = (tab: CenterTab): React.ReactNode => {
-    if (tab === "changes" && !isMobile) return <ChangesSettingsPopover />;
     if (tab === "agent") return agentHeaderAccessory;
     return null;
   };

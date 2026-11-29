@@ -4,7 +4,6 @@ import {
   CenterPaneTabBar,
   formatDiffCount,
 } from "@/components/app/center-pane-tab-bar";
-import { ChangesSettingsPopover } from "@/components/app/changes-settings-popover";
 import { QuickPhrasesButton } from "@/components/app/quick-phrases";
 import { type DiffStats } from "@/components/app/types";
 import { TipSpot } from "@/components/tips/tip-spot";
@@ -146,11 +145,6 @@ export function AgentsViewHeader({
                 />
               ) : null}
             </>
-          ) : null
-        }
-        actions={
-          activeTab === "changes" && !isSplit ? (
-            <ChangesSettingsPopover isMobile={isMobile} />
           ) : null
         }
       />

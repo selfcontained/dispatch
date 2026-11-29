@@ -4,7 +4,7 @@ import type {
   BlockFindingData,
   BlockReviewSeverity,
 } from "@dispatch/shared";
-import { CheckCircle2, MessageSquarePlus, Send, Trash2, X } from "lucide-react";
+import { CheckCircle2, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 
 import {
   Dialog,
@@ -76,6 +76,7 @@ export function draftsToReview(
 }
 
 type ReviewModeBarProps = {
+  settings?: React.ReactNode;
   /** The agent the review is for. */
   agentId: string;
   /** The root of its lineage: the stream the review is posted into. */
@@ -90,6 +91,7 @@ type ReviewModeBarProps = {
 };
 
 export const ReviewModeBar = memo(function ReviewModeBar({
+  settings,
   agentId,
   rootId,
   drafts,
@@ -119,11 +121,11 @@ export const ReviewModeBar = memo(function ReviewModeBar({
   return (
     <>
       <div
-        className="flex items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-2 sm:gap-2"
+        className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle bg-surface-subtle px-3 py-1.5 sm:gap-2"
         data-testid="review-mode-bar"
       >
         <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />
-        <span className="whitespace-nowrap text-body-sm font-medium text-foreground">
+        <span className="sr-only whitespace-nowrap text-body-sm font-medium text-foreground sm:not-sr-only">
           Review mode
         </span>
         <Badge size="sm" tone="info" data-testid="review-mode-count">
@@ -135,6 +137,15 @@ export const ReviewModeBar = memo(function ReviewModeBar({
         <div className="flex-1" />
         <Button
           type="button"
+          variant="secondary"
+          size="xs"
+          aria-label="Cancel review"
+          onClick={handleCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
           variant="primary"
           size="xs"
           disabled={rootId === null}
@@ -144,9 +155,7 @@ export const ReviewModeBar = memo(function ReviewModeBar({
           <Send />
           Post review
         </Button>
-        <IconButton size="icon-sm" label="Cancel review" onClick={handleCancel}>
-          <X />
-        </IconButton>
+        {settings}
       </div>
 
       {rootId ? (
