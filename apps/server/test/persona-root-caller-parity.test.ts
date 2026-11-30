@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as commands from "../../../packages/runner/src/workload/shared/lib/run-command.js";
 import { listPersonas, resolvePersona } from "../src/personas/resolve.js";
 import { personaScopeFor } from "./helpers/persona-scope.js";
 import { registerPersonaRoutes } from "../src/routes/personas.js";
@@ -111,23 +112,24 @@ it("keeps workspace/owner roots when common-directory probing is rejected", asyn
     await mkdtemp(path.join(tmpdir(), "persona-caller-common-"))
   );
   const repo = path.join(root, "repo"),
-    bin = path.join(root, "bin"),
     sub = path.join(repo, "sub");
-  const originalPath = process.env.PATH,
-    originalGit = process.env.T40_REAL_GIT;
-  const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const originalCommand = commands.runCommand;
+  const command = vi
+    .spyOn(commands, "runCommand")
+    .mockImplementation(async (bin, args, options) => {
+      if (bin !== "git") return originalCommand(bin, args, options);
+      if (args.includes("--git-common-dir"))
+        throw new Error("common directory rejected");
+      if (args.includes("--show-toplevel"))
+        return { stdout: repo, stderr: "", exitCode: 0 };
+      if (args.includes("--is-inside-work-tree"))
+        return { stdout: "true", stderr: "", exitCode: 0 };
+      return originalCommand(bin, args, options);
+    });
   try {
     await mkdir(sub, { recursive: true });
-    await mkdir(bin);
-    execFileSync(git, ["init", "--quiet", repo]);
+    execFileSync("git", ["init", "--quiet", repo]);
     await definition(repo, "independent checkout");
-    await writeFile(
-      path.join(bin, "git"),
-      '#!/bin/sh\ncase "$*" in *--git-common-dir*) exit 1;; esac\nexec "$T40_REAL_GIT" "$@"\n',
-      { mode: 0o700 }
-    );
-    process.env.PATH = bin + ":" + originalPath;
-    process.env.T40_REAL_GIT = git;
     expect(
       (await resolvePersona(scope(sub, "workspace"), "root-pin")).body
     ).toBe("independent checkout");
@@ -137,11 +139,11 @@ it("keeps workspace/owner roots when common-directory probing is rejected", asyn
       response.personas.find((p: { slug: string }) => p.slug === "root-pin")
         .body
     ).toBe("independent checkout");
+    expect(
+      command.mock.calls.some(([, args]) => args.includes("--show-toplevel"))
+    ).toBe(true);
   } finally {
-    if (originalPath === undefined) delete process.env.PATH;
-    else process.env.PATH = originalPath;
-    if (originalGit === undefined) delete process.env.T40_REAL_GIT;
-    else process.env.T40_REAL_GIT = originalGit;
+    command.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });
