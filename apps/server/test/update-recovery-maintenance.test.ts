@@ -979,3 +979,42 @@ it("accepts transaction-scoped abort while fencing is still in flight", async ()
   release();
   await pending;
 });
+
+it("warns with rate-limited busy reasons and safe request patterns and ages", async () => {
+  let now = 1000;
+  const { deps } = makeDeps({ now: () => now, drainTimeoutMs: 1 });
+  deps.busyReasons.mockResolvedValue([
+    { kind: "host-busy", agentId: "agt_busy" },
+  ]);
+  const maintenance = new RecoveryMaintenance(deps);
+  const request = {
+    routeOptions: { url: "/api/mcp/:agentId" },
+    url: "/api/mcp/secret?token=secret",
+  };
+  maintenance.requestStarted(request, "POST");
+  now += 50;
+  expect(await maintenance.activity()).toEqual({ busy: true });
+  expect(deps.log.warn).toHaveBeenCalledWith(
+    {
+      source: "activity",
+      reasons: [{ kind: "host-busy", agentId: "agt_busy" }],
+      inFlightCount: 1,
+      inFlight: [{ method: "POST", route: "/api/mcp/:agentId", ageMs: 50 }],
+    },
+    "Update recovery blocked by active work"
+  );
+  await maintenance.activity();
+  expect(deps.log.warn).toHaveBeenCalledTimes(1);
+  now += 30_000;
+  await maintenance.activity();
+  expect(deps.log.warn).toHaveBeenCalledTimes(2);
+  await maintenance.fence({ transactionId: TX });
+  expect(deps.log.warn).toHaveBeenLastCalledWith(
+    expect.objectContaining({ source: "fence-drain", inFlightCount: 1 }),
+    expect.any(String)
+  );
+  expect(JSON.stringify(deps.log.warn.mock.calls)).not.toContain("secret");
+  maintenance.requestFinished(request);
+  deps.busyReasons.mockResolvedValue([]);
+  expect(await maintenance.activity()).toEqual({ busy: false });
+});

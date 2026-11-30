@@ -92,7 +92,11 @@ export class RecoveryMaintenance {
   private leaseExpiresAt: number | null = null;
   private leaseTimer: NodeJS.Timeout | null = null;
   private exiting = false;
-  private inFlight = new Set<object>();
+  private inFlight = new Map<
+    object,
+    { method: string; route: string; startedAt: number }
+  >();
+  private busyWarnings = new Map<string, number>();
   private drainWaiters: Array<() => void> = [];
   private probationConfig: ProbationConfig | null;
   private probationReady = false;
@@ -181,7 +185,15 @@ export class RecoveryMaintenance {
 
   /** Track an admitted mutating request so a fence can drain it. */
   requestStarted(request: object, method: string): void {
-    if (!SAFE_METHODS.has(method)) this.inFlight.add(request);
+    if (!SAFE_METHODS.has(method) && !this.inFlight.has(request)) {
+      const route = (request as Partial<FastifyRequest>).routeOptions?.url;
+      this.inFlight.set(request, {
+        method,
+        // Registered patterns only: URLs can contain credentials and tokens.
+        route: route ?? "(unmatched)",
+        startedAt: this.now(),
+      });
+    }
   }
 
   requestFinished(request: object): void {
@@ -210,7 +222,29 @@ export class RecoveryMaintenance {
   /** Advisory only: never fences writes or stops agent hosts. */
   async activity(): Promise<{ busy: boolean }> {
     const reasons = await this.deps.busyReasons();
-    return { busy: reasons.length > 0 || this.inFlight.size > 0 };
+    const busy = reasons.length > 0 || this.inFlight.size > 0;
+    if (busy) this.warnBusy("activity", reasons);
+    return { busy };
+  }
+
+  private warnBusy(source: string, reasons: BusyReason[]): void {
+    const now = this.now();
+    const previous = this.busyWarnings.get(source);
+    if (previous !== undefined && now - previous < 30_000) return;
+    this.busyWarnings.set(source, now);
+    this.deps.log.warn(
+      {
+        source,
+        reasons,
+        inFlightCount: this.inFlight.size,
+        inFlight: [...this.inFlight.values()].slice(0, 20).map((request) => ({
+          method: request.method,
+          route: request.route,
+          ageMs: Math.max(0, now - request.startedAt),
+        })),
+      },
+      "Update recovery blocked by active work"
+    );
   }
 
   status(): Record<string, unknown> {
@@ -254,11 +288,13 @@ export class RecoveryMaintenance {
   private async runFence(leaseMs: number): Promise<FenceResult> {
     try {
       if (!(await this.drain())) {
+        this.warnBusy("fence-drain", await this.deps.busyReasons());
         this.reopen();
         return { ok: false, status: 409, code: "DRAIN_TIMEOUT" };
       }
       const before = await this.deps.busyReasons();
       if (before.length > 0) {
+        this.warnBusy("fence", before);
         this.reopen();
         return { ok: false, status: 409, code: "BUSY", reasons: before };
       }
@@ -267,6 +303,7 @@ export class RecoveryMaintenance {
       await this.deps.stopWriters();
       const after = await this.deps.busyReasons();
       if (after.length > 0 || this.inFlight.size > 0) {
+        this.warnBusy("after-fence", after);
         this.restart("busy after fence");
         return {
           ok: false,
@@ -277,6 +314,7 @@ export class RecoveryMaintenance {
       }
       const hosts = await this.deps.quiesceHosts(this.transactionId!);
       if (hosts.length > 0) {
+        this.warnBusy("quiesce-hosts", hosts);
         this.restart("agent hosts not quiesced");
         return {
           ok: false,

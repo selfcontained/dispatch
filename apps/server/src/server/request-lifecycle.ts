@@ -1,6 +1,13 @@
 import { ServerResponse } from "node:http";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** The handler promise owns ALL work, including hijacked response writers. */
+    retireLostAfterHandler?: boolean;
+  }
+}
+
 // Hooks are execution, not completion signals: reply.send() can run from any
 // of them while their returned promise is still doing application work.
 const REQUEST_HOOKS = new Set([
@@ -18,6 +25,7 @@ const REQUEST_HOOKS = new Set([
 type Fn = (this: unknown, ...args: any[]) => any;
 type State = {
   active: number;
+  handlerSettled: boolean;
   ended: boolean;
   abortedBody: boolean;
   payloadReplaced: boolean;
@@ -68,7 +76,15 @@ export function installRequestLifecycle(
       // Raw transport abort only terminates parsing while the raw request
       // still owns the payload. A substituted stream may later parse and start
       // a handler, even though the original request body is incomplete/aborted.
-      if (!state.ended && !(state.abortedBody && !state.payloadReplaced))
+      const lostOwnedHandler =
+        state.lost &&
+        request.routeOptions.config.retireLostAfterHandler === true &&
+        state.handlerSettled;
+      if (
+        !state.ended &&
+        !lostOwnedHandler &&
+        !(state.abortedBody && !state.payloadReplaced)
+      )
         return;
       if (
         state.responseStarted &&
@@ -76,7 +92,12 @@ export function installRequestLifecycle(
         request.routeOptions.url !== undefined
       )
         return;
-      if (!state.drained && !(state.lost && !state.external)) return;
+      if (
+        !state.drained &&
+        !(state.lost && !state.external) &&
+        !lostOwnedHandler
+      )
+        return;
       state.finished = true;
       callbacks.finished(request, state.lost ? 499 : state.reply.statusCode);
     });
@@ -88,6 +109,7 @@ export function installRequestLifecycle(
     const hijack = reply.hijack;
     const state: State = {
       active: 0,
+      handlerSettled: false,
       ended: false,
       abortedBody: false,
       payloadReplaced: false,
@@ -222,6 +244,7 @@ export function installRequestLifecycle(
       const finish = () => {
         if (settled || !returned || !completed) return;
         settled = true;
+        if (hook === "handler") state.handlerSettled = true;
         state.active--;
         schedule(request, state);
       };
