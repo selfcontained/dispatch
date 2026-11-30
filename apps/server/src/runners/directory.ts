@@ -13,8 +13,10 @@ import {
 import {
   RUNNER_WIRE_VERSION,
   MAX_CHECKOUT_COMMAND_FILE_BYTES,
+  parseRunnerHealth,
 } from "@dispatch/runner-protocol";
 import {
+  runnerIdFromWire,
   placementOf,
   sessionFromWire,
   placementRunner,
@@ -104,19 +106,8 @@ export const enrolledArchivePolicy = runnerArchivePolicy;
 export interface CheckoutDirectory extends Runners {
   managementList(includeCleared?: boolean): Promise<
     Array<
-      (
-        | import("../agents/remote/service.js").RunnerSummary
-        | {
-            id: string;
-            name: string;
-            kind: "local";
-            engineScope: { kind: "local" };
-            engineManagement: true;
-            engineCapabilities: true;
-            githubManagement: true;
-            repositoryPicker: true;
-          }
-      ) & {
+      import("../agents/remote/service.js").RunnerSummary & {
+        kind?: "local" | "enrolled";
         engineScope: import("@dispatch/runner-protocol/engine-management").EngineScope;
         launchFields: Record<string, string>;
       }
@@ -157,6 +148,13 @@ export function runnerDirectory(
   { remote, child }: CheckoutCommandRunners,
   agent?: CheckoutSession
 ): CheckoutDirectory {
+  const healthCache = new Map<
+    string,
+    {
+      health: import("@dispatch/runner-protocol").RunnerHealth;
+      healthReceivedAt: string;
+    }
+  >();
   return {
     for(selected: Placement): Runner & RunnerComposition {
       const boundAgent =
@@ -201,9 +199,11 @@ export function runnerDirectory(
       );
     },
     async managementList(includeCleared = false) {
-      return [
+      const entries = [
         {
           id: "local",
+          status:
+            "offline" as import("../agents/remote/service.js").RunnerStatus,
           name: "Local",
           kind: "local" as const,
           engineScope: { kind: "local" as const },
@@ -219,6 +219,31 @@ export function runnerDirectory(
           launchFields: { runner: runner.id },
         })),
       ];
+      return Promise.all(
+        entries.map(async (entry) => {
+          if (entry.status === "pending" || entry.status === "revoked")
+            return entry;
+          try {
+            const reported = await this.for(
+              placementOf(runnerIdFromWire(entry.id))
+            ).call("runner.health", {}, { signal: AbortSignal.timeout(5_000) });
+            const health = parseRunnerHealth(reported);
+            if (!health) throw new Error("Invalid runner health");
+            const snapshot = {
+              health,
+              healthReceivedAt: new Date().toISOString(),
+            };
+            healthCache.set(entry.id, snapshot);
+            return { ...entry, ...snapshot, status: "online" as const };
+          } catch {
+            return {
+              ...entry,
+              ...healthCache.get(entry.id),
+              status: "offline" as const,
+            };
+          }
+        })
+      );
     },
     list() {
       return [localDescription, ...(remote?.runnerDescriptions?.() ?? [])].map(

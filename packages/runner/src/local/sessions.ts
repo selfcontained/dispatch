@@ -206,9 +206,11 @@ function connect(path: string): Promise<Socket> {
   });
 }
 
-export function localSessionHandlers(
-  options: LocalSessionOptions
-): Handlers & { stop(): Promise<void>; liveCount(): Promise<number> } {
+export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
+  stop(): Promise<void>;
+  liveCount(): Promise<number>;
+  liveDirectories(): Promise<string[]>;
+} {
   const layout = posixUserLayout(options.root);
   const entry: PosixHostEntry = options.command
     ? { ...options.entry, command: () => [...options.command!] }
@@ -335,6 +337,11 @@ export function localSessionHandlers(
     /** Live hosts, as `session.list` reads them: the update boundary's count. */
     async liveCount() {
       return (await list()).filter((entry) => entry.state === "live").length;
+    },
+    async liveDirectories() {
+      return (await list())
+        .filter((entry) => entry.state === "live")
+        .map((entry) => layout.hostDir(keyOf(entry.session)));
     },
     calls: {
       /**

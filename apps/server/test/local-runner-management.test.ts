@@ -4,18 +4,18 @@ import { runnerDirectory } from "../src/runners/directory.js";
 import { registerRunnerGitHub } from "../src/routes/runner-github.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 
-it("lists Local's management capabilities without enrollment or connection state", async () => {
+it("lists Local's management capabilities without enrollment, offline until the child answers", async () => {
   const [local] = await runnerDirectory({}).managementList();
   expect(local).toMatchObject({
     id: "local",
     kind: "local",
+    status: "offline",
     engineScope: { kind: "local" },
     githubManagement: true,
     engineManagement: true,
     repositoryPicker: true,
   });
   for (const key of [
-    "status",
     "health",
     "automaticUpdates",
     "update",
@@ -48,5 +48,64 @@ it("routes all Local GitHub account actions through the directory's child", asyn
     }
   } finally {
     await app.close();
+  }
+});
+
+it("reports the same contract health and status for Local and enrolled, including MCP discovery", async () => {
+  const { listLaunchRunners } =
+    await import("../src/runners/mcp-launch-target.js");
+  const sample = {
+    version: "1.7.41",
+    sessions: 3,
+    working: 1,
+    cpuPercent: 25,
+    memoryUsed: 100,
+    memoryTotal: 200,
+  };
+  let available = true;
+  const call = vi.fn(async () => {
+    if (!available) throw new Error("disconnected");
+    return sample;
+  });
+  const runners = {
+    child: () =>
+      ({ call, connection: { state: "ready", epoch: 1 } }) as unknown as Runner,
+    remote: {
+      list: async () => [
+        {
+          id: "enrolled",
+          name: "Enrolled",
+          status: "online",
+          engineManagement: true,
+          githubManagement: true,
+        },
+      ],
+      call,
+      connectionEpoch: () => 1,
+      runnerDescriptions: () => [],
+    } as never,
+  };
+  const directory = runnerDirectory(runners);
+  const entries = await directory.managementList();
+  for (const entry of entries) {
+    expect(entry).toMatchObject({ status: "online", health: sample });
+    expect(entry.healthReceivedAt).toEqual(expect.any(String));
+  }
+  const listed = await listLaunchRunners({
+    checkoutReadRunners: () => runners,
+    listAgents: async () => [],
+  } as never);
+  expect({ ...listed[0].load, sampledAt: undefined }).toEqual({
+    ...listed[1].load,
+    sampledAt: undefined,
+  });
+  expect(listed[0].load).toMatchObject({
+    sessions: 3,
+    working: 1,
+    cpuPercent: 25,
+  });
+  available = false;
+  for (const entry of await directory.managementList()) {
+    expect(entry).toMatchObject({ status: "offline", health: sample });
   }
 });

@@ -1102,7 +1102,7 @@ describe("createMcpHandlers", () => {
         .spyOn(runnerDirectoryModule, "runnerDirectory")
         .mockReturnValue({
           managementList: async () => [
-            { id: "local", name: "Local" },
+            { id: "local", name: "Local", status: "online" },
             {
               id: "runner-test",
               name: "Runner",

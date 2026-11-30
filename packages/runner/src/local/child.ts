@@ -21,7 +21,7 @@ import {
 import { jsonLines } from "@dispatch/runner-client/transport/local-socket";
 import { BindingStore } from "./bindings.js";
 import { WriteFence } from "./fence.js";
-import { healthSampler } from "./health.js";
+import { runnerHealthSampler } from "../health.js";
 import {
   inspectProcess,
   readHolder,
@@ -231,7 +231,10 @@ export async function runLocalRunner(
   const lock = await acquire(root, key, holderPath);
   writeHolder(holderPath, { pid: process.pid, parent: process.ppid, root });
 
-  const health = healthSampler(own);
+  const health = runnerHealthSampler(runtime, {
+    ...own,
+    revision: own.revision ?? null,
+  });
   const description: RunnerDescription = {
     runnerId: runnerIdFromWire(message.config.runnerId),
     displayName: message.config.displayName,
@@ -293,10 +296,8 @@ export async function runLocalRunner(
         ...extra?.calls,
         "runner.describe": () => description,
         // `sessions` counts the live hosts this runner tracks.
-        "runner.health": async () => ({
-          ...health(),
-          ...(sessions && { sessions: await sessions.liveCount() }),
-        }),
+        "runner.health": async () =>
+          health((await sessions?.liveDirectories()) ?? []),
       },
       opens: {
         ...(options.platform && checkoutOpens(store!, options.platform)),

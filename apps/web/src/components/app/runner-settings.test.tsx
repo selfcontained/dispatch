@@ -633,6 +633,16 @@ it("opens Local with existing management sections and local engine scope, withou
     id: "local",
     name: "Local",
     kind: "local",
+    status: "online",
+    health: {
+      version: "1.7.41",
+      sessions: 2,
+      working: 0,
+      cpuPercent: 25,
+      memoryUsed: 1024,
+      memoryTotal: 2048,
+    },
+    healthReceivedAt: new Date().toISOString(),
     engineScope: { kind: "local" },
     engineManagement: true,
     engineCapabilities: true,
@@ -651,11 +661,17 @@ it("opens Local with existing management sections and local engine scope, withou
     throw new Error(`Unexpected endpoint ${path}`);
   });
   renderSettings();
-  fireEvent.click(await screen.findByTestId("runner-select-local"));
+  const row = await screen.findByTestId("runner-select-local");
+  expect(row.textContent).toContain("Online");
+  expect(row.textContent).toContain("2 sessions");
+  fireEvent.click(row);
   expect(await screen.findByTestId("runner-detail")).toBeTruthy();
   expect(await screen.findByText("GitHub for Local")).toBeTruthy();
   expect(await screen.findByTestId("runner-engines")).toBeTruthy();
-  expect(screen.queryByTestId("runner-status-local")).toBeNull();
+  expect(screen.getByTestId("runner-status-local").textContent).toBe("Online");
+  expect(screen.getByTestId("runner-health").textContent).toContain(
+    "2 sessions"
+  );
   expect(screen.queryByTestId("runner-actions-local")).toBeNull();
   expect(screen.queryByText("Available when the runner is online.")).toBeNull();
   expect(screen.getByTestId("search").textContent).toBe("?runner=local");

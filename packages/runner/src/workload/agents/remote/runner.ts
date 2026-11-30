@@ -18,7 +18,7 @@ import type { WorkspacePreparationPort } from "./workspace-operations.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import { childProcessEnv } from "../../shared/process/child-environment.js";
 import { executionArgs, setpriv } from "./workload-identity.js";
-import { runnerHealthSampler } from "./health.js";
+import { runnerHealthSampler } from "../../../health.js";
 import { SharedCheckoutWatches, childWatch } from "../checkout-watch.js";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

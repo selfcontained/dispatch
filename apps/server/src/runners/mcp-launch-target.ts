@@ -11,13 +11,13 @@ export async function listLaunchRunners(
   const directory = runnerDirectory(manager.checkoutReadRunners());
   const agents = await manager.listAgents();
   return (await directory.managementList())
-    .filter((entry) => !("status" in entry) || entry.status !== "revoked")
+    .filter((entry) => entry.status !== "revoked")
     .map((entry) => {
       const reported = directory.for(placementForRunner(entry.id)).describe();
       return {
         id: entry.id,
         name: entry.name,
-        status: "status" in entry ? entry.status : "online",
+        status: entry.status,
         capabilities: reported.capabilities,
         engines: reported.engines,
         load: {

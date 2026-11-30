@@ -465,6 +465,8 @@ describe("the local runner's session family", () => {
         { session: "agt_stale", state: "stale" },
       ],
     });
+    expect(await handlers.liveDirectories()).toEqual([live]);
+    expect(await handlers.liveCount()).toBe(1);
     // Nothing killed, nothing removed.
     expect(alive(foreign.pid!)).toBe(true);
     expect(alive(host.pid!)).toBe(true);

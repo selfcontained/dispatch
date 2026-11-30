@@ -929,6 +929,7 @@ export function createLocalCheckoutRunner({
           input.target &&
           typeof input.target === "object" &&
           "repository" in input.target) ||
+        op === "runner.health" ||
         op === "github.account" ||
         op === "github.login.start" ||
         op === "github.login.cancel" ||

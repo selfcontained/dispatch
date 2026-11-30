@@ -2,7 +2,10 @@ import os from "node:os";
 import path from "node:path";
 import { readFile, lstat } from "node:fs/promises";
 import { hostFile } from "@dispatch/runner-client/host-framing";
-import { parseMaintenanceFailure, type RunnerHealth } from "./protocol.js";
+import {
+  parseMaintenanceFailure,
+  type RunnerHealth,
+} from "@dispatch/runner-protocol";
 
 async function readMetric(file: string) {
   return (await readFile(file, "utf8").catch(() => "")).trim();
@@ -72,7 +75,8 @@ export function runnerHealthSampler(
   runtime: string,
   build: { version: string; revision: string | null }
 ) {
-  const group = cgroupDirectory();
+  const group =
+    os.platform() === "linux" ? cgroupDirectory() : Promise.resolve(null);
   let previous: CpuReading | undefined;
   return async (liveHostDirs: string[]): Promise<RunnerHealth> => {
     const dir = await group;
