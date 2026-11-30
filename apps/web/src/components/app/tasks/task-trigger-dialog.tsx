@@ -348,6 +348,7 @@ export function TaskTriggerDialog({
             agentTypes={data.info?.agentTypes ?? enabledAgentTypes}
             target={{
               engines: data.info?.engineOptions ?? null,
+              engineSettingsUrl: launch.target?.engineSettingsUrl,
               effort: effortChoices,
             }}
             effortDefaultLabel={

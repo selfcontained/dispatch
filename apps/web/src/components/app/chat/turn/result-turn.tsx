@@ -34,13 +34,12 @@ export type ResultRetry = {
 
 /**
  * A turn that failed because the engine's sign-in lapsed: it offers the
- * sign-in in place of the error and the retry, and the sign-in sends the
- * turn again once it succeeds.
+ * runner sign-in link and a way to send the turn again.
  */
 export type ResultSignIn = {
   /** The engine as people call it: "Claude Code", "Codex". */
   label: string;
-  /** The sign-in itself, in place (see EngineSignIn). */
+  /** Navigation to runner authentication and the resend action. */
   body: ReactNode;
 };
 
@@ -105,11 +104,8 @@ function ResultTurnImpl({
         <Alert
           className="min-w-0"
           data-testid="harness-sign-in"
-          title={`${signIn.label} is signed out on this Dispatch server.`}
+          title={`${signIn.label} needs sign-in.`}
         >
-          <p className="mb-2 text-muted-foreground">
-            Sign in and this message is sent again.
-          </p>
           {signIn.body}
         </Alert>
       ) : error ? (

@@ -1,3 +1,4 @@
+import { runnerEngineSettingsPath } from "@/lib/engine-management";
 import { AgentConfigRow } from "./agent-config-row";
 import type { Effort } from "@dispatch/shared";
 import { AgentEffortSelect } from "./agent-effort-select";
@@ -19,6 +20,7 @@ type AgentEngineFieldsProps = {
   agentTypes: AgentType[];
   target?: {
     engines: EngineStatus[] | null;
+    engineSettingsUrl?: string;
     effort?: import("@dispatch/shared").AgentConfigChoice[];
   };
   effort?: Effort | null;
@@ -91,6 +93,9 @@ export function AgentEngineFields({
           onChange={onAgentTypeChange}
           agentTypes={agentTypes}
           missing={missingEngines}
+          engineSettingsUrl={
+            target ? target.engineSettingsUrl : runnerEngineSettingsPath()
+          }
         />
 
         {showModelSelect ? (

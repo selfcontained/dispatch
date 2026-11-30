@@ -37,3 +37,11 @@ export async function runnerEngineCapability<
     throw new Error("The runner did not return the requested engine data.");
   return ack.capability as Extract<EngineCapabilityResult, { type: T }>;
 }
+
+/** Open the selected runner's engine controls from launch and recovery prompts. */
+export function runnerEngineSettingsPath(
+  scope: EngineScope = LOCAL_ENGINE_SCOPE
+): string {
+  const runner = scope.kind === "local" ? "local" : scope.runnerId;
+  return `/settings/runners?${new URLSearchParams({ runner })}#runner-agent-engines`;
+}

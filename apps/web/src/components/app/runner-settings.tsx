@@ -136,7 +136,13 @@ export function RunnerSettings(): JSX.Element {
   useEffect(() => {
     if (selectedId !== null) {
       previousRunner.current = selectedId;
-      if (!loading) heading.current?.focus();
+      if (!loading) {
+        heading.current?.focus();
+        if (location.hash === "#runner-agent-engines")
+          document
+            .getElementById("runner-agent-engines")
+            ?.scrollIntoView({ block: "start" });
+      }
     } else if (previousRunner.current !== null) {
       const row = document.getElementById(
         `runner-select-${encodeURIComponent(previousRunner.current)}`
@@ -144,7 +150,7 @@ export function RunnerSettings(): JSX.Element {
       (row ?? list.current)?.focus();
       previousRunner.current = null;
     }
-  }, [selectedId, selected?.id, loading, loadFailed]);
+  }, [selectedId, selected?.id, loading, loadFailed, location.hash]);
 
   function backToList() {
     if (location.state?.runnerListSearch === listSearch) {

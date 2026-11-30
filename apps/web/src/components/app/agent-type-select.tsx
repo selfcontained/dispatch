@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMemo } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
@@ -29,6 +30,7 @@ type AgentTypeSelectProps = {
    * Engines whose CLI this machine does not have. They stay pickable (so a
    * person can see what Dispatch supports) but say what to install.
    */
+  engineSettingsUrl?: string;
   missing?: Readonly<Record<string, { label: string; install: string }>>;
 };
 
@@ -41,6 +43,7 @@ export function AgentTypeSelect({
   id = "agent-type-select",
   testId,
   missing,
+  engineSettingsUrl = "/settings/runners",
 }: AgentTypeSelectProps): JSX.Element {
   const sortedTypes = useMemo(() => sortAgentTypes(agentTypes), [agentTypes]);
 
@@ -55,8 +58,11 @@ export function AgentTypeSelect({
             data-testid="agent-type-missing-note"
           >
             {missing[value]!.label} is not installed. Run{" "}
-            <code className="font-mono">{missing[value]!.install}</code> and
-            sign in.
+            <code className="font-mono">{missing[value]!.install}</code>, then{" "}
+            <Link className="underline" to={engineSettingsUrl}>
+              sign in on runner
+            </Link>
+            .
           </span>
         ) : null
       }

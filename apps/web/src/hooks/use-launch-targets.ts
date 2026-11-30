@@ -19,6 +19,7 @@ export type LaunchTarget = {
     error?: string;
   };
   dataUrl: string;
+  engineSettingsUrl?: string;
   historyUrl?: string;
   branchesUrl: string;
   defaultBaseBranch: string;

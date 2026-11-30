@@ -151,7 +151,11 @@ function CreateAgentDialogContent({
                 agentType={form.createType}
                 onAgentTypeChange={form.setCreateType}
                 agentTypes={form.agentTypes}
-                target={{ engines: form.engines, effort: form.workloadEffort }}
+                target={{
+                  engines: form.engines,
+                  effort: form.workloadEffort,
+                  engineSettingsUrl: form.launch.target?.engineSettingsUrl,
+                }}
                 effort={form.createEffort}
                 onEffortChange={form.setCreateEffort}
                 model={form.createModel}

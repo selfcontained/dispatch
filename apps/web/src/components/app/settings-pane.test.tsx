@@ -53,10 +53,6 @@ vi.mock(
   "@/components/app/plugin-update-settings",
   stubModule("PluginUpdateSettings")
 );
-vi.mock(
-  "@/components/app/engine-sign-in-settings",
-  stubModule("EngineSignInSettings")
-);
 vi.mock("@/components/app/ide-settings", stubModule("IdeSettings"));
 vi.mock("./routing-settings", stubModule("RoutingSettings"));
 vi.mock("./runner-settings", stubModule("RunnerSettings"));
@@ -264,15 +260,7 @@ describe("SettingsContent", () => {
       "general",
       ["InstanceNameSettings", "UserAvatarSettings", "AppearanceSettings"],
     ],
-    [
-      "agents",
-      [
-        "AgentTypeSettings",
-        "EngineSignInSettings",
-        "RoutingSettings",
-        "PersonalitySettings",
-      ],
-    ],
+    ["agents", ["AgentTypeSettings", "RoutingSettings", "PersonalitySettings"]],
     ["workspace", ["IdeSettings", "WorktreeLocationSettings"]],
     ["security", ["SecuritySettings"]],
     ["notifications", ["NotificationSettings"]],

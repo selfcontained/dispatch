@@ -676,3 +676,25 @@ it("opens Local with existing management sections and local engine scope, withou
   expect(screen.queryByText("Available when the runner is online.")).toBeNull();
   expect(screen.getByTestId("search").textContent).toBe("?runner=local");
 });
+
+it("opens the engine section for runner sign-in deep links", async () => {
+  const scroll = vi.fn();
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = scroll;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/api/runners") return { runners: [online] };
+    if (path.startsWith("/api/v1/engine-management/inventory"))
+      return { entries: [] };
+    throw new Error(path);
+  });
+  try {
+    renderSettings("/settings/runners?runner=build#runner-agent-engines");
+    await screen.findByTestId("runner-engines");
+    expect(scroll).toHaveBeenCalledWith({ block: "start" });
+    expect(scroll.mock.instances).toContain(
+      document.getElementById("runner-agent-engines")
+    );
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});

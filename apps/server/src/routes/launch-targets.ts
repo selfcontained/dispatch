@@ -148,6 +148,7 @@ export async function registerLaunchTargetRoutes(
     status: target.status,
     location: target.location,
     dataUrl: `${ROOT}/${target.key}`,
+    engineSettingsUrl: `/settings/runners?${query({ runner: target.id })}#runner-agent-engines`,
     branchesUrl: `${ROOT}/${target.key}/branches`,
     historyUrl: `${ROOT}/${target.key}/history`,
     defaultBaseBranch: target.sources.defaultBaseBranch,

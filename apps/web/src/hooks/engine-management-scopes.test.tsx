@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { EngineSignInSettings } from "@/components/app/engine-sign-in-settings";
+import { EngineSignIn } from "@/components/app/engine-sign-in";
 import { EngineUpdatesCard } from "@/components/app/engine-updates-card";
 import { PluginUpdateSettings } from "@/components/app/plugin-update-settings";
 import { RunnerEngines } from "@/components/runner-engines/runner-engines";
@@ -120,7 +120,7 @@ it.each(scopes)("keeps settings actions on the $kind scope", async (scope) => {
   });
   render(
     <QueryClientProvider client={client}>
-      <EngineSignInSettings scope={scope} />
+      <EngineSignIn engine="claude" scope={scope} />
       <EngineUpdatesCard scope={scope} />
       <PluginUpdateSettings scope={scope} />
       <Usage scope={scope} />

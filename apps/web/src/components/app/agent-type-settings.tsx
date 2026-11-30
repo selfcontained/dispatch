@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { ArrowRight, ChevronDown } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import {
   AgentModelSettings,
   useSettingsAgentModelCatalog,
 } from "@/components/app/agent-model-settings";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
@@ -196,6 +197,13 @@ export function AgentTypeSettings({
   return (
     <SettingsGroup
       title="Available agent types"
+      actions={
+        <Button asChild size="sm" variant="ghost">
+          <Link to="/settings/runners">
+            Manage runners <ArrowRight aria-hidden="true" />
+          </Link>
+        </Button>
+      }
       description="Choose which agent types and models Dispatch offers for new launches."
     >
       {loadError ? (

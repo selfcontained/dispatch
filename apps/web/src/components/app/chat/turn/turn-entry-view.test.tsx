@@ -571,59 +571,23 @@ describe("TurnEntryView", () => {
     });
   });
 
-  it.each(["runner agent", "controller agent"])(
-    "routes the sign-in card for a %s",
-    async (agent) => {
-      const runnerId = agent === "runner agent" ? "runner-42" : undefined;
-      const operationsUrl = "/api/v1/engine-management/operations";
-      const engineUrl = "/api/v1/system/engines/claude/login";
-      const loginUrl = "/api/v1/system/engines/logins/login-42";
-      const calls: unknown[] = [];
-      let login = null as null | {
-        id: string;
-        engine: string;
-        status: string;
-        url: string;
-        expiresAt: string;
-        needsCode: boolean;
-      };
-      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-        const method = init?.method ?? "GET";
-        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-        if (
-          url === operationsUrl ||
-          url.startsWith("/api/v1/system/engines/")
-        ) {
-          calls.push([url, method, body]);
-          switch (body?.operation?.type ?? method + url) {
-            case "login_start":
-            case "POST" + engineUrl:
-              login = {
-                id: "login-42",
-                engine: "claude",
-                status: "waiting",
-                url: "https://example.test/login",
-                expiresAt: "2026-09-08T10:15:00.000Z",
-                needsCode: true,
-              };
-              break;
-            case "login_cancel":
-            case "DELETE" + loginUrl:
-              if (login) login = { ...login, status: "cancelled" };
-              break;
-          }
-          return Response.json(
-            url === operationsUrl
-              ? { ack: { ok: true, ...(login ? { login } : {}) } }
-              : { login }
-          );
-        }
-        return new Response(null, { status: 404 });
-      });
-      const agentId = runnerId ? "agt_child" : AGENT_ID;
+  it.each([
+    ["controller agent", false, undefined],
+    ["runner agent", false, "runner-42"],
+    ["runner peer", true, "runner-42"],
+    ["local peer", true, undefined],
+  ] as const)(
+    "links sign-in to the owning runner for a %s",
+    async (_label, peer, runnerId) => {
+      const resend = vi.fn();
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      const engineScope = runnerId
+        ? { kind: "runner" as const, runnerId }
+        : { kind: "local" as const };
       renderTurn(
         turn({
-          agentId,
+          agentId: peer ? "agt_child" : AGENT_ID,
           error: "Sign-in expired",
           errorKind: AUTHENTICATION_REQUIRED,
           retry: "open",
@@ -631,43 +595,33 @@ describe("TurnEntryView", () => {
         {
           ...ctx,
           agentType: "claude",
+          engineScope,
           peers: {
             agt_child: {
               name: "Child",
               agentType: "claude",
               relation: "child",
-              engineScope: { kind: "runner", runnerId: runnerId! },
+              engineScope,
             },
           },
-          onResendAfterSignIn: vi.fn(),
+          onResendAfterSignIn: resend,
         }
       );
-      const start = screen.getByTestId("engine-sign-in-start");
-      await waitFor(() => expect(start).toHaveProperty("disabled", false));
-      fireEvent.click(start);
-      const code = await screen.findByTestId("engine-sign-in-code");
-      await waitFor(() => expect(calls).toHaveLength(3), { timeout: 3_000 });
-      fireEvent.change(code, { target: { value: "test-code" } });
-      fireEvent.click(screen.getByTestId("engine-sign-in-submit"));
-      await waitFor(() => expect(calls).toHaveLength(4));
-      fireEvent.click(screen.getByTestId("engine-sign-in-cancel"));
-      await screen.findByTestId("engine-sign-in-start");
-      expect(calls).toEqual(
-        [
-          { type: "login_status", engine: "claude" },
-          { type: "login_start", engine: "claude", restart: false },
-          { type: "login_status", engine: "claude" },
-          { type: "login_submit", loginId: "login-42", code: "test-code" },
-          { type: "login_cancel", loginId: "login-42" },
-        ].map((operation) => [
-          operationsUrl,
-          "POST",
-          {
-            scope: runnerId ? { kind: "runner", runnerId } : { kind: "local" },
-            operation,
-          },
-        ])
+      expect(
+        screen
+          .getByRole("link", { name: "Sign in on runner" })
+          .getAttribute("href")
+      ).toBe(
+        `/settings/runners?runner=${runnerId ?? "local"}#runner-agent-engines`
       );
+      expect(screen.queryByTestId("engine-sign-in-start")).toBeNull();
+      expect(
+        fetch.mock.calls.some(([url]) =>
+          String(url).includes("engine-management")
+        )
+      ).toBe(false);
+      fireEvent.click(screen.getByTestId("harness-send-again"));
+      expect(resend).toHaveBeenCalledTimes(1);
     }
   );
 
