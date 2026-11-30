@@ -189,7 +189,11 @@ it("lists a folderless project's branches through Local and enrolled workload pa
     code: "failed",
     message: "fixture authentication failure",
   });
-  vi.spyOn(child.session, "call").mockRejectedValueOnce(cause);
+  const originalCall = child.session.call.bind(child.session);
+  vi.spyOn(child.session, "call").mockImplementation((op, input, options) => {
+    if (op === "git.branches") return Promise.reject(cause);
+    return originalCall(op, input, options);
+  });
   const failed = await app.inject(
     `${targets[0].dataUrl}/branches?projectId=project`
   );

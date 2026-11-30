@@ -223,10 +223,13 @@ export function runnerDirectory(
         entries.map(async (entry) => {
           if (entry.status === "pending" || entry.status === "revoked")
             return entry;
+          const runner = this.for(placementOf(runnerIdFromWire(entry.id)));
           try {
-            const reported = await this.for(
-              placementOf(runnerIdFromWire(entry.id))
-            ).call("runner.health", {}, { signal: AbortSignal.timeout(5_000) });
+            const reported = await runner.call(
+              "runner.health",
+              {},
+              { signal: AbortSignal.timeout(5_000) }
+            );
             const health = parseRunnerHealth(reported);
             if (!health) throw new Error("Invalid runner health");
             const snapshot = {
@@ -239,7 +242,10 @@ export function runnerDirectory(
             return {
               ...entry,
               ...healthCache.get(entry.id),
-              status: "offline" as const,
+              status:
+                runner.connection.state === "ready"
+                  ? ("online" as const)
+                  : ("offline" as const),
             };
           }
         })

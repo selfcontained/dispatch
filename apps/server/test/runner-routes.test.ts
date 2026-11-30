@@ -157,6 +157,13 @@ describe("runner control API", () => {
           id: "local",
           name: "Local",
           kind: "local",
+          status: "online",
+          health: expect.objectContaining({
+            sessions: 0,
+            working: 0,
+            memoryTotal: expect.any(Number),
+          }),
+          healthReceivedAt: expect.any(String),
           engineScope: { kind: "local" },
           launchFields: {},
           engineManagement: true,

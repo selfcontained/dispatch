@@ -173,7 +173,9 @@ it.each(["absent", "not-ready", "ready", "unavailable", "unknown_outcome"])(
       (await listLocalRemoteBranches(root)).branches
     );
     // One attempt whenever there is a child, never a second.
-    expect(call).toHaveBeenCalledTimes(state === "absent" ? 0 : 1);
+    expect(
+      call.mock.calls.filter(([op]) => op === "git.branches")
+    ).toHaveLength(state === "absent" ? 0 : 1);
   }
 );
 it("maps branch read and timeout failures as main does and rejects a missing folder", async () => {

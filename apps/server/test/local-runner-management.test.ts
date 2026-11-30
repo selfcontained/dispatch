@@ -63,13 +63,22 @@ it("reports the same contract health and status for Local and enrolled, includin
     memoryTotal: 200,
   };
   let available = true;
+  let sampled = true;
   const call = vi.fn(async () => {
-    if (!available) throw new Error("disconnected");
+    if (!available || !sampled) throw new Error("No sample");
     return sample;
   });
   const runners = {
     child: () =>
-      ({ call, connection: { state: "ready", epoch: 1 } }) as unknown as Runner,
+      ({
+        call,
+        connection: {
+          get state() {
+            return available ? "ready" : "unavailable";
+          },
+          epoch: 1,
+        },
+      }) as unknown as Runner,
     remote: {
       list: async () => [
         {
@@ -81,7 +90,7 @@ it("reports the same contract health and status for Local and enrolled, includin
         },
       ],
       call,
-      connectionEpoch: () => 1,
+      connectionEpoch: () => (available ? 1 : undefined),
       runnerDescriptions: () => [],
     } as never,
   };
@@ -104,6 +113,10 @@ it("reports the same contract health and status for Local and enrolled, includin
     working: 1,
     cpuPercent: 25,
   });
+  sampled = false;
+  for (const entry of await directory.managementList()) {
+    expect(entry).toMatchObject({ status: "online", health: sample });
+  }
   available = false;
   for (const entry of await directory.managementList()) {
     expect(entry).toMatchObject({ status: "offline", health: sample });
