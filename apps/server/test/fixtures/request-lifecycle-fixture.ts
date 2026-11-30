@@ -421,7 +421,7 @@ export async function runScenario(
               entered.resolve();
               await held.promise;
               mutations++;
-              if (scenario !== "lost-owned-hijack") reply.raw.end("owned");
+              reply.raw.end("owned");
               return;
             }
             if (scenario === "backpressure") {

@@ -142,7 +142,8 @@ export function installRequestLifecycle(
       // Bun 1.3.13 _http_server.ts: end() returns BEFORE setting finished when
       // its native response is aborted/closed. A healthy end (even buffered)
       // sets finished synchronously. Pin this compatibility path; unknown
-      // runtimes fail closed. Never apply it to streams, hijacks or upgrades.
+      // runtimes fail closed. Hijacks opt in only when the handler owns all
+      // work; other streams, hijacks and upgrades must still fail closed.
       // https://github.com/oven-sh/bun/blob/bun-v1.3.13/src/js/node/_http_server.ts#L1314-L1385
       if (
         process.versions.bun === "1.3.13" &&
@@ -155,8 +156,8 @@ export function installRequestLifecycle(
         this.socket === request.raw.socket &&
         "_httpMessage" in this.socket &&
         this.socket._httpMessage === this &&
-        state.finite &&
-        !state.external
+        ((state.finite && !state.external) ||
+          request.routeOptions.config.retireLostAfterHandler === true)
       ) {
         state.lost = true;
         stopLostFinitePipeline(state);
