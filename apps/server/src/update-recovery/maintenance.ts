@@ -288,7 +288,9 @@ export class RecoveryMaintenance {
   private async runFence(leaseMs: number): Promise<FenceResult> {
     try {
       if (!(await this.drain())) {
-        this.warnBusy("fence-drain", await this.deps.busyReasons());
+        // Timeout must reopen promptly even if an owner probe is unavailable.
+        // In-flight requests are the authoritative reason this drain failed.
+        this.warnBusy("fence-drain", []);
         this.reopen();
         return { ok: false, status: 409, code: "DRAIN_TIMEOUT" };
       }

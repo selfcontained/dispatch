@@ -1299,6 +1299,44 @@ describe("AcpRuntime delivery during a turn", () => {
     await Promise.all([work.settled, next.settled]);
   });
 
+  it("does not settle undispatched input when an engine turn ends during beforeSubmit", async () => {
+    const host = await heldTurnHost();
+    const runtime = await attached(host.stateRoot);
+    let release!: () => void;
+    let entered = false;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const next = runtime.prompt(
+      agentId,
+      "scheduled",
+      { source: "system", text: "scheduled" },
+      {
+        beforeSubmit: async () => {
+          entered = true;
+          await held;
+          return true;
+        },
+      }
+    );
+    await expect.poll(() => entered).toBe(true);
+    host.startEngine();
+    await expect.poll(() => runtime.inputState(agentId).active).toBe(true);
+    host.settle();
+    await expect.poll(() => runtime.inputState(agentId).active).toBe(false);
+    release();
+    await next.accepted;
+    let settled = false;
+    void next.settled.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    host.settle();
+    await next.settled;
+    expect(runtime.isBusy(agentId)).toBe(false);
+  });
+
   it("settles steering accepted into an engine-started turn without leaking pending", async () => {
     const host = await heldTurnHost("injected");
     const runtime = await attached(host.stateRoot);

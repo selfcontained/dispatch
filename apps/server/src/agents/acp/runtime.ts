@@ -546,7 +546,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           ended = true;
           if (accepted) for (const w of batch) w.resolveSettled();
         };
-        entry.settleWaiters.push(onSettle);
         /** The batch was not consumed: put it back to go out after this turn. */
         const requeue = async () => {
           await batch[0]?.onDeferred?.();
@@ -599,6 +598,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
             }
             continue;
           }
+          // Pre-submit storage hooks may overlap a complete engine turn. Only
+          // dispatched input owns a settlement waiter for the turn it joins.
+          entry.settleWaiters.push(onSettle);
           if (steering) {
             const outcome = await entry.client.steer(id, text, source);
             if (outcome === "promptRequired") {

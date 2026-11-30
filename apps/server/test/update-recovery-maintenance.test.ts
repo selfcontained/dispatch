@@ -1018,3 +1018,29 @@ it("warns with rate-limited busy reasons and safe request patterns and ages", as
   deps.busyReasons.mockResolvedValue([]);
   expect(await maintenance.activity()).toEqual({ busy: false });
 });
+
+it.each(["throwing", "unresolved"] as const)(
+  "drain timeout reopens without invoking a %s owner probe",
+  async (probe) => {
+    const { deps } = makeDeps({ drainTimeoutMs: 1 });
+    deps.busyReasons.mockImplementation(async () => {
+      if (probe === "throwing") throw Error("owner probe unavailable");
+      return new Promise<BusyReason[]>(() => {});
+    });
+    const maintenance = new RecoveryMaintenance(deps);
+    const request = {};
+    maintenance.requestStarted(request, "POST");
+    const result = await Promise.race([
+      maintenance.fence({ transactionId: TX }),
+      new Promise((resolve) => setTimeout(() => resolve("stalled"), 100)),
+    ]);
+    expect(result).toEqual({ ok: false, status: 409, code: "DRAIN_TIMEOUT" });
+    expect(deps.busyReasons).not.toHaveBeenCalled();
+    expect(deps.exit).not.toHaveBeenCalled();
+    expect(deps.stopWriters).not.toHaveBeenCalled();
+    expect(
+      maintenance.admit({ method: "POST", url: "/api/work", headers: {} })
+    ).toBeNull();
+    maintenance.requestFinished(request);
+  }
+);
