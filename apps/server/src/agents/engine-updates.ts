@@ -98,11 +98,19 @@ export async function inspectInstallation(
       "Installation source could not be verified. Update it manually with its installer.",
     command: status.install,
     latestKey:
-      status.id === "opencode" && status.path
+      status.id === "antigravity" || (status.id === "opencode" && status.path)
         ? "unknown:"
         : `npm:${packages[status.id]}`,
     target: status.path ?? status.id,
   };
+  if (status.id === "antigravity")
+    return {
+      ...result,
+      command: status.path ? `${quote(status.path)} update` : status.install,
+      reason: status.path
+        ? "Run the native Antigravity updater on the runner."
+        : "Install agy on the runner and sign in with agy acp --login.",
+    };
   if (!status.path) {
     result.reason = "Install this CLI, then sign in to use it.";
     return result;

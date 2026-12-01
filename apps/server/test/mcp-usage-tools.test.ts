@@ -83,8 +83,8 @@ describe("get_usage", () => {
             checkedAt: report.checkedAt,
             suggestedType: null,
             summary:
-              "Every reported type is low or exhausted; codex, opencode do not report usage. Tell the user before launching. " +
-              "claude: 0% headroom (exhausted); codex: unknown; opencode: unknown.",
+              "Every reported type is low or exhausted; codex, opencode, antigravity do not report usage. Tell the user before launching. " +
+              "claude: 0% headroom (exhausted); codex: unknown; opencode: unknown; antigravity: unknown.",
             providers: [
               {
                 type: "claude",
@@ -116,6 +116,12 @@ describe("get_usage", () => {
                 windows: [],
                 unavailableReason:
                   "OpenCode ACP reports session usage, but does not expose provider subscription limits.",
+              },
+              {
+                type: "antigravity",
+                status: "unknown",
+                unavailableReason:
+                  "Antigravity does not report subscription limits.",
               },
             ],
           });
@@ -202,7 +208,7 @@ describe("get_usage", () => {
           suggestedType: null,
           summary:
             "Every reported type is low or exhausted; opencode does not report usage. Tell the user before launching. " +
-            "claude: 12% headroom (low); codex: 90% headroom (ok), disabled in settings; opencode: unknown.",
+            "claude: 12% headroom (low); codex: 90% headroom (ok), disabled in settings; opencode: unknown; antigravity: unknown, disabled in settings.",
           providers: [
             { type: "claude", enabled: true, status: "low" },
             {
@@ -212,6 +218,7 @@ describe("get_usage", () => {
               headroomPercent: 90,
             },
             { type: "opencode", enabled: true, status: "unknown" },
+            { type: "antigravity", enabled: false, status: "unknown" },
           ],
         });
       }
@@ -229,11 +236,12 @@ describe("get_usage", () => {
         suggestedType: "codex",
         summary:
           "Prefer codex: claude is low. " +
-          "claude: 12% headroom (low); codex: 90% headroom (ok); opencode: unknown.",
+          "claude: 12% headroom (low); codex: 90% headroom (ok); opencode: unknown; antigravity: unknown.",
         providers: [
           { type: "claude", status: "low", headroomPercent: 12 },
           { type: "codex", status: "ok", headroomPercent: 90 },
           { type: "opencode", status: "unknown" },
+          { type: "antigravity", status: "unknown" },
         ],
       });
     });

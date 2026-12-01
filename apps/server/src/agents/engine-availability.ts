@@ -41,6 +41,11 @@ const ENGINES: Record<
     bin: "claude",
     install: "npm i -g @anthropic-ai/claude-code",
   },
+  antigravity: {
+    label: "Antigravity",
+    bin: "agy",
+    install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+  },
   opencode: {
     label: "OpenCode",
     bin: "opencode",

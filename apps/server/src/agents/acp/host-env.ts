@@ -2,7 +2,7 @@ import path from "node:path";
 import { localAgentCaBundle } from "../../local-tls.js";
 import { withToolSearchPath } from "../../shared/lib/tool-environment.js";
 import { withEngineBinDir } from "./engine-bin-dir.js";
-import type { AcpEngineId, EngineBins } from "./engine-spec.js";
+import { launchedBin } from "./engine-spec.js";
 import type { HostLaunch } from "./host-protocol.js";
 
 /** Called in the host, after the login shell and ~/.dispatch/env are loaded. */
@@ -46,10 +46,4 @@ export function buildHostEnv(
     launch.bins && launchedBin(launch.engine, launch.bins)
   );
   return withToolSearchPath(env);
-}
-
-function launchedBin(engine: AcpEngineId, bins: EngineBins): string | null {
-  if (engine === "claude") return bins.claudeBin;
-  if (engine === "codex") return bins.codexBin;
-  return bins.opencodeBin ?? null;
 }

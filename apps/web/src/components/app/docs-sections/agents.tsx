@@ -6,20 +6,29 @@ export function AgentsContent() {
       <Section>
         <H3>Creating an agent</H3>
         <P>
+          For Antigravity, install the official Google CLI on the runner and run{" "}
+          <Code>agy acp --login</Code> under the Dispatch account. Turns use
+          your subscription quota. Dispatch cannot display the remaining
+          balance. Antigravity processes one prompt at a time and does not
+          report background work.
+        </P>
+        <P>
           Click <strong>Create</strong> in the sidebar (or use the dropdown
           arrow to pick a specific agent type). Fill in the create form:
         </P>
         <ul className="grid gap-1.5 pl-4 text-body-md text-muted-foreground list-disc">
           <li>
             <strong>Type</strong> — <Code>claude</Code> (the default) or{" "}
-            <Code>codex</Code>. Disabled types can be enabled in Settings.
+            <Code>codex</Code>, <Code>opencode</Code>, or{" "}
+            <Code>antigravity</Code>. Disabled types can be enabled in Settings.
           </li>
           <li>
             <strong>Model</strong> — shown for CLI types with a curated model
             catalog (<Code>claude</Code>, <Code>codex</Code>,{" "}
-            <Code>opencode</Code>). Pin the agent to a specific model, or leave{" "}
-            <strong>Default</strong> to use the CLI's own setting. The choice
-            sticks with the agent and is reused when it resumes.
+            <Code>opencode</Code>, <Code>antigravity</Code>). Pin the agent to a
+            specific model, or leave <strong>Default</strong> to use the CLI's
+            own setting. The choice sticks with the agent and is reused when it
+            resumes.
           </li>
           <li>
             <strong>Name</strong> — optional display name. Leave it blank and

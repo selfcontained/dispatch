@@ -27,8 +27,8 @@ import {
 } from "../driver.js";
 import { openCodeInstructionsEnv } from "../opencode-instructions.js";
 import { buildHostEnv } from "../host-env.js";
-import { engineSpecFor } from "../engine-spec.js";
-import { engineVersion } from "../../engine-availability.js";
+import { engineSpecFor, launchedBin } from "../engine-spec.js";
+import { compareVersions, engineVersion } from "../../engine-availability.js";
 import {
   type ClientMessage,
   encodeMessage,
@@ -193,6 +193,8 @@ async function main(): Promise<void> {
       : bin;
   if (launch.engine === "claude") {
     bins.claudeBin = (await absolute(bins.claudeBin)) ?? "";
+  } else if (launch.engine === "antigravity") {
+    bins.antigravityBin = await absolute(bins.antigravityBin ?? "agy");
   } else if (launch.engine === "opencode") {
     bins.opencodeBin = await absolute(bins.opencodeBin ?? "opencode");
   } else {
@@ -470,21 +472,25 @@ async function main(): Promise<void> {
 
   try {
     const spec = engineSpecFor(launch.engine, bins, launch.fullAccess ?? true);
-    const engineCli =
-      launch.engine === "claude"
-        ? bins.claudeBin
-        : launch.engine === "opencode"
-          ? bins.opencodeBin
-          : bins.codexBin;
+    const engineCli = launchedBin(launch.engine, bins);
     // Which CLI, and which release of it, decides the models on offer: say
     // so in the host log, where a missing model gets investigated.
     if (engineCli && !bins.adapter) {
+      const version = await engineVersion(engineCli);
+      if (
+        launch.engine === "antigravity" &&
+        version &&
+        compareVersions(version, "1.5.0") < 0
+      )
+        throw new Error(
+          "Antigravity ACP requires agy 1.5.0 or later. Update the CLI on the runner."
+        );
       logger.info(
         {
           agentId,
           engine: launch.engine,
           cli: engineCli,
-          version: await engineVersion(engineCli),
+          version,
         },
         "host: engine CLI"
       );
@@ -515,9 +521,13 @@ async function main(): Promise<void> {
     });
     sessionId = session.sessionId;
     resumed = session.resumed;
-    // OpenCode applies and verifies the chosen model during its handshake.
+    // The native engines apply and verify the chosen model during the handshake.
     // The bundled adapters retain their existing fallback to the CLI default.
-    if (launch.model && launch.engine !== "opencode") {
+    if (
+      launch.model &&
+      launch.engine !== "opencode" &&
+      launch.engine !== "antigravity"
+    ) {
       const options = driver.getConfigOptions(agentId) ?? [];
       const option = options.find(
         (o) => o.id === "model" || o.category === "model"
@@ -543,7 +553,7 @@ async function main(): Promise<void> {
       agentId,
       launch.engine,
       launch.effort,
-      resume
+      resume && launch.engine !== "antigravity"
         ? {
             onError: (err) =>
               logger.warn(

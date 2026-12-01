@@ -44,6 +44,8 @@ export async function createAgentViaAPI(
   overrides: {
     name?: string;
     type?: string;
+    model?: string;
+    effort?: string;
     cwd?: string;
     useWorktree?: boolean;
     fullAccess?: boolean;
@@ -58,6 +60,8 @@ export async function createAgentViaAPI(
     data: {
       name: overrides.name ?? `e2e-agent-${Date.now()}`,
       type: overrides.type ?? "codex",
+      model: overrides.model,
+      effort: overrides.effort,
       cwd: overrides.cwd ?? "/tmp",
       useWorktree: overrides.useWorktree ?? false,
       ...(overrides.fullAccess !== undefined

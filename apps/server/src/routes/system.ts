@@ -98,7 +98,12 @@ type SystemRouteDeps = {
   rewriteForColor: (color: string) => void;
   /** The configured engine CLIs, so this reports what a launch would run. */
   maintenanceMode?: () => string;
-  engineBins: { claude: string; codex: string; opencode?: string };
+  engineBins: {
+    claude: string;
+    codex: string;
+    antigravity?: string;
+    opencode?: string;
+  };
   localCertificateTrust?: boolean;
   /** Update recovery helper protocol; omitted in tests that don't need it. */
 };

@@ -134,6 +134,7 @@ const CODEX_FULL_ACCESS_ARG = "--dangerously-bypass-approvals-and-sandbox";
 const ENGINE_LABELS: Record<AgentType, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  antigravity: "Antigravity",
   opencode: "OpenCode",
 };
 const CLAUDE_FULL_ACCESS_ARG = "--dangerously-skip-permissions";
@@ -2100,6 +2101,7 @@ export class AgentManager {
           await engineStatuses({
             claude: this.config.claudeBin,
             codex: this.config.codexBin ?? undefined,
+            antigravity: this.config.antigravityBin,
             opencode: this.config.opencodeBin,
           })
         ).find((status) => status.id === agent.type)
@@ -2110,6 +2112,10 @@ export class AgentManager {
     // The engine this agent runs takes the path we just resolved (a
     // service's PATH rarely has it); the other keeps its configured value.
     const bins: EngineBins = {
+      antigravityBin:
+        agent.type === "antigravity"
+          ? (engine?.path ?? this.config.antigravityBin ?? "agy")
+          : this.config.antigravityBin,
       opencodeBin:
         agent.type === "opencode"
           ? (engine?.path ?? this.config.opencodeBin ?? "opencode")

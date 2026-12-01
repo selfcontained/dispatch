@@ -17,7 +17,7 @@ import { CreateAgentDialog } from "./create-agent-dialog";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 
-const types = ["codex", "claude", "opencode"] as const;
+const types = ["codex", "claude", "opencode", "antigravity"] as const;
 const catalog = {
   models: Object.fromEntries(
     types.map((type) => [

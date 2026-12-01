@@ -20,6 +20,7 @@ const acp = require("@agentclientprotocol/sdk");
 
 function inferEngine(argv) {
   if (process.env.FAKE_ACP_ENGINE) return process.env.FAKE_ACP_ENGINE;
+  if (argv.includes("--process-per-session")) return "antigravity";
   if (process.env.CLAUDE_CODE_EXECUTABLE) return "claude";
   if (argv.includes("--dangerously-skip-permissions")) return "claude";
   if (argv.includes("--experimental-acp")) return "gemini";
@@ -28,6 +29,14 @@ function inferEngine(argv) {
 }
 const ENGINE = inferEngine(process.argv.slice(2));
 const PROFILE = {
+  antigravity: {
+    plan: null,
+    usage: true,
+    cost: false,
+    model: true,
+    nested: false,
+    ask: false,
+  },
   claude: {
     plan: "plan",
     usage: true,
@@ -116,10 +125,21 @@ const MODEL_OPTION = (current) => ({
     { value: "other-model", name: "Other model" },
   ],
 });
+const recordedOptions = require("../../apps/server/test/fixtures/antigravity/config-options.json");
+const effortBySession = new Map();
 const configOptions = (sessionId) =>
-  PROFILE.model
-    ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
-    : [];
+  ENGINE === "antigravity"
+    ? recordedOptions.map((o) =>
+        o.id === "thought_level"
+          ? {
+              ...o,
+              currentValue: effortBySession.get(sessionId) ?? o.currentValue,
+            }
+          : o
+      )
+    : PROFILE.model
+      ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
+      : [];
 
 const agent = {
   async initialize() {
@@ -177,6 +197,8 @@ const agent = {
     return {};
   },
   async setSessionConfigOption(params) {
+    if (params.configId === "thought_level")
+      effortBySession.set(params.sessionId, params.value);
     if (params.configId === "model")
       modelBySession.set(params.sessionId, params.value);
     return { configOptions: configOptions(params.sessionId) };

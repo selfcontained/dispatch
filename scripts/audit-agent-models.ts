@@ -182,6 +182,35 @@ function auditRetirements(): void {
   }
 }
 
+function auditAntigravity(): void {
+  const binary = process.env.DISPATCH_ANTIGRAVITY_BIN ?? "agy";
+  try {
+    const listed = execFileSync(binary, ["models"], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    const variants = new Set(
+      listed
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.split("\t")[0])
+    );
+    for (const model of AGENT_MODEL_OPTIONS.antigravity ?? []) {
+      for (const effort of model.effort ?? []) {
+        if (!variants.has(`${model.id}-${effort.value}`))
+          drift.push(
+            `antigravity: agy models does not list ${model.id} at ${effort.value} effort`
+          );
+      }
+    }
+  } catch {
+    drift.push(
+      "antigravity: could not list account models. Install agy and sign in with agy acp --login."
+    );
+  }
+}
+
+auditAntigravity();
 await auditCodex();
 await auditClaude();
 auditCursor();

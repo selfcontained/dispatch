@@ -1,3 +1,5 @@
+import recordedOptions from "./fixtures/antigravity/config-options.json";
+import recordedUsage from "./fixtures/antigravity/usage.json";
 import { firstPromptContext } from "../src/agents/acp/persona-context.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -26,6 +28,7 @@ const resolveBinary = async (bin: string) => bin;
 const bins: EngineBins = {
   claudeBin: "/home/u/.local/bin/claude",
   codexBin: "/home/u/.local/bin/codex",
+  antigravityBin: "/home/u/.local/bin/agy",
   opencodeBin: "/home/u/.opencode/bin/opencode",
 };
 
@@ -372,7 +375,7 @@ describe("AcpDriver", () => {
     }
   );
 
-  it.each(["claude", "codex", "opencode"] as const)(
+  it.each(["claude", "codex", "opencode", "antigravity"] as const)(
     "%s: auth failures explain CLI login during startup and turns",
     async (engine) => {
       const command =
@@ -380,7 +383,9 @@ describe("AcpDriver", () => {
           ? "claude auth login"
           : engine === "opencode"
             ? "opencode auth login"
-            : "codex login";
+            : engine === "antigravity"
+              ? "agy acp --login"
+              : "codex login";
       const startup = driverWith(
         createFakeAcpAgent({ sessionError: acp.RequestError.authRequired() })
       );
@@ -945,73 +950,158 @@ describe("AcpDriver", () => {
     await driver.stop("agt_1");
   });
 
-  it("preserves OpenCode context when resume fails", async () => {
-    const fake = createFakeAcpAgent({ resumeFails: true });
-    const driver = new AcpDriver({
-      spawn: () => fake.child,
-      resolveBinary,
-      logger,
-    });
+  it.each([null, "existing"])(
+    "enforces Antigravity default mode and HTTP MCP on session %s",
+    async (sessionId) => {
+      const fake = createFakeAcpAgent({
+        configOptions: recordedOptions as acp.SessionConfigOption[],
+      });
+      const { driver } = driverWith(fake);
+      await driver.start(
+        launch(
+          { sessionId, engine: engineSpecFor("antigravity", bins, false) },
+          "antigravity"
+        )
+      );
+      try {
+        expect(fake.seen.setMode[0]?.modeId).toBe("default");
+        const request = sessionId
+          ? fake.seen.resumeSession[0]
+          : fake.seen.newSession[0];
+        expect(request?.mcpServers).toEqual([
+          {
+            type: "http",
+            name: "dispatch",
+            url: "http://127.0.0.1:1/api/mcp/agt_1",
+            headers: [{ name: "Authorization", value: "Bearer tok" }],
+          },
+        ]);
+      } finally {
+        await driver.stop("agt_1");
+      }
+    }
+  );
+  it("rejects restricted Antigravity launches without default mode", async () => {
+    const { driver } = driverWith(createFakeAcpAgent());
     await expect(
-      driver.start({ ...launch({}, "opencode"), sessionId: "sess_gone" })
-    ).rejects.toThrow(/OpenCode could not resume the saved session/);
-    expect(fake.seen.resumeSession).toHaveLength(1);
-    expect(fake.seen.newSession).toHaveLength(0);
+      driver.start(
+        launch(
+          { engine: engineSpecFor("antigravity", bins, false) },
+          "antigravity"
+        )
+      )
+    ).rejects.toThrow("required default permission mode");
   });
-
-  it("fails OpenCode startup when it cannot verify the requested model", async () => {
-    const fake = createFakeAcpAgent();
-    const driver = new AcpDriver({
-      spawn: () => fake.child,
-      resolveBinary,
-      logger,
-    });
-    const events: DriverEvent[] = [];
-    driver.onEvent((event) => events.push(event));
-    await expect(
-      driver.start({ ...launch({}, "opencode"), model: "provider/pinned" })
-    ).rejects.toThrow(/OpenCode could not apply model "provider\/pinned"/);
-    expect(events).toEqual([]);
-  });
-
-  it("publishes the applied OpenCode model as the first config", async () => {
+  it("settles Antigravity cancellation once and records subsequent per-turn usage", async () => {
+    let turns = 0;
     const fake = createFakeAcpAgent({
-      configOptions: [
-        {
-          id: "model",
-          category: "model",
-          type: "select",
-          name: "Model",
-          currentValue: "provider/default",
-          options: [{ value: "provider/pinned", name: "Pinned" }],
-        },
-      ],
+      turn: async (_text, _emit, _ask, signal) => {
+        if (turns++ === 0) {
+          await new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true })
+          );
+          return "cancelled";
+        }
+        return { stopReason: "end_turn", usage: recordedUsage[turns - 2]! };
+      },
     });
-    const driver = new AcpDriver({
-      spawn: () => fake.child,
-      resolveBinary,
-      logger,
-    });
+    const { driver } = driverWith(fake);
     const events: DriverEvent[] = [];
     driver.onEvent((event) => events.push(event));
-    await driver.start({
-      ...launch({}, "opencode"),
-      model: "provider/pinned",
-    });
+    await driver.start(launch({}, "antigravity"));
     try {
-      expect(fake.seen.setConfig).toMatchObject([
-        { configId: "model", value: "provider/pinned" },
-      ]);
-      expect(events).toMatchObject([
-        {
-          type: "config",
-          options: [{ id: "model", currentValue: "provider/pinned" }],
-        },
+      const turn = driver.prompt("agt_1", "wait");
+      await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+      await driver.cancel("agt_1");
+      await turn;
+      await driver.prompt("agt_1", "one");
+      await driver.prompt("agt_1", "two");
+      expect(
+        events.filter((e) => e.type === "turn" && e.state === "settled")
+      ).toMatchObject([
+        { stopReason: "cancelled" },
+        ...recordedUsage.map((usage) => ({ stopReason: "end_turn", usage })),
       ]);
     } finally {
       await driver.stop("agt_1");
     }
   });
+  it.each(["antigravity", "opencode"] as const)(
+    "preserves %s context when resume fails",
+    async (engine) => {
+      const fake = createFakeAcpAgent({ resumeFails: true });
+      const driver = new AcpDriver({
+        spawn: () => fake.child,
+        resolveBinary,
+        logger,
+      });
+      await expect(
+        driver.start({ ...launch({}, engine), sessionId: "sess_gone" })
+      ).rejects.toThrow(/could not resume the saved session/);
+      expect(fake.seen.resumeSession).toHaveLength(1);
+      expect(fake.seen.newSession).toHaveLength(0);
+    }
+  );
+
+  it.each(["antigravity", "opencode"] as const)(
+    "fails %s startup when it cannot verify the requested model",
+    async (engine) => {
+      const fake = createFakeAcpAgent();
+      const driver = new AcpDriver({
+        spawn: () => fake.child,
+        resolveBinary,
+        logger,
+      });
+      const events: DriverEvent[] = [];
+      driver.onEvent((event) => events.push(event));
+      await expect(
+        driver.start({ ...launch({}, engine), model: "provider/pinned" })
+      ).rejects.toThrow(/could not apply model "provider\/pinned"/);
+      expect(events).toEqual([]);
+    }
+  );
+
+  it.each(["antigravity", "opencode"] as const)(
+    "publishes the applied %s model as the first config",
+    async (engine) => {
+      const fake = createFakeAcpAgent({
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            type: "select",
+            name: "Model",
+            currentValue: "provider/default",
+            options: [{ value: "provider/pinned", name: "Pinned" }],
+          },
+        ],
+      });
+      const driver = new AcpDriver({
+        spawn: () => fake.child,
+        resolveBinary,
+        logger,
+      });
+      const events: DriverEvent[] = [];
+      driver.onEvent((event) => events.push(event));
+      await driver.start({
+        ...launch({}, engine),
+        model: "provider/pinned",
+      });
+      try {
+        expect(fake.seen.setConfig).toMatchObject([
+          { configId: "model", value: "provider/pinned" },
+        ]);
+        expect(events).toMatchObject([
+          {
+            type: "config",
+            options: [{ id: "model", currentValue: "provider/pinned" }],
+          },
+        ]);
+      } finally {
+        await driver.stop("agt_1");
+      }
+    }
+  );
 
   it("reports an unexpected child death as a crash", async () => {
     const fake = createFakeAcpAgent();

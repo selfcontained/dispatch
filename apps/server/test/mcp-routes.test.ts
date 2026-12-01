@@ -311,6 +311,7 @@ describe("usage callback wiring", () => {
         "claude",
         "codex",
         "opencode",
+        "antigravity",
       ]);
     }
   );

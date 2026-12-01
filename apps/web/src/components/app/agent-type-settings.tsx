@@ -36,6 +36,8 @@ type AgentTypeSettingsResponse = {
 const AGENT_TYPE_DESCRIPTIONS: Record<AgentType, string> = {
   claude: "Claude Code CLI by Anthropic.",
   codex: "Codex CLI by OpenAI.",
+  antigravity:
+    "Google Antigravity CLI. Sign in on the runner with agy acp --login.",
   opencode: "OpenCode CLI with your configured model providers.",
 };
 
