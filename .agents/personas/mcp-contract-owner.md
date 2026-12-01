@@ -15,6 +15,7 @@ Trace changed tools through `shared/mcp/server.ts`, the tool registration module
 - Register the tool only for the intended agent/job/user contexts, with required callbacks available in every supported route. Check both agent and job wiring and capability allowlists.
 - Session tokens must constrain operations to the authorized agent/workspace. Caller arguments must not select arbitrary agents, repositories, or filesystem destinations.
 - Input schemas, handler types, returned structured content, and tool descriptions must agree. Defaults and optional fields must preserve existing callers.
+- MCP request lifetime must cover asynchronous validation and tool work through disconnects and rejections. Exercise `test/fixtures/mcp-request-settlement.ts` on the pinned Bun runtime; unresolved tool work must remain busy.
 - Mutations must produce visible errors and accurate receipts. Batch operations must report successes and failures together so a retry does not blindly duplicate successful actions.
 - Keep public names and legacy aliases compatible unless removal is intentional. Instructions and skills must reference callable tool names and the actual lifecycle.
 - Follow user override and model/runtime validation consistently. Check malformed input, missing callback, denied context, and partial failure paths.

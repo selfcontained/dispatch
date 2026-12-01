@@ -221,8 +221,6 @@ type Live = {
   /** Keep later prompts behind an outstanding scoped cancellation. */
   deliveryInterrupts: Map<number, Promise<void>>;
   turnOpen: boolean;
-  /** The open turn is one the engine started itself, not a prompt's. */
-  selfStarted: boolean;
   turnBlockIds: Set<string>;
   turnSeq: number | undefined;
   interruptedTurnSeq: number | undefined;
@@ -548,7 +546,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           ended = true;
           if (accepted) for (const w of batch) w.resolveSettled();
         };
-        entry.settleWaiters.push(onSettle);
         /** The batch was not consumed: put it back to go out after this turn. */
         const requeue = async () => {
           await batch[0]?.onDeferred?.();
@@ -601,6 +598,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
             }
             continue;
           }
+          // Pre-submit storage hooks may overlap a complete engine turn. Only
+          // dispatched input owns a settlement waiter for the turn it joins.
+          entry.settleWaiters.push(onSettle);
           if (steering) {
             const outcome = await entry.client.steer(id, text, source);
             if (outcome === "promptRequired") {
@@ -679,17 +679,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       entry.conversation =
         event.state === "started" ? event.source?.conversation : undefined;
       if (event.state === "settled") {
-        // A turn the engine started itself settles no prompt: one submitted
-        // meanwhile waits behind it and settles with its own turn.
-        if (!entry.selfStarted) {
-          const waiters = entry.settleWaiters;
-          entry.settleWaiters = [];
-          for (const resolve of waiters) resolve();
-        }
+        // These waiters belong to dispatched input, including steering that
+        // was accepted into an engine-started turn. Queued prompts have no
+        // waiter until dispatch; deferred prompts remove theirs on requeue.
+        const waiters = entry.settleWaiters;
+        entry.settleWaiters = [];
+        for (const resolve of waiters) resolve();
         void pump(agentId, entry);
       }
-      entry.selfStarted =
-        event.state === "started" && event.source?.source === "engine";
     }
     if (
       event.type === "update" &&
@@ -735,7 +732,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       pending: 0,
       deliveryInterrupts: new Map(),
       turnOpen: false,
-      selfStarted: false,
       turnBlockIds: new Set(),
       turnSeq: undefined,
       interruptedTurnSeq: undefined,
@@ -790,7 +786,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           );
         }
         entry.turnOpen = welcome.turn !== null;
-        entry.selfStarted = welcome.turn?.source?.source === "engine";
         entry.turnSeq = welcome.turn?.seq;
         entry.turnBlockIds = new Set(sourceBlockIds(welcome.turn?.source));
         entry.conversation = welcome.turn?.source?.conversation;
