@@ -145,7 +145,15 @@ export function useTemplateDraft(
       onPromptChange: (value: string) =>
         setDraft((prev) => ({ ...prev, prompt: value })),
       onAgentTypeChange: (value: AgentType) =>
-        setDraft((prev) => ({ ...prev, agentType: value, effort: null })),
+        setDraft((prev) => ({
+          ...prev,
+          agentType: value,
+          effort: null,
+          fullAccess:
+            value === "antigravity" && prev.agentType !== value
+              ? false
+              : prev.fullAccess,
+        })),
       onPersonaChange: (value: string | null) =>
         setDraft((prev) => ({ ...prev, persona: value })),
       onEffortChange: (value: Effort | null) =>

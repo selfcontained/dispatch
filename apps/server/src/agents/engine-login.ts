@@ -136,6 +136,7 @@ export type EngineLoginDeps = {
 };
 
 export type LoginScriptOptions = {
+  engine?: EngineLoginEngine;
   /** The life the login's process group gets even if this server dies. */
   ttlSeconds?: number;
   /**
@@ -204,7 +205,15 @@ function shellCommand(
   args: string[],
   opts?: LoginScriptOptions
 ): { bin: string; args: string[] } {
-  return loginShellCommand(loginScript(bin, args, opts));
+  const command = loginScript(bin, args, opts);
+  // Apply this after the login shell loads profiles and ~/.dispatch/env.
+  if (opts?.engine === "antigravity") {
+    command.unshift(
+      "/usr/bin/env",
+      `AGY_CLI_DISABLE_AUTO_UPDATE=${ANTIGRAVITY_PROCESS_ENV.AGY_CLI_DISABLE_AUTO_UPDATE}`
+    );
+  }
+  return loginShellCommand(command);
 }
 
 function killGroup(pid: number): void {
@@ -317,14 +326,12 @@ export class EngineLogins {
       );
     }
     const command = this.command(bin, args, {
+      engine,
       ttlSeconds: LOGIN_TTL_MS / 1000 + 60,
       ...(entry.stageDir ? { stageDir: entry.stageDir } : {}),
     });
     const child = spawn(command.bin, command.args, {
-      env:
-        engine === "antigravity"
-          ? { ...this.env, ...ANTIGRAVITY_PROCESS_ENV }
-          : this.env,
+      env: this.env,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -402,10 +409,7 @@ export class EngineLogins {
     if (!bin) return { engine, installed: false, signedIn: false };
     if (engine === "antigravity") {
       // The account model listing requires sign-in and consumes no model turn.
-      const { code, output } = await this.run(bin, ["models"], {
-        ...this.env,
-        ...ANTIGRAVITY_PROCESS_ENV,
-      });
+      const { code, output } = await this.run(bin, ["models"], engine);
       const signedIn =
         code === 0
           ? true
@@ -552,13 +556,13 @@ export class EngineLogins {
   private run(
     bin: string,
     args: string[],
-    env = this.env
+    engine?: EngineLoginEngine
   ): Promise<{ code: number | null; output: string }> {
-    const command = this.command(bin, args);
+    const command = this.command(bin, args, { engine });
     return new Promise((resolve) => {
       let output = "";
       const child = spawn(command.bin, command.args, {
-        env,
+        env: this.env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);

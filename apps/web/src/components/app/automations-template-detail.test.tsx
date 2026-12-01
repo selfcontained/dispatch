@@ -13,6 +13,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
 
+import type { ComponentProps } from "react";
+import type { TemplateConfigFields } from "./automations-form-fields";
 import { TemplateDetailPane } from "./automations-template-detail";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
@@ -23,7 +25,23 @@ vi.mock("@/hooks/use-agent-model-catalog", () => ({
   useAgentModelCatalog: () => ({ normalizeModel: (model: unknown) => model }),
 }));
 vi.mock("@/components/app/automations-form-fields", () => ({
-  TemplateConfigFields: () => null,
+  TemplateConfigFields: (
+    props: ComponentProps<typeof TemplateConfigFields>
+  ) => (
+    <>
+      <button onClick={() => props.onAgentTypeChange("antigravity")}>
+        Choose Antigravity
+      </button>
+      <label>
+        Full Access
+        <input
+          type="checkbox"
+          checked={props.fullAccess ?? false}
+          onChange={(e) => props.onFullAccessChange(e.target.checked)}
+        />
+      </label>
+    </>
+  ),
 }));
 vi.mock("@/components/app/duplicate-template-dialog", () => ({
   DuplicateTemplateDialog: () => null,
@@ -83,3 +101,52 @@ it("shows a failed delete in the dialog and can retry it", async () => {
   await waitFor(() => expect(screen.getByText("Templates home")).toBeTruthy());
   expect(attempts).toBe(2);
 });
+
+it.each([false, true])(
+  "saves the explicit Antigravity access decision %s when switching an OpenCode template",
+  async (optIn) => {
+    const template = {
+      id: "tpl_access",
+      name: "Task template",
+      directory: "/repo",
+      agentType: "opencode",
+      fullAccess: true,
+    };
+    const saved = vi.fn();
+    vi.mocked(api).mockImplementation(async (_url, init) => {
+      if (init?.method === "PATCH") {
+        saved(JSON.parse(String(init.body)));
+        return template;
+      }
+      return [template];
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/automations/templates/tpl_access"]}>
+          <Routes>
+            <Route
+              path="/automations/templates/:templateId"
+              element={
+                <TemplateDetailPane
+                  enabledAgentTypes={["opencode", "antigravity"]}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Choose Antigravity" })
+    );
+    const access = screen.getByRole("checkbox", { name: "Full Access" });
+    expect(access).toHaveProperty("checked", false);
+    if (optIn) fireEvent.click(access);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toHaveBeenCalledWith(
+        expect.objectContaining({ agentType: "antigravity", fullAccess: optIn })
+      )
+    );
+  }
+);

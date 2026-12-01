@@ -101,7 +101,6 @@ describe("EngineLogins", () => {
       `
 const mode = process.env.FAKE_LOGIN_MODE;
 const args = process.argv.slice(2).join(" ");
-if ((args === "models" || args === "acp --login") && process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") process.exit(3);
 if (mode === "fail") {
   console.error("Error: could not reach the sign-in service");
   process.exit(1);
@@ -204,6 +203,31 @@ if (mode === "fail") {
       });
     }
   );
+
+  it("suppresses background updates after the login shell loads runner overrides", async () => {
+    const runnerHome = mkdtempSync(path.join(dir, "runner-"));
+    mkdirSync(path.join(runnerHome, ".dispatch"));
+    writeFileSync(
+      path.join(runnerHome, ".dispatch/env"),
+      "export AGY_CLI_DISABLE_AUTO_UPDATE=false\nexport FIXTURE_PROFILE_LOADED=yes\n"
+    );
+    const agy = path.join(runnerHome, "agy");
+    writeFileSync(
+      agy,
+      '#!/bin/sh\n[ "$FIXTURE_PROFILE_LOADED" = yes ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 5\ncase "$*" in "acp --login") exit 0;; models) echo fixture;; *) exit 2;; esac\n',
+      { mode: 0o755 }
+    );
+    logins = new EngineLogins({
+      resolveBin: async () => agy,
+      env: { ...process.env, HOME: runnerHome, ZDOTDIR: runnerHome },
+    });
+    expect(await logins.status("antigravity")).toMatchObject({
+      signedIn: true,
+    });
+    expect(await logins.start("antigravity")).toMatchObject({
+      status: "succeeded",
+    });
+  });
 
   it("confirms an already signed-in Antigravity CLI that exits before printing a link", async () => {
     logins = make("fake", { mode: "already-signed-in", linkTimeoutMs: 600 });
