@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_PROCESS_ENV } from "./acp/engine-spec.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -320,7 +321,10 @@ export class EngineLogins {
       ...(entry.stageDir ? { stageDir: entry.stageDir } : {}),
     });
     const child = spawn(command.bin, command.args, {
-      env: this.env,
+      env:
+        engine === "antigravity"
+          ? { ...this.env, ...ANTIGRAVITY_PROCESS_ENV }
+          : this.env,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -398,7 +402,10 @@ export class EngineLogins {
     if (!bin) return { engine, installed: false, signedIn: false };
     if (engine === "antigravity") {
       // The account model listing requires sign-in and consumes no model turn.
-      const { code, output } = await this.run(bin, ["models"]);
+      const { code, output } = await this.run(bin, ["models"], {
+        ...this.env,
+        ...ANTIGRAVITY_PROCESS_ENV,
+      });
       const signedIn =
         code === 0
           ? true
@@ -470,6 +477,11 @@ export class EngineLogins {
     }
     if (entry.view.engine === "antigravity") {
       // An already authenticated CLI can exit before asking for a code.
+      this.arm(
+        entry,
+        VERIFY_TIMEOUT_MS,
+        "Could not verify Antigravity sign-in in time."
+      );
       const signedIn =
         entry.view.status === "verifying" ||
         (await this.status("antigravity").catch(() => null))?.signedIn === true;
@@ -539,13 +551,14 @@ export class EngineLogins {
 
   private run(
     bin: string,
-    args: string[]
+    args: string[],
+    env = this.env
   ): Promise<{ code: number | null; output: string }> {
     const command = this.command(bin, args);
     return new Promise((resolve) => {
       let output = "";
       const child = spawn(command.bin, command.args, {
-        env: this.env,
+        env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);

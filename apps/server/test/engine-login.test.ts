@@ -101,6 +101,7 @@ describe("EngineLogins", () => {
       `
 const mode = process.env.FAKE_LOGIN_MODE;
 const args = process.argv.slice(2).join(" ");
+if ((args === "models" || args === "acp --login") && process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") process.exit(3);
 if (mode === "fail") {
   console.error("Error: could not reach the sign-in service");
   process.exit(1);
@@ -114,6 +115,7 @@ if (mode === "fail") {
   });
 } else if (args === "models") {
   if (mode === "unsigned") {console.error("Please sign in to view available models.");process.exit(1);}
+  if (mode === "already-signed-in") await new Promise(resolve => setTimeout(resolve, 900));
   console.log("gemini-4-hydrogen");
 } else if (args === "acp --login") {
   if (mode === "already-signed-in") process.exit(0);
@@ -204,7 +206,7 @@ if (mode === "fail") {
   );
 
   it("confirms an already signed-in Antigravity CLI that exits before printing a link", async () => {
-    logins = make("fake", { mode: "already-signed-in" });
+    logins = make("fake", { mode: "already-signed-in", linkTimeoutMs: 600 });
     expect(await logins.start("antigravity")).toMatchObject({
       status: "succeeded",
     });

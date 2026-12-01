@@ -3,6 +3,18 @@ import { describe, expect, it } from "vitest";
 import { engineSpecFor } from "../src/agents/acp/engine-spec.js";
 
 describe("engineSpecFor", () => {
+  it("disables Antigravity background upgrades for both access modes", () => {
+    for (const access of [true, false]) {
+      expect(
+        engineSpecFor(
+          "antigravity",
+          { claudeBin: "", codexBin: null, antigravityBin: "/bin/agy" },
+          access
+        ).env.AGY_CLI_DISABLE_AUTO_UPDATE
+      ).toBe("true");
+    }
+  });
+
   it("runs native OpenCode ACP and routes approvals through Dispatch", () => {
     const bins = { claudeBin: "", codexBin: null, opencodeBin: "/x/opencode" };
     const spec = engineSpecFor("opencode", bins, false);

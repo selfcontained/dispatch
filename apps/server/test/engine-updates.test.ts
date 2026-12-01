@@ -71,7 +71,9 @@ async function fixture(extra = "prefix") {
 describe("selected installation", () => {
   it("runs agy update only for the official user-owned native location", async () => {
     const f = await fixture(".local");
-    const bin = await f.file("bin/agy", "#!/bin/sh\necho '1.5.21'\n");
+    const versionScript = (version: string) =>
+      `#!/bin/sh\n[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 1\necho ${version}\n`;
+    const bin = await f.file("bin/agy", versionScript("1.5.21"));
     const status = { ...f.status, id: "antigravity" as const, path: bin };
     expect(await inspectInstallation(status, f.home)).toMatchObject({
       source: "native",
@@ -85,7 +87,7 @@ describe("selected installation", () => {
       vi.fn(async () => new Response(JSON.stringify({ version: "1.6.0" })))
     );
     const runner = vi.fn(async () => {
-      await f.file("bin/agy", "#!/bin/sh\necho 1.6.0\n");
+      await f.file("bin/agy", versionScript("1.6.0"));
       return { exitCode: 0, stdout: "Updated", stderr: "" };
     });
     expect(
@@ -100,7 +102,13 @@ describe("selected installation", () => {
         runner
       )
     ).toMatchObject({ success: true, engine: { version: "1.6.0" } });
-    expect(runner).toHaveBeenCalledWith(bin, ["update"], expect.anything());
+    expect(runner).toHaveBeenCalledWith(
+      bin,
+      ["update"],
+      expect.not.objectContaining({
+        env: expect.objectContaining({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+      })
+    );
     const override = await f.file("other/agy", "custom");
     expect(
       (await inspectInstallation({ ...status, path: override }, f.home))

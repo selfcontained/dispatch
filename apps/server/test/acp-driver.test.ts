@@ -1051,19 +1051,44 @@ describe("AcpDriver", () => {
       expect(projectApprovedTool).not.toHaveBeenCalled();
     }
   );
-  it("keeps startup settings private when a saved Antigravity effort is unavailable on resume", async () => {
-    const { driver } = driverWith(
+  it("keeps a failed effort pin private and resumes the same conversation on an explicit default-effort retry", async () => {
+    const fixture = () =>
       createFakeAcpAgent({
         configOptions: recordedOptions as acp.SessionConfigOption[],
-      })
-    );
+      });
+    const first = fixture();
+    const retry = fixture();
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(first.child)
+      .mockReturnValueOnce(retry.child);
+    const driver = new AcpDriver({ spawn, resolveBinary, logger });
     const events: DriverEvent[] = [];
     driver.onEvent((event) => events.push(event));
     await expect(
       driver.start(launch({ sessionId: "saved", effort: "max" }, "antigravity"))
-    ).rejects.toThrow('does not support effort "max"');
+    ).rejects.toThrow(
+      /does not support effort "max".*Resume with default effort/
+    );
     expect(events.filter((event) => event.type === "config")).toEqual([]);
     expect(driver.getConfigOptions("agt_1")).toBeNull();
+    const resumed = await driver.start(
+      launch({ sessionId: "saved" }, "antigravity")
+    );
+    try {
+      expect(resumed).toEqual({ sessionId: "saved", resumed: true });
+      expect(retry.seen.newSession).toHaveLength(0);
+      expect(driver.getConfigOptions("agt_1")).toContainEqual(
+        expect.objectContaining({
+          category: "thought_level",
+          currentValue: "high",
+        })
+      );
+      await driver.prompt("agt_1", "hello");
+      expect(retry.seen.prompts).toHaveLength(1);
+    } finally {
+      await driver.stop("agt_1");
+    }
   });
   it("rejects restricted Antigravity launches without default mode", async () => {
     const { driver } = driverWith(createFakeAcpAgent());

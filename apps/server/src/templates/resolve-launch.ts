@@ -50,7 +50,11 @@ export function resolveTemplateLaunch(
       model
     ),
     persona: template.persona ?? null,
-    fullAccess: agentType === "opencode" || (template.fullAccess ?? false),
+    // OpenCode requires Full Access. Its forced value carries no consent for agy.
+    fullAccess:
+      agentType === "opencode" ||
+      ((agentType !== "antigravity" || template.agentType !== "opencode") &&
+        (template.fullAccess ?? false)),
     useWorktree: workspace.useWorktree,
     baseBranch,
     branchName,

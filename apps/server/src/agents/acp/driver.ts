@@ -993,7 +993,19 @@ export class AcpDriver {
           },
           launch.agentId,
           engine.id,
-          launch.effort
+          launch.effort,
+          session.resumed
+            ? {
+                onError(error) {
+                  const message =
+                    error instanceof Error ? error.message : String(error);
+                  throw new Error(
+                    `${message} To keep this conversation with the engine’s effort, choose Resume with default effort in the agent details.`,
+                    { cause: error }
+                  );
+                },
+              }
+            : undefined
         );
       }
       if (

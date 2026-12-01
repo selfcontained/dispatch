@@ -1,3 +1,7 @@
+import { useMutation } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
 import { AgentPreview } from "./agent-preview";
 import React from "react";
 import { AssignedTaskRow } from "./assigned-task-row";
@@ -170,6 +174,12 @@ export function AgentCardDetails({
         mono
       />
 
+      {agent.type === "antigravity" &&
+        agent.status === "error" &&
+        agent.cliSessionId &&
+        agent.requestedEffort && (
+          <ResumeWithDefaultEffort key={agent.id} agentId={agent.id} />
+        )}
       {agent.persona ? (
         <div className="space-y-0.5">
           <CompactMetaRow
@@ -197,6 +207,34 @@ export function AgentCardDetails({
           </span>
         </Hint>
       ) : null}
+    </div>
+  );
+}
+
+function ResumeWithDefaultEffort({ agentId }: { agentId: string }) {
+  const retry = useMutation({
+    mutationFn: () =>
+      api(`/api/v1/agents/${agentId}/start`, {
+        method: "POST",
+        body: JSON.stringify({ useEngineEffort: true }),
+      }),
+  });
+  return (
+    <div className="space-y-2">
+      <p>
+        Let Antigravity choose the effort for this conversation on future
+        launches.
+      </p>
+      <Button
+        size="sm"
+        pending={retry.isPending}
+        onClick={() => retry.mutate()}
+      >
+        Resume with default effort
+      </Button>
+      {retry.isError && (
+        <Alert title="Couldn’t resume the agent." error={retry.error} />
+      )}
     </div>
   );
 }

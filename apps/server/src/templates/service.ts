@@ -145,6 +145,12 @@ export class TemplateService {
     if (!existing) throw new Error(`Template "${id}" not found.`);
     if ((input.agentType ?? existing.agentType) === "opencode")
       input = { ...input, fullAccess: true };
+    else if (
+      existing.agentType === "opencode" &&
+      input.agentType === "antigravity" &&
+      input.fullAccess === undefined
+    )
+      input = { ...input, fullAccess: false };
     assertAccessCeiling(
       existing.fullAccess || input.fullAccess === true,
       callerFullAccess

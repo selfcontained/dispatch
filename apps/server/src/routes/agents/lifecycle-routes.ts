@@ -150,8 +150,18 @@ export async function registerAgentLifecycleRoutes(
     const params = request.params as { id?: string };
     const id = params.id ?? "";
 
+    const body = request.body as { useEngineEffort?: unknown } | undefined;
+    if (
+      body?.useEngineEffort !== undefined &&
+      typeof body.useEngineEffort !== "boolean"
+    )
+      return reply
+        .code(400)
+        .send({ error: "useEngineEffort must be a boolean." });
     try {
-      const agent = await deps.agentManager.startAgent(id);
+      const agent = body?.useEngineEffort
+        ? await deps.agentManager.startAgent(id, true)
+        : await deps.agentManager.startAgent(id);
       deps.publishUiEvent({
         type: "agent.upsert",
         agent: deps.withStreamFlag(agent),

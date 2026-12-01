@@ -186,6 +186,7 @@ function auditAntigravity(): void {
   const binary = process.env.DISPATCH_ANTIGRAVITY_BIN ?? "agy";
   try {
     const listed = execFileSync(binary, ["models"], {
+      env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
       encoding: "utf8",
       timeout: 15000,
     });

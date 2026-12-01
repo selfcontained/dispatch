@@ -2232,16 +2232,32 @@ export class AgentManager {
     }
   }
 
-  async startAgent(id: string): Promise<AgentRecord> {
-    return this.serializeLifecycle(id, () => this.claimAndStartAgent(id));
-  }
-  private async claimAndStartAgent(id: string): Promise<AgentRecord> {
-    const claimed = await this.pool.query(
-      `UPDATE agents SET status = 'creating', last_error = NULL, updated_at = NOW()
-       WHERE id = $1 AND status NOT IN ('creating', 'stopping', 'archiving') AND deleted_at IS NULL RETURNING id`,
-      [id]
+  async startAgent(id: string, useEngineEffort = false): Promise<AgentRecord> {
+    return this.serializeLifecycle(id, () =>
+      this.claimAndStartAgent(id, useEngineEffort)
     );
-    if (claimed.rows.length === 0) return this.getRequiredAgent(id);
+  }
+  private async claimAndStartAgent(
+    id: string,
+    useEngineEffort = false
+  ): Promise<AgentRecord> {
+    const claimed = await this.pool.query(
+      `UPDATE agents SET status = 'creating', last_error = NULL, updated_at = NOW(),
+         requested_effort = CASE WHEN $2 THEN NULL ELSE requested_effort END
+       WHERE id = $1 AND status NOT IN ('creating', 'stopping', 'archiving') AND deleted_at IS NULL
+         AND (NOT $2 OR (type = 'antigravity' AND status = 'error' AND cli_session_id IS NOT NULL))
+       RETURNING id`,
+      [id, useEngineEffort]
+    );
+    if (claimed.rows.length === 0) {
+      const agent = await this.getRequiredAgent(id);
+      if (useEngineEffort)
+        throw new AgentError(
+          "Only a failed Antigravity session can resume with default effort.",
+          409
+        );
+      return agent;
+    }
     return this.startAgentClaimed(id);
   }
 

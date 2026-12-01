@@ -480,3 +480,27 @@ it("normalizes saved restricted templates and task runtime overrides to OpenCode
     ).fullAccess
   ).toBe(true);
 });
+
+it.each([undefined, false, true])(
+  "uses the explicit access decision %s when editing an OpenCode template into Antigravity",
+  async (fullAccess) => {
+    const existing = buildTemplate({ agentType: "opencode", fullAccess: true });
+    const service = new TemplateService(
+      {} as never,
+      {} as never,
+      { info: vi.fn() } as never
+    );
+    vi.spyOn(service.store, "getTemplate").mockResolvedValue(existing);
+    const update = vi
+      .spyOn(service.store, "updateTemplate")
+      .mockResolvedValue(existing);
+    await service.updateTemplate(existing.id, {
+      agentType: "antigravity",
+      fullAccess,
+    });
+    expect(update).toHaveBeenCalledWith(
+      existing.id,
+      expect.objectContaining({ fullAccess: fullAccess ?? false })
+    );
+  }
+);

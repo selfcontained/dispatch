@@ -17,14 +17,19 @@ export function isAcpEngine(type: AgentType | string): type is AcpEngineId {
   return (ACP_ENGINE_IDS as readonly string[]).includes(type);
 }
 
+// Only the durable Settings update operation should replace a runner executable.
+export const ANTIGRAVITY_PROCESS_ENV = {
+  AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+} as const;
+
 export type EngineBins = {
   /** Absolute path to the host's `claude`, for `CLAUDE_CODE_EXECUTABLE`. */
   claudeBin: string;
   /** Absolute path to the host's `codex`, for `CODEX_PATH`. */
   codexBin: string | null;
-  /** OpenCode provides its own native ACP command. */
-  antigravityBin?: string | null;
+  /** These engines provide their own native ACP command. */
   opencodeBin?: string | null;
+  antigravityBin?: string | null;
   /**
    * Runs the adapter instead of this binary's own mode. Only the tests set
    * it, to stand a fake engine in place of a real one.
@@ -142,7 +147,7 @@ export function engineSpecFor(
           ...command.args,
           ...(fullAccess ? ["--dangerously-skip-permissions"] : []),
         ],
-        env: {},
+        env: ANTIGRAVITY_PROCESS_ENV,
         personaDelivery: "first_prompt",
         fullAccess: { kind: fullAccess ? "args" : "approval" },
         verifyAntigravityApprovals: !fullAccess && !bins.adapter,

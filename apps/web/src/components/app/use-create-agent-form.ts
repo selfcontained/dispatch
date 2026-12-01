@@ -27,6 +27,7 @@ import {
 import { type Agent } from "@/components/app/types";
 import { useStartupAttachments } from "@/components/app/use-startup-attachments";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
+import { useEngines } from "@/hooks/use-engines";
 import { useSystemDefaults } from "@/hooks/use-system-defaults";
 import { type AgentType } from "@/lib/agent-types";
 import { api } from "@/lib/api";
@@ -137,7 +138,7 @@ export function useCreateAgentForm({
     persona: createPersona,
     setPersona: setCreatePersona,
     fullAccess: savedCreateFullAccess,
-    setFullAccess: setCreateFullAccess,
+    setFullAccess: setSavedFullAccess,
     useWorktree: createUseWorktree,
     setUseWorktree: setCreateUseWorktree,
     baseBranch: createBaseBranch,
@@ -147,7 +148,20 @@ export function useCreateAgentForm({
     model: createModel,
     setModel: setCreateModel,
   } = useCreateAgentPrefs(createCwd, createType);
-  const createFullAccess = createType === "opencode" || savedCreateFullAccess;
+  const [antigravityFullAccess, setAntigravityFullAccess] = useState(false);
+  const createFullAccess =
+    createType === "antigravity"
+      ? antigravityFullAccess
+      : createType === "opencode" || savedCreateFullAccess;
+  const setCreateFullAccess =
+    createType === "antigravity"
+      ? setAntigravityFullAccess
+      : setSavedFullAccess;
+  const { engines } = useEngines();
+  const compatibilityError = engines.find(
+    (engine) => engine.id === createType
+  )?.compatibilityError;
+  const launchReady = locationReady && !compatibilityError;
   const {
     options: modelOptions,
     defaultModel,
@@ -263,15 +277,16 @@ export function useCreateAgentForm({
   }, []);
 
   const enterContextStep = useCallback(() => {
+    if (!launchReady) return;
     setSubmitError(undefined);
     setStep("context");
-  }, []);
+  }, [launchReady]);
 
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const cwd = createCwd.trim();
-      if (!cwd || !locationReady) return;
+      if (!cwd || !launchReady) return;
 
       setCreating(true);
       setSubmitError(undefined);
@@ -351,7 +366,7 @@ export function useCreateAgentForm({
     },
     [
       createBaseBranch,
-      locationReady,
+      launchReady,
       createCwd,
       createProjectId,
       createFullAccess,
@@ -378,6 +393,8 @@ export function useCreateAgentForm({
     submitError,
     createProjectId,
     locationReady,
+    launchReady,
+    compatibilityError,
     lastProjectId: locationPref?.projectId,
     setCreateProjectId,
     step,
@@ -387,6 +404,7 @@ export function useCreateAgentForm({
     setCreateName,
     createType,
     setCreateType: (type: AgentType) => {
+      if (type !== createType) setAntigravityFullAccess(false);
       setCreateType(type);
       setCreateEffort(null);
     },

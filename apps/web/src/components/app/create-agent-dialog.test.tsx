@@ -124,6 +124,7 @@ it("pins an explicitly selected Antigravity model even when it is the reported d
     expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
       type: "antigravity",
       model: "antigravity-second",
+      fullAccess: false,
     });
   });
 });
@@ -162,3 +163,70 @@ it("replaces the empty fallback when the open dialog receives a learned catalog"
   await within(model).findByText("opencode Second");
   expect(model).toHaveProperty("disabled", false);
 });
+
+it("requires an explicit Antigravity access choice and keeps it visible on the context step", async () => {
+  localStorage.setItem("dispatch:fullAccess:/repo", "true");
+  mount("antigravity");
+  const name = /Start in full access mode/;
+  const toggle = await screen.findByRole("checkbox", { name });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByTestId("create-agent-with-context"));
+  await screen.findByTestId("create-agent-context-form");
+  expect(
+    screen.getByRole("checkbox", { name }).getAttribute("aria-checked")
+  ).toBe("true");
+  expect(screen.getByText(/Skip permission prompts/)).toBeDefined();
+  fireEvent.submit(screen.getByTestId("create-agent-context-form"));
+  await waitFor(() => {
+    const request = vi
+      .mocked(api)
+      .mock.calls.find(
+        ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
+      );
+    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+      type: "antigravity",
+      fullAccess: true,
+    });
+  });
+});
+
+it.each(["config", "context"])(
+  "blocks form submission when Antigravity becomes incompatible on the %s step",
+  async (step) => {
+    const client = mount("antigravity");
+    await screen.findByRole("checkbox", { name: /Start in full access mode/ });
+    if (step === "context")
+      fireEvent.click(screen.getByTestId("create-agent-with-context"));
+    await act(async () =>
+      client.setQueryData(["system-engines"], {
+        engines: [
+          {
+            id: "antigravity",
+            installed: true,
+            compatibilityError: "Update agy to 1.5.0 or newer.",
+          },
+        ],
+      })
+    );
+    await screen.findByText("Update agy to 1.5.0 or newer.");
+    const prefix = step === "context" ? "create-agent-context" : "create-agent";
+    expect(screen.getByTestId(prefix + "-submit")).toHaveProperty(
+      "disabled",
+      true
+    );
+    if (step === "config")
+      expect(screen.getByTestId("create-agent-with-context")).toHaveProperty(
+        "disabled",
+        true
+      );
+    fireEvent.submit(screen.getByTestId(prefix + "-form"));
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.some(
+          ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
+        )
+    ).toBe(false);
+  }
+);
