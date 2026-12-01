@@ -54,7 +54,7 @@ export function SidebarNavBar({
 
   return (
     <TooltipProvider delayDuration={120}>
-      <div className="flex items-center justify-around border-t border-edge pt-5 pb-safe-5 md:pt-3">
+      <div className="flex items-center justify-around border-t border-edge pt-5 pb-safe-5">
         {items.map(({ id, icon: Icon, label }) => (
           <IconButton
             key={id}
