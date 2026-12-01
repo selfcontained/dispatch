@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   engineSpecFor,
@@ -46,6 +46,20 @@ function launch(
     env: { PATH: "/usr/bin", HOME: "/home/u" },
     ...overrides,
   };
+}
+
+async function antigravityHome(toolPermission?: string) {
+  const home = await mkdtemp(path.join(os.tmpdir(), "agy-permissions-"));
+  onTestFinished(() => rm(home, { recursive: true, force: true }));
+  if (toolPermission) {
+    const dir = path.join(home, ".gemini", "antigravity-cli");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      path.join(dir, "settings.json"),
+      JSON.stringify({ toolPermission })
+    );
+  }
+  return home;
 }
 
 function driverWith(fake: ReturnType<typeof createFakeAcpAgent>) {
@@ -963,7 +977,11 @@ describe("AcpDriver", () => {
       const { driver } = driverWith(fake);
       await driver.start(
         launch(
-          { sessionId, engine: engineSpecFor("antigravity", bins, false) },
+          {
+            sessionId,
+            engine: engineSpecFor("antigravity", bins, false),
+            env: { HOME: await antigravityHome("strict") },
+          },
           "antigravity"
         )
       );
@@ -991,32 +1009,46 @@ describe("AcpDriver", () => {
   it.each([null, "saved"])(
     "refuses restricted session %s before spawning with a permissive runner policy",
     async (sessionId) => {
-      const home = await mkdtemp(path.join(os.tmpdir(), "agy-permissions-"));
-      try {
-        const dir = path.join(home, ".gemini", "antigravity-cli");
-        await mkdir(dir, { recursive: true });
-        await writeFile(
-          path.join(dir, "settings.json"),
-          JSON.stringify({ toolPermission: "always-proceed" })
-        );
-        const fake = createFakeAcpAgent();
-        const { driver } = driverWith(fake);
-        await expect(
-          driver.start(
-            launch(
-              {
-                sessionId,
-                engine: engineSpecFor("antigravity", bins, false),
-                env: { HOME: home },
-              },
-              "antigravity"
-            )
+      const fake = createFakeAcpAgent();
+      const { driver } = driverWith(fake);
+      await expect(
+        driver.start(
+          launch(
+            {
+              sessionId,
+              engine: engineSpecFor("antigravity", bins, false),
+              env: { HOME: await antigravityHome("always-proceed") },
+            },
+            "antigravity"
           )
-        ).rejects.toThrow("Strict tool permissions");
-        expect(fake.seen.initialize).toEqual([]);
-      } finally {
-        await rm(home, { recursive: true, force: true });
-      }
+        )
+      ).rejects.toThrow("Strict tool permissions");
+      expect(fake.seen.initialize).toEqual([]);
+    }
+  );
+  it.each([undefined, "request-review"])(
+    "rejects a project-approved tool even when the CLI-local policy %s has no allow rules",
+    async (policy) => {
+      // This fake has a project-wide tool grant: it could call the tool without asking the ACP client.
+      const projectApprovedTool = vi.fn(async () => "end_turn" as const);
+      const fake = createFakeAcpAgent({
+        turn: projectApprovedTool,
+        configOptions: recordedOptions as acp.SessionConfigOption[],
+      });
+      const { driver } = driverWith(fake);
+      await expect(
+        driver.start(
+          launch(
+            {
+              engine: engineSpecFor("antigravity", bins, false),
+              env: { HOME: await antigravityHome(policy) },
+            },
+            "antigravity"
+          )
+        )
+      ).rejects.toThrow("Strict tool permissions");
+      expect(fake.seen.newSession).toEqual([]);
+      expect(projectApprovedTool).not.toHaveBeenCalled();
     }
   );
   it("keeps startup settings private when a saved Antigravity effort is unavailable on resume", async () => {
@@ -1038,7 +1070,10 @@ describe("AcpDriver", () => {
     await expect(
       driver.start(
         launch(
-          { engine: engineSpecFor("antigravity", bins, false) },
+          {
+            engine: engineSpecFor("antigravity", bins, false),
+            env: { HOME: await antigravityHome("strict") },
+          },
           "antigravity"
         )
       )

@@ -188,7 +188,11 @@ function CreateAgentDialogContent({
             {form.createType !== "opencode" && (
               <OptionCard
                 label="Start in full access mode"
-                description="Skip permission prompts. Turn off to require approvals."
+                description={
+                  form.createType === "antigravity" && !form.createFullAccess
+                    ? "Approvals require Strict tool permissions in agy /config on the runner."
+                    : "Skip permission prompts. Turn off to require approvals."
+                }
               >
                 <Checkbox
                   checked={form.createFullAccess}
