@@ -43,15 +43,16 @@ vi.mock("../src/personas/loader.js", async (importOriginal) => ({
 }));
 
 vi.mock("../src/agent-type-settings.js", () => ({
-  CLI_AGENT_TYPES: ["claude", "codex", "cursor", "opencode"],
+  CLI_AGENT_TYPES: ["claude", "codex", "cursor", "opencode", "antigravity"],
   getEnabledAgentTypes: vi.fn(async () => [
     "claude",
     "codex",
     "cursor",
     "opencode",
+    "antigravity",
   ]),
   isCliAgentType: vi.fn((t: string) =>
-    ["claude", "codex", "cursor", "opencode"].includes(t)
+    ["claude", "codex", "cursor", "opencode", "antigravity"].includes(t)
   ),
 }));
 
@@ -1391,6 +1392,34 @@ describe("createMcpHandlers", () => {
       }
     );
 
+    it.each([undefined, false, true])(
+      "requires explicit MCP access consent %s on an Antigravity template override",
+      async (fullAccess) => {
+        vi.mocked(getEnabledAgentTypes).mockResolvedValueOnce(["antigravity"]);
+        deps.agentManager.getAgent.mockResolvedValue({
+          id: "agt_test1",
+          type: "claude",
+          cwd: "/repo",
+          fullAccess: true,
+        });
+        deps.templateService.getTemplate.mockResolvedValue(
+          templateRecord({ agentType: "opencode", fullAccess: true })
+        );
+        await handlers.launchAgent("agt_test1", {
+          name: "test",
+          prompt: "work",
+          templateId: "tmpl_123",
+          type: "antigravity",
+          fullAccess,
+        });
+        expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "antigravity",
+            fullAccess: fullAccess ?? false,
+          })
+        );
+      }
+    );
     it("does not grant template permissions unavailable to the parent", async () => {
       deps.templateService.getTemplate.mockResolvedValue(
         templateRecord({ fullAccess: true })

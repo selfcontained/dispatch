@@ -18,6 +18,14 @@ import {
 export { AGENT_TYPES, CLI_AGENT_TYPES };
 export type { AgentType, CliAgentType };
 
+/** A Full Access choice for a different engine does not authorize agy's bypass. */
+export function requiresFullAccessOptIn(
+  current: string,
+  next: string | undefined
+): boolean {
+  return next === "antigravity" && current !== next;
+}
+
 export function isCliAgentType(value: unknown): value is CliAgentType {
   return (
     typeof value === "string" && CLI_AGENT_TYPES.includes(value as CliAgentType)

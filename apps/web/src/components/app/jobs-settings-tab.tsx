@@ -28,7 +28,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type UpdateJobConfig, type Job } from "@/hooks/use-jobs";
-import { type AgentType, type CliAgentType } from "@/lib/agent-types";
+import {
+  requiresFullAccessOptIn,
+  type AgentType,
+  type CliAgentType,
+} from "@/lib/agent-types";
 import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Card } from "@/components/ui/card";
@@ -270,6 +274,8 @@ export function SettingsTab({
               value={agentType}
               agentTypes={enabledAgentTypes}
               onChange={(nextAgentType) => {
+                if (requiresFullAccessOptIn(agentType, nextAgentType))
+                  setFullAccess(false);
                 setAgentType(nextAgentType);
                 setModel(null);
                 setEffort(null);

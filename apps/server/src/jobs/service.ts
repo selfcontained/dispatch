@@ -1,3 +1,4 @@
+import { requiresFullAccessOptIn } from "../shared/agent-types.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { ProjectStore } from "../projects/store.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -769,6 +770,13 @@ export class JobService {
     const backingTemplate = existing.templateId
       ? await this.templateStore.getTemplate(existing.templateId)
       : null;
+    if (
+      input.fullAccess === undefined &&
+      (requiresFullAccessOptIn(existing.agentType, input.agentType) ||
+        (backingTemplate &&
+          requiresFullAccessOptIn(backingTemplate.agentType, input.agentType)))
+    )
+      input = { ...input, fullAccess: false };
     const projectId =
       input.projectId === undefined
         ? backingTemplate?.projectId

@@ -3,7 +3,7 @@ import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { TemplateConfigFieldsProps } from "@/components/app/automations-form-fields";
 import type { AddTemplateConfig, Template } from "@/hooks/use-templates";
-import type { AgentType } from "@/lib/agent-types";
+import { requiresFullAccessOptIn, type AgentType } from "@/lib/agent-types";
 
 /** The editable fields behind `<TemplateConfigFields>`, as a single value. */
 export interface TemplateDraft {
@@ -149,10 +149,9 @@ export function useTemplateDraft(
           ...prev,
           agentType: value,
           effort: null,
-          fullAccess:
-            value === "antigravity" && prev.agentType !== value
-              ? false
-              : prev.fullAccess,
+          fullAccess: requiresFullAccessOptIn(prev.agentType, value)
+            ? false
+            : prev.fullAccess,
         })),
       onPersonaChange: (value: string | null) =>
         setDraft((prev) => ({ ...prev, persona: value })),

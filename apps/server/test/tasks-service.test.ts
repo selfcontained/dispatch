@@ -3632,12 +3632,17 @@ describe("task template overrides", () => {
     });
   });
 
-  it.each(["column", "task"])(
-    "requires fresh access consent when a %s override switches an OpenCode template to Antigravity",
-    async (source) => {
+  it.each([
+    ["column", "opencode"],
+    ["task", "opencode"],
+    ["column", "claude"],
+    ["task", "codex"],
+  ] as const)(
+    "requires fresh access consent when a %s override switches a %s template to Antigravity",
+    async (source, agentType) => {
       selected = {
         ...selected!,
-        agentType: "opencode",
+        agentType,
         model: null,
         fullAccess: true,
       };

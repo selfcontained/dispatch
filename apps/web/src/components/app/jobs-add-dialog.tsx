@@ -33,6 +33,7 @@ import { type AddJobConfig } from "@/hooks/use-jobs";
 import {
   type AgentType,
   type CliAgentType,
+  requiresFullAccessOptIn,
   isCliAgentType,
 } from "@/lib/agent-types";
 import { cn } from "@/lib/utils";
@@ -204,6 +205,8 @@ export function AddJobFlow({
                 value={agentType}
                 agentTypes={enabledAgentTypes}
                 onChange={(nextAgentType) => {
+                  if (requiresFullAccessOptIn(agentType, nextAgentType))
+                    setFullAccess(false);
                   setAgentType(nextAgentType);
                   setModel(null);
                   setEffort(null);

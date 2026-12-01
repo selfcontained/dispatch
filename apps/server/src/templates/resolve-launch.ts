@@ -1,3 +1,4 @@
+import { requiresFullAccessOptIn } from "../shared/agent-types.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { AGENT_TYPES, type AgentType } from "../agent-type-settings.js";
@@ -50,10 +51,9 @@ export function resolveTemplateLaunch(
       model
     ),
     persona: template.persona ?? null,
-    // OpenCode requires Full Access. Its forced value carries no consent for agy.
     fullAccess:
       agentType === "opencode" ||
-      ((agentType !== "antigravity" || template.agentType !== "opencode") &&
+      (!requiresFullAccessOptIn(template.agentType, agentType) &&
         (template.fullAccess ?? false)),
     useWorktree: workspace.useWorktree,
     baseBranch,

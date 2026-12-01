@@ -997,6 +997,50 @@ describe("JobService", () => {
       await service.shutdown();
     });
 
+    it.each([
+      ["opencode", undefined],
+      ["claude", undefined],
+      ["codex", true],
+    ] as const)(
+      "updates the job and its backing template with fresh access consent from %s to Antigravity (%s)",
+      async (agentType, fullAccess) => {
+        const service = new JobService(
+          pool,
+          mockAgentManager,
+          mockLog,
+          mockConfig
+        );
+        try {
+          const job = await service.addJob({
+            name: `switch-${agentType}`,
+            directory: "/tmp/test-job-access",
+            prompt: "Task",
+            agentType,
+            fullAccess: true,
+          });
+          const updated = await service.updateJob({
+            jobId: job.id,
+            agentType: "antigravity",
+            fullAccess,
+          });
+          expect(updated).toMatchObject({
+            agentType: "antigravity",
+            fullAccess: fullAccess ?? false,
+          });
+          const { rows } = await pool.query(
+            "SELECT agent_type, full_access FROM templates WHERE id=$1",
+            [job.templateId]
+          );
+          expect(rows[0]).toEqual({
+            agent_type: "antigravity",
+            full_access: fullAccess ?? false,
+          });
+        } finally {
+          await service.shutdown();
+        }
+      }
+    );
+
     it("propagates config changes to backing template", async () => {
       const service = new JobService(
         pool,

@@ -481,10 +481,17 @@ it("normalizes saved restricted templates and task runtime overrides to OpenCode
   ).toBe(true);
 });
 
-it.each([undefined, false, true])(
-  "uses the explicit access decision %s when editing an OpenCode template into Antigravity",
-  async (fullAccess) => {
-    const existing = buildTemplate({ agentType: "opencode", fullAccess: true });
+it.each([
+  ["opencode", undefined],
+  ["claude", undefined],
+  ["codex", undefined],
+  ["codex", false],
+  ["opencode", true],
+  ["claude", true],
+] as const)(
+  "uses the explicit access decision for %s to Antigravity with fullAccess %s",
+  async (agentType, fullAccess) => {
+    const existing = buildTemplate({ agentType, fullAccess: true });
     const service = new TemplateService(
       {} as never,
       {} as never,
@@ -504,3 +511,15 @@ it.each([undefined, false, true])(
     );
   }
 );
+
+it("retains the saved access setting on a same-engine Antigravity template launch", async () => {
+  const { resolveTemplateLaunch } =
+    await import("../../src/templates/resolve-launch.js");
+  const template = buildTemplate({
+    agentType: "antigravity",
+    fullAccess: true,
+  });
+  expect(
+    resolveTemplateLaunch(template, { agentType: "antigravity" }).fullAccess
+  ).toBe(true);
+});
