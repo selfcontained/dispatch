@@ -7,6 +7,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
@@ -83,21 +84,48 @@ function mount(type: (typeof types)[number], response: object = catalog) {
   return client;
 }
 
-it.each(types)("shows %s's stored default and model choices", async (type) => {
-  mount(type);
+it.each(["codex", "claude", "opencode"] as const)(
+  "shows %s's stored default and model choices",
+  async (type) => {
+    mount(type);
+    const model = await screen.findByRole("combobox", { name: "Model" });
+    await within(model).findByText(`${type} Second`);
+    fireEvent.keyDown(model, { key: "ArrowDown" });
+    const list = screen.getByRole("listbox");
+    expect(list.className).toContain(
+      "max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]"
+    );
+    const choices = within(list).getAllByRole("option");
+    expect(choices.map((choice) => choice.textContent)).toEqual([
+      `${type} First`,
+      `${type} Second`,
+    ]);
+    expect(choices[1]?.getAttribute("data-state")).toBe("checked");
+  }
+);
+
+it("pins an explicitly selected Antigravity model even when it is the reported default", async () => {
+  mount("antigravity");
   const model = await screen.findByRole("combobox", { name: "Model" });
-  await within(model).findByText(`${type} Second`);
+  await within(model).findByText("Use engine setting");
   fireEvent.keyDown(model, { key: "ArrowDown" });
-  const list = screen.getByRole("listbox");
-  expect(list.className).toContain(
-    "max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]"
+  fireEvent.click(
+    await screen.findByRole("option", { name: "antigravity Second" })
   );
-  const choices = within(list).getAllByRole("option");
-  expect(choices.map((choice) => choice.textContent)).toEqual([
-    `${type} First`,
-    `${type} Second`,
-  ]);
-  expect(choices[1]?.getAttribute("data-state")).toBe("checked");
+  await within(model).findByText("antigravity Second");
+  fireEvent.submit(screen.getByTestId("create-agent-form"));
+  await waitFor(() => {
+    const request = vi
+      .mocked(api)
+      .mock.calls.find(
+        ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
+      );
+    expect(request).toBeDefined();
+    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+      type: "antigravity",
+      model: "antigravity-second",
+    });
+  });
 });
 
 it.each(types)(

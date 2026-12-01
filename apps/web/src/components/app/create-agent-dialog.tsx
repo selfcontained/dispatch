@@ -121,7 +121,9 @@ function CreateAgentDialogContent({
                 model={form.createModel}
                 onModelChange={form.setCreateModel}
                 modelOptions={form.modelOptions}
-                catalogDefault={form.defaultModel}
+                catalogDefault={
+                  form.createType === "antigravity" ? null : form.defaultModel
+                }
                 modelLoading={form.modelCatalogLoading}
               />
 
