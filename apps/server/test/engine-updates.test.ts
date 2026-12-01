@@ -69,6 +69,47 @@ async function fixture(extra = "prefix") {
   return { home, prefix, file, real, bin, status };
 }
 describe("selected installation", () => {
+  it("runs agy update only for the official user-owned native location", async () => {
+    const f = await fixture(".local");
+    const bin = await f.file("bin/agy", "#!/bin/sh\necho '1.5.21'\n");
+    const status = { ...f.status, id: "antigravity" as const, path: bin };
+    expect(await inspectInstallation(status, f.home)).toMatchObject({
+      source: "native",
+      canUpdate: true,
+      run: { executable: bin, args: ["update"] },
+      latestKey: expect.stringMatching(/^agy:/),
+    });
+    vi.spyOn(os, "homedir").mockReturnValue(f.home);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ version: "1.6.0" })))
+    );
+    const runner = vi.fn(async () => {
+      await f.file("bin/agy", "#!/bin/sh\necho 1.6.0\n");
+      return { exitCode: 0, stdout: "Updated", stderr: "" };
+    });
+    expect(
+      await updateEngine(
+        "antigravity",
+        {
+          antigravity: bin,
+          claude: "/missing/claude",
+          codex: "/missing/codex",
+          opencode: "/missing/opencode",
+        },
+        runner
+      )
+    ).toMatchObject({ success: true, engine: { version: "1.6.0" } });
+    expect(runner).toHaveBeenCalledWith(bin, ["update"], expect.anything());
+    const override = await f.file("other/agy", "custom");
+    expect(
+      (await inspectInstallation({ ...status, path: override }, f.home))
+        .canUpdate
+    ).toBe(false);
+    await chmod(bin, 0o777);
+    expect((await inspectInstallation(status, f.home)).canUpdate).toBe(false);
+  });
+
   it.each(["@opencode/cli", "opencode-ai"])(
     "reports and updates only the selected npm channel %s",
     async (packageName) => {
@@ -610,6 +651,20 @@ describe("latest metadata", () => {
       expect(brew.get("formula:codex").latestVersion).toBe("5.0.0");
       expect(brew.get("cask:codex").latestVersion).toBe("4.0.0");
     });
+  });
+  it("reads the official agy platform manifest", async () => {
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ version: "1.5.21" }))
+    );
+    const versions = new LatestVersions(fetcher);
+    versions.get("agy:darwin_arm64");
+    await vi.waitFor(() =>
+      expect(versions.get("agy:darwin_arm64").latestVersion).toBe("1.5.21")
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",
+      expect.anything()
+    );
   });
   it("uses bounded asynchronous brew info for third-party formula metadata", async () => {
     const fetcher = vi.fn(async () => {

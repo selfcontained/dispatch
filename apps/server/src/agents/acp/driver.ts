@@ -1,3 +1,5 @@
+import { verifyAntigravityApprovals } from "./antigravity-permissions.js";
+import { applyLaunchEffort } from "./launch-effort.js";
 import {
   backgroundIngress,
   backgroundCapability,
@@ -580,6 +582,8 @@ export class AcpDriver {
       ...launch.env,
       ...engine.env,
     };
+    if (engine.verifyAntigravityApprovals)
+      await verifyAntigravityApprovals(env.HOME);
     const bin = await this.resolveBinary(engine.bin, env);
     signal.throwIfAborted();
     const child = this.spawnFn(bin, engine.args, { cwd: launch.cwd, env });
@@ -934,24 +938,78 @@ export class AcpDriver {
         // Failure must fail startup, never silently run with broader permissions.
         if (
           engine.id === "antigravity" &&
-          !modes?.availableModes.some((mode) => mode.id === "default") &&
-          !config.options.some(
+          !modes?.availableModes.some((mode) => mode.id === "default")
+        ) {
+          const mode = config.options.find(
             (o) =>
               o.type === "select" &&
               o.category === "mode" &&
-              o.options.some(
-                (choice) => "value" in choice && choice.value === "default"
+              o.options.some((choice) =>
+                "options" in choice
+                  ? choice.options.some((value) => value.value === "default")
+                  : choice.value === "default"
               )
-          )
-        )
-          throw new Error(
-            "Antigravity does not offer the required default permission mode."
           );
-        await conn.setSessionMode({
-          sessionId: session.sessionId,
-          modeId: engine.id === "codex" ? "read-only" : "default",
-        });
+          if (!mode)
+            throw new Error(
+              "Antigravity does not offer the required default permission mode."
+            );
+          const result = await conn.setSessionConfigOption({
+            sessionId: session.sessionId,
+            configId: mode.id,
+            value: "default",
+          });
+          config.options = result.configOptions;
+          if (
+            config.options.find((o) => o.id === mode.id)?.currentValue !==
+            "default"
+          ) {
+            throw new Error(
+              "Antigravity did not apply the default permission mode."
+            );
+          }
+        } else {
+          await conn.setSessionMode({
+            sessionId: session.sessionId,
+            modeId: engine.id === "codex" ? "read-only" : "default",
+          });
+        }
       }
+      if (engine.id === "antigravity" && launch.effort != null) {
+        // Verify while startup config events are still private to this handshake.
+        const { sessionId } = session;
+        await applyLaunchEffort(
+          {
+            getConfigOptions: () => config.options,
+            setConfigOption: async (_agentId, configId, value) => {
+              const result = await conn.setSessionConfigOption({
+                sessionId,
+                configId,
+                value,
+              });
+              config.options = result.configOptions;
+              return config.options;
+            },
+          },
+          launch.agentId,
+          engine.id,
+          launch.effort
+        );
+      }
+      if (
+        engine.id === "antigravity" &&
+        launch.model &&
+        !config.options.some(
+          (option) =>
+            (option.category === "model" || option.id === "model") &&
+            option.currentValue === launch.model
+        )
+      )
+        throw new Error(
+          `Antigravity did not retain the requested model "${launch.model}" after applying the launch settings.`
+        );
+      if (engine.verifyAntigravityApprovals)
+        await verifyAntigravityApprovals(env.HOME);
       return session;
     })();
 

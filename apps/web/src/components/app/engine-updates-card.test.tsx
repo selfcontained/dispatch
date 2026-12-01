@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { MacAppUpdateSnapshot } from "@dispatch/shared";
 import { MAC_APP_UPDATE_QUERY_KEY } from "@/hooks/use-mac-app-update";
 import {
@@ -115,6 +121,52 @@ describe("EngineUpdatesCard", () => {
     cleanup();
     vi.useRealTimers();
   });
+
+  it.each([false, true])(
+    "offers the Antigravity installer or the native update for an installed CLI (%s)",
+    async (installed) => {
+      const install =
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+      api.mockResolvedValue({
+        canManage: true,
+        engines: [
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            installed,
+            install,
+            version: installed ? "1.5.0" : null,
+            path: installed ? "/home/runner/.local/bin/agy" : null,
+            update: installed
+              ? {
+                  source: "native",
+                  canUpdate: true,
+                  available: true,
+                  latestVersion: "1.5.21",
+                  command: "agy update",
+                }
+              : undefined,
+          },
+        ],
+      });
+      renderCard();
+      await advance(0);
+      fireEvent.click(screen.getByRole("button", { name: /Antigravity/ }));
+      if (!installed) {
+        expect(screen.getByText(install)).toBeTruthy();
+        return;
+      }
+      expect(
+        screen.getByRole("button", { name: "Update Antigravity to 1.5.21" })
+      ).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Installation details" })
+      );
+      expect(
+        screen.getByText("Installed using Antigravity installer")
+      ).toBeTruthy();
+    }
+  );
 
   it("keeps cached engines through a brief outage and recovers on its own", async () => {
     api.mockResolvedValueOnce(ENGINES);

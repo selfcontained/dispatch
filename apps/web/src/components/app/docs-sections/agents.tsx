@@ -6,11 +6,12 @@ export function AgentsContent() {
       <Section>
         <H3>Creating an agent</H3>
         <P>
-          For Antigravity, install the official Google CLI on the runner and run{" "}
-          <Code>agy acp --login</Code> under the Dispatch account. Turns use
-          your subscription quota. Dispatch cannot display the remaining
-          balance. Antigravity processes one prompt at a time and does not
-          report background work.
+          For Antigravity, use Settings → Updates for the official installer and
+          CLI updates. In Settings → Agents, choose Sign in under Antigravity.
+          Open the Google link, then paste the authorization code into Dispatch.
+          Turns use your subscription quota. Dispatch cannot display the
+          remaining balance. Antigravity processes one prompt at a time and does
+          not report background work.
         </P>
         <P>
           Click <strong>Create</strong> in the sidebar (or use the dropdown

@@ -54,7 +54,7 @@ const readUntil = async (manager: EngineUpdateOperations, status: string) => {
 };
 
 describe("durable engine update operations", () => {
-  it.each(["claude", "codex"] as const)(
+  it.each(["claude", "codex", "antigravity"] as const)(
     "%s verifies the installed version and recovers from a failed download without restarting",
     async (id) => {
       const run = vi
@@ -88,7 +88,7 @@ describe("durable engine update operations", () => {
       expect(run).toHaveBeenCalledTimes(2);
     }
   );
-  it.each(["claude", "codex"] as const)(
+  it.each(["claude", "codex", "antigravity"] as const)(
     "%s rejects a no-op command and recognizes a version advance after timeout",
     async (id) => {
       const verify = vi.fn(async (_bin?: string, _phase?: string) => "1.0.0");
@@ -116,7 +116,7 @@ describe("durable engine update operations", () => {
       );
     }
   );
-  it.each(["claude", "codex"] as const)(
+  it.each(["claude", "codex", "antigravity"] as const)(
     "%s cannot claim success without a verified installed version",
     async (id) => {
       const manager = new EngineUpdateOperations(store(), {

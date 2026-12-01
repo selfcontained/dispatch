@@ -1150,6 +1150,7 @@ async function registerRoutes() {
           await engineStatuses({
             claude: config.claudeBin,
             codex: config.codexBin,
+            antigravity: config.antigravityBin,
           })
         ).find((status) => status.id === engine)?.path ?? null,
     })

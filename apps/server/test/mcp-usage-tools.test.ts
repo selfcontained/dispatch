@@ -404,7 +404,12 @@ describe("usage watch tools", () => {
     await withClient(
       { ...base, agent: { id: "caller", cwd: "/tmp" }, usageWatches } as never,
       async (client) => {
-        const names = (await client.listTools()).tools.map((t) => t.name);
+        const listed = (await client.listTools()).tools;
+        expect(
+          listed.find((t) => t.name === "usage_watch")?.inputSchema.properties
+            ?.type
+        ).toMatchObject({ enum: ["claude", "codex"] });
+        const names = listed.map((t) => t.name);
         expect(names).toEqual(
           expect.arrayContaining([
             "usage_watch",

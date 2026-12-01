@@ -140,6 +140,7 @@ test.describe("Live agent", () => {
     const reply = page.getByTestId("harness-result").last();
     await expect(reply).toContainText("You said:", { timeout: TURN_TIMEOUT });
     await expect(reply).toContainText("hello from Antigravity");
+    await expect(reply).toContainText("gemini-4-hydrogen / low / default");
   });
   test.afterEach(async ({ request }) => {
     await cleanupE2EAgents(request);

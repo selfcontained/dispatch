@@ -184,21 +184,20 @@ function CreateAgentDialogContent({
                 createNewBranch={form.createNewBranch}
                 onCreateNewBranchChange={form.setCreateNewBranch}
               />
-
-              {form.createType !== "opencode" && (
-                <OptionCard
-                  label="Start in full access mode"
-                  description="Skip permission prompts. Turn off to require approvals."
-                >
-                  <Checkbox
-                    checked={form.createFullAccess}
-                    onCheckedChange={() =>
-                      form.setCreateFullAccess((current) => !current)
-                    }
-                  />
-                </OptionCard>
-              )}
             </DialogBody>
+            {form.createType !== "opencode" && (
+              <OptionCard
+                label="Start in full access mode"
+                description="Skip permission prompts. Turn off to require approvals."
+              >
+                <Checkbox
+                  checked={form.createFullAccess}
+                  onCheckedChange={() =>
+                    form.setCreateFullAccess((current) => !current)
+                  }
+                />
+              </OptionCard>
+            )}
             <CreateFailure error={form.submitError} />
             <DialogFooter
               start={

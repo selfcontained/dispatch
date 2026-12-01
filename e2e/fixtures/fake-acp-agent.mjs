@@ -126,17 +126,26 @@ const MODEL_OPTION = (current) => ({
   ],
 });
 const recordedOptions = require("../../apps/server/test/fixtures/antigravity/config-options.json");
-const effortBySession = new Map();
+const settingsBySession = new Map();
+const fixtureDefaults = {
+  model: "fixture-default",
+  mode: "auto",
+  thought_level: "high",
+};
 const configOptions = (sessionId) =>
   ENGINE === "antigravity"
-    ? recordedOptions.map((o) =>
-        o.id === "thought_level"
-          ? {
-              ...o,
-              currentValue: effortBySession.get(sessionId) ?? o.currentValue,
-            }
-          : o
-      )
+    ? recordedOptions.map((o) => ({
+        ...o,
+        options:
+          o.id === "model"
+            ? [
+                ...o.options,
+                { value: "fixture-default", name: "Fixture default" },
+              ]
+            : o.options,
+        currentValue:
+          settingsBySession.get(sessionId)?.[o.id] ?? fixtureDefaults[o.id],
+      }))
     : PROFILE.model
       ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
       : [];
@@ -197,8 +206,12 @@ const agent = {
     return {};
   },
   async setSessionConfigOption(params) {
-    if (params.configId === "thought_level")
-      effortBySession.set(params.sessionId, params.value);
+    if (ENGINE === "antigravity") {
+      settingsBySession.set(params.sessionId, {
+        ...settingsBySession.get(params.sessionId),
+        [params.configId]: params.value,
+      });
+    }
     if (params.configId === "model")
       modelBySession.set(params.sessionId, params.value);
     return { configOptions: configOptions(params.sessionId) };
@@ -450,6 +463,13 @@ const agent = {
       for (const piece of streamLong
         ? [longReply(Number(streamLong[1]))]
         : [
+            ...(ENGINE === "antigravity"
+              ? [
+                  configOptions(params.sessionId)
+                    .map((o) => o.currentValue)
+                    .join(" / ") + "\n",
+                ]
+              : []),
             "You said: ",
             text.replace(/^[\s\S]*?--- DISPATCH CHAT[^\n]*\n/, ""),
           ]) {

@@ -28,7 +28,10 @@ import {
 import { openCodeInstructionsEnv } from "../opencode-instructions.js";
 import { buildHostEnv } from "../host-env.js";
 import { engineSpecFor, launchedBin } from "../engine-spec.js";
-import { compareVersions, engineVersion } from "../../engine-availability.js";
+import {
+  engineCompatibilityError,
+  engineVersion,
+} from "../../engine-availability.js";
 import {
   type ClientMessage,
   encodeMessage,
@@ -477,14 +480,8 @@ async function main(): Promise<void> {
     // so in the host log, where a missing model gets investigated.
     if (engineCli && !bins.adapter) {
       const version = await engineVersion(engineCli);
-      if (
-        launch.engine === "antigravity" &&
-        version &&
-        compareVersions(version, "1.5.0") < 0
-      )
-        throw new Error(
-          "Antigravity ACP requires agy 1.5.0 or later. Update the CLI on the runner."
-        );
+      const incompatibility = engineCompatibilityError(launch.engine, version);
+      if (incompatibility) throw new Error(incompatibility);
       logger.info(
         {
           agentId,
@@ -499,7 +496,10 @@ async function main(): Promise<void> {
       agentId,
       cwd: launch.cwd,
       engine: spec,
-      effort: resume ? null : (launch.effort ?? null),
+      effort:
+        resume && launch.engine !== "antigravity"
+          ? null
+          : (launch.effort ?? null),
       model: launch.model,
       systemPromptAppend:
         spec.personaDelivery === "system_prompt" ? launch.systemPrompt : null,
@@ -548,21 +548,22 @@ async function main(): Promise<void> {
           });
       }
     }
-    await applyLaunchEffort(
-      driver,
-      agentId,
-      launch.engine,
-      launch.effort,
-      resume && launch.engine !== "antigravity"
-        ? {
-            onError: (err) =>
-              logger.warn(
-                { agentId, effort: launch.effort, err: String(err) },
-                "host: saved effort is unavailable; keeping engine settings on resume"
-              ),
-          }
-        : undefined
-    );
+    if (launch.engine !== "antigravity")
+      await applyLaunchEffort(
+        driver,
+        agentId,
+        launch.engine,
+        launch.effort,
+        resume
+          ? {
+              onError: (err) =>
+                logger.warn(
+                  { agentId, effort: launch.effort, err: String(err) },
+                  "host: saved effort is unavailable; keeping engine settings on resume"
+                ),
+            }
+          : undefined
+      );
     running = true;
     await writeFile(
       hostFile(stateDir, "session"),

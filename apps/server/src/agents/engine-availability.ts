@@ -28,6 +28,7 @@ export type EngineStatus = {
    * withEngineVersions); null when it was not asked or would not say.
    */
   version: string | null;
+  compatibilityError?: string;
   /** How to get it, when it is missing. */
   install: string;
 };
@@ -212,15 +213,34 @@ async function readVersion(bin: string): Promise<string | null> {
   }
 }
 
+export function engineCompatibilityError(
+  engine: AcpEngineId,
+  version: string | null
+): string | undefined {
+  if (
+    engine === "antigravity" &&
+    version &&
+    compareVersions(version, "1.5.0") < 0
+  )
+    return "Antigravity requires agy 1.5.0 or later. Update the CLI in Settings → Updates.";
+}
+
 /** Statuses with each installed engine's version, for the UI. Launch skips this. */
 export async function withEngineVersions(
   statuses: readonly EngineStatus[],
   version: (bin: string) => Promise<string | null> = engineVersion
 ): Promise<EngineStatus[]> {
   return Promise.all(
-    statuses.map(async (status) => ({
-      ...status,
-      version: status.path ? await version(status.path) : null,
-    }))
+    statuses.map(async (status) => {
+      const installedVersion = status.path ? await version(status.path) : null;
+      return {
+        ...status,
+        version: installedVersion,
+        compatibilityError: engineCompatibilityError(
+          status.id,
+          installedVersion
+        ),
+      };
+    })
   );
 }

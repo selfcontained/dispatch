@@ -582,7 +582,12 @@ export class AgentManager {
     if (!agent) return;
     const { modelChanged, modelsChanged } = await recordEngineModels(
       { pool: this.pool, logger: this.logger },
-      { id: agent.id, type: agent.type, model: agent.model ?? null },
+      {
+        id: agent.id,
+        type: agent.type,
+        model: agent.model ?? null,
+        requestedModel: agent.requestedModel,
+      },
       options,
       learnCatalog
     );
@@ -770,7 +775,21 @@ export class AgentManager {
       );
     }
     try {
-      return await this.runtime.setConfigOption(id, configId, value);
+      const result = await this.runtime.setConfigOption(id, configId, value);
+      if (result.find((item) => item.id === configId)?.currentValue === value) {
+        if (option.category === "model" || option.id === "model") {
+          await this.pool.query(
+            "UPDATE agents SET requested_model = $2 WHERE id = $1 AND type = 'antigravity'",
+            [id, value]
+          );
+        } else if (option.category === "thought_level") {
+          await this.pool.query(
+            "UPDATE agents SET requested_effort = NULLIF($2, 'default') WHERE id = $1 AND type = 'antigravity'",
+            [id, value]
+          );
+        }
+      }
+      return result;
     } catch (err) {
       throw new AgentError(
         err instanceof Error ? err.message : String(err),
@@ -1842,8 +1861,8 @@ export class AgentManager {
   ): Promise<void> {
     await this.pool.query(
       `
-      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, updated_at)
-      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, NOW())
+      INSERT INTO agents (id, name, type, role, status, cwd, launch_cwd, files_dir, agent_args, model, full_access, setup_phase, persona, parent_agent_id, launched_by_agent_id, persona_context, review_agent_type, cli_session_id, base_branch, template_id, project_id, effort, requested_model, requested_effort, updated_at)
+      VALUES ($1, $2, $3, $4, 'creating', $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $9, $21, NOW())
       `,
       [
         p.id,
@@ -2151,8 +2170,12 @@ export class AgentManager {
       engine: agent.type,
       fullAccess: agent.type === "opencode" || agent.fullAccess,
       bins,
-      model: agent.model ?? null,
-      effort: agent.effort ?? null,
+      model:
+        (agent.type === "antigravity" ? agent.requestedModel : agent.model) ??
+        null,
+      effort:
+        (agent.type === "antigravity" ? agent.requestedEffort : agent.effort) ??
+        null,
       systemPrompt,
       personaContext: extractPersonaContext(agent.agentArgs ?? []),
       mcp: {
@@ -2537,6 +2560,8 @@ export class AgentManager {
         simulator_udid AS "simulatorUdid",
         files_dir AS "filesDir",
         agent_args AS "agentArgs",
+        requested_model AS "requestedModel",
+        requested_effort AS "requestedEffort",
         model,
         effort,
         (full_access OR type = 'opencode') AS "fullAccess",

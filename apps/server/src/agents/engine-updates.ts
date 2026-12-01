@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -103,14 +104,6 @@ export async function inspectInstallation(
         : `npm:${packages[status.id]}`,
     target: status.path ?? status.id,
   };
-  if (status.id === "antigravity")
-    return {
-      ...result,
-      command: status.path ? `${quote(status.path)} update` : status.install,
-      reason: status.path
-        ? "Run the native Antigravity updater on the runner."
-        : "Install agy on the runner and sign in with agy acp --login.",
-    };
   if (!status.path) {
     result.reason = "Install this CLI, then sign in to use it.";
     return result;
@@ -149,6 +142,36 @@ export async function inspectInstallation(
       result.run = run;
     }
   };
+  if (status.id === "antigravity") {
+    result.command = `${quote(status.path)} update`;
+    result.reason = "Run the native Antigravity updater on the runner.";
+    const arch =
+      process.arch === "arm64"
+        ? "arm64"
+        : process.arch === "x64"
+          ? "amd64"
+          : null;
+    if (
+      !arch ||
+      (process.platform !== "darwin" && process.platform !== "linux")
+    )
+      return result;
+    const musl =
+      process.platform === "linux" &&
+      existsSync(
+        `/lib/ld-musl-${arch === "arm64" ? "aarch64" : "x86_64"}.so.1`
+      );
+    result.latestKey = `agy:${process.platform}_${arch}${musl ? "_musl" : ""}`;
+    const canonical = path.join(home, ".local/bin/agy");
+    if (status.path === canonical && real === canonical) {
+      result.source = "native";
+      await enable([home, path.join(home, ".local")], {
+        executable: real,
+        args: ["update"],
+      });
+    }
+    return result;
+  }
   // Native Claude has a versioned binary behind ~/.local/bin/claude.
   const nativeRoot = path.join(home, ".local/share/claude/versions");
   if (
@@ -436,9 +459,11 @@ export class LatestVersions {
             })()
           : (async () => {
               const url =
-                kind === "npm"
-                  ? `https://registry.npmjs.org/${encodeURIComponent(name)}/latest`
-                  : `https://formulae.brew.sh/api/${kind}/${name}.json`;
+                kind === "agy"
+                  ? `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${name}.json`
+                  : kind === "npm"
+                    ? `https://registry.npmjs.org/${encodeURIComponent(name)}/latest`
+                    : `https://formulae.brew.sh/api/${kind}/${name}.json`;
               const response = await this.fetcher(url, {
                 signal: AbortSignal.timeout(8_000),
               });

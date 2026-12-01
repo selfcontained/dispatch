@@ -1,7 +1,7 @@
 import recordedOptions from "./fixtures/antigravity/config-options.json";
 import recordedUsage from "./fixtures/antigravity/usage.json";
 import { firstPromptContext } from "../src/agents/acp/persona-context.js";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
@@ -954,7 +954,11 @@ describe("AcpDriver", () => {
     "enforces Antigravity default mode and HTTP MCP on session %s",
     async (sessionId) => {
       const fake = createFakeAcpAgent({
-        configOptions: recordedOptions as acp.SessionConfigOption[],
+        configOptions: recordedOptions.map((o) =>
+          o.category === "mode"
+            ? { ...o, id: "execution", currentValue: "auto" }
+            : o
+        ) as acp.SessionConfigOption[],
       });
       const { driver } = driverWith(fake);
       await driver.start(
@@ -964,7 +968,10 @@ describe("AcpDriver", () => {
         )
       );
       try {
-        expect(fake.seen.setMode[0]?.modeId).toBe("default");
+        expect(fake.seen.setMode).toEqual([]);
+        expect(fake.seen.setConfig).toContainEqual(
+          expect.objectContaining({ configId: "execution", value: "default" })
+        );
         const request = sessionId
           ? fake.seen.resumeSession[0]
           : fake.seen.newSession[0];
@@ -981,6 +988,51 @@ describe("AcpDriver", () => {
       }
     }
   );
+  it.each([null, "saved"])(
+    "refuses restricted session %s before spawning with a permissive runner policy",
+    async (sessionId) => {
+      const home = await mkdtemp(path.join(os.tmpdir(), "agy-permissions-"));
+      try {
+        const dir = path.join(home, ".gemini", "antigravity-cli");
+        await mkdir(dir, { recursive: true });
+        await writeFile(
+          path.join(dir, "settings.json"),
+          JSON.stringify({ toolPermission: "always-proceed" })
+        );
+        const fake = createFakeAcpAgent();
+        const { driver } = driverWith(fake);
+        await expect(
+          driver.start(
+            launch(
+              {
+                sessionId,
+                engine: engineSpecFor("antigravity", bins, false),
+                env: { HOME: home },
+              },
+              "antigravity"
+            )
+          )
+        ).rejects.toThrow("Strict tool permissions");
+        expect(fake.seen.initialize).toEqual([]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    }
+  );
+  it("keeps startup settings private when a saved Antigravity effort is unavailable on resume", async () => {
+    const { driver } = driverWith(
+      createFakeAcpAgent({
+        configOptions: recordedOptions as acp.SessionConfigOption[],
+      })
+    );
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await expect(
+      driver.start(launch({ sessionId: "saved", effort: "max" }, "antigravity"))
+    ).rejects.toThrow('does not support effort "max"');
+    expect(events.filter((event) => event.type === "config")).toEqual([]);
+    expect(driver.getConfigOptions("agt_1")).toBeNull();
+  });
   it("rejects restricted Antigravity launches without default mode", async () => {
     const { driver } = driverWith(createFakeAcpAgent());
     await expect(

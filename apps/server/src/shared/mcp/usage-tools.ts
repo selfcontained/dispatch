@@ -8,6 +8,7 @@ import {
   REARM_MARGIN,
   STALE_AFTER_MS,
   USAGE_WATCH_COMPARISONS,
+  USAGE_WATCH_TYPES,
   UsageWatchError,
   describeCondition,
   withRemaining,
@@ -356,7 +357,7 @@ function registerUsageWatchTools(
         },
         inputSchema: {
           type: z
-            .enum(CLI_AGENT_TYPES)
+            .enum(USAGE_WATCH_TYPES)
             .describe(
               "Provider/agent type to watch: claude or codex (opencode and antigravity do not report subscription limits)."
             ),
@@ -377,7 +378,7 @@ function registerUsageWatchTools(
       async ({ type, comparison, remainingPercent }) => {
         try {
           const result = await watches.subscribe(agentId, {
-            type: type as never,
+            type,
             comparison,
             remainingPercent,
           });
