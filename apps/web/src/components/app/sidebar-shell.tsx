@@ -54,11 +54,12 @@ export function SidebarNavBar({
 
   return (
     <TooltipProvider delayDuration={120}>
-      <div className="flex items-center justify-around border-t border-edge py-3 pb-safe-5">
+      <div className="flex items-center justify-around border-t border-edge pt-2 pb-safe-5 md:pt-3">
         {items.map(({ id, icon: Icon, label }) => (
           <IconButton
             key={id}
             side="top"
+            size="icon-nav"
             onPointerDown={() => triggerNavAnimation?.(id)}
             onKeyDown={(event) => triggerNavAnimationForKey(event, id)}
             onClick={() => onNavigate(id)}
