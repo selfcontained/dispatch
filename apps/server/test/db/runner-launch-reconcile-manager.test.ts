@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   enrolledTarget,
   seedEnrolledProject,
@@ -538,11 +539,10 @@ describe("the create-time icon warm-up on a runner (T15c)", () => {
     const runtime = spyRuntime();
     runtime.launch.mockRejectedValueOnce(new Error("host failed to start"));
     const manager = managerOn(holds, runtime);
-    // This harness's fixture child serves no checkout reads: it answers them
-    // as a child that cannot be reached, so they run in process.
     const fixture = (
       manager as unknown as { localRunnerChild: () => Runner }
     ).localRunnerChild();
+    const reader = testCheckoutRunners().child!()!;
     manager.attachLocalRunner(
       () =>
         ({
@@ -550,9 +550,7 @@ describe("the create-time icon warm-up on a runner (T15c)", () => {
           connection: fixture.connection,
           call: (op: string, request: unknown, options: unknown) =>
             op.startsWith("checkout.")
-              ? Promise.reject(
-                  new RunnerCallError({ code: "unavailable", message: op })
-                )
+              ? reader.call(op as never, request as never, options as never)
               : fixture.call(op as never, request as never, options as never),
         }) as unknown as Runner
     );

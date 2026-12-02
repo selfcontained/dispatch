@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import type { Pool } from "pg";
 import {
   executeArchive,
@@ -27,7 +28,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
-import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
+import { runLifecycleHook as runHook } from "../src/agents/lifecycle-hooks.js";
 import type { RemoteRunnerService } from "../src/agents/remote/service.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
@@ -43,6 +44,25 @@ vi.mock("node:fs/promises", async (load) => {
   const fs = await load<typeof import("node:fs/promises")>();
   return { ...fs, readFile: vi.fn(fs.readFile) };
 });
+
+const hookAgents = new Map<string, AgentRecord>();
+function runLifecycleHook(...args: Parameters<typeof runHook>) {
+  const [hook, agent, log, runners, fence] = args;
+  hookAgents.set(agent.id, agent);
+  const fixture = testCheckoutRunners(agent);
+  const selected = runners.child?.();
+  return runHook(
+    hook,
+    agent,
+    log,
+    {
+      ...fixture,
+      ...runners,
+      child: !selected ? fixture.child : () => selected,
+    },
+    fence
+  );
+}
 
 const logger = {
   info: () => {},
@@ -65,6 +85,7 @@ describe("runLifecycleHook", () => {
   let root: string;
 
   beforeEach(async () => {
+    hookAgents.clear();
     root = await mkdtemp(path.join(os.tmpdir(), "dispatch-hooks-test-"));
   });
 
@@ -83,7 +104,7 @@ describe("runLifecycleHook", () => {
       };
       const dir = selection === "launch" ? root : checkout.workspacePath;
       await repoWithStopHook(dir);
-      const runners = {};
+      const runners = testCheckoutRunners(checkout);
       const agent = { ...checkout, placement: controllerPlacement };
       const target = {
         checkout: selection,
@@ -244,7 +265,7 @@ describe("runLifecycleHook", () => {
   // imported/prepared ownership is covered by the real-child archive suites.
   const ownershipFixture = {
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
-    async call(op: string) {
+    async call(op: string, request: unknown, options: unknown) {
       if (op === "workspace.observe")
         return {
           ownership: "external",
@@ -252,10 +273,9 @@ describe("runLifecycleHook", () => {
           borrowers: [],
           checkout: null,
         };
-      throw new RunnerCallError({
-        code: "not_found",
-        message: "No checkout binding in native hook fixture",
-      });
+      return testCheckoutRunners(
+        (id) => hookAgents.get(id) ?? { ...localArchiveAgent(), id }
+      ).child!()!.call(op as never, request as never, options as never);
     },
   } as unknown as Runner;
   const nativeRunners = { child: () => ownershipFixture };
@@ -840,4 +860,66 @@ it("reports a runner hook failure and still runs the moved checkout on each tear
     }),
     expect.any(String)
   );
+});
+
+it("runs a retained launch folder's archive hook only through the real child and rejects a replaced folder", async () => {
+  const { recoveryChild, readyRecoveryChild } =
+    await import("./helpers/child-recovery.js");
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "archive-launch-child-"))
+  );
+  const launch = path.join(root, "launch");
+  const worktree = path.join(root, "worktree");
+  await mkdir(path.join(launch, ".dispatch"), { recursive: true });
+  await mkdir(worktree);
+  await writeFile(
+    path.join(launch, ".dispatch/tools.json"),
+    JSON.stringify({
+      hooks: { archive: { command: ["sh", "-c", "printf x >> invoked"] } },
+    })
+  );
+  const child = await recoveryChild(root, "child");
+  const agent = {
+    id: "legacy_archive",
+    cwd: worktree,
+    worktreePath: worktree,
+    launchCwd: launch,
+    workspacePath: null,
+    placement: controllerPlacement,
+  } as AgentRecord;
+  try {
+    await readyRecoveryChild(child);
+    await child.current()!.importBindings(
+      [
+        {
+          session: agent.id,
+          path: worktree,
+          currentPath: null,
+          worktree: null,
+        },
+      ],
+      5000
+    );
+    const runners = { child: () => child.session };
+    await runHook("archive", agent, logger, runners);
+    expect(await readFile(path.join(launch, "invoked"), "utf8")).toBe("x");
+    const parked = path.join(root, "parked");
+    let requests = 0;
+    await expect(
+      runHook("archive", agent, logger, runners, async (request) => {
+        if (++requests === 4) {
+          await rename(launch, parked);
+          await mkdir(launch);
+        }
+        return request();
+      })
+    ).rejects.toMatchObject({ code: "stale" });
+    expect(await readFile(path.join(parked, "invoked"), "utf8")).toBe("x");
+    await expect(readFile(path.join(launch, "invoked"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await child.stop();
+    await rm(root, { recursive: true, force: true });
+  }
 });

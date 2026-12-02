@@ -11,25 +11,29 @@ import type { CheckoutCommandRunners } from "../../src/runners/directory.js";
 import type { CheckoutSession } from "../../src/runners/local.js";
 /** Unit-test transport serving core handlers; production has no controller workload. */
 export function testCheckoutRunners(
-  agent?: Partial<CheckoutSession>
+  agent?:
+    | Partial<CheckoutSession>
+    | ((id: string) => Partial<CheckoutSession> | undefined)
 ): CheckoutCommandRunners {
   const store = {
-    get: async (id: string): Promise<StoredBinding | null> =>
-      agent?.id === id
+    get: async (id: string): Promise<StoredBinding | null> => {
+      const row = typeof agent === "function" ? agent(id) : agent;
+      return row && (row.id ?? "") === id
         ? {
             version: 1,
             session: id,
-            path: agent.cwd!,
-            currentPath: agent.workspacePath ?? null,
+            path: row.cwd!,
+            currentPath: row.workspacePath ?? null,
             checkout: {
-              path: agent.worktreePath ?? agent.cwd!,
-              ownership: agent.worktreePath ? "owned" : "external",
-              branch: agent.worktreeBranch ?? null,
+              path: row.worktreePath ?? row.cwd!,
+              ownership: row.worktreePath ? "owned" : "external",
+              branch: row.worktreeBranch ?? null,
               base: null,
             },
             source: "import",
           }
-        : null,
+        : null;
+    },
     origin: async () => null,
   };
   const handlers = checkoutHandlers(store, {

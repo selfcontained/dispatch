@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
@@ -470,7 +471,7 @@ describe("shared remote persona catalog", () => {
   it("never lists the controller's copy of a runner project", async () => {
     await publish("catalog instructions");
     const scope = launchPersonaScope(
-      { checkoutReadRunners: () => ({}) } as never,
+      { checkoutReadRunners: () => testCheckoutRunners() } as never,
       {
         placement: { runner: "rnr_test" } as never,
         cwd: "/srv/checkout",
@@ -490,7 +491,7 @@ describe("shared remote persona catalog", () => {
 
   it("limits a runner repository without a project to built-ins", async () => {
     const scope = launchPersonaScope(
-      { checkoutReadRunners: () => ({}) } as never,
+      { checkoutReadRunners: () => testCheckoutRunners() } as never,
       { placement: { runner: "rnr_test" } as never, repository: null }
     );
     const listed = await listPersonas(scope, "review", true);

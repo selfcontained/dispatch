@@ -1,6 +1,7 @@
 import { checkoutRunners } from "../runners/directory.js";
 import {
   displayPath,
+  pathFromWire,
   sessionFromWire,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
@@ -42,16 +43,28 @@ export async function* resolveArchiveHooks(
   if (observation.ownership === "borrowed" || observation.ownership === "none")
     return;
   const launch = agent.worktreePath ?? agent.cwd;
-  async function read(row: AgentRecord, checkout: "launch" | "moved") {
+  async function read(
+    row: AgentRecord,
+    checkout: "launch" | "moved",
+    legacyLaunchRoot?: string
+  ) {
     const { directory, placement } = checkoutRunners(runners, row);
     const executor = directory.for(placement);
+    // Older worktrees can retain their original launch folder's hook. Send
+    // that recorded folder to the runner; session targets keep the bound
+    // checkout and cannot be redirected by changing controller metadata.
+    const target = legacyLaunchRoot
+      ? { path: pathFromWire(legacyLaunchRoot) }
+      : { session: sessionFromWire(row.id), checkout };
     const file = await whileFenced(() =>
       executor
         .call("checkout.read", {
-          target: {
-            session: sessionFromWire(row.id),
-            checkout: checkout === "launch" ? "owned" : "moved",
-          },
+          target: legacyLaunchRoot
+            ? { path: pathFromWire(legacyLaunchRoot) }
+            : {
+                session: sessionFromWire(row.id),
+                checkout: checkout === "launch" ? "owned" : "moved",
+              },
           path: REPO_TOOL_MANIFEST_PATH,
           mode: "native",
           encoding: "utf8",
@@ -79,6 +92,7 @@ export async function* resolveArchiveHooks(
       throw new Error("Archive manifest read omitted its checkout identity.");
     return {
       executor,
+      target,
       root: file.root,
       checkout,
       identity: file.rootIdentity,
@@ -95,7 +109,7 @@ export async function* resolveArchiveHooks(
     agent.launchCwd !== agent.workspacePath
   ) {
     const root = agent.launchCwd;
-    const fallback = await read({ ...agent, worktreePath: root }, "launch");
+    const fallback = await read(agent, "launch", root);
     if (fallback) yield fallback;
   }
   if (
@@ -135,6 +149,7 @@ export async function runLifecycleHook(
     let recorded: ArchivePhase = agent.archivePhase ?? null;
     for await (const {
       executor,
+      target,
       root,
       checkout,
       identity,
@@ -158,7 +173,7 @@ export async function runLifecycleHook(
       await runners.recordArchivePhase?.("archive-hook-running");
       const result = await whileFenced(() =>
         executor.call("checkout.exec", {
-          target: { session: sessionFromWire(agent.id), checkout },
+          target,
           guard: { root, identity },
           argv: hook.command,
           env: { DISPATCH_AGENT_ID: agent.id },

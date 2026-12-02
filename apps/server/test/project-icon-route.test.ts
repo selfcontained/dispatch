@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import Fastify from "fastify";
 import {
   chmodSync,
@@ -50,13 +51,15 @@ const remote = {
     );
   },
 } as unknown as RemoteRunnerService;
-const runnerAgents = new Map<string, object>();
+const runnerAgents = new Map<
+  string,
+  Partial<import("../src/runners/local.js").CheckoutSession>
+>();
 const agents = {
   getAgent: async (id: string) => runnerAgents.get(id) ?? null,
   checkoutReadRunners: () => ({
-    local: undefined,
+    ...testCheckoutRunners((id) => runnerAgents.get(id)),
     remote,
-    child: () => undefined,
   }),
 } as unknown as Pick<AgentManager, "getAgent" | "checkoutReadRunners">;
 

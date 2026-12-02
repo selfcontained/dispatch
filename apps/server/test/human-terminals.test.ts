@@ -4,7 +4,7 @@ import websocket from "@fastify/websocket";
 import { realpath } from "node:fs/promises";
 import { terminalBackendFor } from "../src/runners/directory.js";
 import {
-  pathFromWire,
+  sessionFromWire,
   type CallerChannel,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
@@ -38,10 +38,11 @@ function harness(grace = 60_000) {
     onClose: () => () => {},
     close: vi.fn(),
   };
+  let currentPath = "/tmp";
   const open = vi.fn(
-    async (_op: string, request: { target: { path: string } }) => ({
+    async (_op: string, _request: { target: { session: string } }) => ({
       info: {
-        cwd: await realpath(request.target.path),
+        cwd: await realpath(currentPath),
         host: "test",
         user: "test",
       },
@@ -50,8 +51,9 @@ function harness(grace = 60_000) {
   );
   const runner = { open } as unknown as Runner;
   const manager = new HumanTerminalManager(grace);
-  const backend = (workspacePath: string | null = null) =>
-    terminalBackendFor(
+  const backend = (workspacePath: string | null = null) => {
+    currentPath = workspacePath ?? "/tmp";
+    return terminalBackendFor(
       { child: () => runner },
       {
         id: "agent",
@@ -61,6 +63,7 @@ function harness(grace = 60_000) {
         placement: controllerPlacement,
       }
     );
+  };
   return {
     manager,
     backend,
@@ -406,11 +409,11 @@ describe("terminal browser security", () => {
       expect(h.open).toHaveBeenCalledWith(
         "terminal.open",
         {
-          target: { path: pathFromWire(process.cwd()) },
+          target: { session: sessionFromWire("agent") },
           cols: 80,
           rows: 24,
         },
-        undefined
+        { wait: false }
       );
       const result = await create({ cookie: signed("browser-a") });
       const id = result.json().id;

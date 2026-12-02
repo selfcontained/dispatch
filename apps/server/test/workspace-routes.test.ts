@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import Fastify from "fastify";
@@ -12,7 +13,13 @@ import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 describe("workspace browsing", () => {
   let root: string;
   let app: ReturnType<typeof Fastify>;
-  const viewCheckout = vi.fn(readAgentView);
+  const viewCheckout = vi.fn<typeof readAgentView>((agent, view) =>
+    readAgentView(
+      agent,
+      view,
+      testCheckoutRunners({ ...agent, id: agent.id ?? "" })
+    )
+  );
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), "dispatch-files-test-"));
     await mkdir(path.join(root, "src"));

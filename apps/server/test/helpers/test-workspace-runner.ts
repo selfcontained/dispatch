@@ -189,7 +189,8 @@ export function withTestWorkspaceRunner(
             op.startsWith("files.") ||
             op === "git.context" ||
             op === "git.roots" ||
-            op === "workspace.describe"
+            op === "workspace.describe" ||
+            op === "workspace.select"
           )
             await store.import(await readLocalBindings(pool));
           const handle = handlers[op];

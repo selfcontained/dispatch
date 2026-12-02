@@ -53,7 +53,7 @@ it.each([undefined, "current", "launch", "moved"] as const)(
   }
 );
 
-it("requires an explicit session checkout for commands bound to a resolved directory", () => {
+it("requires an explicit checkout or folder for commands bound to a resolved directory", () => {
   const exec = operations["checkout.exec"].request;
   const command = {
     argv: ["true"],
@@ -67,10 +67,12 @@ it("requires an explicit session checkout for commands bound to a resolved direc
     expect(
       exec.check({ ...command, guard, target: { session, checkout } })
     ).toBe(true);
+  expect(exec.check({ ...command, guard, target: { path: "/root" } })).toBe(
+    true
+  );
   for (const target of [
     { session },
     { session, checkout: "owned" },
-    { path: "/root" },
     { repository: "r" },
   ])
     expect(exec.check({ ...command, guard, target })).toBe(false);

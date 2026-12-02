@@ -2992,14 +2992,25 @@
           {
             "object": {
               "target": {
-                "object": {
-                  "session": {
-                    "opaque": "SessionHandle"
+                "union": [
+                  {
+                    "object": {
+                      "session": {
+                        "opaque": "SessionHandle"
+                      },
+                      "checkout": {
+                        "literal": ["current", "launch", "moved"]
+                      }
+                    }
                   },
-                  "checkout": {
-                    "literal": ["current", "launch", "moved"]
+                  {
+                    "object": {
+                      "path": {
+                        "opaque": "RunnerPath"
+                      }
+                    }
                   }
-                }
+                ]
               },
               "guard": {
                 "object": {

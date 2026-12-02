@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { workspaceHandlers } from "../../../packages/runner/src/core/workspace.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
@@ -257,28 +258,42 @@ JSON
     for (const includeUncommitted of [true, false]) {
       const expected = includeUncommitted ? expectedFiles : expectedCommitted;
       const view = { baseBranch: null, includeUncommitted };
-      const diff = (await readAgentView(agent, {
-        kind: "diff",
-        ...view,
-        ignoreWhitespace: false,
-      })) as DiffResponse;
+      const diff = (await readAgentView(
+        agent,
+        {
+          kind: "diff",
+          ...view,
+          ignoreWhitespace: false,
+        },
+        testCheckoutRunners(agent)
+      )) as DiffResponse;
       expect(diff.baseRef).toBe(expectedSha);
       expect(diff.files.map((file) => file.path).sort()).toEqual(expected);
       expect(
-        await readAgentView(agent, { kind: "stats", ...view })
+        await readAgentView(
+          agent,
+          { kind: "stats", ...view },
+          testCheckoutRunners(agent)
+        )
       ).toMatchObject({
         files: expected.length,
       });
     }
-    expect(await readAgentStats(agent.id, agent)).toMatchObject({
+    expect(
+      await readAgentStats(agent.id, agent, testCheckoutRunners(agent))
+    ).toMatchObject({
       kind: "success",
       stats: { files: expectedFiles.length },
     });
     expect(
-      await inspectAgentCheckout(agent as AgentRecord, {
-        kind: "changes",
-        baseBranch: await agentComparisonBase(agent, "review"),
-      })
+      await inspectAgentCheckout(
+        agent as AgentRecord,
+        {
+          kind: "changes",
+          baseBranch: await agentComparisonBase(agent, "review"),
+        },
+        testCheckoutRunners(agent as AgentRecord)
+      )
     ).toMatchObject(
       implicit && pr
         ? {
@@ -307,7 +322,11 @@ describe("native executor base", () => {
     const query = { kind: "changes", baseBranch: "unlisted" } as const;
     try {
       await expect(
-        inspectAgentCheckout(agent() as AgentRecord, query)
+        inspectAgentCheckout(
+          agent() as AgentRecord,
+          query,
+          testCheckoutRunners(agent() as AgentRecord)
+        )
       ).rejects.toThrow("Could not resolve checkout base");
       await expect(inspectCheckout(checkout, query)).rejects.toThrow(
         "Could not resolve checkout base"
@@ -320,10 +339,14 @@ describe("native executor base", () => {
   it("lists an untracked nested repository for a native owner review like main", async () => {
     put(checkout, "inner/work.txt", "nested work");
     git(path.join(checkout, "inner"), "init", "-q");
-    const reply = await inspectAgentCheckout(agent() as AgentRecord, {
-      kind: "changes",
-      baseBranch: "main",
-    });
+    const reply = await inspectAgentCheckout(
+      agent() as AgentRecord,
+      {
+        kind: "changes",
+        baseBranch: "main",
+      },
+      testCheckoutRunners(agent() as AgentRecord)
+    );
     expect(reply).toMatchObject({ kind: "changes" });
     expect(reply.kind === "changes" && reply.files).toContain("inner/");
   });
@@ -341,7 +364,13 @@ describe("native executor base", () => {
     expect(
       await inspectCheckout(checkout, query, { recordedBase: false })
     ).toMatchObject({ baseRef: "origin/main" });
-    expect(await inspectAgentCheckout(agent() as never, query)).toMatchObject({
+    expect(
+      await inspectAgentCheckout(
+        agent() as never,
+        query,
+        testCheckoutRunners(agent() as never)
+      )
+    ).toMatchObject({
       baseRef: "origin/main",
     });
   });
@@ -644,7 +673,7 @@ it("rejects malformed and oversized stdin with stderr and no reply", () => {
   }
 });
 
-/** The local runner's session for a row, with no child: the port in process. */
+/** Explicit child core fixture for this row's workspace operations. */
 async function localSession(row: {
   id: string;
   worktreePath: string;

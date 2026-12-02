@@ -1,3 +1,5 @@
+import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
+import { readLocalBindings } from "../src/runners/local-bindings.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +41,9 @@ describe("MCP auth integration", () => {
           [id, dir, path.join(dir, id), id === child ? parent : null]
         );
       }
+      await new BindingStore(process.env.DISPATCH_AGENT_STATE_ROOT!).import(
+        await readLocalBindings(ctx.pool)
+      );
       const token = (
         await ctx.pool.query<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'auth_token'"

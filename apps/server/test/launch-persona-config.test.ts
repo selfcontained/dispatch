@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { personaCatalog } from "../src/personas/catalog.js";
 import { randomUUID } from "node:crypto";
 import type { AgentManager } from "../src/agents/manager.js";
@@ -15,7 +16,7 @@ import { upsertPersona } from "./helpers/native-persona-authoring.js";
 let pool: Pool;
 let directory: string;
 const manager = {
-  checkoutReadRunners: () => ({}),
+  checkoutReadRunners: () => testCheckoutRunners(),
   createAgent: vi.fn<AgentManager["createAgent"]>(async (_input, options) => {
     const id = randomUUID();
     await pool.query(

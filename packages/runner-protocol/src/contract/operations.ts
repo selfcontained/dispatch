@@ -608,10 +608,12 @@ export const operations = {
         ...execOptions,
       }),
       object({
-        target: object({
-          session: sessionHandle,
-          checkout: checkoutSelector,
-        }),
+        target: union(
+          object({ session: sessionHandle, checkout: checkoutSelector }),
+          // A retained legacy launch folder is controller-recorded metadata;
+          // the runner still validates its directory identity before exec.
+          object({ path: runnerPath })
+        ),
         guard: object({ root: runnerPath, identity: string }),
         ...execOptions,
       })

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./checkout-runner.js";
 import { personaScopeFor as scopeFor } from "../../src/personas/persona-scope.js";
 export * from "../../src/personas/persona-scope.js";
 type Target = Parameters<typeof scopeFor>[0];
@@ -11,6 +12,6 @@ export function personaScopeFor(
   return scopeFor(
     "agent" in target
       ? target
-      : { ...target, runners: target.runners ?? (() => ({})) }
+      : { ...target, runners: target.runners ?? (() => testCheckoutRunners()) }
   );
 }

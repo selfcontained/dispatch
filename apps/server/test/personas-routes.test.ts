@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { validationCatalogFixture } from "./helpers/model-catalog-validation.js";
 const validationFixtures: ReturnType<typeof validationCatalogFixture>[] = [];
@@ -53,7 +54,7 @@ function createMockDeps() {
       getRepository: vi.fn(async (_id: string) => ({ url: null })),
     },
     agentManager: {
-      checkoutReadRunners: vi.fn(() => ({})),
+      checkoutReadRunners: vi.fn(() => testCheckoutRunners()),
       getAgent: vi.fn(async () => ({
         id: "agt_parent",
         name: "test-agent",

@@ -1,3 +1,5 @@
+import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
+import { readLocalBindings } from "../src/runners/local-bindings.js";
 import { streamHelper } from "./helpers/stream-helper.js";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
@@ -291,6 +293,10 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
         checkout: { kind: "default" },
       },
     ]
+  );
+
+  await new BindingStore(process.env.DISPATCH_AGENT_STATE_ROOT!).import(
+    await readLocalBindings(ctx.pool)
   );
 
   async function request(

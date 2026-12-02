@@ -70,7 +70,11 @@ vi.mock(
   }
 );
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager: BaseManager } =
+  await import("../../src/agents/manager.js");
+const { withTestWorkspaceRunner } =
+  await import("../helpers/test-workspace-runner.js");
+const AgentManager = withTestWorkspaceRunner(BaseManager);
 const { createMcpHandlers } = await import("../../src/server/mcp-handlers.js");
 const { BindingStore } =
   await import("../../../../packages/runner/src/local/bindings.js");
@@ -179,11 +183,20 @@ async function insertWorktreeAgent(
 
 async function archive(id: string): Promise<void> {
   // Archive unit tests supply the real workspace core at the Runner seam.
-  // setWorkspace tests deliberately retain their existing in-process port.
+  // setWorkspace tests use the shared workspace runner fixture.
   const state = await mkdtemp(path.join(root, "archive-state-"));
   const store = new BindingStore(state);
   await store.import(await readLocalBindings(pool));
-  const calls = workspaceHandlers(state, store, workspaceWorkload);
+  const { checkoutHandlers } =
+    await import("../../../../packages/runner/src/core/checkout.js");
+  const { checkoutWorkload } = await import("../helpers/checkout-workload.js");
+  const calls = {
+    ...workspaceHandlers(state, store, workspaceWorkload),
+    ...checkoutHandlers(store, {
+      workload: checkoutWorkload,
+      workspace: workspaceWorkload,
+    }),
+  };
   const child = {
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
     async call(op: string, request: any) {
@@ -207,6 +220,11 @@ async function archive(id: string): Promise<void> {
       });
     },
   } as unknown as import("@dispatch/runner-protocol/contract").Runner;
+  const previous = (
+    manager as unknown as {
+      localRunnerChild: () => import("@dispatch/runner-protocol/contract").Runner;
+    }
+  ).localRunnerChild;
   manager.attachLocalRunner(() => child);
   try {
     await manager.beginArchive(id, "force");
@@ -218,7 +236,7 @@ async function archive(id: string): Promise<void> {
       });
     });
   } finally {
-    manager.attachLocalRunner(() => undefined);
+    manager.attachLocalRunner(previous);
   }
 }
 
@@ -336,7 +354,7 @@ describe("set_workspace parity", () => {
     const remote = {
       call,
     } as unknown as import("../../src/agents/remote/service.js").RemoteRunnerService;
-    const runnerManager = new AgentManager(pool, noopLogger, inertConfig, {
+    const runnerManager = new BaseManager(pool, noopLogger, inertConfig, {
       remote,
     });
     await insertWorktreeAgent("agt_local", launchWorktree, "agt/launch");

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { resolveSavedTarget } from "../src/runners/saved-location.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import path from "node:path";
@@ -139,7 +140,7 @@ function createMockDeps() {
     pool: { query: vi.fn(async () => ({ rows: [] })) } as any,
     filesRoot: "/tmp/files",
     agentManager: {
-      checkoutReadRunners: () => ({}),
+      checkoutReadRunners: () => testCheckoutRunners(),
       deliverSessionFile: vi.fn(
         async (_agent, source, _name, _purpose) => source
       ),
@@ -1774,7 +1775,7 @@ describe("createMcpHandlers", () => {
       expect(loadPersonaBySlug).toHaveBeenLastCalledWith(
         "/template-repo",
         "builder",
-        {}
+        expect.objectContaining({ child: expect.any(Function) })
       );
       expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/template-repo", persona: "builder" })
