@@ -1,6 +1,6 @@
 ---
 name: sharing
-description: Give the user a file, screenshot, log, report, plan, design doc, or snippet they can actually open. Use whenever you produce an artifact worth seeing, or are about to write a plan or analysis longer than a screen — writing it to disk and pasting the path, or posting it as a wall of prose, does not serve it well in Dispatch.
+description: Give the user a file, screenshot, log, report, plan, design doc, or snippet they can actually open. Use whenever you produce an artifact worth seeing, or a plan or analysis longer than a screen, instead of pasting a local path or a wall of prose.
 ---
 
 # Sharing artifacts with the user

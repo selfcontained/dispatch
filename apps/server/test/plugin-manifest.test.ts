@@ -20,6 +20,9 @@ const PLUGIN_NAME = "dispatch";
 const MARKETPLACE_NAME = "dispatch";
 const PLUGIN_DIR = path.join(repoRoot, "plugins", PLUGIN_NAME);
 const SKILLS_DIR = path.join(PLUGIN_DIR, "skills");
+// Per-skill ceiling for the always-loaded description. The longest description
+// today is under 270 characters; raising this needs a reason, not a rewording.
+const MAX_DESCRIPTION_CHARS = 300;
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(readFileSync(path.join(repoRoot, relativePath), "utf8"));
@@ -113,11 +116,24 @@ describe("plugin skills", () => {
     expect((frontmatter.description as string).trim().length).toBeGreaterThan(
       0
     );
+
+    // Frontmatter is the part every CLI loads up front, before any skill
+    // fires. Antigravity charges it against a fixed tools-and-skills budget
+    // shared with Dispatch's MCP tools, so it holds only what selects the
+    // skill. How-to detail belongs in the body or references/, which load
+    // only when the skill is used.
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "name"]);
+    expect(
+      (frontmatter.description as string).length,
+      `${slug} description: say when to use the skill, not how`
+    ).toBeLessThanOrEqual(MAX_DESCRIPTION_CHARS);
   });
 
   it("keeps the always-on description budget in check", () => {
     // Skill names and descriptions are injected into every session whether or
     // not any skill fires, so this total is the plugin's unconditional cost.
+    // Antigravity also counts it toward its 20k-token tools-and-skills limit,
+    // alongside every Dispatch MCP tool definition.
     // The ceiling is the 2,891 chars Dispatch's own launch guidance already
     // injects — the plugin should not cost more than the guidance it augments.
     const total = skillSlugs.reduce((sum, slug) => {
