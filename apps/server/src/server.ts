@@ -1685,6 +1685,23 @@ let routesRegistered = false;
 // Spawn/attach the child early, but its database callbacks need this build's
 // schema. A failed initialization leaves them parked; startup itself fails.
 const localRunnerDatabaseReady = Promise.withResolvers<void>();
+let repositoryBackfillPending = false;
+
+/** Startup probes use the child after both its socket and the schema are ready. */
+function backfillRepositoriesWhenReady() {
+  if (
+    !repositoryBackfillPending ||
+    localRunnerProcess?.runner.connection.state !== "ready"
+  )
+    return;
+  repositoryBackfillPending = false;
+  void backfillProjectRepositories(
+    pool,
+    app.log,
+    () => uiEventBroker.publish({ type: "project.changed" }),
+    agentManager.checkoutReadRunners()
+  );
+}
 
 let catalogSpecs: readonly AgentType[] = [];
 export async function initializeApp(options?: {
@@ -1712,14 +1729,10 @@ export async function initializeApp(options?: {
     app.log.warn("SKIP_MIGRATIONS=1 — skipping database migrations");
   } else {
     await runMigrations();
-    void backfillProjectRepositories(
-      pool,
-      app.log,
-      () => uiEventBroker.publish({ type: "project.changed" }),
-      agentManager.checkoutReadRunners()
-    );
+    repositoryBackfillPending = true;
   }
   localRunnerDatabaseReady.resolve();
+  backfillRepositoriesWhenReady();
   config.authToken = await getOrCreateAuthToken(pool);
   // Enrolled runners reconnect before agents are restored and reconciled.
   try {
@@ -1831,9 +1844,10 @@ function startLocalRunnerChild(command?: string[]) {
       return readLocalBindings(pool);
     },
     onReady: () => {
-      void localRunnerDatabaseReady.promise.then(() =>
-        agentManager.retryStopsOnReconnect()
-      );
+      void localRunnerDatabaseReady.promise.then(() => {
+        agentManager.retryStopsOnReconnect();
+        backfillRepositoriesWhenReady();
+      });
     },
     ...(command && { command }),
   });
