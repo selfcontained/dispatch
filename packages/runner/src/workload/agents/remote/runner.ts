@@ -594,7 +594,11 @@ export async function runRemoteRunner(
       claude: { bin: config.bins.claudeBin || null, ...config.engines?.claude },
       codex: { bin: config.bins.codexBin || null, ...config.engines?.codex },
       antigravity: {
-        bin: config.bins.antigravityBin || null,
+        // Older enrolled configs predate this native engine's bin setting.
+        bin:
+          config.bins.antigravityBin === undefined
+            ? path.join(env.HOME!, ".local/bin/agy")
+            : config.bins.antigravityBin,
         ...config.engines?.antigravity,
       },
       opencode: {
