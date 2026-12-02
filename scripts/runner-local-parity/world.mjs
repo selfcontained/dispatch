@@ -150,6 +150,15 @@ export function prepareTools(root) {
     join(repository, "apps/server/node_modules"),
     join(server, "node_modules")
   );
+  const antigravityFixtures = join(server, "test/fixtures/antigravity");
+  mkdirSync(antigravityFixtures, { recursive: true });
+  copyFileSync(
+    join(
+      repository,
+      "apps/server/test/fixtures/antigravity/config-options.json"
+    ),
+    join(antigravityFixtures, "config-options.json")
+  );
   steadyFixture(join(fixtures, "fake-acp-agent.mjs"));
   // The real binary. On macOS /usr/bin/git is xcrun's shim, which takes about
   // 100ms per call with a fresh HOME and TMPDIR, and main gives Git probes 800ms.
@@ -325,6 +334,7 @@ export class World {
       ]),
       DISPATCH_CLAUDE_BIN: join(this.tools.fixtures, "fake-engine-cli.sh"),
       DISPATCH_CODEX_BIN: join(this.tools.fixtures, "fake-engine-cli.sh"),
+      DISPATCH_ANTIGRAVITY_BIN: join(this.tools.fixtures, "fake-engine-cli.sh"),
       DISPATCH_OPENCODE_BIN: join(this.tools.fixtures, "fake-engine-cli.sh"),
       ...extra,
     };

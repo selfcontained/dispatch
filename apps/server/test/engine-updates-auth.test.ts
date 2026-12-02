@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
 
 const ctx = useInjectApp({ setupAuth: false });
 
 describe("engine updates use normal Dispatch authentication", () => {
   it("allows passwordless access and requires authentication after password setup", async () => {
+    await vi.waitFor(async () => {
+      const ready = await ctx.app.inject({
+        method: "GET",
+        url: "/api/v1/system/engines",
+      });
+      expect(ready.statusCode).toBe(200);
+    });
     const before = await ctx.app.inject({
       method: "GET",
       url: "/api/v1/system/engines",

@@ -348,6 +348,7 @@ describe("EngineManager local scope", () => {
         detail: "me@example.com",
       },
       { engine: "codex", installed: true, signedIn: false },
+      { engine: "antigravity", installed: false, signedIn: false },
     ]);
   });
 });

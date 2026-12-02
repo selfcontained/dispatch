@@ -116,6 +116,7 @@ async function build(
       claude: installed ? claude : path.join(dir, "missing-claude"),
       codex: installed ? codex : path.join(dir, "missing-codex"),
       opencode: path.join(dir, "missing-opencode"),
+      antigravity: path.join(dir, "missing-agy"),
     },
     env: {
       PATH: process.env.PATH,
@@ -183,7 +184,7 @@ describe.each(["child"] as const)(
       await build();
       expect(await call("GET", "/api/v1/system/engines/auth")).toMatchObject({
         status: 200,
-        body: '{"engines":[{"engine":"claude","installed":true,"signedIn":true,"detail":"me@example.com"},{"engine":"codex","installed":true,"signedIn":true,"detail":"ChatGPT"}]}',
+        body: '{"engines":[{"engine":"claude","installed":true,"signedIn":true,"detail":"me@example.com"},{"engine":"codex","installed":true,"signedIn":true,"detail":"ChatGPT"},{"engine":"antigravity","installed":false,"signedIn":false}]}',
       });
     });
 
@@ -205,12 +206,12 @@ describe.each(["child"] as const)(
     it("reports signed-out and missing engines", async () => {
       await build({ mode: "signed-out" });
       expect((await call("GET", "/api/v1/system/engines/auth")).body).toBe(
-        '{"engines":[{"engine":"claude","installed":true,"signedIn":false},{"engine":"codex","installed":true,"signedIn":false}]}'
+        '{"engines":[{"engine":"claude","installed":true,"signedIn":false},{"engine":"codex","installed":true,"signedIn":false},{"engine":"antigravity","installed":false,"signedIn":false}]}'
       );
       await app!.close();
       await build({ installed: false });
       expect((await call("GET", "/api/v1/system/engines/auth")).body).toBe(
-        '{"engines":[{"engine":"claude","installed":false,"signedIn":false},{"engine":"codex","installed":false,"signedIn":false}]}'
+        '{"engines":[{"engine":"claude","installed":false,"signedIn":false},{"engine":"codex","installed":false,"signedIn":false},{"engine":"antigravity","installed":false,"signedIn":false}]}'
       );
     });
 

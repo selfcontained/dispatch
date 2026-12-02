@@ -129,6 +129,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
             engines: [
               { engine: "claude", installed: true, signedIn: false },
               { engine: "codex", installed: false, signedIn: false },
+              { engine: "antigravity", installed: false, signedIn: false },
             ],
           });
         if (route === "plugins")

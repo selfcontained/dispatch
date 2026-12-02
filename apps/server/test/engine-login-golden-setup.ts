@@ -42,7 +42,12 @@ export type GoldenVia = "child";
 export async function buildEngineLoginApp(
   app: FastifyInstance,
   opts: {
-    bins: { claude: string; codex: string; opencode: string };
+    bins: {
+      claude: string;
+      codex: string;
+      opencode: string;
+      antigravity: string;
+    };
     env: NodeJS.ProcessEnv;
     linkTimeoutMs?: number;
     via?: GoldenVia;
