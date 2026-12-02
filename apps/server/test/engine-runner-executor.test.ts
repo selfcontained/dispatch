@@ -10,7 +10,10 @@ import path from "node:path";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { EngineRunnerExecutor as ActualEngineRunnerExecutor } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
+import {
+  localEngineWorkload,
+  EngineRunnerExecutor as ActualEngineRunnerExecutor,
+} from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 
 // Existing legacy tests inject a manual/detected plan; the persistent workload
 // process is exercised separately without a real privilege drop or engine.
@@ -99,7 +102,7 @@ if (args === "--version") {
       cli,
       `#!/usr/bin/env node
 if (process.argv[2] !== "--version" || process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") process.exit(1);
-console.log("1.5.21");
+console.log("1.4.0");
 `,
       { mode: 0o755 }
     );
@@ -112,11 +115,33 @@ console.log("1.5.21");
     });
     const { entries } = await executor.callHost("engine.list", {
       refresh: false,
-      include: [],
+      include: ["version"],
     });
-    expect(entries.find(({ id }) => id === "antigravity")?.installed).toBe(
-      true
+    const expected = {
+      installed: true,
+      compatibilityError: expect.stringContaining("1.5.0"),
+    };
+    expect(entries.find(({ id }) => id === "antigravity")).toMatchObject(
+      expected
     );
+    const local = localEngineWorkload(
+      {
+        claude: path.join(dir, "missing-claude"),
+        codex: path.join(dir, "missing-codex"),
+        opencode: path.join(dir, "missing-opencode"),
+        antigravity: cli,
+      },
+      { env: { ...process.env, HOME: dir } }
+    );
+    try {
+      expect(
+        (await local.list({ include: ["version"] })).entries.find(
+          ({ id }) => id === "antigravity"
+        )
+      ).toMatchObject(expected);
+    } finally {
+      local.close();
+    }
   });
 
   it("discovers an executable shared Claude only for the default managed path", async () => {

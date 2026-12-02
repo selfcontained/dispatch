@@ -1,3 +1,4 @@
+import { engineCompatibilityError } from "../../../host/engine-compatibility.js";
 import { ANTIGRAVITY_PROCESS_ENV } from "../../../host/engine-spec.js";
 import type { EngineBins } from "@dispatch/runner-protocol/host";
 import {
@@ -62,6 +63,7 @@ export type EngineInstallation = {
   actions: EngineSupportedAction[];
   detail?: string;
   issue?: string;
+  compatibilityError?: string;
 };
 
 /** What an `engine.list` asked for; each part costs probes of its own. */
@@ -238,6 +240,9 @@ export class EngineWorkload {
           version: parts.version ? installation.version : null,
           ...(detail ? { detail } : {}),
           ...(installation.issue ? { issue: installation.issue } : {}),
+          ...(parts.version && installation.compatibilityError
+            ? { compatibilityError: installation.compatibilityError }
+            : {}),
           actions,
         };
       })
@@ -392,6 +397,9 @@ export function localEngineWorkload(
           path: status.path,
           installed: status.installed,
           version: status.version,
+          ...(status.compatibilityError
+            ? { compatibilityError: status.compatibilityError }
+            : {}),
           actions: [],
         }));
       const updates = await withEngineUpdates(versioned);
@@ -400,6 +408,9 @@ export function localEngineWorkload(
         path: status.path,
         installed: status.installed,
         version: status.version,
+        ...(status.compatibilityError
+          ? { compatibilityError: status.compatibilityError }
+          : {}),
         // Local install is always manual (see missingEngineMessage).
         actions: status.installed && status.update.canUpdate ? ["update"] : [],
       }));
@@ -867,10 +878,13 @@ export class EngineRunnerExecutor {
     const cfg = this.config.engines[engine];
     // Whether it runs at all is its version probe, so that always runs here.
     const { bin, installed, version } = await this.resolveEngine(engine);
+    const compatibilityError = engineCompatibilityError(engine, version);
+    const compatibility = compatibilityError ? { compatibilityError } : {};
     const actions: EngineSupportedAction[] = [];
     let detail: string | undefined;
     let issue: string | undefined;
-    if (!parts.actions) return { id: engine, installed, version, actions };
+    if (!parts.actions)
+      return { id: engine, installed, version, actions, ...compatibility };
     if (!installed && cfg?.install) {
       detail = await this.installerFailure(
         this.bundledCommand(engine, cfg.install) ?? cfg.install
@@ -887,6 +901,7 @@ export class EngineRunnerExecutor {
       installed,
       version,
       actions,
+      ...compatibility,
       ...(detail ? { detail } : {}),
       ...(issue ? { issue } : {}),
     };

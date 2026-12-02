@@ -195,6 +195,7 @@ export const engineInventoryEntry = object({
   version: nullable(string),
   detail: optional(string),
   issue: optional(string),
+  compatibilityError: optional(string),
   actions: array(engineAction),
 });
 export const engineLogin = object({
@@ -238,6 +239,7 @@ export const engineUpdateCommand = object({
   env: optional(record(string)),
 });
 export const engineStatusView = object({
+  compatibilityError: optional(string),
   id: literal("claude", "codex", "opencode", "antigravity"),
   label: string,
   installed: boolean,

@@ -3969,6 +3969,9 @@
                 "issue": {
                   "optional": "string"
                 },
+                "compatibilityError": {
+                  "optional": "string"
+                },
                 "actions": {
                   "array": {
                     "literal": ["install", "update", "login", "login_cancel"]
@@ -4118,6 +4121,9 @@
           "status": {
             "optional": {
               "object": {
+                "compatibilityError": {
+                  "optional": "string"
+                },
                 "id": {
                   "literal": ["claude", "codex", "opencode", "antigravity"]
                 },

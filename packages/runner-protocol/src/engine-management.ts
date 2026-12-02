@@ -46,6 +46,7 @@ export type EngineInventoryEntry = {
    * Never raw CLI output.
    */
   issue?: string;
+  compatibilityError?: string;
   actions: EngineSupportedAction[];
 };
 
@@ -346,8 +347,17 @@ export function parseEngineInventory(
   const seen = new Set<RunnerEngine>();
   for (const item of input) {
     if (!item || typeof item !== "object") return null;
-    const { id, label, installed, signedIn, version, detail, issue, actions } =
-      item as Record<string, unknown>;
+    const {
+      id,
+      label,
+      installed,
+      signedIn,
+      version,
+      detail,
+      issue,
+      compatibilityError,
+      actions,
+    } = item as Record<string, unknown>;
     if (
       typeof id !== "string" ||
       !(RUNNER_ENGINES as readonly string[]).includes(id) ||
@@ -362,6 +372,9 @@ export function parseEngineInventory(
         (typeof detail !== "string" || detail.length > 200)) ||
       (issue !== undefined &&
         (typeof issue !== "string" || issue.length > 80)) ||
+      (compatibilityError !== undefined &&
+        (typeof compatibilityError !== "string" ||
+          compatibilityError.length > 300)) ||
       !Array.isArray(actions) ||
       actions.length > SUPPORTED_ACTIONS.size ||
       !actions.every(
@@ -380,6 +393,9 @@ export function parseEngineInventory(
       version: version as string | null,
       ...(detail !== undefined ? { detail } : {}),
       ...(issue !== undefined ? { issue } : {}),
+      ...(compatibilityError !== undefined
+        ? { compatibilityError: compatibilityError as string }
+        : {}),
       actions,
     });
   }
