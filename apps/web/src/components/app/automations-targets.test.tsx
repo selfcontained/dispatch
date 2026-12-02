@@ -287,7 +287,7 @@ it.each([
   [true, false],
   [true, true],
 ])(
-  "matches main's settled model visibility (runner=%s, populated=%s)",
+  "reserves the model control with or without a catalog (runner=%s, populated=%s)",
   async (runner, populated) => {
     const template = {
       id: "saved",
@@ -332,8 +332,9 @@ it.each([
     await waitFor(() =>
       expect(screen.queryByText("Loading models…")).toBeNull()
     );
-    expect(Boolean(screen.queryByRole("combobox", { name: "Model" }))).toBe(
-      populated
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveProperty(
+      "disabled",
+      !populated
     );
   }
 );
