@@ -6,7 +6,6 @@ import {
   type CheckoutReleaseResult,
 } from "@dispatch/runner-protocol";
 import {
-  displayPath,
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
@@ -48,8 +47,6 @@ export type ArchiveExecutor = {
   ): Promise<CheckoutObservation>;
   /** Live sessions the observation says still use the checkout. */
   borrowers(observation: CheckoutObservation | null): string[];
-  /** Another live agent that would lose work if this checkout went; kept. */
-  coOwner?(): Promise<string | null>;
   /**
    * Finalize the session and apply the removal decision. The runner checks
    * `expectedState` before removing. Null keeps the checkout.
@@ -86,20 +83,6 @@ export async function finishArchiveCheckout(
   if (!executor.ready) return { kind: "pending", reason: "unavailable" };
   try {
     const started = Date.now();
-    const coOwner = await executor.coOwner?.();
-    if (budget?.aborted) return { kind: "pending", reason: "unavailable" };
-    if (coOwner) {
-      logger.warn(
-        {
-          agentId: agent.id,
-          worktreePath: agent.worktreePath,
-          worktreeBranch: agent.worktreeBranch,
-          sharedWithAgentId: coOwner,
-        },
-        "Another live agent references this worktree; leaving it on disk."
-      );
-      return { kind: "kept", reason: "coOwner" };
-    }
     let observation: CheckoutObservation | null = null;
     if (mode !== "keep") {
       observation = await executor.observe(mode);
@@ -178,42 +161,6 @@ export async function finishArchiveCheckout(
     );
     return executor.onError.outcome;
   }
-}
-
-/** Main's co-owner rule for a row that records its worktree (exported for its pin). */
-export async function localCoOwner(
-  pool: Pool,
-  agent: ArchiveCheckoutAgent,
-  runner: Runner
-) {
-  const worktreePath = agent.worktreePath;
-  if (!worktreePath) return null;
-  // Main's realpathOrSelf: one realpath on the agent's runner, no Git.
-  const { canonicalPath } = await runner.call("path.resolve", {
-    path: worktreePath,
-    git: false,
-  });
-  const worktreeSpellings = [
-    ...new Set([
-      worktreePath,
-      canonicalPath ? displayPath(canonicalPath) : worktreePath,
-    ]),
-  ];
-  const { rows } = await pool.query<{ id: string }>(
-    `SELECT id
-       FROM agents
-       WHERE deleted_at IS NULL
-         AND id <> $1
-         AND runner_id = (SELECT runner_id FROM agents WHERE id = $1)
-         AND (worktree_path = $2
-              OR workspace_path = ANY($4::text[])
-              OR cwd = ANY($4::text[])
-              OR launch_cwd = ANY($4::text[])
-              OR ($3::text IS NOT NULL AND worktree_branch = $3))
-       LIMIT 1`,
-    [agent.id, worktreePath, agent.worktreeBranch, worktreeSpellings]
-  );
-  return rows[0]?.id ?? null;
 }
 
 /** N35's co-owner rule: the runner's borrowers, or a row on the same runner checkout. */
@@ -316,8 +263,6 @@ export function archiveExecutor(
     },
     onError: archiveFailure(policy),
   };
-  if (policy.coOwner === "recorded")
-    return { ...executor, coOwner: () => localCoOwner(pool, agent, runner) };
   return {
     ...executor,
     releaseBound: async () =>

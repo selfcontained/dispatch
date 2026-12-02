@@ -9,45 +9,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  localCoOwner,
-  observedCoOwner,
-} from "../../src/agents/archive-policy.js";
-import { runnerDirectory } from "../../src/runners/directory.js";
-import { controllerPlacement } from "../../src/runners/placement.js";
+import { observedCoOwner } from "../../src/agents/archive-policy.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
 let pool: Pool;
 let root: string;
 let real: string;
 let link: string;
-
-/** origin/main's query, verbatim, with its two spellings. */
-async function mainCoOwner(agent: {
-  id: string;
-  worktreePath: string;
-  worktreeBranch: string | null;
-}) {
-  const spellings = [
-    ...new Set([
-      agent.worktreePath,
-      await realpath(agent.worktreePath).catch(() => agent.worktreePath),
-    ]),
-  ];
-  const { rows } = await pool.query<{ id: string }>(
-    `SELECT id
-     FROM agents
-     WHERE deleted_at IS NULL
-       AND id <> $1
-       AND (worktree_path = $2
-            OR workspace_path = ANY($4::text[])
-            OR (role = 'review' AND cwd = ANY($4::text[]))
-            OR ($3::text IS NOT NULL AND worktree_branch = $3))
-     LIMIT 1`,
-    [agent.id, agent.worktreePath, agent.worktreeBranch, spellings]
-  );
-  return rows[0]?.id ?? null;
-}
 
 const owner = () => ({
   id: "agt_owner",
@@ -75,8 +43,6 @@ async function other(columns: Record<string, string | null>) {
   );
 }
 
-const local = () => runnerDirectory({}).for(controllerPlacement);
-
 beforeAll(async () => {
   pool = await setupTestDb();
   await runTestMigrations();
@@ -99,51 +65,6 @@ beforeEach(async () => {
      VALUES ('agt_owner', 'owner', 'archiving', $1, $2, 'owner-branch', 'main')`,
     [real, link]
   );
-});
-
-describe("a local row's co-owner, as main decides it", () => {
-  it.each([
-    ["the same recorded worktree", () => ({ worktree_path: link })],
-    [
-      "a moved workspace at the created spelling",
-      () => ({ workspace_path: link }),
-    ],
-    ["a moved workspace at the real path", () => ({ workspace_path: real })],
-    [
-      "a reviewer in it at the real path",
-      () => ({ role: "review", cwd: real }),
-    ],
-    [
-      "a reviewer in it at the created spelling",
-      () => ({ role: "review", cwd: link }),
-    ],
-    ["the same branch", () => ({ worktree_branch: "owner-branch" })],
-    ["nothing shared", () => ({ cwd: root })],
-  ])("%s", async (_, columns) => {
-    await other(columns());
-    expect(await localCoOwner(pool, owner(), local())).toBe(
-      await mainCoOwner(owner())
-    );
-  });
-
-  it("ignores an archived agent, as main does", async () => {
-    await other({ workspace_path: real });
-    await pool.query(
-      "UPDATE agents SET deleted_at = NOW() WHERE id = 'agt_other'"
-    );
-    expect(await mainCoOwner(owner())).toBeNull();
-    expect(await localCoOwner(pool, owner(), local())).toBeNull();
-  });
-});
-
-it("treats identical paths on another runner as a different checkout", async () => {
-  await other({
-    cwd: real,
-    worktree_path: link,
-    worktree_branch: "owner-branch",
-    runner_id: "runner-other",
-  });
-  expect(await localCoOwner(pool, owner(), local())).toBeNull();
 });
 
 describe("the common observed policy preserves live users of a checkout", () => {

@@ -15,7 +15,6 @@ import {
   type CheckoutCommandRunners,
   type RunnerComposition,
 } from "../runners/directory.js";
-import { observeBoundCheckout } from "@dispatch/runner-protocol";
 import type { RemoteRunnerService } from "./remote/service.js";
 import type { AgentRecord, WorktreeCleanupMode } from "./types.js";
 
@@ -78,45 +77,6 @@ export function archiveObservation(
   };
 }
 
-export async function nativeBorrowers(
-  pool: Pool,
-  agent: ArchiveCheckoutAgent,
-  canonicalPath: string
-) {
-  const path = agent.worktreePath;
-  if (!path) return [];
-  const checkoutPaths = new Set([path, canonicalPath]);
-  const { rows } = await pool.query<{
-    id: string;
-    worktreePath: string | null;
-    workspacePath: string | null;
-    requested: boolean;
-  }>(
-    `SELECT id, worktree_path AS "worktreePath", workspace_path AS "workspacePath",
-            COALESCE(runner_preparation->'source' ? 'directory', false) AS requested
-       FROM agents
-       WHERE deleted_at IS NULL AND id <> $1
-         AND (worktree_path = ANY($2::text[])
-           OR workspace_path = ANY($2::text[])
-           OR cwd = ANY($2::text[])) ORDER BY id`,
-    [agent.id, [...checkoutPaths]]
-  );
-  const borrowers: string[] = [];
-  for (const row of rows) {
-    // A launch that asked for its own worktree but never got one only kept
-    // its launch cwd; like a runner session that never bound, it borrows
-    // nothing. Its row records the request.
-    if (
-      !row.worktreePath &&
-      (!row.workspacePath || !checkoutPaths.has(row.workspacePath)) &&
-      row.requested
-    )
-      continue;
-    borrowers.push(row.id);
-  }
-  return borrowers;
-}
-
 /**
  * The status read before archive, on the agent's runner, by the borrower
  * rule the composition gives that runner.
@@ -156,41 +116,10 @@ async function observeOnRunner(
   child?: () => Runner | undefined
 ): Promise<CheckoutObservation> {
   const runner = archiveRunner({ child, remote }, agent, agent.placement);
-  if (runner.archive.borrowers === "observed")
-    return archiveObservation(
-      await runner.call("workspace.observe", {
-        session: sessionFromWire(agent.id),
-      })
-    );
-  let binding: ArchiveCheckoutAgent = agent;
-  if (!agent.worktreePath) {
-    // A local borrower launches in the owner's worktree but has no worktree
-    // path of its own. A deleted owner can still be holding it for borrowers.
-    const { rows } = await pool.query<ArchiveCheckoutAgent>(
-      `SELECT id, cwd, worktree_path AS "worktreePath", base_branch AS "baseBranch",
-              worktree_branch AS "worktreeBranch"
-       FROM agents
-       WHERE worktree_path = $1 AND (deleted_at IS NULL OR runner_cleanup_pending)
-       ORDER BY deleted_at NULLS FIRST, id LIMIT 1`,
-      [agent.cwd]
-    );
-    binding = rows[0] ?? agent;
-  }
-  const observed = archiveObservation(
-    await archiveRunner({ child, remote }, binding, agent.placement).call(
-      "workspace.observe",
-      { session: sessionFromWire(binding.id) }
-    )
-  );
-  const checkoutPath =
-    observed.checkout?.path ??
-    (binding.id !== agent.id ? binding.worktreePath : null);
-  if (observed.ownership !== "owned" || !checkoutPath) return observed;
-  return observeBoundCheckout(
-    agent.id,
-    binding.id,
-    await nativeBorrowers(pool, binding, checkoutPath),
-    observed.checkout
+  return archiveObservation(
+    await runner.call("workspace.observe", {
+      session: sessionFromWire(agent.id),
+    })
   );
 }
 

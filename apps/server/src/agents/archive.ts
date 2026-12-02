@@ -195,8 +195,6 @@ export async function archiveCheckout(
   runner: ArchiveRunner
 ): Promise<ArchiveOutcome> {
   const policy = runner.archive;
-  if (policy.coOwner === "recorded" && !agent.worktreePath)
-    return { kind: "kept", reason: "notManaged" };
   const executor = archiveExecutor(pool, agent, runner, stopped);
   const budget = runner.cleanupBudgetMs;
   if (budget === undefined)

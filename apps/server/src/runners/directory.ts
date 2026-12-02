@@ -72,14 +72,14 @@ export type ArchivePolicy = {
    * runner reports ownership and borrowers, and removal is the caller's
    * decision carried out by the runner (bound release).
    */
-  coOwner: "recorded" | "observed";
+  coOwner: "observed";
   /**
    * Who else uses the checkout, for the status read before archive.
    * `recorded` (main's): a row without its own worktree reads its owner's
    * binding, and live rows on the checkout's path that hold it borrow it.
    * `observed` (N35): the runner's own observation, as it reports it.
    */
-  borrowers: "recorded" | "observed";
+  borrowers: "observed";
   /** Force removes without observing first (main: no Git status or fetch). */
   forceSkipsObserve: boolean;
   /**
