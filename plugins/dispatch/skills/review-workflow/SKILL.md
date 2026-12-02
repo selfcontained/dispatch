@@ -127,6 +127,15 @@ Verify each fix the same way you verified the original work. Collapsing two
 constraints that merely looked alike, or hoisting an invariant into a shared
 helper, is exactly how a review fix introduces a regression of its own.
 
+### When you are the reviewer
+
+Resolve each finding you raised with `update` on the finding's id, after
+checking the author's answer under it:
+
+- `{ state: { status: "fixed" } }` when the fix is verified.
+- `{ state: { status: "dismissed", note: "<why>" } }` when the rebuttal holds.
+- `{ state: { status: "open", note: "<what is still missing>" } }` to reopen.
+
 ## Autonomous Review
 
 When Autonomous Review is enabled for a session, its launch guidance spells out

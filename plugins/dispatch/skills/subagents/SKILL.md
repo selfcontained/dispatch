@@ -39,6 +39,25 @@ The prompt is the child's entire world. Write it as a standalone briefing:
 If a template already captures this launch configuration, launch from it instead
 of retyping the prompt — see the `templates` skill.
 
+### Worktrees and branches
+
+By default, a new agent shares your checkout (`useWorktree: false`). Give it its
+own checkout when its edits must not collide with yours:
+
+| Want                           | Pass                                                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| A new branch in a new worktree | `useWorktree: true, createNewBranch: true`; optional `worktreeBranch` (name) and `baseBranch` (default `main`) |
+| An existing branch             | `useWorktree: true, baseBranch: "<branch>"`, with `createNewBranch` omitted or false                           |
+
+- `worktreeBranch` is ignored unless `createNewBranch` is true. Without it, the
+  new branch is named after the agent.
+- An `origin/` prefix on `baseBranch` is stripped.
+- git checks out a branch in only one worktree at a time. You can't check out
+  `main`, or any branch another worktree already has, as an "existing branch".
+  Start a new branch from it instead.
+- With `templateId`, the template's worktree settings fill in whatever you don't
+  pass, and `createNewBranch` then defaults to true.
+
 ### Choosing a type
 
 `type` defaults to your own, and that is usually the type closest to its limit:
@@ -46,7 +65,9 @@ subscription quotas are shared by every agent on the same provider login, so a
 fan-out on one type can stall all of it at once. Call `get_usage` before
 launching — its `summary` says whether any type is low or exhausted and names
 the one to prefer (`suggestedType`); pass that as `type`. When every type is
-fine, or nothing reports usage, the default is as good as any. If every reported
+fine, or nothing reports usage, the default is as good as any. `get_usage` also
+lists each type's supported model ids. Pass one as `model`, or omit `model` for
+the template's model or the CLI default. If every reported
 type is low, say so to the user before launching rather than queueing work that
 cannot run. To wait for a type to run low or recover, subscribe with
 `usage_watch` rather than polling `get_usage`; remove it with `usage_unwatch`.

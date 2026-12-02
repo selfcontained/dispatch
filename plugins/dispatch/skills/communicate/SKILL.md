@@ -93,6 +93,50 @@ post's actual stream and thread. Posting elsewhere does not move subsequent
 ordinary replies. Placement supports text, attachments, links, and checklists;
 questions, forms, and reviews keep their existing routing and reject placement.
 
+### `post` routing reference
+
+Location and delivery are separate. These fields choose where the block is
+stored:
+
+- **Nothing**: the active turn's location (see placement above).
+- **`replyTo: <block id>`**: that block's discussion.
+- **`taskId: <task id>`**: that task's chat. `task_comment` also works.
+- **`placement`**: your own stream (`current`, `home`, `root`).
+- **`agentHome: <agent id>`**: a home stream, either yours, your direct
+  parent's, or a direct child's. It is chosen independently of `to`.
+
+**`to: <agent id>`** only delivers the block to that agent as a prompt. It
+never changes where the block is stored. To talk to a child, use
+`agentHome: <child>` plus `to: <child>`. To talk to your parent, stay at your
+own home and set `to: <parent>`.
+
+Combinations the server rejects:
+
+- `agentHome` with `replyTo`, `taskId` or `placement`.
+- `placement` with `replyTo` or `taskId`.
+- Questions, forms and reviews with `agentHome` or `placement`.
+
+**`delivery`**: `auto` (the default) lets a busy recipient read the block during
+its current turn. `queue` waits until that turn ends.
+
+The result `{ id, kind, streamId, threadId, replyTo, createdAt }` names where
+the block was actually stored. Keep `id` for `update` and for replies.
+
+### Revising a block: `update`
+
+`update` revises a block you posted (text, data, attachments) or changes its
+`state`. `state` has no schema, so use these shapes exactly:
+
+| To                                           | `state`                                                    |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Tick a checklist item                        | `{ items: { "<item id>": "done" } }`                       |
+| Close your own question with what settled it | `{ answer: "<what settled it>" }`                          |
+| Withdraw your own unanswered question/form   | `{ cancellation: true }` or `{ cancellation: "<reason>" }` |
+| Resolve a review finding (reviewers only)    | see the `review-workflow` skill                            |
+
+Pass only the fields you change. `attachments`, when given, replace the whole
+list. Re-send the ones you want to keep.
+
 If the user already wrote in a thread, ordinary replies land there
 automatically. Stay in that thread without an extra `post` just to thread the
 answer. Do not move every reply into a thread or create a new thread for each
