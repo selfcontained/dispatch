@@ -164,6 +164,7 @@ function CreateAgentDialogContent({
                 onAgentTypeChange={form.setCreateType}
                 agentTypes={form.agentTypes}
                 target={{
+                  name: form.launch.target?.name,
                   engines: form.engines,
                   effort: form.workloadEffort,
                   engineSettingsUrl: form.launch.target?.engineSettingsUrl,

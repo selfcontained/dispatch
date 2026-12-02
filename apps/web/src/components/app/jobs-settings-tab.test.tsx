@@ -272,7 +272,7 @@ describe("save payload", () => {
     // through untouched, so saving too early would sidestep the behavior
     // under test.
     await waitFor(() =>
-      expect(screen.getByTestId("create-agent-model")).toHaveProperty(
+      expect(screen.getByTestId("jobs-settings-tab-model")).toHaveProperty(
         "disabled",
         false
       )
@@ -551,9 +551,9 @@ describe("agent type and model", () => {
 
     // Wait for the catalog so the model select is showing the saved model.
     await waitFor(() =>
-      expect(screen.getByTestId("create-agent-model").textContent).toContain(
-        "Opus"
-      )
+      expect(
+        screen.getByTestId("jobs-settings-tab-model").textContent
+      ).toContain("Opus")
     );
 
     const agentTypeTrigger = screen

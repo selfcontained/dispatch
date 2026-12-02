@@ -211,7 +211,11 @@ const renderHost = (host: "create" | "trigger") => {
 const engineBlock = () => {
   const type = screen.getByRole("combobox", { name: /^(Agent|Type)$/ });
   const block = type.parentElement!.parentElement!.parentElement!;
-  return block.outerHTML
+  const clone = block.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll("[title]")
+    .forEach((node) => node.removeAttribute("title"));
+  return clone.outerHTML
     .replace(">Agent</label>", ">Type</label>")
     .replace(">Use engine setting</span>", ">Default</span>")
     .replace(/task-trigger-type/g, "agent-type-select")
@@ -221,13 +225,13 @@ const engineBlock = () => {
     .replace(/:r[0-9a-z]+:/g, "id");
 };
 
-const settle = async (expectModel: boolean, missing = false) => {
+const settle = async (_expectModel: boolean, missing = false) => {
   await waitFor(() => {
     expect(screen.queryByText("Loading models…")).toBeNull();
-    expect(screen.queryAllByText("Model")).toHaveLength(expectModel ? 1 : 0);
+    expect(screen.queryAllByText("Model")).toHaveLength(1);
   });
   // Engines arrive on their own query; only a missing one says anything.
-  if (missing) await screen.findByTestId("agent-type-missing-note");
+  if (missing) await screen.findByText(/isn.t installed on/);
 };
 
 const blockIn = async (
@@ -268,8 +272,8 @@ it("says what to install for a missing engine in both hosts", async () => {
   createType.value = templateType.value = "claude";
   renderHost("trigger");
   await settle(true, true);
-  expect(screen.getByTestId("agent-type-missing-note").textContent).toContain(
-    "npm i -g @anthropic-ai/claude-code"
+  expect(screen.getByTestId("task-trigger-engine").textContent).toContain(
+    "Claude Code isn't installed on Local"
   );
   cleanup();
 

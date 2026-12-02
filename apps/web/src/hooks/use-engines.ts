@@ -31,6 +31,7 @@ export type EngineStatus = {
   id: string;
   label: string;
   installed: boolean;
+  signedIn?: boolean | null;
   path: string | null;
   /** The CLI's own `--version`, reduced to the number; null when unknown. */
   version?: string | null;

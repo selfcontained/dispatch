@@ -2,6 +2,7 @@ import { runnerEngineSettingsPath } from "@/lib/engine-management";
 import { AgentConfigRow } from "./agent-config-row";
 import type { Effort } from "@dispatch/shared";
 import { AgentEffortSelect } from "./agent-effort-select";
+import { Link } from "react-router-dom";
 import { useMemo } from "react";
 
 import { AgentModelSelect } from "@/components/app/agent-model-select";
@@ -15,11 +16,14 @@ import {
 import { type AgentType } from "@/lib/agent-types";
 
 type AgentEngineFieldsProps = {
+  className?: string;
+  typeLabel?: string;
   agentType: AgentType;
   onAgentTypeChange: (type: AgentType) => void;
   agentTypes: AgentType[];
   target?: {
     engines: EngineStatus[] | null;
+    name?: string;
     engineSettingsUrl?: string;
     effort?: import("@dispatch/shared").AgentConfigChoice[];
   };
@@ -46,6 +50,8 @@ const EMPTY_ENGINES: EngineStatus[] = [];
  * same way. Create Agent also shows the fallback when a catalog is missing.
  */
 export function AgentEngineFields({
+  className,
+  typeLabel,
   agentType,
   onAgentTypeChange,
   agentTypes,
@@ -77,31 +83,39 @@ export function AgentEngineFields({
       ),
     [engines]
   );
-  const incompatibility = engines.find(
-    (engine) => engine.id === agentType
-  )?.compatibilityError;
+  const engine = engines.find((engine) => engine.id === agentType);
+  const runnerName = target?.name ?? "Local";
+  const problem =
+    engine &&
+    (!engine.installed
+      ? `${engine.label} isn't installed on ${runnerName}`
+      : engine.compatibilityError
+        ? `${engine.label} needs an update on ${runnerName}`
+        : engine.signedIn === false
+          ? `${engine.label} needs sign-in on ${runnerName}`
+          : null);
+  const action =
+    engine?.signedIn === false && engine.installed && !engine.compatibilityError
+      ? "Sign in on runner"
+      : "Set up on runner";
   const engineLine = engineSummary(engines, agentType);
-  const showModelSelect =
-    catalogDefault !== undefined || modelLoading || modelOptions.length > 0;
+  const statusTitle = problem
+    ? `${problem} · ${action}${engine?.compatibilityError ? ` · ${engine.compatibilityError}` : ""}`
+    : (engineLine ?? undefined);
 
   return (
-    <div className="space-y-3">
-      <AgentConfigRow
-        showModel={showModelSelect}
-        showEffort={Boolean(onEffortChange)}
-      >
+    <div className={className}>
+      <AgentConfigRow showModel showEffort={Boolean(onEffortChange)}>
         <AgentTypeSelect
+          label={typeLabel}
           id={idPrefix ? `${idPrefix}-type` : undefined}
           value={agentType}
           onChange={onAgentTypeChange}
           agentTypes={agentTypes}
           missing={missingEngines}
-          engineSettingsUrl={
-            target ? target.engineSettingsUrl : runnerEngineSettingsPath()
-          }
         />
 
-        {showModelSelect ? (
+        {
           <AgentModelSelect
             id={idPrefix ? `${idPrefix}-model` : undefined}
             testId={idPrefix ? `${idPrefix}-model` : undefined}
@@ -112,7 +126,7 @@ export function AgentEngineFields({
             onChange={onModelChange}
             loading={modelLoading}
           />
-        ) : null}
+        }
         {onEffortChange ? (
           <AgentEffortSelect
             model={model}
@@ -126,19 +140,25 @@ export function AgentEngineFields({
           />
         ) : null}
       </AgentConfigRow>
-      {incompatibility ? (
-        <p role="alert" className="text-body-sm text-destructive">
-          {incompatibility}
-        </p>
-      ) : engineLine ? (
-        <p
-          className="-mt-1 truncate text-body-sm text-faint"
-          title={engineLine}
-          data-testid={idPrefix ? `${idPrefix}-engine` : "create-agent-engine"}
-        >
-          {engineLine}
-        </p>
-      ) : null}
+      <p
+        className={`mt-2 h-5 min-w-0 truncate text-body-sm leading-5 ${problem ? "text-warning-ink" : "text-faint"}`}
+        title={statusTitle}
+        data-testid={idPrefix ? `${idPrefix}-engine` : "create-agent-engine"}
+      >
+        {problem ? (
+          <>
+            {problem} ·{" "}
+            <Link
+              className="underline"
+              to={target?.engineSettingsUrl ?? runnerEngineSettingsPath()}
+            >
+              {action}
+            </Link>
+          </>
+        ) : (
+          engineLine
+        )}
+      </p>
     </div>
   );
 }

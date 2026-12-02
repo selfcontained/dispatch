@@ -1,20 +1,17 @@
+import { AgentEngineFields } from "./agent-engine-fields";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { LaunchTargetError } from "./launch-target-error";
 import type { TemplateTarget } from "./use-template-target";
 import { RunnerPicker } from "./runner-picker";
 import { RunnerProjectPicker } from "./runner-project-picker";
-import { AgentConfigRow } from "./agent-config-row";
 import { Panel } from "@/components/ui/card";
 import type { Effort } from "@dispatch/shared";
-import { AgentEffortSelect } from "./agent-effort-select";
 import { ProjectLocation } from "./project-location";
 import { useId, useMemo } from "react";
 import { GitBranch, Paperclip } from "lucide-react";
 
-import { AgentTypeSelect } from "@/components/app/agent-type-select";
 import { AgentPersonaSelect } from "@/components/app/agent-persona-select";
-import { AgentModelSelect } from "@/components/app/agent-model-select";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
 import { BranchSelect } from "@/components/app/branch-select";
 import { useCwdHistory } from "@/components/app/create-agent-dialog-utils";
@@ -225,41 +222,31 @@ export function TemplateConfigFields({
       {target ? (
         <LaunchTargetError queries={[target.launch.list, target.data]} />
       ) : null}
-      <AgentConfigRow
-        showModel={modelOptions.length > 0 || modelCatalogLoading}
-      >
-        <AgentTypeSelect
-          label="Agent type"
-          // The template detail page keeps this form mounted behind the launch
-          // dialog, so both agent-type selects need distinct ids.
-          id="template-config-agent-type"
-          value={agentType}
-          onChange={(nextAgentType) => {
-            onAgentTypeChange(nextAgentType);
-            onModelChange(null);
-            onEffortChange(null);
-          }}
-          agentTypes={target?.data.info?.agentTypes ?? enabledAgentTypes}
-        />
-        {modelOptions.length > 0 || modelCatalogLoading ? (
-          <AgentModelSelect
-            value={model}
-            options={modelOptions}
-            savedOption={savedOption(model)}
-            onChange={onModelChange}
-            loading={modelCatalogLoading}
-          />
-        ) : null}
-        <AgentEffortSelect
-          model={model}
-          workload={Boolean(target)}
-          workloadChoices={target?.data.effort}
-          value={effort ?? null}
-          onChange={onEffortChange}
-          agentType={agentType}
-          id={`template-config-effort-${effortId}`}
-        />
-      </AgentConfigRow>
+      <AgentEngineFields
+        className="md:col-span-2"
+        idPrefix={`template-config-${effortId}`}
+        typeLabel="Agent type"
+        agentType={agentType}
+        onAgentTypeChange={(nextAgentType) => {
+          onAgentTypeChange(nextAgentType);
+          onModelChange(null);
+          onEffortChange(null);
+        }}
+        agentTypes={target?.data.info?.agentTypes ?? enabledAgentTypes}
+        target={{
+          name: target?.launch.target?.name,
+          engines: target?.data.info?.engineOptions ?? null,
+          engineSettingsUrl: target?.launch.target?.engineSettingsUrl,
+          effort: target?.data.effort,
+        }}
+        model={model}
+        onModelChange={onModelChange}
+        modelOptions={modelOptions}
+        modelLoading={modelCatalogLoading}
+        savedOption={savedOption(model)}
+        effort={effort ?? null}
+        onEffortChange={onEffortChange}
+      />
 
       <Field label="Name">
         <Input

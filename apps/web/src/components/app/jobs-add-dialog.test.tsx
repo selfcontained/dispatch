@@ -476,11 +476,11 @@ describe("agent type and model", () => {
     // Wait for the catalog: the trigger is disabled while it loads, so
     // clicking too early would never open the list.
     await waitFor(() =>
-      expect(screen.getByTestId("create-agent-model").textContent).toContain(
+      expect(screen.getByTestId("jobs-add-dialog-model").textContent).toContain(
         "Default"
       )
     );
-    fireEvent.click(screen.getByTestId("create-agent-model"));
+    fireEvent.click(screen.getByTestId("jobs-add-dialog-model"));
     fireEvent.click(await screen.findByRole("option", { name: "Opus" }));
 
     // Sanity check that the model actually took, so the reset assertion below

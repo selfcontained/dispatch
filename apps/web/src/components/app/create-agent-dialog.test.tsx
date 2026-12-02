@@ -1085,7 +1085,9 @@ it.each(["config", "context"])(
     await act(async () => {
       await client.invalidateQueries({ queryKey: ["agent-models"] });
     });
-    await screen.findByText("Update agy to 1.5.0 or newer.");
+    if (step === "context")
+      await screen.findByText("Update agy to 1.5.0 or newer.");
+    else await screen.findByText(/needs an update on/);
     const prefix = step === "context" ? "create-agent-context" : "create-agent";
     expect(screen.getByTestId(prefix + "-submit")).toHaveProperty(
       "disabled",

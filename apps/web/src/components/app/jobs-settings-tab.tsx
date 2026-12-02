@@ -1,6 +1,5 @@
-import { AgentConfigRow } from "./agent-config-row";
+import { AgentEngineFields } from "./agent-engine-fields";
 import type { Effort } from "@dispatch/shared";
-import { AgentEffortSelect } from "./agent-effort-select";
 import { useProjects } from "@/hooks/use-projects";
 import { ProjectLocation } from "@/components/app/project-location";
 import { Trash2 } from "lucide-react";
@@ -11,7 +10,6 @@ import { RunnerProjectPicker } from "./runner-project-picker";
 import { useJobTarget } from "./use-job-target";
 
 import {
-  JobAgentTypeField,
   JobFullAccessOption,
   JobKeepAgentOption,
   JobScheduleField,
@@ -22,7 +20,6 @@ import {
 import { AgentPersonaSelect } from "@/components/app/agent-persona-select";
 import { PathInput } from "@/components/app/path-input";
 import { useCwdHistory } from "@/components/app/create-agent-dialog-utils";
-import { AgentModelSelect } from "@/components/app/agent-model-select";
 import {
   cronError,
   minutesFromMs,
@@ -352,41 +349,34 @@ export function SettingsTab({
             value={persona}
             onChange={setPersona}
           />
-          <AgentConfigRow
+          <AgentEngineFields
             className="md:col-span-2"
-            showModel={modelOptions.length > 0 || modelCatalogLoading}
-          >
-            <JobAgentTypeField
-              value={agentType}
-              agentTypes={target.data.info?.agentTypes || enabledAgentTypes}
-              onChange={(nextAgentType) => {
-                setAgentType(nextAgentType);
-                setModel(null);
-                setEffort(null);
-              }}
-            />
-            {modelOptions.length > 0 || modelCatalogLoading ? (
-              <AgentModelSelect
-                value={model}
-                options={modelOptions}
-                savedOption={savedOption(model)}
-                onChange={(value) => {
-                  setModel(value);
-                  setEffort(null);
-                }}
-                loading={modelCatalogLoading}
-              />
-            ) : null}
-            <AgentEffortSelect
-              model={model}
-              workload
-              workloadChoices={target.data.effort}
-              value={effort}
-              onChange={setEffort}
-              agentType={agentType}
-              id={`settings-job-effort-${job.id}`}
-            />
-          </AgentConfigRow>
+            idPrefix="jobs-settings-tab"
+            typeLabel="Agent type"
+            agentType={agentType}
+            onAgentTypeChange={(nextAgentType) => {
+              setAgentType(nextAgentType);
+              setModel(null);
+              setEffort(null);
+            }}
+            agentTypes={target.data.info?.agentTypes ?? enabledAgentTypes}
+            target={{
+              name: target.launch.target?.name,
+              engines: target.data.info?.engineOptions ?? null,
+              engineSettingsUrl: target.launch.target?.engineSettingsUrl,
+              effort: target.data.effort,
+            }}
+            model={model}
+            onModelChange={(value) => {
+              setModel(value);
+              setEffort(null);
+            }}
+            modelOptions={modelOptions}
+            modelLoading={modelCatalogLoading}
+            savedOption={savedOption(model)}
+            effort={effort ?? null}
+            onEffortChange={setEffort}
+          />
           <Field id={`settings-timeout-${job.id}`} label="Run timeout, minutes">
             <Input
               value={timeoutMinutes}

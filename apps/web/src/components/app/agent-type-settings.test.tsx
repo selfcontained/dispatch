@@ -10,7 +10,7 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentTypeSettings } from "./agent-type-settings";
-import { AgentTypeSelect } from "./agent-type-select";
+import { AgentEngineFields } from "./agent-engine-fields";
 import { api } from "@/lib/api";
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 afterEach(() => {
@@ -69,19 +69,36 @@ it.each(["local", "runner-42"])(
   (id) => {
     const url = `/settings/runners?runner=${id}#runner-agent-engines`;
     render(
-      <MemoryRouter>
-        <AgentTypeSelect
-          value="claude"
-          onChange={vi.fn()}
-          agentTypes={["claude"]}
-          engineSettingsUrl={url}
-          missing={{ claude: { label: "Claude", install: "install-cli" } }}
-        />
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <AgentEngineFields
+            agentType="claude"
+            onAgentTypeChange={vi.fn()}
+            agentTypes={["claude"]}
+            target={{
+              name: id,
+              engineSettingsUrl: url,
+              engines: [
+                {
+                  id: "claude",
+                  label: "Claude",
+                  installed: false,
+                  path: null,
+                  install: "install-cli",
+                },
+              ],
+            }}
+            model={null}
+            onModelChange={vi.fn()}
+            modelOptions={[]}
+            modelLoading={false}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
     );
     expect(
       screen
-        .getByRole("link", { name: "sign in on runner" })
+        .getByRole("link", { name: "Set up on runner" })
         .getAttribute("href")
     ).toBe(url);
   }

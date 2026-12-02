@@ -1,6 +1,5 @@
-import { AgentConfigRow } from "./agent-config-row";
+import { AgentEngineFields } from "./agent-engine-fields";
 import type { Effort } from "@dispatch/shared";
-import { AgentEffortSelect } from "./agent-effort-select";
 import { ProjectLocation } from "./project-location";
 import { useProjectScope } from "@/hooks/use-projects";
 import { ChevronDown } from "lucide-react";
@@ -12,10 +11,8 @@ import { useJobTarget } from "./use-job-target";
 
 import { PathInput } from "@/components/app/path-input";
 import { AgentPersonaSelect } from "@/components/app/agent-persona-select";
-import { AgentModelSelect } from "@/components/app/agent-model-select";
 import { useCwdHistory } from "@/components/app/create-agent-dialog-utils";
 import {
-  JobAgentTypeField,
   JobFullAccessOption,
   JobKeepAgentOption,
   JobScheduleField,
@@ -275,40 +272,33 @@ export function AddJobFlow({
               onScheduleChange={setSchedule}
               onEnabledChange={setEnableImmediately}
             />
-            <AgentConfigRow
+            <AgentEngineFields
               className="md:col-span-2"
-              showModel={modelOptions.length > 0 || modelCatalogLoading}
-            >
-              <JobAgentTypeField
-                value={agentType}
-                agentTypes={target.data.info?.agentTypes || enabledAgentTypes}
-                onChange={(nextAgentType) => {
-                  setAgentType(nextAgentType);
-                  setModel(null);
-                  setEffort(null);
-                }}
-              />
-              {modelOptions.length > 0 || modelCatalogLoading ? (
-                <AgentModelSelect
-                  value={model}
-                  options={modelOptions}
-                  onChange={(value) => {
-                    setModel(value);
-                    setEffort(null);
-                  }}
-                  loading={modelCatalogLoading}
-                />
-              ) : null}
-              <AgentEffortSelect
-                model={model}
-                workload
-                workloadChoices={target.data.effort}
-                value={effort}
-                onChange={setEffort}
-                agentType={agentType}
-                id="create-job-effort"
-              />
-            </AgentConfigRow>
+              idPrefix="jobs-add-dialog"
+              typeLabel="Agent type"
+              agentType={agentType}
+              onAgentTypeChange={(nextAgentType) => {
+                setAgentType(nextAgentType);
+                setModel(null);
+                setEffort(null);
+              }}
+              agentTypes={target.data.info?.agentTypes ?? enabledAgentTypes}
+              target={{
+                name: target.launch.target?.name,
+                engines: target.data.info?.engineOptions ?? null,
+                engineSettingsUrl: target.launch.target?.engineSettingsUrl,
+                effort: target.data.effort,
+              }}
+              model={model}
+              onModelChange={(value) => {
+                setModel(value);
+                setEffort(null);
+              }}
+              modelOptions={modelOptions}
+              modelLoading={modelCatalogLoading}
+              effort={effort ?? null}
+              onEffortChange={setEffort}
+            />
             <SettingRow
               className="md:col-span-2"
               label="Show in command palette"
