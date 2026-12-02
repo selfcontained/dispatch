@@ -1,6 +1,6 @@
 import React from "react";
 
-import { AgentMeta } from "@/components/app/agent-meta";
+import { Alert } from "@/components/ui/alert";
 import { AgentCardActions } from "@/components/app/agent-card-actions";
 import { AgentCardDetails } from "@/components/app/agent-card-details";
 import { AgentCardHeader } from "@/components/app/agent-card-header";
@@ -160,7 +160,7 @@ function AgentCardImpl({
           containerClassName,
           borderForAgentState(effectiveState),
           isSelected && "bg-surface-hover",
-          isStopped && "opacity-60"
+          isStopped && agent.status !== "error" && "opacity-60"
         )}
       >
         <AgentCardHeader
@@ -237,7 +237,16 @@ function AgentCardImpl({
                   />
                 </AgentCardDetails>
                 {agent.lastError && agent.status !== "running" ? (
-                  <AgentMeta label="Last error" value={agent.lastError} />
+                  <Alert title="Last error" className="px-2">
+                    <div
+                      role="region"
+                      aria-label="Error message"
+                      tabIndex={0}
+                      className="max-h-20 overflow-y-auto overscroll-contain whitespace-pre-wrap [overflow-wrap:anywhere] focus-ring"
+                    >
+                      {agent.lastError}
+                    </div>
+                  </Alert>
                 ) : null}
                 <AgentCardActions
                   agent={agent}
