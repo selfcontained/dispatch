@@ -1,10 +1,4 @@
-/*
- * The one archive entry decides by the archive policy the composition gives
- * the runner, never by the row: a runner row that records a worktree path
- * (a runner-prepared checkout shows its folder on the row) still gets the
- * enrolled policy, and a local row main's. Each outcome is the one the two
- * executors gave before the seam (N35 records both policies).
- */
+/* Both placements apply the same ownership and release decisions. */
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";

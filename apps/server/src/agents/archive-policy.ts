@@ -55,7 +55,7 @@ export type ArchiveCheckoutHooks = {
 };
 
 /**
- * observe → decide by mode and observation → remember → release or keep.
+ * Observe ownership, decide by mode, then release or keep.
  * Both placements run this sequence; only the executor differs.
  */
 export async function finishArchiveCheckout(
@@ -147,7 +147,7 @@ export async function observedCoOwner(
   return rows[0]?.id ?? null;
 }
 
-/** What an error anywhere in the cleanup means, by the runner's policy. */
+/** Cleanup failures stay pending for retry. */
 export function archiveFailure(): ArchiveExecutor["onError"] {
   return {
     outcome: { kind: "pending", reason: "unavailable" },
@@ -155,10 +155,7 @@ export function archiveFailure(): ArchiveExecutor["onError"] {
   };
 }
 
-/**
- * The archive's steps on the agent's runner, by the archive policy the
- * composition gives that runner. It never reads the placement to choose.
- */
+/** Observe and release on the agent's runner after its host stops. */
 export function archiveExecutor(
   pool: Pool,
   agent: ArchiveCheckoutAgent,

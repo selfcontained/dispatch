@@ -33,19 +33,14 @@ export async function* resolveArchiveHooks(
 ) {
   const { directory, placement } = checkoutRunners(runners, agent);
   const runner = directory.for(placement);
-  {
-    const observation = await whileFenced(() =>
-      runner.call("workspace.observe", {
-        session: sessionFromWire(agent.id),
-        policy: "ownership",
-      })
-    );
-    if (
-      observation.ownership === "borrowed" ||
-      observation.ownership === "none"
-    )
-      return;
-  }
+  const observation = await whileFenced(() =>
+    runner.call("workspace.observe", {
+      session: sessionFromWire(agent.id),
+      policy: "ownership",
+    })
+  );
+  if (observation.ownership === "borrowed" || observation.ownership === "none")
+    return;
   const launch = agent.worktreePath ?? agent.cwd;
   async function read(row: AgentRecord, checkout: "launch" | "moved") {
     const { directory, placement } = checkoutRunners(runners, row);

@@ -1,9 +1,4 @@
-/*
- * Main's co-owner rule for a local row: another live agent that references
- * the worktree keeps it on disk. The branch's rule (through the agent's
- * runner for the real spelling) answers as origin/main's own query does,
- * at the spelling the row was created under and at the real path.
- */
+/* The observed archive rule protects live users on the same runner. */
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

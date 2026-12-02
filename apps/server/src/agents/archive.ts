@@ -177,11 +177,8 @@ export async function previewArchive(
 export type ArchiveRunner = Runner & Pick<RunnerComposition, "cleanupBudgetMs">;
 
 /**
- * Finish an agent's checkout on its runner through the one archive
- * sequence. The runner's archive policy decides the co-owner rule, the
- * force skip and what a failure means; its cleanup budget, when the
- * composition gives one (main's 60 s on this machine), bounds the whole
- * cleanup: co-owner read, observation, removal.
+ * Finish an agent's observed checkout through the shared archive sequence.
+ * A composition-supplied cleanup budget bounds observation and release.
  */
 export async function archiveCheckout(
   pool: Pool,

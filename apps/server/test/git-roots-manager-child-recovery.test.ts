@@ -1,3 +1,4 @@
+// Register the workload mock before imports that construct the local runner.
 import { fallback } from "./helpers/recovery-workload-mock.js";
 import {
   recoveryRepository,

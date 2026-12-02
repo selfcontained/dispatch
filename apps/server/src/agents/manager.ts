@@ -4744,14 +4744,12 @@ export class AgentManager {
             agent,
             placementFromRow(agent)
           );
-          {
-            if (enrolledRunnerId(placementFromRow(agent)) && !this.remote)
-              continue;
-            await this.runtime.stop(id, true);
-            await this.streamRecorder.settleStopped(id);
-            if (enrolledRunnerId(placementFromRow(agent)))
-              await this.runtime.clearRemoteState?.(id);
-          }
+          if (enrolledRunnerId(placementFromRow(agent)) && !this.remote)
+            continue;
+          await this.runtime.stop(id, true);
+          await this.streamRecorder.settleStopped(id);
+          if (enrolledRunnerId(placementFromRow(agent)))
+            await this.runtime.clearRemoteState?.(id);
           const outcome = await archiveCheckout(
             this.pool,
             this.logger,
