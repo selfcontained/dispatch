@@ -155,23 +155,10 @@ export const sessions = [
       const codex = await w.agent({ cwd, type: "codex", fullAccess: true });
       w.record("codex full access launch", agentFiles(w, codex)?.launch);
 
-      const opencode = await w.createAgent({
-        cwd,
-        type: "opencode",
-        fullAccess: true,
-      });
-      w.record("opencode", opencode.response);
-      if (opencode.id)
-        w.record("opencode launch", agentFiles(w, opencode.id)?.launch);
-
-      const antigravity = await w.createAgent({
-        cwd,
-        type: "antigravity",
-        fullAccess: true,
-      });
-      w.record("antigravity", antigravity.response);
-      if (antigravity.id)
-        w.record("antigravity launch", agentFiles(w, antigravity.id)?.launch);
+      for (const type of ["opencode", "antigravity"]) {
+        const agent = await w.agent({ cwd, type, fullAccess: true });
+        w.record(`${type} launch`, agentFiles(w, agent)?.launch);
+      }
 
       const asking = await w.agent({ cwd });
       await w.api("POST", blocksPath(asking), { text: "permission-test" });
