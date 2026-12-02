@@ -126,7 +126,7 @@ function renderTab(job: Job) {
     <QueryClientProvider client={client}>
       <SettingsTab
         job={job}
-        enabledAgentTypes={["claude", "codex"]}
+        enabledAgentTypes={["claude", "codex", "opencode", "antigravity"]}
         onUpdateJob={onUpdateJob}
         onRemoveJob={onRemoveJob}
         isUpdating={false}
@@ -139,7 +139,7 @@ function renderTab(job: Job) {
       <QueryClientProvider client={client}>
         <SettingsTab
           job={nextJob}
-          enabledAgentTypes={["claude", "codex"]}
+          enabledAgentTypes={["claude", "codex", "opencode", "antigravity"]}
           onUpdateJob={onUpdateJob}
           onRemoveJob={onRemoveJob}
           isUpdating={false}
@@ -489,6 +489,27 @@ describe("job identity changes", () => {
 });
 
 describe("agent type and model", () => {
+  it.each([false, true])(
+    "retains or changes the saved Full Access choice to %s after switching an OpenCode job to Antigravity",
+    async (optIn) => {
+      const { onUpdateJob } = renderTab(
+        makeJob({ agentType: "opencode", fullAccess: true })
+      );
+      fireEvent.click(screen.getByRole("combobox", { name: "Agent type" }));
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Antigravity" })
+      );
+      const access = screen.getByRole("checkbox", {
+        name: /Run in full access mode/,
+      });
+      expect(access.getAttribute("aria-checked")).toBe("true");
+      if (!optIn) fireEvent.click(access);
+      await clickSave();
+      expect(onUpdateJob).toHaveBeenCalledWith(
+        expect.objectContaining({ agentType: "antigravity", fullAccess: optIn })
+      );
+    }
+  );
   it("offers only CLI agent types and resets the model on change", async () => {
     const { onUpdateJob } = renderTab(makeJob({ model: "opus" }));
 

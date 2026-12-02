@@ -27,8 +27,11 @@ import {
 } from "../driver.js";
 import { openCodeInstructionsEnv } from "../opencode-instructions.js";
 import { buildHostEnv } from "../host-env.js";
-import { engineSpecFor } from "../engine-spec.js";
-import { engineVersion } from "../../engine-availability.js";
+import { engineSpecFor, launchedBin } from "../engine-spec.js";
+import {
+  engineCompatibilityError,
+  engineVersion,
+} from "../../engine-availability.js";
 import {
   type ClientMessage,
   encodeMessage,
@@ -193,6 +196,8 @@ async function main(): Promise<void> {
       : bin;
   if (launch.engine === "claude") {
     bins.claudeBin = (await absolute(bins.claudeBin)) ?? "";
+  } else if (launch.engine === "antigravity") {
+    bins.antigravityBin = await absolute(bins.antigravityBin ?? "agy");
   } else if (launch.engine === "opencode") {
     bins.opencodeBin = await absolute(bins.opencodeBin ?? "opencode");
   } else {
@@ -470,21 +475,19 @@ async function main(): Promise<void> {
 
   try {
     const spec = engineSpecFor(launch.engine, bins, launch.fullAccess ?? true);
-    const engineCli =
-      launch.engine === "claude"
-        ? bins.claudeBin
-        : launch.engine === "opencode"
-          ? bins.opencodeBin
-          : bins.codexBin;
+    const engineCli = launchedBin(launch.engine, bins);
     // Which CLI, and which release of it, decides the models on offer: say
     // so in the host log, where a missing model gets investigated.
     if (engineCli && !bins.adapter) {
+      const version = await engineVersion(engineCli);
+      const incompatibility = engineCompatibilityError(launch.engine, version);
+      if (incompatibility) throw new Error(incompatibility);
       logger.info(
         {
           agentId,
           engine: launch.engine,
           cli: engineCli,
-          version: await engineVersion(engineCli),
+          version,
         },
         "host: engine CLI"
       );
@@ -516,7 +519,7 @@ async function main(): Promise<void> {
     sessionId = session.sessionId;
     resumed = session.resumed;
     // OpenCode applies and verifies the chosen model during its handshake.
-    // The bundled adapters retain their existing fallback to the CLI default.
+    // Other engines keep their own setting if they refuse the saved model.
     if (launch.model && launch.engine !== "opencode") {
       const options = driver.getConfigOptions(agentId) ?? [];
       const option = options.find(

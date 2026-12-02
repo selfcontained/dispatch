@@ -267,6 +267,46 @@ describe("agent host", () => {
     }
   }, 30_000);
 
+  it("resumes Antigravity with the engine settings when saved model and effort disappear", async () => {
+    const id = "agt_agy_resume";
+    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
+    const launch = {
+      ...launchFor(id, cwd),
+      engine: "antigravity" as const,
+      fullAccess: false,
+    };
+    try {
+      const first = await runtime.launch(launch);
+      await runtime.stop(id, true);
+      const resumed = await runtime.launch({
+        ...launch,
+        resumeSessionId: first.sessionId,
+        model: "retired-model",
+        effort: "max",
+      });
+      expect(resumed).toMatchObject({
+        sessionId: first.sessionId,
+        resumed: true,
+      });
+      expect(runtime.getConfigOptions(id)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: "model",
+            currentValue: "fixture-default",
+          }),
+          expect.objectContaining({
+            id: "thought_level",
+            currentValue: "high",
+          }),
+          expect.objectContaining({ id: "mode", currentValue: "default" }),
+        ])
+      );
+      await expectEcho(runtime, seen, id, "after settings changed");
+    } finally {
+      await runtime.stop(id, true);
+    }
+  }, 30_000);
+
   it("stops an idle orphan without replay and resumes the same session for the next prompt", async () => {
     const id = "agt_recovery_idle";
     const first = runtimeWith(stateRoot, () => 0);

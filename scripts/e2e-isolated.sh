@@ -50,6 +50,7 @@ export DISPATCH_ACP_ADAPTER_COMMAND="[\"$ROOT_DIR/e2e/fixtures/fake-acp-agent.mj
 # from the ACP adapter. Never depend on a provider CLI installed on the runner.
 export DISPATCH_CODEX_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 export DISPATCH_CLAUDE_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
+export DISPATCH_ANTIGRAVITY_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 export DISPATCH_OPENCODE_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 
 # `pnpm install` does not fetch Playwright browser binaries, so a Playwright

@@ -10,9 +10,11 @@ function EngineRow({ status }: { status: EngineAuthStatus }): JSX.Element {
   const label = ENGINE_LOGIN_LABELS[status.engine];
   const state = !status.installed
     ? "Not installed"
-    : status.signedIn
-      ? `Signed in${status.detail ? ` · ${status.detail}` : ""}`
-      : "Signed out";
+    : status.signedIn === null
+      ? "Sign-in status unavailable"
+      : status.signedIn
+        ? `Signed in${status.detail ? ` · ${status.detail}` : ""}`
+        : "Signed out";
   return (
     <SettingRow
       layout="group"
@@ -32,7 +34,7 @@ export function EngineSignInSettings(): JSX.Element {
     <SettingsGroup
       aria-label="Engine sign-in"
       title="Engine sign-in"
-      description="The Claude Code and Codex accounts this Dispatch server’s agents run as. Signing in here signs in every agent of that engine."
+      description="Each engine shares one sign-in across its agents on this server."
     >
       <AsyncBoundary query={query} thing="sign-in status">
         {({ engines }) =>

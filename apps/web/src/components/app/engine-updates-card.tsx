@@ -36,7 +36,9 @@ function InstallationDetails({
   const source = engine.update?.source;
   const installer =
     source === "native"
-      ? "Claude installer"
+      ? engine.id === "antigravity"
+        ? "Antigravity installer"
+        : "Claude installer"
       : source === "npm"
         ? "npm"
         : source?.startsWith("homebrew-")

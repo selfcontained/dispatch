@@ -108,7 +108,12 @@ export async function loadLearnedAgentModels(pool: Pool): Promise<void> {
  */
 export async function recordEngineModels(
   deps: { pool: Pool; logger: FastifyBaseLogger },
-  agent: { id: string; type: AgentType; model: string | null },
+  agent: {
+    id: string;
+    type: AgentType;
+    model: string | null;
+    requestedModel?: string | null;
+  },
   options: readonly SessionConfigOption[],
   learnCatalog = true
 ): Promise<{ modelChanged: boolean; modelsChanged: boolean }> {
@@ -132,7 +137,11 @@ export async function recordEngineModels(
 
 async function learnEngineCatalog(
   pool: Pool,
-  agent: { type: AgentType; model: string | null },
+  agent: {
+    type: AgentType;
+    model: string | null;
+    requestedModel?: string | null;
+  },
   options: readonly SessionConfigOption[],
   report: EngineModelReport
 ): Promise<boolean> {
@@ -168,8 +177,16 @@ async function learnEngineCatalog(
         : previous.find((old) => old.id === choice.id)?.effort;
     return known === undefined ? choice : { ...choice, effort: known };
   });
+  const previousDefault = agentModelDefaults()[agent.type];
+  // A live model change also emits config. Only learn a default from an
+  // unpinned launch, or replace one the account no longer offers.
+  const defaultRemoved =
+    agent.type === "antigravity" &&
+    agent.requestedModel == null &&
+    previousDefault != null &&
+    !report.choices.some((choice) => choice.id === previousDefault);
   const defaultModel =
-    agent.model === null ? report.current : agentModelDefaults()[agent.type];
+    agent.model === null || defaultRemoved ? report.current : previousDefault;
   const modelsChanged =
     filterChanged ||
     !sameModels(previous, report.choices) ||

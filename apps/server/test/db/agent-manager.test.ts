@@ -84,6 +84,7 @@ const testConfig = {
   // Real executables: the launch path checks the engine CLI is installed.
   codexBin: "/bin/echo",
   claudeBin: "/bin/echo",
+  antigravityBin: "/bin/echo",
   opencodeBin: "/bin/opencode",
   agentStateRoot: "/tmp/dispatch-test-agents",
   agentRuntime: "acp",
@@ -2400,6 +2401,51 @@ describe("AgentManager", () => {
   });
 
   describe("restartHost", () => {
+    it("inherits changing Antigravity defaults until the user selects a model", async () => {
+      const agent = await manager.createAgent({
+        type: "antigravity",
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      const option = (currentValue: string) => ({
+        id: "model",
+        category: "model",
+        name: "Model",
+        type: "select" as const,
+        currentValue,
+        options: [{ value: currentValue, name: currentValue }],
+      });
+      const report = (value: string, seq: number) =>
+        runtime.emit(
+          agent.id,
+          {
+            type: "config",
+            agentId: agent.id,
+            options: [option(value)],
+            catalogSource: "override",
+          },
+          seq
+        );
+      await report("first-default", 1);
+      expect((await manager.getAgent(agent.id))?.model).toBe("first-default");
+      await manager.restartHost(agent.id);
+      expect(lastLaunch()).toMatchObject({
+        model: null,
+        resumeSessionId: agent.cliSessionId,
+      });
+      await report("second-default", 2);
+      expect((await manager.getAgent(agent.id))?.model).toBe("second-default");
+      vi.spyOn(runtime, "getConfigOptions").mockReturnValue([
+        option("second-default"),
+      ]);
+      vi.spyOn(runtime, "setConfigOption").mockResolvedValue([
+        option("chosen"),
+      ]);
+      await manager.setConfigOption(agent.id, "model", "chosen");
+      await manager.restartHost(agent.id);
+      expect(lastLaunch().model).toBe("chosen");
+    });
+
     it("restarts the host without a Stop's side effects", async () => {
       const agent = await manager.createAgent({
         cwd: "/tmp",
@@ -2438,7 +2484,7 @@ describe("AgentManager", () => {
   describe("startAgent", () => {
     async function createStoppedAgent(
       opts: {
-        type?: "claude" | "codex";
+        type?: "claude" | "codex" | "antigravity";
         persona?: string;
         role?: "standard" | "review";
         agentArgs?: string[];

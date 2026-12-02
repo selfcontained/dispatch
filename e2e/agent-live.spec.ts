@@ -125,6 +125,23 @@ test.describe("Live agent", () => {
     });
   });
 
+  test("Antigravity accepts a prompt with the isolated fake adapter", async ({
+    page,
+    request,
+  }) => {
+    const agent = await createAgentViaAPI(request, {
+      type: "antigravity",
+      fullAccess: false,
+      model: "gemini-4-hydrogen",
+      effort: "low",
+    });
+    await page.goto(`/agents/${agent.id}`, { waitUntil: "domcontentloaded" });
+    await sendChat(page, "hello from Antigravity");
+    const reply = page.getByTestId("harness-result").last();
+    await expect(reply).toContainText("You said:", { timeout: TURN_TIMEOUT });
+    await expect(reply).toContainText("hello from Antigravity");
+    await expect(reply).toContainText("gemini-4-hydrogen / low / default");
+  });
   test.afterEach(async ({ request }) => {
     await cleanupE2EAgents(request);
   });

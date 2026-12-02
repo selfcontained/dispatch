@@ -129,7 +129,12 @@ describe("engineStatuses", () => {
     const statuses = await engineStatuses({}, { PATH: dir, HOME: home }, [
       path.join(home, ".local", "bin"),
     ]);
-    expect(statuses.map((s) => s.id)).toEqual(["claude", "codex", "opencode"]);
+    expect(statuses.map((s) => s.id)).toEqual([
+      "claude",
+      "codex",
+      "opencode",
+      "antigravity",
+    ]);
     const claude = statuses.find((s) => s.id === "claude")!;
     expect(claude).toMatchObject({
       label: "Claude Code",
@@ -186,6 +191,29 @@ describe("engineVersion", () => {
     expect(await engineVersion(path.join(dir, "nope"))).toBeNull();
   });
 
+  it.each([
+    ["1.4.9", true],
+    ["1.5.0", false],
+    ["1.5.21", false],
+  ] as const)(
+    "reports compatibility of agy %s in the picker",
+    async (version, outdated) => {
+      const [status] = await withEngineVersions(
+        [
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            installed: true,
+            path: "/x/agy",
+            version: null,
+            install: "install",
+          },
+        ],
+        async () => version
+      );
+      expect(Boolean(status?.compatibilityError)).toBe(outdated);
+    }
+  );
   it("asks only the engines that were found", async () => {
     const asked: string[] = [];
     const statuses = await withEngineVersions(

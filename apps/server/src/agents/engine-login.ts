@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_PROCESS_ENV } from "./acp/engine-spec.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -26,7 +27,7 @@ import { loginShellCommand } from "./acp/runtime.js";
  * The link and code live here and in the response, never in a log.
  */
 
-export const LOGIN_ENGINES = ["claude", "codex"] as const;
+export const LOGIN_ENGINES = ["claude", "codex", "antigravity"] as const;
 
 export function isLoginEngine(value: string): value is EngineLoginEngine {
   return (LOGIN_ENGINES as readonly string[]).includes(value);
@@ -60,6 +61,7 @@ type LoginCommand = {
 const COMMANDS: Record<EngineLoginEngine, LoginCommand> = {
   // Without a terminal the CLI prints the link and waits on stdin for the
   // code the sign-in page shows.
+  antigravity: { args: ["acp", "--login"], needsCode: true },
   claude: { args: ["auth", "login"], needsCode: true },
   // The device flow: the person enters the printed code on the website and
   // the CLI finishes by itself.
@@ -74,6 +76,14 @@ export function parseLoginOutput(
   output: string
 ): { url: string; userCode?: string } | null {
   const text = output.replace(ANSI, "");
+  if (engine === "antigravity") {
+    // Wait for the complete URL line. An OAuth query can span stdout chunks.
+    const url =
+      /^\s*(https:\/\/accounts\.google\.com\/[^\s]+)[ \t]*\r?\n/m.exec(
+        text
+      )?.[1];
+    return url ? { url } : null;
+  }
   const url = URL_PATTERN.exec(text)?.[0]?.replace(/[).,]+$/, "");
   if (!url) return null;
   if (engine === "codex") {
@@ -126,6 +136,7 @@ export type EngineLoginDeps = {
 };
 
 export type LoginScriptOptions = {
+  engine?: EngineLoginEngine;
   /** The life the login's process group gets even if this server dies. */
   ttlSeconds?: number;
   /**
@@ -194,7 +205,15 @@ function shellCommand(
   args: string[],
   opts?: LoginScriptOptions
 ): { bin: string; args: string[] } {
-  return loginShellCommand(loginScript(bin, args, opts));
+  const command = loginScript(bin, args, opts);
+  // Apply this after the login shell loads profiles and ~/.dispatch/env.
+  if (opts?.engine === "antigravity") {
+    command.unshift(
+      "/usr/bin/env",
+      `AGY_CLI_DISABLE_AUTO_UPDATE=${ANTIGRAVITY_PROCESS_ENV.AGY_CLI_DISABLE_AUTO_UPDATE}`
+    );
+  }
+  return loginShellCommand(command);
 }
 
 function killGroup(pid: number): void {
@@ -296,7 +315,7 @@ export class EngineLogins {
     if (!bin) {
       this.finish(entry, {
         status: "failed",
-        error: `${engine === "claude" ? "Claude Code" : "Codex"} is not installed on this machine.`,
+        error: `${engine === "claude" ? "Claude Code" : engine === "antigravity" ? "Antigravity" : "Codex"} is not installed on this machine.`,
       });
       return entry.view;
     }
@@ -307,6 +326,7 @@ export class EngineLogins {
       );
     }
     const command = this.command(bin, args, {
+      engine,
       ttlSeconds: LOGIN_TTL_MS / 1000 + 60,
       ...(entry.stageDir ? { stageDir: entry.stageDir } : {}),
     });
@@ -319,6 +339,8 @@ export class EngineLogins {
     const linked = new Promise<void>((resolve) => {
       entry.release = resolve;
       const read = (chunk: Buffer) => {
+        if (engine === "antigravity" && entry.view.status !== "starting")
+          return;
         entry.output = (entry.output + chunk.toString("utf8")).slice(
           -OUTPUT_MAX_CHARS
         );
@@ -336,8 +358,8 @@ export class EngineLogins {
         resolve();
       });
       child.on("exit", (code) => {
+        // finish releases a caller still waiting for a link after status verification.
         void this.exited(entry, code);
-        resolve();
       });
     });
     child.stdin?.on("error", () => {});
@@ -385,6 +407,17 @@ export class EngineLogins {
   async status(engine: EngineLoginEngine): Promise<EngineAuthStatus> {
     const bin = await this.deps.resolveBin(engine);
     if (!bin) return { engine, installed: false, signedIn: false };
+    if (engine === "antigravity") {
+      // The account model listing requires sign-in and consumes no model turn.
+      const { code, output } = await this.run(bin, ["models"], engine);
+      const signedIn =
+        code === 0
+          ? true
+          : /please sign in to view available models/i.test(output)
+            ? false
+            : null;
+      return { engine, installed: true, signedIn };
+    }
     const args =
       engine === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
     const { code, output } = await this.run(bin, args);
@@ -439,9 +472,33 @@ export class EngineLogins {
       this.finish(entry, {
         status: "failed",
         error:
-          lastLine(entry.output.slice(entry.answerFrom)) ||
+          (entry.view.engine === "antigravity"
+            ? "Antigravity could not complete Google sign-in. Start over to get a new link."
+            : lastLine(entry.output.slice(entry.answerFrom))) ||
           `The CLI exited with code ${code}.`,
       });
+      return;
+    }
+    if (entry.view.engine === "antigravity") {
+      // An already authenticated CLI can exit before asking for a code.
+      this.arm(
+        entry,
+        VERIFY_TIMEOUT_MS,
+        "Could not verify Antigravity sign-in in time."
+      );
+      const signedIn =
+        entry.view.status === "verifying" ||
+        (await this.status("antigravity").catch(() => null))?.signedIn === true;
+      if (!this.active(entry.view)) return;
+      this.finish(
+        entry,
+        signedIn
+          ? { status: "succeeded" }
+          : {
+              status: "failed",
+              error: "Antigravity exited before receiving the sign-in code.",
+            }
+      );
       return;
     }
     const status = await this.status(entry.view.engine).catch(() => null);
@@ -487,6 +544,7 @@ export class EngineLogins {
     // one removes it in `exited`.
     if (!child || child.exitCode !== null) this.dropStage(entry);
     else child.once("exit", () => this.dropStage(entry));
+    entry.output = "";
     entry.release();
     entry.timer = setTimeout(
       () => this.entries.delete(entry.view.id),
@@ -497,9 +555,10 @@ export class EngineLogins {
 
   private run(
     bin: string,
-    args: string[]
+    args: string[],
+    engine?: EngineLoginEngine
   ): Promise<{ code: number | null; output: string }> {
-    const command = this.command(bin, args);
+    const command = this.command(bin, args, { engine });
     return new Promise((resolve) => {
       let output = "";
       const child = spawn(command.bin, command.args, {

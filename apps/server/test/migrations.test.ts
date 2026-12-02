@@ -75,6 +75,12 @@ describe("block_reactions uniqueness migration", () => {
 
 /** Rewinds task migrations, which depend on projects and agents, so older eras can replay. */
 async function dropTasks(): Promise<void> {
+  await pool.query(
+    "ALTER TABLE agents DROP COLUMN requested_model, DROP COLUMN requested_effort"
+  );
+  await pool.query(
+    "DELETE FROM pgmigrations WHERE name = '0056_agent_requested_settings'"
+  );
   // Replays cleanly: it only re-states the blocks kind constraint.
   await pool.query(
     "DELETE FROM pgmigrations WHERE name = '0055_secret_blocks'"

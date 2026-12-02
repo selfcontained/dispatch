@@ -8,6 +8,7 @@ import {
   REARM_MARGIN,
   STALE_AFTER_MS,
   USAGE_WATCH_COMPARISONS,
+  USAGE_WATCH_TYPES,
   UsageWatchError,
   describeCondition,
   withRemaining,
@@ -274,9 +275,11 @@ export function registerUsageTools(
                   plan: null,
                   observedAt: null,
                   unavailableReason:
-                    engine === "opencode"
-                      ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
-                      : "No usage report available.",
+                    engine === "antigravity"
+                      ? "Antigravity does not report subscription limits."
+                      : engine === "opencode"
+                        ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
+                        : "No usage report available.",
                 }),
             type: engine,
             enabled: enabled.includes(engine),
@@ -354,9 +357,9 @@ function registerUsageWatchTools(
         },
         inputSchema: {
           type: z
-            .enum(CLI_AGENT_TYPES)
+            .enum(USAGE_WATCH_TYPES)
             .describe(
-              "Provider/agent type to watch: claude or codex (opencode does not report subscription limits)."
+              "Provider/agent type to watch: claude or codex (opencode and antigravity do not report subscription limits)."
             ),
           comparison: z
             .enum(USAGE_WATCH_COMPARISONS)
@@ -375,7 +378,7 @@ function registerUsageWatchTools(
       async ({ type, comparison, remainingPercent }) => {
         try {
           const result = await watches.subscribe(agentId, {
-            type: type as never,
+            type,
             comparison,
             remainingPercent,
           });

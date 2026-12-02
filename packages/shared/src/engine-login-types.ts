@@ -1,5 +1,5 @@
 /** The engines Dispatch can sign in from the browser. */
-export type EngineLoginEngine = "claude" | "codex";
+export type EngineLoginEngine = "claude" | "codex" | "antigravity";
 
 /**
  * The `errorKind` a turn carries when the engine's sign-in has lapsed; the
@@ -38,7 +38,8 @@ export type EngineLogin = {
 export type EngineAuthStatus = {
   engine: EngineLoginEngine;
   installed: boolean;
-  signedIn: boolean;
+  /** Null when the CLI cannot reach the service to check. */
+  signedIn: boolean | null;
   /** The account (Claude's email) or how it signed in (Codex). */
   detail?: string;
 };
