@@ -1691,7 +1691,7 @@ let repositoryBackfillPending = false;
 function backfillRepositoriesWhenReady() {
   if (
     !repositoryBackfillPending ||
-    localRunnerProcess?.runner.connection.state !== "ready"
+    localRunnerOf(localRunnerProcess)?.connection.state !== "ready"
   )
     return;
   repositoryBackfillPending = false;
