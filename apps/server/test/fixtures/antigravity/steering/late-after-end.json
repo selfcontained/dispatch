@@ -1,0 +1,199 @@
+{
+  "recordedWith": "Antigravity ACP Server 1.5.21 (agy acp --process-per-session, thought_level low)",
+  "recordedOn": "2026-12-01",
+  "scenario": "late-after-end",
+  "description": "Second session/prompt sent 11 ms after the first prompt's end_turn response; it runs as a new turn.",
+  "initialize": {
+    "agentCapabilities": {
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          }
+        }
+      }
+    },
+    "_meta": null
+  },
+  "wire": [
+    {
+      "t": 0,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Reply with just: OK"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 15,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 984,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "title": "Acknowledge Simple Request"
+          }
+        }
+      }
+    },
+    {
+      "t": 1313,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "OK"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1449,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11359,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 1453,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 11357,
+            "outputTokens": 2,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 11359
+          }
+        },
+        "id": 4
+      }
+    },
+    {
+      "t": 1464,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Reply with just: SECOND"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 3621,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "SECOND"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 3740,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11437,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 3744,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 2127,
+            "outputTokens": 2,
+            "cachedReadTokens": 9308,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 11437
+          }
+        },
+        "id": 5
+      }
+    }
+  ]
+}

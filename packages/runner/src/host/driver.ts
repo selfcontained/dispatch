@@ -102,6 +102,18 @@ type Live = {
   /** Retained past an HTTP timeout so retries never accumulate native RPCs. */
   inventoryRead?: Promise<unknown>;
   steeringSupported: boolean;
+  /**
+   * How steering reaches the engine: the `_session/steering` extension, or
+   * (Antigravity) a second `session/prompt` sent while the turn runs, which
+   * the engine folds into that turn.
+   */
+  steeringVia: "extension" | "prompt";
+  /**
+   * The newest `session/prompt` request of the open turn. A prompt-steered
+   * turn hands its tail to each follow-up, and settles when the last
+   * request does.
+   */
+  turnRequest: Promise<acp.PromptResponse> | null;
   pickupReceiptsSupported: boolean;
   promptReceiptsSupported: boolean;
   steeringReceipts: Map<
@@ -235,6 +247,35 @@ function promptTurnIdOf(res: acp.PromptResponse): string | undefined {
       ? (turn as { turnId?: unknown }).turnId
       : undefined;
   return typeof turnId === "string" ? turnId : undefined;
+}
+
+/**
+ * One turn's usage across the requests a prompt-steered turn ran as. An
+ * engine that hands a turn on answers the earlier request without usage.
+ */
+function addUsage(
+  a: DriverUsage | undefined,
+  b: DriverUsage | undefined
+): DriverUsage | undefined {
+  if (!a || !b) return a ?? b;
+  const sum = (x?: number | null, y?: number | null) =>
+    x == null && y == null ? undefined : (x ?? 0) + (y ?? 0);
+  return {
+    ...a,
+    ...b,
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+    ...(sum(a.thoughtTokens, b.thoughtTokens) !== undefined
+      ? { thoughtTokens: sum(a.thoughtTokens, b.thoughtTokens) }
+      : {}),
+    ...(sum(a.cachedReadTokens, b.cachedReadTokens) !== undefined
+      ? { cachedReadTokens: sum(a.cachedReadTokens, b.cachedReadTokens) }
+      : {}),
+    ...(sum(a.cachedWriteTokens, b.cachedWriteTokens) !== undefined
+      ? { cachedWriteTokens: sum(a.cachedWriteTokens, b.cachedWriteTokens) }
+      : {}),
+  };
 }
 
 const STDERR_TAIL_LINES = 20;
@@ -784,11 +825,13 @@ export class AcpDriver {
         !!receipts &&
         typeof receipts === "object" &&
         (receipts as { promptReceipts?: unknown }).promptReceipts === true;
+      // Antigravity documents mid-turn prompts as steering and advertises
+      // nothing for it; see steerByPrompt for the traced protocol.
       steeringSupported =
-        engine.id !== "antigravity" &&
-        !!steering &&
-        typeof steering === "object" &&
-        (steering as { supported?: unknown }).supported === true;
+        engine.id === "antigravity" ||
+        (!!steering &&
+          typeof steering === "object" &&
+          (steering as { supported?: unknown }).supported === true);
       const { mcp } = launch;
       const mcpServers: acp.McpServer[] = mcp
         ? [
@@ -1003,6 +1046,8 @@ export class AcpDriver {
       mcpInventorySupported,
       backgroundWork,
       steeringSupported,
+      steeringVia: engine.id === "antigravity" ? "prompt" : "extension",
+      turnRequest: null,
       pickupReceiptsSupported,
       promptReceiptsSupported,
       steeringReceipts: new Map(),
@@ -1165,6 +1210,8 @@ export class AcpDriver {
       .then(async () => {
         if (!entry.steeringSupported || !entry.turnOpen || entry.cancelling)
           return "promptRequired" as const;
+        if (entry.steeringVia === "prompt")
+          return this.steerByPrompt(agentId, entry, text, source);
         const receiptId = entry.pickupReceiptsSupported
           ? crypto.randomUUID()
           : undefined;
@@ -1209,6 +1256,85 @@ export class AcpDriver {
       });
     entry.steering = request;
     return request;
+  }
+
+  /**
+   * Antigravity (`agy acp`, traced on 1.5.21): a `session/prompt` sent while
+   * a turn runs joins that turn. The engine answers the request in flight
+   * at once with `end_turn` and no usage, and the newest request carries the
+   * rest of the turn: its output, its stop reason and the turn's usage. A
+   * follow-up that lands after the engine already answered runs as a turn
+   * of its own, which this one absorbs; either way it is handled once.
+   *
+   * The engine sends nothing that names the follow-up when the model reads
+   * it, and does not advertise Dispatch's receipt extension, so this never
+   * claims a pickup. The previous request answering is the handoff: until
+   * then the follow-up is not known to be in. A follow-up the engine refuses
+   * before that is declined and goes out as the next ordinary turn. If the
+   * previous request fails instead, the follow-up's own request decides: an
+   * answer means the engine took it, a failure fails it (it may have reached
+   * the engine, so it is never resent).
+   */
+  private async steerByPrompt(
+    agentId: string,
+    entry: Live,
+    text: string,
+    source?: CallerSource
+  ): Promise<"injected" | "promptRequired"> {
+    const previous = entry.turnRequest;
+    if (!previous) return "promptRequired";
+    const request = entry.conn.prompt({
+      sessionId: entry.sessionId,
+      prompt: [{ type: "text", text }],
+    });
+    // prompt() owns the outcome once this is the tail; never leave it unhandled.
+    request.catch(() => {});
+    entry.turnRequest = request;
+    const own = request.then(
+      () => "handoff" as const,
+      (error: unknown) => ({ error })
+    );
+    const exited = entry.exited.then(() => "exited" as const);
+    const first = await Promise.race([
+      previous.then(
+        () => "handoff" as const,
+        () => "failed" as const
+      ),
+      own,
+      exited,
+    ]);
+    // A request may have reached the engine; the caller must not resend it.
+    const exitedError = () =>
+      new Error("the agent exited before the steering prompt was taken");
+    if (first === "exited") throw exitedError();
+    if (first === "failed") {
+      // The turn failed under the follow-up. prompt() follows the tail on
+      // to this request, whose own answer settles the turn.
+      const outcome = await Promise.race([own, exited]);
+      if (outcome === "exited") throw exitedError();
+      if (outcome !== "handoff") {
+        throw new Error(
+          `The turn failed before the agent took this message: ${describeRpcError(outcome.error, entry.engine).message}`
+        );
+      }
+    } else if (first !== "handoff") {
+      if (entry.turnRequest === request) entry.turnRequest = previous;
+      this.opts.logger.warn(
+        {
+          agentId,
+          error: describeRpcError(first.error, entry.engine).message,
+        },
+        "engine refused a mid-turn prompt; queuing it for the next turn"
+      );
+      return "promptRequired";
+    }
+    this.emit({
+      type: "steered",
+      agentId,
+      text,
+      ...(source ? { source } : {}),
+    });
+    return "injected";
   }
 
   answerPermission(
@@ -1305,7 +1431,7 @@ export class AcpDriver {
           : undefined;
       if (receiptId)
         entry.steeringReceipts.set(receiptId, { source, accepted: false });
-      const dispatched = entry.conn.prompt({
+      const dispatched: Promise<acp.PromptResponse> = entry.conn.prompt({
         sessionId: entry.sessionId,
         ...(receiptId
           ? { _meta: { "dispatch/steering": { id: receiptId } } }
@@ -1328,8 +1454,27 @@ export class AcpDriver {
         if (receipt) receipt.accepted = true;
         this.emitPickup(agentId, entry, receiptId);
       }
+      entry.turnRequest = dispatched;
       onAccepted?.();
-      const res = await Promise.race([dispatched, gone]);
+      // Each follow-up steered in by prompt takes over the turn; it settles
+      // with the last of them, even when an earlier request failed under it.
+      let current = dispatched;
+      let res: acp.PromptResponse | undefined;
+      let usage: DriverUsage | undefined;
+      for (;;) {
+        try {
+          res = await Promise.race([current, gone]);
+          usage = addUsage(usage, res.usage ?? undefined);
+        } catch (err) {
+          if (exited || !entry.turnRequest || entry.turnRequest === current)
+            throw err;
+          res = undefined;
+        }
+        if (!entry.turnRequest || entry.turnRequest === current) break;
+        current = entry.turnRequest;
+      }
+      entry.turnRequest = null;
+      if (!res) throw new Error("the turn ended without an answer");
       // A rejected prompt may never have entered the engine's history. Keep
       // launch context pending until a prompt succeeds so a retry gets it too.
       if (guidance) entry.firstPromptAppend = null;
@@ -1341,11 +1486,12 @@ export class AcpDriver {
         agentId,
         state: "settled",
         stopReason: res.stopReason,
-        ...(res.usage ? { usage: res.usage } : {}),
+        ...(usage ? { usage } : {}),
       });
       this.promptSettled(agentId, entry, promptTurnIdOf(res));
     } catch (err) {
       entry.turnOpen = false;
+      entry.turnRequest = null;
       await entry.steering.catch(() => {});
       entry.steeringReceipts.clear();
       const { message, errorKind } = describeRpcError(err, entry.engine);

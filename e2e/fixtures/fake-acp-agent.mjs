@@ -115,6 +115,8 @@ function longReply(n) {
 }
 const sleeping = new Map();
 const steeringMessages = new Map();
+/** Antigravity: the turn running per session, and how to hand it on. */
+const turnsBySession = new Map();
 
 const MODEL_OPTION = (current) => ({
   id: "model",
@@ -168,8 +170,16 @@ const agent = {
           ? { jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } }
           : {}),
         "dispatch/mcpInventory": { version: 1 },
-        steering: { supported: true },
-        "dispatch/steering": { pickupReceipts: true, promptReceipts: true },
+        // agy 1.5.21 advertises neither: it steers through session/prompt.
+        ...(ENGINE === "antigravity"
+          ? {}
+          : {
+              steering: { supported: true },
+              "dispatch/steering": {
+                pickupReceipts: true,
+                promptReceipts: true,
+              },
+            }),
       },
     };
   },
@@ -272,7 +282,53 @@ const agent = {
     return { outcome: "injected" };
   },
   async prompt(params) {
-    steeringMessages.set(params.sessionId, []);
+    if (ENGINE !== "antigravity") return runPrompt(params);
+    // As traced from agy 1.5.21 (apps/server/test/fixtures/antigravity/
+    // steering): a prompt sent while a turn runs joins it. The request in
+    // flight answers at once with end_turn and no usage; the newest request
+    // carries the rest of the turn.
+    const text = params.prompt
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("");
+    let handOff;
+    const handedOff = new Promise(
+      (resolve) => (handOff = () => resolve({ stopReason: "end_turn" }))
+    );
+    const active = turnsBySession.get(params.sessionId);
+    if (active) {
+      active.handOff();
+      active.handOff = handOff;
+      await conn.sessionUpdate({
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: `\nSteered: ${text.replace(/^[\s\S]*?--- DISPATCH CHAT[^\n]*\n/, "")}\n`,
+          },
+        },
+      });
+      return Promise.race([active.done, handedOff]);
+    }
+    const turn = { handOff, done: null };
+    turnsBySession.set(params.sessionId, turn);
+    turn.done = runPrompt(params).finally(() => {
+      if (turnsBySession.get(params.sessionId) === turn)
+        turnsBySession.delete(params.sessionId);
+    });
+    return Promise.race([turn.done, handedOff]);
+  },
+  async cancel(params) {
+    sleeping.get(params.sessionId)?.();
+  },
+  async closeSession() {
+    return {};
+  },
+};
+
+async function runPrompt(params) {
+  steeringMessages.set(params.sessionId, []);
+  {
     try {
       const text = params.prompt
         .map((b) => (b.type === "text" ? b.text : ""))
@@ -545,14 +601,8 @@ const agent = {
     } finally {
       steeringMessages.delete(params.sessionId);
     }
-  },
-  async cancel(params) {
-    sleeping.get(params.sessionId)?.();
-  },
-  async closeSession() {
-    return {};
-  },
-};
+  }
+}
 
 const stream = acp.ndJsonStream(
   Writable.toWeb(process.stdout),

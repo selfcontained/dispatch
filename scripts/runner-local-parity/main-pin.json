@@ -1,5 +1,5 @@
 {
   "repository": "origin/main",
-  "sha": "6a9fdb0b4e591d5a402b97638443b733f50d33b4",
+  "sha": "438bf7ce955020788739e78993e2455ca090d429",
   "rule": "Moves only in the commit that merges that main commit into the branch."
 }

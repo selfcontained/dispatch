@@ -1,7 +1,6 @@
 ## What's Changed
-* Stop the opening sidebar from shifting under a click by @selfcontained in https://github.com/selfcontained/dispatch/pull/1638
-* Fix leaked MCP requests blocking Mac updates by @selfcontained in https://github.com/selfcontained/dispatch/pull/1642
-* Enlarge mobile sidebar navigation icons by @selfcontained in https://github.com/selfcontained/dispatch/pull/1643
+* Add Google Antigravity as a native ACP engine by @selfcontained in https://github.com/selfcontained/dispatch/pull/1644
+* Balance text-button padding on touch by @selfcontained in https://github.com/selfcontained/dispatch/pull/1645
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.7.41...v1.7.42
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.7.42...v1.8.0
