@@ -102,54 +102,8 @@ export interface Platform {
  * and their sign-in. A sign-in runs the CLI's own login as that account, so
  * it lands in the configuration its agents read.
  */
-export interface EnginePort {
-  models(request: Req<"engine.models">): Promise<Res<"engine.models">>;
-  usage(request: Req<"engine.usage">): Promise<Res<"engine.usage">>;
-  quotaReset(
-    request: Req<"engine.quota.reset">
-  ): Promise<Res<"engine.quota.reset">>;
-  updateInspect(
-    request: Req<"engine.update.inspect">
-  ): Promise<Res<"engine.update.inspect">>;
-  updateSpawn(
-    request: Req<"engine.update.spawn">
-  ): Promise<Res<"engine.update.spawn">>;
-  updateRelease(
-    request: Req<"engine.update.release">
-  ): Promise<Res<"engine.update.release">>;
-  updateProbe(
-    request: Req<"engine.update.probe">
-  ): Promise<Res<"engine.update.probe">>;
-  operation(request: Req<"engine.operation">): Promise<Res<"engine.operation">>;
-
-  pluginStatus(
-    request: Req<"engine.plugin.status">
-  ): Promise<Res<"engine.plugin.status">>;
-  pluginApply(
-    request: Req<"engine.plugin.apply">
-  ): Promise<Res<"engine.plugin.apply">>;
-  /** Every engine with its installation, sign-in and actions (`engine.list`). */
-  list(request: Req<"engine.list">): Promise<Res<"engine.list">>;
-  /**
-   * Start a sign-in, or join the one under way (`engine.login.start`).
-   * `onUpdate` hears of the login as soon as it exists, before its link.
-   */
-  loginStart(
-    request: Req<"engine.login.start">,
-    onUpdate: (login: Res<"engine.login.start">) => void
-  ): Promise<Res<"engine.login.start">>;
-  loginSubmit(
-    request: Req<"engine.login.submit">
-  ): Promise<Res<"engine.login.submit">>;
-  loginStatus(
-    request: Req<"engine.login.status">
-  ): Promise<Res<"engine.login.status">>;
-  loginCancel(
-    request: Req<"engine.login.cancel">
-  ): Promise<Res<"engine.login.cancel">>;
-  /** Stop every sign-in under way; the runner is shutting down. */
-  close(): void;
-}
+export type EnginePort =
+  import("@dispatch/runner-protocol/in-process").InProcessEngines;
 
 /**
  * GitHub reads as the workload account, with its own credentials. They
