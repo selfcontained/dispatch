@@ -154,7 +154,7 @@ export function ToolsContent() {
           the sidebar&apos;s Inbox tab and notifications derive from it. There
           is one stream per root agent — children post into their parent&apos;s
           stream — and every top-level block has a thread that opens as a page
-          in the drawer. Three tools cover it:
+          in the drawer. Four tools cover it:
         </P>
         <ul className="grid gap-1.5 pl-4 text-body-md text-muted-foreground list-disc">
           <li>
@@ -167,6 +167,12 @@ export function ToolsContent() {
             <Code>replyTo</Code> threads it under another block. Use the
             separate <Code>notify</Code> tool for an immediate Slack alert.
             Returns <Code>{"{ id, createdAt }"}</Code>.
+          </li>
+          <li>
+            <Code>post_visualization</Code> — post a metric card, a chart, or a
+            group of them: <Code>kind</Code> (<Code>metric</Code>,{" "}
+            <Code>chart</Code> or <Code>group</Code>) plus its <Code>data</Code>
+            , with the same routing as <Code>post</Code>.
           </li>
           <li>
             <Code>update</Code> — revise a block the agent posted (
@@ -249,8 +255,8 @@ export function ToolsContent() {
         </P>
         <ul className="grid gap-1.5 pl-4 text-body-md text-muted-foreground list-disc">
           <li>
-            <Code>post</Code>, <Code>update</Code>, <Code>react</Code> — the
-            stream tools above
+            <Code>post</Code>, <Code>post_visualization</Code>,{" "}
+            <Code>update</Code>, <Code>react</Code> — the stream tools above
           </li>
           <li>
             <Code>rename_session</Code> — rename the current agent session
