@@ -63,7 +63,11 @@ it.each([false, true])(
       await interrupted.stop();
       interrupted = startTestLocalRunner(join(root, "interrupted"));
       await interrupted.ready();
-      await interrupted.session.call("runner.describe", {});
+      await interrupted.session.call(
+        "runner.describe",
+        {},
+        { wait: true, signal: AbortSignal.timeout(5000) }
+      );
       expect(
         await runnerDirectory({ child: () => interrupted!.session })
           .for(controllerPlacement)

@@ -33,8 +33,8 @@ import { TEST_FILE_PATTERNS } from "@dispatch/runner-protocol";
 import { WorkspaceError } from "@dispatch/runner-protocol";
 
 /**
- * The runners an agent's checkout reads go through, or (as older callers
- * pass) just the remote service: local reads then run in this process.
+ * The runners an agent's checkout reads go through, or the remote service
+ * accepted by older callers. Local reads always require the child transport.
  */
 export type CheckoutReadRunners =
   | CheckoutCommandRunners
@@ -157,8 +157,7 @@ export async function inspectAgentCheckout(
           : displayPath(roots.repositoryRoot),
     };
   }
-  // Every query is a contract read on the agent's runner; a local one that
-  // the child cannot serve runs the same workload in the adapter.
+  // Every query is a contract read on the agent's runner.
   if (query.kind === "listFiles") {
     const listing = await readThrough(() =>
       sessionRunner(runners, agent).call("checkout.list", {

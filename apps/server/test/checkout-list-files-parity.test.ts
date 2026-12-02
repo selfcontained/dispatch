@@ -95,7 +95,11 @@ beforeAll(async () => {
   await mkdir(join(root, "state"));
   child = startTestLocalRunner(join(root, "state"));
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   await child.session.call("workspace.prepare", {
     session: sessionFromWire(agentId),
     source: { directory: pathFromWire(repo) },

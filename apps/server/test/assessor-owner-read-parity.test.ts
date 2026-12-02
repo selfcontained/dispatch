@@ -1,3 +1,5 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -38,7 +40,11 @@ beforeAll(async () => {
   await fixture.finalizeGone();
   child = startTestLocalRunner(state);
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 });
 afterAll(async () => {
   await child?.stop();
@@ -73,7 +79,7 @@ it.each(
     ([name, old]) =>
       [
         [name, old, "child"],
-        [name, old, "no-child"],
+        [name, old, "fake-child"],
         [name, old, "enrolled"],
       ] as const
   )
@@ -103,7 +109,7 @@ it.each(
         ? { remote }
         : mode === "child"
           ? { child: () => child.session }
-          : {},
+          : testCheckoutRunners(row),
       agent
     ).for(placement);
     const target = {
@@ -208,7 +214,7 @@ it("keeps main's consuming FIFO map instead of the old enrolled empty assessment
   });
   expect(ownerEvidence(await old.owners(["fifo"], "rnr_assessor"))).toEqual({});
   const runner = runnerDirectory(
-    {},
+    testCheckoutRunners({ id: "fifo", cwd: home }),
     {
       id: "fifo",
       cwd: home,
@@ -237,7 +243,7 @@ it("keeps main's consuming FIFO map instead of the old enrolled empty assessment
     })
   );
   const pending = grading.owners(["fifo"], null);
-  await writeFile(
+  await writeFifo(
     fifo,
     JSON.stringify({
       version: 1,

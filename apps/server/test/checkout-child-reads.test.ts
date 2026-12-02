@@ -167,7 +167,13 @@ beforeAll(async () => {
   session.setEndpoint({ socket: socketPath, nonce });
   // Connected, as the app's session is once its child answers describe
   // (this socket serves checkout reads only; any answer is a connection).
-  await session.call("runner.describe", {}).catch(() => {});
+  await session
+    .call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(5000) }
+    )
+    .catch(() => {});
 });
 
 afterAll(() => {

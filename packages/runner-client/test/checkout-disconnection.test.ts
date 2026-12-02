@@ -142,3 +142,59 @@ describe.each(["local", "enrolled"] as const)(
     });
   }
 );
+
+describe("raw Local session disconnection", () => {
+  it("file transfers fail promptly without a child", async () => {
+    const { LocalRunnerSession } =
+      await import("../src/session/local-runner.js");
+    const child = new LocalRunnerSession({ description });
+    try {
+      await expect(child.getFile({ session, path: "a" })).rejects.toMatchObject(
+        { code: "unavailable" }
+      );
+      await expect(
+        child.sendBlob("blob", {
+          path: "/missing",
+          inPlace: { mustExist: true },
+        })
+      ).rejects.toMatchObject({ code: "unavailable" });
+    } finally {
+      child.close();
+    }
+  });
+
+  it.each(requests)(
+    "%s fails promptly without an explicit wait option",
+    async (op, input) => {
+      const { LocalRunnerSession } =
+        await import("../src/session/local-runner.js");
+      const child = new LocalRunnerSession({ description });
+      try {
+        await expect(
+          child.call(op, input as never, { signal: AbortSignal.timeout(100) })
+        ).rejects.toMatchObject({
+          code: "unavailable",
+          message: "The session runner is unavailable.",
+        });
+      } finally {
+        child.close();
+      }
+    }
+  );
+  it("opens fail promptly without an explicit wait option", async () => {
+    const { LocalRunnerSession } =
+      await import("../src/session/local-runner.js");
+    const child = new LocalRunnerSession({ description });
+    try {
+      await expect(
+        child.open(
+          "checkout.watch",
+          { target: { session } },
+          { signal: AbortSignal.timeout(100) }
+        )
+      ).rejects.toMatchObject({ code: "unavailable" });
+    } finally {
+      child.close();
+    }
+  });
+});

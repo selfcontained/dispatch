@@ -1,5 +1,6 @@
+import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -21,7 +22,7 @@ it("pins main's FIFO owner map against ordinary and native checkout reads", asyn
     execFileSync("mkfifo", [owners]);
     // Main waits for a writer and then includes the owner's subsystem.
     const main = loadCodeowners(root);
-    await writeFile(owners, content);
+    await writeFifo(owners, content);
     expect(ownerEvidence(await main)).toEqual({ "fifo-owner": 1 });
     // Ordinary checkout.read rejects non-regular entries before reading them.
     const ordinary = await checkoutWorkload
@@ -45,7 +46,7 @@ it("pins main's FIFO owner map against ordinary and native checkout reads", asyn
         mode: "native",
       },
     });
-    await writeFile(owners, content);
+    await writeFifo(owners, content);
     const reply = await native;
     expect(ownerEvidence(reply ? parseCodeowners(reply.data) : null)).toEqual({
       "fifo-owner": 1,

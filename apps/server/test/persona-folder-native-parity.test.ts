@@ -1,3 +1,5 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -98,7 +100,7 @@ it.each([mainLoad, runnerLoad, controllerLoad])(
       await new Promise((resolve) => setTimeout(resolve, 40));
       expect(settled).toBe(false);
     } finally {
-      await writeFile(fifo, "fifo content");
+      await writeFifo(fifo, "fifo content");
     }
     expect(await pending).toEqual({
       personas: [
@@ -196,7 +198,11 @@ it.each([mainLoad, runnerLoad, controllerLoad])(
 
 async function controllerLoad(root: string) {
   const warnings: string[] = [];
-  const personas = await loadThroughRunner(root, warnings, {});
+  const personas = await loadThroughRunner(
+    root,
+    warnings,
+    testCheckoutRunners()
+  );
   return {
     personas,
     warnings: warnings.map((s) => s.replaceAll(root, "<root>")),

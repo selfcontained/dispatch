@@ -112,7 +112,11 @@ beforeAll(async () => {
     },
   });
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   // The child holds the session's folder, as every local launch is bound.
   await child.session.call("workspace.prepare", {
     session,
@@ -142,7 +146,11 @@ async function interrupted(call: () => Promise<unknown>) {
   const answer = await pending;
   const ms = performance.now() - killedAt;
   await child.ready(before);
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   return { answer, ms };
 }
 
@@ -178,7 +186,7 @@ const reads: Array<[CallName, (at: object) => object]> = [
 
 describe("a read whose child dies mid-call", () => {
   it.each(reads)(
-    "%s for the session answers as a healthy child, once, at once",
+    "%s for the session reports connection loss and works after the child returns",
     async (op, request) => {
       const run = () =>
         adapter(() => child.session).call(op, request(target) as never);
@@ -197,7 +205,7 @@ describe("a read whose child dies mid-call", () => {
   );
 
   it.each(reads)(
-    "%s for a folder answers as a healthy child, once, at once",
+    "%s for a folder reports connection loss and works after the child returns",
     async (op, request) => {
       const at = { path: pathFromWire(repo) };
       const run = () =>
@@ -221,7 +229,7 @@ describe("a read whose child dies mid-call", () => {
     ["git.branches", { target: { path: "" } }],
     ["git.defaultBranch", { target: { path: "" } }],
   ] as const)(
-    "%s answers as a healthy child, once, at once",
+    "%s reports connection loss and works after the child returns",
     async (op, base) => {
       const request =
         "path" in base.target ? { target: { path: pathFromWire(repo) } } : base;
@@ -241,7 +249,7 @@ describe("a read whose child dies mid-call", () => {
     30_000
   );
 
-  it("path.resolve answers as a healthy child, once, at once", async () => {
+  it("path.resolve reports connection loss and works after the child returns", async () => {
     const run = () =>
       adapter(() => child.session).call("path.resolve", {
         path: repo,
@@ -258,7 +266,7 @@ describe("a read whose child dies mid-call", () => {
   }, 30_000);
 
   it.each(["inspect", "complete", "remoteHeads"] as const)(
-    "serves launch-form %s in the child and falls back once on connection loss",
+    "serves launch-form %s in the child and reports connection loss until the child returns",
     async (operation) => {
       const target = adapter(() => child.session);
       const run = () => {
@@ -312,26 +320,23 @@ describe("a read whose child dies mid-call", () => {
 });
 
 describe("a child that is not running", () => {
-  it.each(reads)(
-    "%s answers in process at once, as main",
-    async (op, request) => {
-      const down = sessionFor(null);
-      try {
-        const started = performance.now();
-        const answer = await outcome(() =>
-          adapter(() => down).call(op, request(target) as never)
-        );
-        expect(performance.now() - started).toBeLessThan(NO_WAIT_MS);
-        expect(answer).toEqual(
-          await outcome(() =>
-            adapter(() => undefined).call(op, request(target) as never)
-          )
-        );
-      } finally {
-        down.close();
-      }
+  it.each(reads)("%s reports unavailable immediately", async (op, request) => {
+    const down = sessionFor(null);
+    try {
+      const started = performance.now();
+      const answer = await outcome(() =>
+        adapter(() => down).call(op, request(target) as never)
+      );
+      expect(performance.now() - started).toBeLessThan(NO_WAIT_MS);
+      expect(answer).toEqual(
+        await outcome(() =>
+          adapter(() => undefined).call(op, request(target) as never)
+        )
+      );
+    } finally {
+      down.close();
     }
-  );
+  });
 });
 
 describe("a mutation whose child dies mid-call", () => {
@@ -464,7 +469,11 @@ async function crashed(call: () => Promise<unknown>) {
   const before = child.pids.length;
   const answer = await outcome(call);
   await child.ready(before);
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   return { answer };
 }
 
@@ -476,7 +485,11 @@ describe("checkout.watch when the child cannot open it", () => {
         adapter(() => down).open("checkout.watch", { target })
       ).rejects.toMatchObject({ code: "unavailable" });
       down.setEndpoint(child.endpoint());
-      await down.call("runner.describe", {});
+      await down.call(
+        "runner.describe",
+        {},
+        { wait: true, signal: AbortSignal.timeout(5000) }
+      );
       const { channel } = await adapter(() => down).open("checkout.watch", {
         target,
       });

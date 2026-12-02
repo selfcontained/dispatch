@@ -83,7 +83,11 @@ it("manager roots read identically when a bound child dies during its Git comman
     await interrupted.stop();
     interrupted = startTestLocalRunner(join(root, "interrupted"));
     await interrupted.ready();
-    await interrupted.session.call("runner.describe", {});
+    await interrupted.session.call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(5000) }
+    );
     expect(await read(interrupted)).toEqual(expected);
   } finally {
     await stopBlockedGit(marker);

@@ -30,7 +30,7 @@ it("anchors a relative controller folder before a child with a different cwd rea
     await child.session.call(
       "runner.describe",
       {},
-      { signal: AbortSignal.timeout(5_000) }
+      { wait: true, signal: AbortSignal.timeout(5_000) }
     );
     const registry = { child: () => child.session };
     const input = path.relative(process.cwd(), folder);
@@ -43,9 +43,8 @@ it("anchors a relative controller folder before a child with a different cwd rea
         git: false,
         projectRoot: true,
       },
-      // One attempt with the adapter's own read deadline, none of the
-      // transport's.
-      expect.objectContaining({ wait: false, timeoutMs: null })
+      // One attempt using the operation's normal transport deadline.
+      { wait: false }
     );
     const missing = path.relative(process.cwd(), path.join(root, "missing"));
     // Compare with main's unchanged helper in the same Bun runtime as the real

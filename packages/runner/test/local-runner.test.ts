@@ -419,31 +419,39 @@ describe("local runner child (real processes)", () => {
             .map((line) => (JSON.parse(line) as { key: string }).key)
         : [];
     const launch = (launchId: string) =>
-      session.call("session.launch", {
-        session: sessionFromWire("s"),
-        launchId,
-        engine: "fixture",
-        model: null,
-        effort: null,
-        access: "default",
-        resume: null,
-        systemText: null,
-        firstText: null,
-        overflowNotice: null,
-        env: {},
-        mcp: [],
-        owner: null,
-      });
+      session.call(
+        "session.launch",
+        {
+          session: sessionFromWire("s"),
+          launchId,
+          engine: "fixture",
+          model: null,
+          effort: null,
+          access: "default",
+          resume: null,
+          systemText: null,
+          firstText: null,
+          overflowNotice: null,
+          env: {},
+          mcp: [],
+          owner: null,
+        },
+        { wait: true, signal: AbortSignal.timeout(10000) }
+      );
     const exec = (key: string) =>
-      session.call("checkout.exec", {
-        target: { path: pathFromWire("/tmp") },
-        guard: { path: "/tmp", digest: "d" },
-        argv: [key],
-        env: {},
-        timeoutMs: null,
-        maxOutput: null,
-        shell: "direct",
-      });
+      session.call(
+        "checkout.exec",
+        {
+          target: { path: pathFromWire("/tmp") },
+          guard: { path: "/tmp", digest: "d" },
+          argv: [key],
+          env: {},
+          timeoutMs: null,
+          maxOutput: null,
+          shell: "direct",
+        },
+        { wait: true, signal: AbortSignal.timeout(10000) }
+      );
 
     // Two calls in flight when the child dies: a keyed one and a `none` one.
     const keyed = launch("hang-keyed");

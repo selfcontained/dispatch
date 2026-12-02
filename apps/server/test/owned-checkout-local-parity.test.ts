@@ -32,7 +32,11 @@ beforeAll(async () => {
   await fixture.finalizeGone();
   child = startTestLocalRunner(state);
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 });
 afterAll(async () => {
   await child?.stop();
@@ -98,7 +102,11 @@ it("keeps imported roots through receiptless resume and child recycle", async ()
   await child.stop();
   child = startTestLocalRunner(state);
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   for (const row of fixture.rows)
     expect(
       displayPath(
@@ -275,7 +283,11 @@ it("keeps the child binding authoritative when the controller records a differen
   await store.import([
     { session: id, path: home, currentPath: null, worktree: null },
   ]);
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
   const calls = vi.spyOn(child.session, "call");
   const agent = {
     id,

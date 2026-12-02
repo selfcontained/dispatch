@@ -1,19 +1,12 @@
+import { fifoWriter, writeFifo } from "./helpers/fifo.js";
 /*
  * A read sent to the local child is waited for, as main's read is, until it
  * answers, its connection is lost, or the caller cancels: never read twice.
- * The port here answers only when the child is provably not running it
- * (connection lost, never sent, or fenced). A live child that is merely slow
- * or stopped keeps its read; nothing kills it.
+ * A lost or absent child surfaces its transport error. A live child that is
+ * merely slow or stopped keeps its read; nothing kills it.
  */
 import { execFileSync } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  open,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -42,7 +35,11 @@ beforeEach(async () => {
   // A long restart backoff: any wait for a restarted child shows as time.
   child = startTestLocalRunner(join(root, "state"), { backoffMs: 60_000 });
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 }, 60_000);
 
 afterEach(async () => {
@@ -77,7 +74,7 @@ it("waits on a live child's slow read: one reader, all the bytes", async () => {
   const read = nativeRead("slow.fifo");
   await delay(1_000);
   const payload = "x".repeat(1024 * 1024);
-  await writeFile(fifo, payload);
+  await writeFifo(fifo, payload);
   expect((await read).data).toBe(payload);
 }, 30_000);
 
@@ -86,7 +83,7 @@ it("a stopped child resumed before the writer finishes completes its own read", 
   execFileSync("mkfifo", [fifo]);
 
   const read = nativeRead("slow.fifo");
-  const writer = await open(fifo, "w");
+  const writer = fifoWriter(fifo);
   const prefix = "p".repeat(256 * 1024);
   const suffix = "s".repeat(256 * 1024);
   try {
@@ -98,12 +95,12 @@ it("a stopped child resumed before the writer finishes completes its own read", 
     stopped = undefined;
     await writer.writeFile(suffix);
   } finally {
-    await writer.close();
+    await writer.close().finally(() => writer.dispose());
   }
   expect((await read).data).toBe(prefix + suffix);
 }, 30_000);
 
-it("a stopped child that dies loses its connection: the read is made here once", async () => {
+it("a stopped child that dies loses its connection without replay", async () => {
   const pid = child.current()!.pid;
   // Stopped: the request is written, never read.
   process.kill(pid, "SIGSTOP");
@@ -147,4 +144,23 @@ it("a read a frozen child refuses (fenced) is made here, as before", async () =>
       maxBytes: null,
     } as Req<"checkout.read">) as Promise<{ data: string }>;
   await expect(read).rejects.toMatchObject({ code: "fenced" });
+});
+
+it("bounds a FIFO writer when an absent runner never opens its reader", async () => {
+  const fifo = join(root, "absent-reader.fifo");
+  execFileSync("mkfifo", [fifo]);
+  await expect(
+    runnerDirectory({})
+      .for(controllerPlacement)
+      .call("checkout.read", {
+        target: { path: pathFromWire(root) },
+        path: "absent-reader.fifo",
+        mode: "native",
+        encoding: "utf8",
+        maxBytes: null,
+      })
+  ).rejects.toMatchObject({ code: "unavailable" });
+  await expect(writeFifo(fifo, "never read", 100)).rejects.toThrow(
+    "FIFO writer failed"
+  );
 });

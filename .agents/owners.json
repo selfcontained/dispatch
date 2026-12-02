@@ -284,6 +284,7 @@
         "apps/server/src/shared/mac-path-privacy.ts",
         "apps/server/test/helpers/checkout-runner.ts",
         "apps/server/test/helpers/child-recovery.ts",
+        "apps/server/test/helpers/fifo.ts",
         "apps/server/test/helpers/engine-runner.ts",
         "apps/server/test/helpers/enrolled-runner-mocks.ts",
         "apps/server/test/helpers/real-repository.ts"

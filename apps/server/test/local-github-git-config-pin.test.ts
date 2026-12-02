@@ -162,7 +162,7 @@ it("reads the PR head once at a real child and uses the port once when the conne
   });
   try {
     await child.ready();
-    await child.session.call("runner.describe", {}, { signal });
+    await child.session.call("runner.describe", {}, { wait: true, signal });
     const call = vi.spyOn(child.session, "call");
     const runner = runnerDirectory({ child: () => child.session }).for(
       controllerPlacement

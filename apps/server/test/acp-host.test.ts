@@ -1,3 +1,4 @@
+import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
  * The agent host end to end: a real `dispatch agent-host` process (bun
@@ -16,7 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { Duplex } from "node:stream";
 import os from "node:os";
 import net from "node:net";
@@ -1799,8 +1800,7 @@ mock.module("node:fs/promises", () => ({
       const releaseImageOpen = async () => {
         // Opening is the gate. The host rejects a FIFO after stat(), so a
         // data write races its close and can fail with EPIPE on Linux.
-        const writer = await open(fifo, "w");
-        await writer.close();
+        await writeFifo(fifo, "");
       };
       try {
         if (claimed) execFileSync("mkfifo", [fifo]);

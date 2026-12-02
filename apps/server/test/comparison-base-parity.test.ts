@@ -66,7 +66,11 @@ beforeAll(async () => {
   fixtures.gone = join(root, "gone");
   child = startTestLocalRunner(join(root, "state"));
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 }, 60_000);
 
 afterAll(async () => {

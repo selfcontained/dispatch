@@ -23,7 +23,11 @@ beforeAll(async () => {
   await fixture.finalizeGone();
   child = startTestLocalRunner(state);
   await child.ready();
-  await child.session.call("runner.describe", {});
+  await child.session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 });
 afterAll(async () => {
   await child?.stop();
@@ -121,7 +125,11 @@ it("falls back once after a real child loses an accepted access call", async () 
   });
   const calls = vi.spyOn(lost.session, "call");
   try {
-    await lost.session.call("runner.describe", {});
+    await lost.session.call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(5000) }
+    );
     const pending = runnerDirectory(
       { child: () => lost.session },
       { ...row, placement: controllerPlacement }

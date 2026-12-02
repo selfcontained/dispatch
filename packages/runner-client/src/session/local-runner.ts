@@ -2,10 +2,9 @@
  * The caller's side of a local runner: one connection at a time to the
  * endpoint its supervisor reports, and the reconnect rules.
  *
- * - Unavailable is not dead. While the runner is down (restarting, not yet
- *   started) calls wait for it and are sent once it is back. Nothing here
- *   gives up on a timer; a caller that cannot wait passes `wait: false` and
- *   gets `unavailable`, or aborts its signal.
+ * - Unavailable is not dead. Calls and opens fail fast while the runner is
+ *   down. Startup and supervision may explicitly wait for it with `wait: true`
+ *   and a bounded AbortSignal; application operations never wait by default.
  * - A call that was never sent is always sent again (`unavailable` means not
  *   sent). A call lost after it was written (`unknown_outcome`) is sent again
  *   only when its operation's retry rule says a repeat is safe (`read`,
@@ -41,8 +40,8 @@ import {
 export type SessionCallOptions<K extends CallName | OpenName> =
   CallOptions<K> & {
     /**
-     * Wait while the runner is unavailable (calls default to true, opens to
-     * false). With false, an unavailable runner rejects with `unavailable`.
+     * Explicitly wait while the runner is unavailable. Defaults to false;
+     * startup/supervision callers supply a bounded AbortSignal when opting in.
      */
     wait?: boolean;
     /**
@@ -243,7 +242,7 @@ export class LocalRunnerSession implements Runner {
     const spec = operations[op] as OperationSpec;
     const repeatable = spec.retry.kind !== "none";
     for (;;) {
-      const connection = await this.connected(opts.wait !== false, opts.signal);
+      const connection = await this.connected(opts.wait === true, opts.signal);
       try {
         return await connection.call(op, req, {
           signal: opts.signal,
@@ -255,7 +254,7 @@ export class LocalRunnerSession implements Runner {
         const again =
           error.code === "unavailable" ||
           (error.code === "unknown_outcome" && repeatable);
-        if (!again || opts.wait === false || opts.signal?.aborted) throw error;
+        if (!again || opts.wait !== true || opts.signal?.aborted) throw error;
       }
     }
   }
@@ -266,7 +265,7 @@ export class LocalRunnerSession implements Runner {
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
   ): Promise<{ info: Res<K>; channel: Duplex }> {
-    const connection = await this.connected(opts.wait !== false, opts.signal);
+    const connection = await this.connected(opts.wait === true, opts.signal);
     return connection.openChannel(op, req, { signal: opts.signal });
   }
 

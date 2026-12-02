@@ -342,8 +342,8 @@ export function startLocalRunnerProcess(options: {
         // A start-up self-check over the same operation socket.
         const signal = AbortSignal.timeout(10_000);
         void Promise.all([
-          runner.call("runner.describe", {}, { signal }),
-          runner.call("runner.health", {}, { signal }),
+          runner.call("runner.describe", {}, { wait: true, signal }),
+          runner.call("runner.health", {}, { wait: true, signal }),
         ])
           .then(([description, health]) => {
             options.onReady?.();

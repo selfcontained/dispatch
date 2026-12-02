@@ -1,3 +1,4 @@
+import { writeFifo } from "./helpers/fifo.js";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import type { Pool } from "pg";
 import {
@@ -315,18 +316,11 @@ describe("runLifecycleHook", () => {
     await mkdir(path.dirname(manifest));
     execFileSync("mkfifo", [manifest]);
     async function supplyManifest<T>(read: () => Promise<T>) {
-      const writer = spawn("sh", [
-        "-c",
-        'printf %s "$1" > "$2"',
-        "sh",
-        archiveManifest,
-        manifest,
+      const [result] = await Promise.all([
+        read(),
+        writeFifo(manifest, archiveManifest),
       ]);
-      try {
-        return await read();
-      } finally {
-        writer.kill();
-      }
+      return result;
     }
     await supplyManifest(async () => {
       expect((await previewLocalArchive()).cleanupDescriptions).toEqual([

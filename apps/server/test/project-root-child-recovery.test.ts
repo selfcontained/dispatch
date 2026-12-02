@@ -54,7 +54,11 @@ it("path.resolve reads identically when a real child dies during its Git command
     await interrupted.stop();
     interrupted = startTestLocalRunner(join(root, "interrupted"));
     await interrupted.ready();
-    await interrupted.session.call("runner.describe", {});
+    await interrupted.session.call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(5000) }
+    );
     expect(
       await runnerDirectory({ child: () => interrupted!.session })
         .for(controllerPlacement)

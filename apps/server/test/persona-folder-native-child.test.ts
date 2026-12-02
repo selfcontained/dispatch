@@ -1,10 +1,10 @@
+import { fifoWriter } from "./helpers/fifo.js";
 import { recoveryChild } from "./helpers/child-recovery.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdtemp,
   mkdir,
   readFile,
-  open,
   realpath,
   rm,
   writeFile,
@@ -48,7 +48,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       await healthy.session.call(
         "runner.describe",
         {},
-        { signal: AbortSignal.timeout(5000) }
+        { wait: true, signal: AbortSignal.timeout(5000) }
       );
       const expected = await runnerDirectory({ child: () => healthy.session })
         .for(controllerPlacement)
@@ -69,7 +69,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       await interrupted.session.call(
         "runner.describe",
         {},
-        { signal: AbortSignal.timeout(5000) }
+        { wait: true, signal: AbortSignal.timeout(5000) }
       );
       const child = interrupted;
       const sent = vi.spyOn(child.session, "call");
@@ -86,7 +86,11 @@ it.each(["checkout.list", "checkout.read"] as const)(
       await interrupted.stop();
       interrupted = startTestLocalRunner(join(root, "interrupted"));
       await interrupted.ready();
-      await interrupted.session.call("runner.describe", {});
+      await interrupted.session.call(
+        "runner.describe",
+        {},
+        { wait: true, signal: AbortSignal.timeout(5000) }
+      );
       expect(
         await runnerDirectory({ child: () => interrupted!.session })
           .for(controllerPlacement)
@@ -119,7 +123,7 @@ it("restores controller-relative error spelling when the child has a different c
     await child.session.call(
       "runner.describe",
       {},
-      { signal: AbortSignal.timeout(5000) }
+      { wait: true, signal: AbortSignal.timeout(5000) }
     );
     const relative = path.relative(process.cwd(), root);
     const warnings: string[] = [];
@@ -137,7 +141,7 @@ it("restores controller-relative error spelling when the child has a different c
 });
 
 it.each(["checkout.list", "checkout.read"] as const)(
-  "native %s held by a child that then dies falls back once and preserves main's eventual result",
+  "native %s reports connection loss and recovers through the child",
   async (op) => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "native-deadline-"))
@@ -156,7 +160,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       await child.session.call(
         "runner.describe",
         {},
-        { signal: AbortSignal.timeout(5000) }
+        { wait: true, signal: AbortSignal.timeout(5000) }
       );
       const sent = vi.spyOn(child.session, "call");
       const request =
@@ -225,7 +229,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       await child.session.call(
         "runner.describe",
         {},
-        { signal: AbortSignal.timeout(5000) }
+        { wait: true, signal: AbortSignal.timeout(5000) }
       );
       const controller = new AbortController();
       const request =
@@ -272,12 +276,12 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
   execFileSync("mkfifo", [file]);
   const child = startTestLocalRunner(join(root, "state"));
 
-  let writer: Awaited<ReturnType<typeof open>> | undefined;
+  let writer: ReturnType<typeof fifoWriter> | undefined;
   try {
     await child.session.call(
       "runner.describe",
       {},
-      { signal: AbortSignal.timeout(5000) }
+      { wait: true, signal: AbortSignal.timeout(5000) }
     );
     const pending = runnerDirectory({ child: () => child.session })
       .for(controllerPlacement)
@@ -288,7 +292,7 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
         encoding: "utf8",
         maxBytes: null,
       });
-    writer = await open(file, "w");
+    writer = fifoWriter(file);
     const prefix = "p".repeat(256 * 1024);
     const suffix = "s".repeat(256 * 1024);
     await writer.writeFile(prefix);
@@ -296,7 +300,7 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
     await child.session.call(
       "runner.describe",
       {},
-      { signal: AbortSignal.timeout(1000) }
+      { wait: true, signal: AbortSignal.timeout(1000) }
     );
     await new Promise((resolve) => setTimeout(resolve, 750));
     await writer.writeFile(suffix);
@@ -306,7 +310,7 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
     expect(reply?.data.length).toBe(prefix.length + suffix.length);
     expect(reply?.data).toBe(prefix + suffix);
   } finally {
-    await writer?.close();
+    await writer?.dispose();
     await child.stop();
 
     await rm(root, { recursive: true, force: true });

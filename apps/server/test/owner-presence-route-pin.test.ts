@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -74,7 +75,7 @@ it.each([
   const app = Fastify();
   try {
     await registerPersonaRoutes(app, {
-      agentManager: { checkoutReadRunners: () => ({}) },
+      agentManager: { checkoutReadRunners: () => testCheckoutRunners() },
       projects: {},
       streams: {},
       handleAgentError: () => {

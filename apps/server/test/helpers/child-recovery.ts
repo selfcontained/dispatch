@@ -57,7 +57,7 @@ export async function readyRecoveryChild(
   await child.session.call(
     "runner.describe",
     {},
-    { signal: AbortSignal.timeout(5_000) }
+    { wait: true, signal: AbortSignal.timeout(5_000) }
   );
 }
 export async function blockingGit(
