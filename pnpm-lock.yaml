@@ -462,11 +462,7 @@ importers:
         specifier: 1.8.0
         version: 1.8.0(zod@4.6.7)
 
-  packages/runner-utils:
-    dependencies:
-      '@dispatch/runner-protocol':
-        specifier: workspace:*
-        version: link:../runner-protocol
+  packages/runner-utils: {}
 
   packages/shared:
     dependencies:
