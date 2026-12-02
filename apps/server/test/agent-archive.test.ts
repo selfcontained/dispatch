@@ -245,7 +245,7 @@ describe("beginArchive", () => {
     expect(result).toBe(agent);
     expect(pool.query).toHaveBeenCalledWith(
       expect.stringContaining("UPDATE agents"),
-      ["a1", "auto", null]
+      ["a1", "auto"]
     );
   });
 
@@ -260,7 +260,7 @@ describe("beginArchive", () => {
 
     expect(pool.query).toHaveBeenCalledWith(
       expect.stringContaining("UPDATE agents"),
-      ["a1", "force", null]
+      ["a1", "force"]
     );
   });
 

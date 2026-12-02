@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 
-export const { reportIdentity, dial, spawnWorker, bound, passwdShell } =
-  vi.hoisted(() => {
+const { reportIdentity, dial, spawnWorker, bound, passwdShell } = vi.hoisted(
+  () => {
     const passwdShell = { value: "/bin/sh" };
     const reportIdentity = vi.fn();
     Object.defineProperty(
@@ -33,7 +33,8 @@ export const { reportIdentity, dial, spawnWorker, bound, passwdShell } =
       bound: { cwd: "/srv/runner/sessions/fixture/checkout", calls: 0 },
       passwdShell,
     };
-  });
+  }
+);
 
 vi.mock("node:process", async (original) => {
   const { default: process } = await original<typeof import("node:process")>();
@@ -156,3 +157,5 @@ export async function configureEnrolledRunner(root: string, response: unknown) {
   });
   return config;
 }
+
+export { reportIdentity, dial, spawnWorker, bound, passwdShell };

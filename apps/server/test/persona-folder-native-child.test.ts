@@ -1,3 +1,12 @@
+import { fallback } from "./helpers/recovery-workload-mock.js";
+import {
+  recoveryRepository,
+  recoveryChild,
+  readyRecoveryChild,
+  blockingGit,
+  killRecoveryProcess,
+  stopBlockedGit,
+} from "./helpers/child-recovery.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdtemp,
@@ -19,32 +28,6 @@ import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-
-// Capture the instance constructed by runners/local.ts, not another workload.
-const fallback = vi.hoisted(() => ({
-  workload: undefined as
-    | ReturnType<
-        (typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js"))["createCheckoutWorkload"]
-      >
-    | undefined,
-}));
-vi.mock(
-  "../../../packages/runner/src/workload/agents/checkout-worker.js",
-  async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js")
-      >();
-    return {
-      ...actual,
-      createCheckoutWorkload: () => {
-        const workload = actual.createCheckoutWorkload();
-        fallback.workload = workload;
-        return workload;
-      },
-    };
-  }
-);
 
 it.each(["checkout.list", "checkout.read"] as const)(
   "native %s makes one child attempt and recovers through its own port",
@@ -68,8 +51,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
             maxBytes: null,
           };
     const native = vi.spyOn(fallback.workload!, "run");
-    await mkdir(join(root, "healthy"));
-    const healthy = startTestLocalRunner(join(root, "healthy"));
+    const healthy = await recoveryChild(root, "healthy");
     let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
     try {
       await healthy.session.call(
