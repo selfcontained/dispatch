@@ -107,6 +107,23 @@ export function createEnrolledCheckoutRunner(
           message: "Invalid checkout binding.",
         });
       if (
+        (op === "checkout.list" ||
+          op === "checkout.read" ||
+          op === "checkout.access") &&
+        targeted &&
+        typeof targeted === "object" &&
+        "session" in targeted &&
+        "checkout" in targeted &&
+        targeted.checkout === "icon"
+      ) {
+        // Enrolled bindings already scope the icon checkout. Keep that session
+        // context and the existing launch selector for older enrolled peers.
+        input = {
+          ...input,
+          target: { ...targeted, checkout: "launch" },
+        } as Req<K>;
+      }
+      if (
         (op === "checkout.defaultFiles" || op === "git.branches") &&
         targeted &&
         typeof targeted === "object" &&

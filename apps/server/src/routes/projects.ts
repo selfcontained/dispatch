@@ -24,7 +24,7 @@ import {
   pathFromWire,
   displayPath,
   type Runner,
-  type Target,
+  type ListingTarget as Target,
 } from "@dispatch/runner-protocol/contract";
 import { ProjectStore } from "../projects/store.js";
 import { parseInput } from "../shared/lib/parse-input.js";

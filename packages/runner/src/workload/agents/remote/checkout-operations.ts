@@ -60,8 +60,12 @@ const invalid = () =>
     code: "invalid",
     message: "Invalid checkout binding.",
   });
-const commandSelector = (selector?: "current" | "launch" | "moved") =>
-  selector === "launch" || selector === "moved" ? selector : "effective";
+const commandSelector = (selector?: "current" | "launch" | "moved" | "icon") =>
+  selector === "launch" || selector === "icon"
+    ? "launch"
+    : selector === "moved"
+      ? "moved"
+      : "effective";
 
 function workerData<K extends Query | "checkout.write">(
   op: K,
@@ -201,7 +205,12 @@ export function enrolledCheckouts(
         })
       );
     }
-    const selection = { op, request, checkout: target.checkout ?? "current" };
+    const selection = {
+      op,
+      request,
+      checkout:
+        target.checkout === "icon" ? "launch" : (target.checkout ?? "current"),
+    };
     if (!isCheckoutReadRequest(selection, session)) throw invalid();
     const cwd = await supervisor.checkoutDirectory(session, selection.checkout);
     signal.throwIfAborted();

@@ -140,7 +140,7 @@ describe("agent host goldens", () => {
   let ca: string;
   const previousCommand = process.env.DISPATCH_AGENT_HOST_COMMAND;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // Keep the socket path within macOS's Unix socket path limit.
     root = mkdtempSync("/tmp/dispatch-host-golden-");
     cwd = path.join(root, "cwd");
@@ -202,6 +202,7 @@ describe("agent host goldens", () => {
       mkdirSync(stateRoot);
       mkdirSync(record);
       const events: DriverEvent[] = [];
+      await localRunnerFor(stateRoot).ready();
       const runtime = createAcpRuntime({
         config: {
           agentStateRoot: stateRoot,

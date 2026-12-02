@@ -26,6 +26,7 @@ import {
   blob,
   commandResult,
   checkoutReadTarget,
+  checkoutListingTarget,
   checkoutSelector,
   engineComplete,
   engineInstallation,
@@ -407,7 +408,7 @@ export const operations = {
     scope: "session",
     kind: "call",
     request: object({
-      target,
+      target: checkoutListingTarget,
       path: string,
       /** Folder/project definition readers only: enumerate native names lazily. */
       mode: optional(literal("native")),

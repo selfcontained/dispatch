@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -100,11 +101,11 @@ it("reconnects interested sessions and releases leases that stop receiving reads
   expect(listeners.size).toBe(0);
 });
 
-it("watches a local checkout in process once per directory, as main", async () => {
+it("watches a local checkout through the runner once per directory", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "observers-"));
   const changed = vi.fn();
   const observers = new CheckoutObservers(
-    () => ({ local: undefined }),
+    () => testCheckoutRunners((id) => ({ ...agent(id) })),
     changed
   );
   const agent = (id: string) => ({

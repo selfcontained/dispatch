@@ -2091,6 +2091,16 @@
                 "object": {
                   "repository": "string"
                 }
+              },
+              {
+                "object": {
+                  "session": {
+                    "opaque": "SessionHandle"
+                  },
+                  "checkout": {
+                    "literal": ["icon"]
+                  }
+                }
               }
             ]
           },
@@ -2154,7 +2164,7 @@
                   },
                   "checkout": {
                     "optional": {
-                      "literal": ["current", "launch", "moved", "owned"]
+                      "literal": ["current", "launch", "moved", "owned", "icon"]
                     }
                   }
                 }
@@ -2200,7 +2210,13 @@
                       },
                       "checkout": {
                         "optional": {
-                          "literal": ["current", "launch", "moved", "owned"]
+                          "literal": [
+                            "current",
+                            "launch",
+                            "moved",
+                            "owned",
+                            "icon"
+                          ]
                         }
                       }
                     }

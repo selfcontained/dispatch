@@ -111,7 +111,7 @@ it("serves Local repository search through the same directory and protocol", asy
     expect(call).toHaveBeenCalledWith(
       "github.repositories",
       { query: "repo" },
-      undefined
+      { wait: false }
     );
   } finally {
     await app.close();

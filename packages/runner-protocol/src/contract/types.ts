@@ -26,10 +26,16 @@ export const checkoutSelector = literal("current", "launch", "moved");
  * What an operation reads or acts on: a session's checkout, a path before
  * any session exists, or a repository by URL.
  */
+const sessionCheckoutTarget = object({
+  session: sessionHandle,
+  checkout: optional(checkoutSelector),
+});
+const folderCheckoutTarget = object({ path: runnerPath });
+const repositoryCheckoutTarget = object({ repository: string });
 export const target = union(
-  object({ session: sessionHandle, checkout: optional(checkoutSelector) }),
-  object({ path: runnerPath }),
-  object({ repository: string })
+  sessionCheckoutTarget,
+  folderCheckoutTarget,
+  repositoryCheckoutTarget
 );
 export type Target = Infer<typeof target>;
 
@@ -37,12 +43,21 @@ export type Target = Infer<typeof target>;
 export const checkoutReadTarget = union(
   object({
     session: sessionHandle,
-    checkout: optional(literal("current", "launch", "moved", "owned")),
+    checkout: optional(literal("current", "launch", "moved", "owned", "icon")),
   }),
-  object({ path: runnerPath }),
-  object({ repository: string })
+  folderCheckoutTarget,
+  repositoryCheckoutTarget
 );
 export type ReadTarget = Infer<typeof checkoutReadTarget>;
+
+/** Icon listings retain their session scope and use the runner's stored icon root. */
+export const checkoutListingTarget = union(
+  sessionCheckoutTarget,
+  folderCheckoutTarget,
+  repositoryCheckoutTarget,
+  object({ session: sessionHandle, checkout: literal("icon") })
+);
+export type ListingTarget = Infer<typeof checkoutListingTarget>;
 
 /** An environment value: literal text, or a value only the runner knows. */
 export const envValue = union(

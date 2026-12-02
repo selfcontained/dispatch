@@ -357,4 +357,28 @@ describe("one-time binding import (real child, real Git)", () => {
     }
     expect(existsSync(join(root, BINDINGS_DIR))).toBe(false);
   });
+  it("enriches an older binding's icon root without replacing its ownership facts", async () => {
+    const root = temp("local-icon-binding-");
+    const runner = await start(root);
+    const original = binding("icon-upgrade", join(work, "plain"));
+    await runner.importBindings([original], 10000);
+    const before = stored(root, original.session)!;
+    const iconRoot = join(work, "repo");
+    expect(
+      await runner.importBindings(
+        [{ ...original, path: "/ignored-new-claim", iconRoot }],
+        10000
+      )
+    ).toMatchObject({ added: 0, kept: 1 });
+    expect(stored(root, original.session)).toEqual({ ...before, iconRoot });
+    await runner.fence(true, 5000);
+    const frozenTree = tree(root);
+    expect(
+      await runner.importBindings(
+        [{ ...original, iconRoot: "/blocked" }],
+        10000
+      )
+    ).toMatchObject({ frozen: true });
+    expect(tree(root)).toEqual(frozenTree);
+  });
 });

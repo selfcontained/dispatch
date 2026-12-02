@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 /**
  * A local launch that asked for its own worktree, interrupted by an app
  * restart before the worktree existed, then started again: Start finishes
@@ -117,12 +118,33 @@ function child(connected: boolean) {
 }
 
 /** An app instance on the shared database, state root and child. */
-function app(connected: boolean) {
+async function app(connected: boolean) {
   const manager = new AgentManager(pool, noopLogger, config(), {
     runtime: runtime(),
   });
   const session = child(connected);
-  manager.attachLocalRunner(() => session);
+  if (connected) {
+    await session
+      .call(
+        "runner.describe",
+        {},
+        { wait: true, signal: AbortSignal.timeout(5000) }
+      )
+      .catch(() => {});
+    manager.attachLocalRunner(() => session);
+  } else {
+    const reads = testCheckoutRunners().child!()!;
+    manager.attachLocalRunner(
+      () =>
+        ({
+          ...reads,
+          call: (op: string, input: unknown, options: unknown) =>
+            op === "workspace.prepare"
+              ? new Promise<never>(() => {}) // The first controller dies during this deliberately suspended preparation.
+              : reads.call(op as never, input as never, options as never),
+        }) as never
+    );
+  }
   return manager;
 }
 
@@ -194,7 +216,7 @@ async function row(id: string) {
 it("finishes the worktree an interrupted create asked for, on Start after a restart", async () => {
   // The child never answers this instance: the app dies before the
   // worktree exists.
-  const before = app(false);
+  const before = await app(false);
   const created = await before.createAgent(
     {
       cwd: repo,
@@ -210,7 +232,7 @@ it("finishes the worktree an interrupted create asked for, on Start after a rest
   );
 
   // Restarted: the row is restored as stopped, then started.
-  const after = app(true);
+  const after = await app(true);
   await after.restoreRunningAgents();
   expect((await row(created.id)).status).toBe("stopped");
   await after.startAgent(created.id);
@@ -239,12 +261,12 @@ it("finishes the worktree an interrupted create asked for, on Start after a rest
 });
 
 it("keeps a direct launch direct across a restart", async () => {
-  const before = app(true);
+  const before = await app(true);
   const created = await before.createAgent(
     { cwd: repo, name: "Direct", useWorktree: false },
     { detachLaunch: true }
   );
-  const after = app(true);
+  const after = await app(true);
   await after.restoreRunningAgents();
   await after.startAgent(created.id);
   expect(await row(created.id)).toMatchObject({

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,10 +9,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { resolveProjectRoot as nativeProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
 import {
   registerProjectRoutes,
-  resolveProjectRoot,
+  resolveProjectRoot as routedProjectRoot,
 } from "../src/routes/projects.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
+
+const resolveProjectRoot = (input: string) =>
+  routedProjectRoot(input, testCheckoutRunners());
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -54,6 +58,7 @@ it.each(["missing", "relative-missing", "file", "git-error"] as const)(
     const app = Fastify();
     try {
       await registerProjectRoutes(app, {
+        agents: { checkoutReadRunners: () => testCheckoutRunners() } as never,
         pool: { query } as unknown as Pool,
         publishUiEvent,
         taskService: {
@@ -101,6 +106,7 @@ it("pins main's accepted relative project root and complete HTTP body", async ()
   const app = Fastify();
   try {
     await registerProjectRoutes(app, {
+      agents: { checkoutReadRunners: () => testCheckoutRunners() } as never,
       pool: { query } as unknown as Pool,
       publishUiEvent,
       taskService: {

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import {
 import * as gitContext from "../../../packages/runner/src/workload/shared/git/git-context.js";
 import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 
-it("selects a workspace in process with main's directory, Git, and error semantics", async () => {
+it("selects a workspace through the runner with main's directory, Git, and error semantics", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "workspace-select-"))
   );
@@ -26,16 +27,13 @@ it("selects a workspace in process with main's directory, Git, and error semanti
   const file = join(root, "file");
   const missing = join(root, "missing");
   const id = "agt_selection";
-  const runner = runnerDirectory(
-    {},
-    {
-      id,
-      cwd: home,
-      workspacePath: null,
-      worktreePath: null,
-      placement: controllerPlacement,
-    }
-  ).for(controllerPlacement);
+  const runner = runnerDirectory(testCheckoutRunners({ id, cwd: home }), {
+    id,
+    cwd: home,
+    workspacePath: null,
+    worktreePath: null,
+    placement: controllerPlacement,
+  }).for(controllerPlacement);
   const select = (path: string) =>
     runner.call("workspace.select", {
       session: sessionFromWire(id),
@@ -51,6 +49,13 @@ it("selects a workspace in process with main's directory, Git, and error semanti
     origin: null,
     repositoryRoot,
     checkoutRoot: home,
+    branch: repositoryRoot ? "main" : null,
+    git: repositoryRoot
+      ? expect.objectContaining({
+          repoRoot: repositoryRoot,
+          worktreePath: path,
+        })
+      : null,
   });
   try {
     await mkdir(home);
@@ -63,11 +68,11 @@ it("selects a workspace in process with main's directory, Git, and error semanti
     expect(await select(root)).toEqual(facts(root, true, null));
     await expect(select(missing)).rejects.toMatchObject({
       message: missing + " does not exist.",
-      statusCode: 400,
+      details: { status: 400 },
     });
     await expect(select(file)).rejects.toMatchObject({
       message: file + " is not a directory.",
-      statusCode: 400,
+      details: { status: 400 },
     });
     if (process.platform !== "win32") {
       const unusual = repo + "\\";
@@ -79,7 +84,7 @@ it("selects a workspace in process with main's directory, Git, and error semanti
     });
     await expect(select(repo)).rejects.toMatchObject({
       message: "Could not read git state in " + repo + ".",
-      statusCode: 400,
+      details: { status: 400 },
     });
   } finally {
     vi.restoreAllMocks();

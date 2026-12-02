@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { afterAll, expect, it, vi } from "vitest";
@@ -47,8 +48,8 @@ const session = sessionFromWire(row.id);
 const local = (child?: Runner, agent = row) =>
   runnerDirectory({ child: () => child }, agent).for(controllerPlacement);
 
-it("resolves session launch/current/moved selectors with the native workload when no child is available", async () => {
-  const runner = local();
+it("resolves session launch/current/moved selectors through the explicit runner core", async () => {
+  const runner = local(testCheckoutRunners(row).child!()!);
   expect(
     await runner.call("git.defaultBranch", {
       target: { session, checkout: "launch" },
@@ -75,13 +76,13 @@ it("rejects a foreign session and an absent moved checkout", async () => {
     })
   ).rejects.toMatchObject({ code: "invalid" });
   await expect(
-    local(undefined, { ...row, workspacePath: null }).call(
-      "git.defaultBranch",
-      { target: { session, checkout: "moved" } }
-    )
+    local(testCheckoutRunners({ ...row, workspacePath: null }).child!()!, {
+      ...row,
+      workspacePath: null,
+    }).call("git.defaultBranch", { target: { session, checkout: "moved" } })
   ).rejects.toMatchObject({ code: "not_found" });
 });
-it("uses the bound child only when its selector agrees with the controller row", async () => {
+it("uses the bound child for every session selector", async () => {
   const call = vi.fn(async (op: string) =>
     op === "workspace.describe"
       ? {
@@ -103,10 +104,10 @@ it("uses the bound child only when its selector agrees with the controller row",
   ).toEqual({ branch: "child-answer" });
   expect(
     await runner.call("git.defaultBranch", { target: { session } })
-  ).toEqual({ branch: "master", currentBranch: "master" });
+  ).toEqual({ branch: "child-answer" });
   expect(
     call.mock.calls.filter(([op]) => op === "git.defaultBranch")
-  ).toHaveLength(1);
+  ).toHaveLength(2);
 });
 it("forwards repository targets and preserves unavailable-child errors", async () => {
   const call = vi.fn(async () => ({ branch: "trunk" }));
@@ -120,11 +121,9 @@ it("forwards repository targets and preserves unavailable-child errors", async (
   expect(await local(child).call("git.defaultBranch", input)).toEqual({
     branch: "trunk",
   });
-  expect(call).toHaveBeenCalledExactlyOnceWith(
-    "git.defaultBranch",
-    input,
-    undefined
-  );
+  expect(call).toHaveBeenCalledExactlyOnceWith("git.defaultBranch", input, {
+    wait: false,
+  });
   await expect(local().call("git.defaultBranch", input)).rejects.toMatchObject({
     code: "unavailable",
   });

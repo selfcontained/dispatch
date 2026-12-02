@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it, vi } from "vitest";
@@ -66,7 +67,11 @@ it.each(["success", "partial"] as const)(
         stderr: "",
       };
     });
-    const native = await readAgentStats("agent", local);
+    const native = await readAgentStats(
+      "agent",
+      local,
+      testCheckoutRunners({ ...local, id: "agent" })
+    );
     const remote = await readAgentStats(
       "agent",
       runner,

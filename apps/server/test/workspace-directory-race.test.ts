@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { afterEach, expect, test, vi } from "vitest";
 import Fastify from "fastify";
 import {
@@ -63,7 +64,12 @@ test("directory route rejects replacement with an outside symlink before open", 
   try {
     await registerAgentWorkspaceRoutes(app, {
       agentManager: {
-        viewCheckout: readAgentView,
+        viewCheckout: (agent, view) =>
+          readAgentView(
+            agent,
+            view,
+            testCheckoutRunners({ ...agent, id: agent.id ?? "" })
+          ),
         getAgent: async () => ({
           cwd: root,
           workspacePath: null,

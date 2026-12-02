@@ -22,6 +22,8 @@ export type LocalBindingRow = {
   worktreeBranch: string | null;
   baseBranch: string | null;
   workspacePath: string | null;
+  launchCwd?: string | null;
+  repositoryRoot?: string | null;
 };
 
 /**
@@ -32,6 +34,7 @@ export type LocalBindingRow = {
 export type LocalBinding = {
   session: string;
   path: string;
+  iconRoot?: string;
   currentPath: string | null;
   worktree: {
     path: string;
@@ -57,6 +60,7 @@ export function bindingFromRow(row: LocalBindingRow): LocalBinding | null {
   return {
     session: row.id,
     path: cwd,
+    iconRoot: row.launchCwd ?? row.repositoryRoot ?? cwd,
     currentPath: workspacePath && workspacePath !== cwd ? workspacePath : null,
     worktree: worktreePath
       ? {
@@ -80,7 +84,9 @@ export async function readLocalBindings(
             worktree_path AS "worktreePath",
             worktree_branch AS "worktreeBranch",
             base_branch AS "baseBranch",
-            workspace_path AS "workspacePath"
+            workspace_path AS "workspacePath",
+            launch_cwd AS "launchCwd",
+            git_context->>'repoRoot' AS "repositoryRoot"
        FROM agents
       WHERE (deleted_at IS NULL OR runner_cleanup_pending) AND runner_id = $1
       ORDER BY created_at, id`,

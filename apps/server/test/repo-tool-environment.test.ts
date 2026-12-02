@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   chmod,
   mkdir,
@@ -104,6 +105,9 @@ describe("repo command environment", () => {
     // No `warn`: a hook that failed would throw here instead of being logged.
     const logger = {
       info: vi.fn(),
+      warn: ({ err }: { err: Error }) => {
+        throw err;
+      },
     } as unknown as import("fastify").FastifyBaseLogger;
     await expect(
       runLifecycleHook(
@@ -114,7 +118,7 @@ describe("repo command environment", () => {
           placement: controllerPlacement,
         } as AgentRecord,
         logger,
-        {}
+        testCheckoutRunners({ id: "agt_probe", cwd: root })
       )
     ).resolves.toBeUndefined();
   });
@@ -219,7 +223,7 @@ describe("repo command environment", () => {
           workspacePath: null,
         } as AgentRecord,
         logger,
-        {}
+        testCheckoutRunners({ id: "agt_path", cwd: root })
       )
     ).resolves.toBeUndefined();
     expect(logger.info).toHaveBeenCalled();

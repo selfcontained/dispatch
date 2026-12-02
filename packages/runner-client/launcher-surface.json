@@ -68,6 +68,9 @@
             "object": {
               "session": "string",
               "path": "string",
+              "iconRoot": {
+                "optional": "string"
+              },
               "currentPath": {
                 "nullable": "string"
               },

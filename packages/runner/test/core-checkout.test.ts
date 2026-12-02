@@ -39,6 +39,13 @@ async function harness(
   const root = temp();
   const store = new BindingStore(root);
   await store.import([
+    {
+      session: "icon",
+      path: "/owned",
+      iconRoot: "/launch-icons",
+      currentPath: "/moved",
+      worktree: null,
+    },
     { session: "plain", path: "/plain", currentPath: null, worktree: null },
     {
       session: "moved",
@@ -563,4 +570,19 @@ it("resolves terminal session selectors while preserving explicit paths", async 
       context
     )
   ).rejects.toMatchObject({ code: "not_found" });
+});
+
+it("resolves icon reads through stored metadata without changing the owned checkout", async () => {
+  const { connection, calls } = await harness(() => listing);
+  await connection.call("checkout.list", {
+    target: { session: sessionFromWire("icon"), checkout: "icon" },
+    path: "",
+  });
+  await connection.call("checkout.list", {
+    target: { session: sessionFromWire("icon"), checkout: "launch" },
+    path: "",
+  });
+  expect(
+    calls.map((call) => (call.input as { directory: string }).directory)
+  ).toEqual(["/launch-icons", "/owned"]);
 });

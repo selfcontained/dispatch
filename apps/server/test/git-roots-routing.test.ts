@@ -32,7 +32,7 @@ it("asks a ready local child for the verbatim roots path", async () => {
   expect(call).toHaveBeenCalledExactlyOnceWith(
     "git.roots",
     { target: { path: pathFromWire("~/verbatim") } },
-    expect.objectContaining({ wait: false, timeoutMs: null })
+    { wait: false }
   );
 });
 it("does not substitute a local answer for a child's operation error", async () => {
@@ -92,7 +92,7 @@ it("does not fall back when the enrolled runner is unavailable", async () => {
   ).rejects.toMatchObject({ code: "unavailable" });
 });
 it.each(["starting", "unavailable"] as const)(
-  "reads in process while the child is %s",
+  "reports unavailable while the child is %s",
   async (state) => {
     // A child that is not connected answers a single attempt with
     // `unavailable` at once, as the local session does.
@@ -106,21 +106,20 @@ it.each(["starting", "unavailable"] as const)(
     const runner = runnerDirectory({ child: () => child }).for(
       controllerPlacement
     );
-    expect(
-      await runner.call("git.roots", {
+    await expect(
+      runner.call("git.roots", {
         target: { path: pathFromWire("/missing/git-origin-fixture") },
       })
-    ).toEqual({ repositoryRoot: null, checkoutRoot: null });
+    ).rejects.toMatchObject({ code: "unavailable" });
     // One attempt, never waiting: that attempt dials a restarted child.
     expect(call).toHaveBeenCalledTimes(1);
     expect(call.mock.calls[0]![2]).toMatchObject({
       wait: false,
-      timeoutMs: null,
     });
   }
 );
 it.each(["unavailable", "unknown_outcome"] as const)(
-  "reads in process after the child answers %s",
+  "preserves the child error %s without replay",
   async (code) => {
     const call = vi.fn(async () => {
       throw new RunnerCallError({ code, message: "lost child" });
@@ -129,17 +128,17 @@ it.each(["unavailable", "unknown_outcome"] as const)(
     const runner = runnerDirectory({ child: () => child }).for(
       controllerPlacement
     );
-    expect(
-      await runner.call("git.roots", {
+    await expect(
+      runner.call("git.roots", {
         target: { path: pathFromWire("/missing/git-origin-fixture") },
       })
-    ).toEqual({ repositoryRoot: null, checkoutRoot: null });
+    ).rejects.toMatchObject({ code: code });
     expect(call).toHaveBeenCalledTimes(1);
   }
 );
 
 it.each(["unavailable", "unknown_outcome"] as const)(
-  "falls back if the session binding probe answers %s",
+  "preserves %s from a session roots call",
   async (code) => {
     const call = vi.fn(async () => {
       throw new RunnerCallError({ code, message: "lost binding probe" });
@@ -158,16 +157,15 @@ it.each(["unavailable", "unknown_outcome"] as const)(
     const runner = runnerDirectory({ child: () => child }, actor).for(
       controllerPlacement
     );
-    expect(
-      await runner.call("git.roots", {
+    await expect(
+      runner.call("git.roots", {
         target: { session: sessionFromWire(actor.id) },
       })
-    ).toEqual({ repositoryRoot: null, checkoutRoot: null });
+    ).rejects.toMatchObject({ code: code });
     expect(call).toHaveBeenCalledTimes(1);
-    expect(call.mock.calls[0][0]).toBe("workspace.describe");
+    expect(call.mock.calls[0][0]).toBe("git.roots");
     expect(call.mock.calls[0][2]).toMatchObject({
       wait: false,
-      timeoutMs: null,
     });
   }
 );
@@ -222,11 +220,9 @@ it("forwards checkoutOnly to a healthy local child without changing its target",
       .for(controllerPlacement)
       .call("git.roots", request)
   ).toEqual({ repositoryRoot: null, checkoutRoot: "/work" });
-  expect(call).toHaveBeenCalledExactlyOnceWith(
-    "git.roots",
-    request,
-    expect.objectContaining({ wait: false, timeoutMs: null })
-  );
+  expect(call).toHaveBeenCalledExactlyOnceWith("git.roots", request, {
+    wait: false,
+  });
 });
 
 it("forwards checkoutOnly through the enrolled root-query carrier", async () => {

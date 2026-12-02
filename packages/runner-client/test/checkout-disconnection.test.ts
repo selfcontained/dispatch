@@ -98,6 +98,21 @@ function fixture(placement: "local" | "enrolled") {
 describe.each(["local", "enrolled"] as const)(
   "%s disconnection",
   (placement) => {
+    it("keeps icon reads scoped to the session on both transports", async () => {
+      const { runner, call, reconnect } = fixture(placement);
+      reconnect();
+      await runner.call("checkout.list", {
+        target: { session, checkout: "icon" },
+        path: "",
+      });
+      expect(call.mock.calls[0][1]).toEqual({
+        target: {
+          session,
+          checkout: placement === "local" ? "icon" : "launch",
+        },
+        path: "",
+      });
+    });
     it.each(requests)(
       "%s is unavailable until the peer returns",
       async (op, input) => {

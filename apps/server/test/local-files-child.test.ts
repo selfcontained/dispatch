@@ -82,7 +82,12 @@ beforeAll(async () => {
     ops.push(op);
     return call(op, ...rest);
   }) as typeof session.call;
-  await session.call("runner.describe" as never, {} as never).catch(() => {});
+  await session
+    .call("runner.describe" as never, {} as never, {
+      wait: true,
+      signal: AbortSignal.timeout(5000),
+    })
+    .catch(() => {});
 });
 
 afterAll(() => {

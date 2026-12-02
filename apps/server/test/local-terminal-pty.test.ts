@@ -74,7 +74,22 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
         },
       });
       runner.setEndpoint(child.ready);
-      await runner.call("runner.describe", {});
+      await runner.call(
+        "runner.describe",
+        {},
+        { wait: true, signal: AbortSignal.timeout(5000) }
+      );
+      await child.importBindings(
+        [
+          {
+            session: "agent",
+            path: state,
+            currentPath: workspace,
+            worktree: null,
+          },
+        ],
+        5000
+      );
       const backend = terminalBackendFor(
         { child: () => runner },
         {

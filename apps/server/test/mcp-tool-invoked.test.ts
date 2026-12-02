@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -33,7 +34,7 @@ function nativeCatalog(root: string) {
     worktreePath: null,
     workspacePath: null,
   } as AgentRecord;
-  const runners = {};
+  const runners = testCheckoutRunners(agent);
   const selector = {
     checkout: "effective",
     path: ".dispatch/tools.json",

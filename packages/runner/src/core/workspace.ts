@@ -513,6 +513,7 @@ export function workspaceHandlers(
     const stored = await store.bindPrepared({
       session,
       path: worktree.path,
+      iconRoot: receipt.cwd,
       currentPath: null,
       worktree: {
         path: worktree.path,
@@ -1091,6 +1092,7 @@ export function workspaceHandlers(
           const stored = await store.bindPrepared({
             session,
             path: cwd,
+            iconRoot: cwd,
             currentPath: null,
             worktree: null,
           });

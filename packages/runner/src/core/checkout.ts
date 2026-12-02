@@ -34,9 +34,11 @@ const notBound = () =>
 /** The directory a binding's selector names. */
 function selected(
   binding: StoredBinding,
-  selector: "current" | "launch" | "moved" | "owned" | undefined
+  selector: "current" | "launch" | "moved" | "owned" | "icon" | undefined
 ): string {
   switch (selector) {
+    case "icon":
+      return binding.iconRoot ?? binding.checkout.path;
     case "launch":
     case "owned":
       return binding.checkout.path;
@@ -252,7 +254,9 @@ export function checkoutHandlers(
       const dir = repository === undefined ? await directory(target, op) : "";
       const requested = "session" in target ? target.checkout : undefined;
       const selector: Selector =
-        requested === "owned" ? "launch" : (requested ?? "current");
+        requested === "owned" || requested === "icon"
+          ? "launch"
+          : (requested ?? "current");
       const command =
         (EXEC_OPS as readonly string[]).includes(op) ||
         (op === "checkout.read" &&

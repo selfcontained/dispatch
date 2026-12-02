@@ -93,6 +93,8 @@ export const launcherBinding = object({
   session: string,
   /** The checkout the session was started in. */
   path: string,
+  /** Original icon root recorded by the controller or workspace preparation. */
+  iconRoot: optional(string),
   /** A directory the session later moved itself into, if any. */
   currentPath: nullable(string),
   /** A linked worktree the parent created for this session, if it did. */

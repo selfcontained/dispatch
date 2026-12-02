@@ -4,7 +4,7 @@ import {
   RunnerCallError,
   type Placement,
   type Runner,
-  type Target,
+  type ListingTarget as Target,
 } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
@@ -31,7 +31,7 @@ type IconAgent = { id: string };
  * repository root, else the folder).
  */
 export function iconTarget(agent: IconAgent): Target {
-  return { session: sessionFromWire(agent.id), checkout: "launch" };
+  return { session: sessionFromWire(agent.id), checkout: "icon" };
 }
 
 /** An agent's checkout as the runner holds it: what the icon scan reads. */

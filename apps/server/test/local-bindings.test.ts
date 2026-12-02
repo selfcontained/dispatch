@@ -34,6 +34,7 @@ describe("bindingFromRow (truth table, app side)", () => {
     ).toEqual({
       session: "s1",
       path: "/repo/.dispatch/worktrees/feat",
+      iconRoot: "/repo/.dispatch/worktrees/feat",
       currentPath: null,
       worktree: {
         path: "/repo/.dispatch/worktrees/feat",
@@ -107,4 +108,12 @@ describe("bindingFromRow (truth table, app side)", () => {
     expect(bindingFromRow(row({ cwd: null }))).toBeNull();
     expect(bindingFromRow(row({ cwd: "" }))).toBeNull();
   });
+});
+
+it("records the icon root independently of the archive claim", () => {
+  const binding = bindingFromRow(
+    row({ cwd: "/worktree", worktreePath: "/worktree", launchCwd: "/launch" })
+  );
+  expect(binding?.iconRoot).toBe("/launch");
+  expect(binding?.worktree?.path).toBe("/worktree");
 });

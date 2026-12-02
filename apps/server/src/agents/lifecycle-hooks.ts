@@ -245,6 +245,13 @@ export async function runLifecycleHook(
       }
     } catch (err) {
       if (err instanceof LifecycleSuperseded) throw err;
+      // The runner is authoritative about whether this session has a move.
+      if (
+        checkout === "moved" &&
+        err instanceof RunnerCallError &&
+        err.code === "not_found"
+      )
+        continue;
       logger.warn(
         { err, agentId: agent.id, hook: hookName, checkout },
         "Runner lifecycle hook failed; continuing shutdown"

@@ -1,10 +1,14 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { resolveProjectRoot } from "../src/routes/projects.js";
+import { resolveProjectRoot as routedProjectRoot } from "../src/routes/projects.js";
+
+const resolveProjectRoot = (input: string) =>
+  routedProjectRoot(input, testCheckoutRunners());
 
 describe("resolveProjectRoot", () => {
   let root: string;

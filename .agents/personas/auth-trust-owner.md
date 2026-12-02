@@ -20,6 +20,7 @@ Trace changed authentication and trust boundaries across server hooks, routes, b
 - UI login, logout, and rejected requests must invalidate stale authorization state and surface actionable failures. Review real bypass scenarios rather than generic security checklists.
 
 - HTTP request diagnostics must preserve useful failures while excluding credentials, request bodies, raw query values and sensitive route parameters, including when debug logging is enabled.
+- Error source labels may name existing files only inside the server and shared utility source roots, or numeric Bun bundle positions. Moving a helper must preserve useful short labels without revealing host paths or raw error text.
 
 - Portfolio reader credentials must remain read-only and distinct from account/MCP credentials, including first-run mode and cookie-bearing requests. Recheck revocation and project allowlists on every page; cached snapshots must never outlive their authorization.
 

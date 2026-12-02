@@ -29,7 +29,11 @@ import {
 import { AgentError } from "../../src/agents/errors.js";
 import { handleAgentError } from "../../src/server/http-helpers.js";
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager: BaseManager } =
+  await import("../../src/agents/manager.js");
+const { withTestWorkspaceRunner } =
+  await import("../helpers/test-workspace-runner.js");
+const AgentManager = withTestWorkspaceRunner(BaseManager);
 
 const noopLogger = {
   info: () => {},

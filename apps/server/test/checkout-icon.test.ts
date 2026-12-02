@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * The icon scan reads a checkout through the runner's `checkout.list` and
  * `checkout.read`; its answer must match the host-filesystem scan, and the
@@ -185,7 +186,7 @@ describe("agent icon through the runner", () => {
         launchCwd: dir,
       };
       // The route's base directory for this agent, as main computes it.
-      const through = sessionRunner({}, row);
+      const through = sessionRunner(testCheckoutRunners(row), row);
       const target = iconTarget(row);
       expect(await detectAgentIcon(through, target)).toBe("logo.svg");
       expect(await readAgentIcon(through, target, "logo.svg")).toEqual(
@@ -198,12 +199,18 @@ describe("agent icon through the runner", () => {
         gitContext: { worktreePath: worktree, isWorktree: true, repoRoot: dir },
       };
       expect(
-        await detectAgentIcon(sessionRunner({}, noLaunch), iconTarget(noLaunch))
+        await detectAgentIcon(
+          sessionRunner(testCheckoutRunners(noLaunch), noLaunch),
+          iconTarget(noLaunch)
+        )
       ).toBe("logo.svg");
       // With neither, the agent's own folder: the worktree holds no icon.
       const plain = { ...row, launchCwd: null, gitContext: null };
       expect(
-        await detectAgentIcon(sessionRunner({}, plain), iconTarget(plain))
+        await detectAgentIcon(
+          sessionRunner(testCheckoutRunners(plain), plain),
+          iconTarget(plain)
+        )
       ).toBeNull();
     } finally {
       await rm(worktree, { recursive: true, force: true });

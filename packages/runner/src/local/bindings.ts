@@ -57,6 +57,8 @@ export type StoredBinding = {
   session: string;
   path: string;
   currentPath: string | null;
+  /** Read-only icon root; ownership and archive always use checkout.path. */
+  iconRoot?: string;
   checkout: {
     path: string;
     ownership: Ownership;
@@ -188,6 +190,7 @@ export async function decideBinding(
     session: input.session,
     path: input.path,
     currentPath: input.currentPath,
+    ...(input.iconRoot !== undefined && { iconRoot: input.iconRoot }),
     checkout: {
       path: checkoutPath,
       ownership,
@@ -434,6 +437,11 @@ export class BindingStore {
       }
       const name = fileName(entry.session);
       if (await this.files.exists(name)) {
+        // Enrich old bindings without changing their checkout or ownership.
+        const held =
+          entry.iconRoot === undefined ? null : await this.get(entry.session);
+        if (held && held.iconRoot === undefined)
+          await this.put({ ...held, iconRoot: entry.iconRoot });
         counts.kept += 1;
         continue;
       }

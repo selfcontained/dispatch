@@ -84,3 +84,32 @@ it("requires an explicit checkout or folder for commands bound to a resolved dir
     })
   ).toBe(true);
 });
+
+it("allows the session icon selector only for reads", () => {
+  const target = { session, checkout: "icon" };
+  expect(operations["checkout.list"].request.check({ target, path: "" })).toBe(
+    true
+  );
+  expect(
+    operations["checkout.read"].request.check({
+      target,
+      path: "logo.svg",
+      encoding: "utf8",
+      maxBytes: null,
+    })
+  ).toBe(true);
+  expect(
+    operations["checkout.access"].request.check({ target, path: "logo.svg" })
+  ).toBe(true);
+  expect(
+    operations["checkout.write"].request.check({
+      target,
+      path: "logo.svg",
+      data: "x",
+      expectedDigest: null,
+    })
+  ).toBe(false);
+  expect(
+    operations["terminal.open"].request.check({ target, cols: 80, rows: 24 })
+  ).toBe(false);
+});
