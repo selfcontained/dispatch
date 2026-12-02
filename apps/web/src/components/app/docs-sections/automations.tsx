@@ -403,9 +403,10 @@ export function AutomationsContent() {
         </P>
         <ul className="grid gap-1.5 pl-4 text-body-md text-muted-foreground list-disc">
           <li>
-            <strong>The stream</strong> — <Code>post</Code>, <Code>update</Code>
-            , and <Code>react</Code> behave the same as for standard agents: a
-            link for the PR a run opened, a file for a report, the separate{" "}
+            <strong>The stream</strong> — <Code>post</Code>,{" "}
+            <Code>post_visualization</Code>, <Code>update</Code>, and{" "}
+            <Code>react</Code> behave the same as for standard agents: a link
+            for the PR a run opened, a file for a report, the separate{" "}
             <Code>notify</Code> tool to page you. <Code>list_files</Code>,{" "}
             <Code>delete_file</Code>, and <Code>rename_session</Code> are there
             too — renaming the session is handy when the job's prompt is generic
