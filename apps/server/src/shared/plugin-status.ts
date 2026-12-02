@@ -121,6 +121,11 @@ const PLUGIN_SOURCE_REPO = "https://github.com/selfcontained/dispatch.git";
 const PLUGIN_SOURCE_BRANCH = "main";
 const PLUGIN_SUBDIR = path.join("plugins", "dispatch");
 const ANTIGRAVITY_PLUGIN_NAME = "dispatch";
+// git's message when a killed fetch or reset left its lock file behind. Every
+// later refresh of that checkout fails the same way, so the status probe
+// reclones even a readable snapshot when it sees this, rather than pinning a
+// stale latest version with no Update offered.
+const STALE_GIT_LOCK = /Unable to create '[^']*\.lock': File exists/;
 // Never let git stop to ask for credentials on a server with no terminal.
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" } as const;
 
@@ -552,10 +557,12 @@ async function refreshPluginSource(
       );
       if (!stepFailed(reset)) return { ranCommands, error: null };
       logger.warn({ err: reset.error }, "plugin source reset failed");
-      if (!opts.repair) return { ranCommands, error: reset.error };
+      if (!opts.repair && !STALE_GIT_LOCK.test(reset.error))
+        return { ranCommands, error: reset.error };
     } else {
       logger.warn({ err: fetched.error }, "plugin source fetch failed");
-      if (!opts.repair) return { ranCommands, error: fetched.error };
+      if (!opts.repair && !STALE_GIT_LOCK.test(fetched.error))
+        return { ranCommands, error: fetched.error };
     }
   }
 

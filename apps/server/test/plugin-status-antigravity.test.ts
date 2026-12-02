@@ -220,6 +220,29 @@ describe("antigravity plugin status", () => {
     expect(await readdir(path.dirname(source.dir))).toEqual(["source"]);
   });
 
+  it("repairs a readable snapshot stuck behind a stale git lock", async () => {
+    await writeSource(source.dir, "0.9.0");
+    const { runner, calls } = fakeRunner([
+      agyList([
+        { name: "dispatch", version: "0.9.0", enabled: true, skills: SKILLS },
+      ]),
+      fail(
+        `fatal: Unable to create '${source.dir}/.git/shallow.lock': File exists.`
+      ), // git fetch
+      ok(), // git clone
+      ok(), // git sparse-checkout (seeded below)
+    ]);
+    const seeding: CommandRunner = async (command, args, opts) => {
+      if (args[2] === "sparse-checkout") await writeSource(args[1]!, "0.9.1");
+      return await runner(command, args, opts);
+    };
+    expect(await check(seeding)).toMatchObject({
+      latestVersion: "0.9.1",
+      updateAvailable: true,
+    });
+    expect(calls[2].args[0]).toBe("clone");
+  });
+
   it("repairs an unreadable snapshot during a status check", async () => {
     await mkdir(path.join(source.dir, ".git"), { recursive: true });
     const { runner, calls } = fakeRunner([
