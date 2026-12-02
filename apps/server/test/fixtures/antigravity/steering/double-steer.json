@@ -1,0 +1,310 @@
+{
+  "recordedWith": "Antigravity ACP Server 1.5.21 (agy acp --process-per-session, thought_level low)",
+  "recordedOn": "2026-12-01",
+  "scenario": "double-steer",
+  "description": "Two follow-ups sent mid-turn, 150 ms apart.",
+  "initialize": {
+    "agentCapabilities": {
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          }
+        }
+      }
+    },
+    "_meta": null
+  },
+  "wire": [
+    {
+      "t": 0,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Write the numbers 1 to 50, one per line, nothing else."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 9,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 975,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "title": "Numbers 1 to 50"
+          }
+        }
+      }
+    },
+    {
+      "t": 1967,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1967,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "After the numbers, write the word APPLE."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 1969,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn"
+        },
+        "id": 4
+      }
+    },
+    {
+      "t": 2033,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "11\n12\n13\n14\n15\n16\n17\n18\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 2103,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "19\n20\n21\n22\n23\n24\n25\n26\n"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 2119,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "After APPLE, write the word PEAR."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 2122,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn"
+        },
+        "id": 5
+      }
+    },
+    {
+      "t": 2232,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "27\n28\n29\n30\n31\n32\n33\n34\n35\n3"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 2317,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "6\n37\n38\n39\n40\n41\n42\n43\n4"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 2425,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "4\n45\n46\n47\n48\n49\n50"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 2476,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11524,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 5428,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n\nAPPLE\nPEAR"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 5514,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11717,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 5519,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 13718,
+            "outputTokens": 215,
+            "cachedReadTokens": 9308,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 69,
+            "totalTokens": 23241
+          }
+        },
+        "id": 6
+      }
+    }
+  ]
+}

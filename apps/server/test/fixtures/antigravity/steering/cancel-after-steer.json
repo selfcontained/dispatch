@@ -1,0 +1,311 @@
+{
+  "recordedWith": "Antigravity ACP Server 1.5.21 (agy acp --process-per-session, thought_level low)",
+  "recordedOn": "2026-12-01",
+  "scenario": "cancel-after-steer",
+  "description": "Follow-up sent mid-turn, then session/cancel 300 ms later, then an ordinary prompt.",
+  "initialize": {
+    "agentCapabilities": {
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          }
+        }
+      }
+    },
+    "_meta": null
+  },
+  "wire": [
+    {
+      "t": 0,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Write the numbers 1 to 60, one per line, nothing else."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 2,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 856,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "title": "List Numbers 1 to 60"
+          }
+        }
+      }
+    },
+    {
+      "t": 1569,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "1\n2\n3\n4\n5\n6"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1569,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Also append the word DONE."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 1576,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn"
+        },
+        "id": 4
+      }
+    },
+    {
+      "t": 1640,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n7\n8\n9\n10\n11\n12\n13\n14\n15"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1729,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n16\n17\n18\n19\n20\n21\n22\n23"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1795,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "\n24\n25\n26\n27\n28\n29\n30\n31"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1870,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/cancel",
+        "params": {
+          "sessionId": "sess_trace"
+        }
+      }
+    },
+    {
+      "t": 1889,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11482,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 1891,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "cancelled",
+          "usage": {
+            "inputTokens": 11367,
+            "outputTokens": 115,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 32,
+            "totalTokens": 11482
+          }
+        },
+        "id": 5
+      }
+    },
+    {
+      "t": 1891,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Reply with just: AFTER"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 1936,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "user_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "Reply with just: AFTER"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 4346,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "AFTER"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 4413,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11563,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 4418,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 11492,
+            "outputTokens": 71,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 69,
+            "totalTokens": 11563
+          }
+        },
+        "id": 6
+      }
+    }
+  ]
+}

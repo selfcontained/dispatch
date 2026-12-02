@@ -1,0 +1,191 @@
+{
+  "recordedWith": "Antigravity ACP Server 1.5.21 (agy acp --process-per-session, thought_level low)",
+  "recordedOn": "2026-12-01",
+  "scenario": "race-end-of-turn",
+  "description": "Second session/prompt sent on the only chunk of a one-word reply, before the first response arrived.",
+  "initialize": {
+    "agentCapabilities": {
+      "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "_meta": {
+        "antigravity": {
+          "tier": true,
+          "systemPrompt": {
+            "append": true
+          }
+        }
+      }
+    },
+    "_meta": null
+  },
+  "wire": [
+    {
+      "t": 0,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Reply with just: OK"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 7,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 0,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 1420,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "OK"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 1422,
+      "dir": "client",
+      "msg": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "session/prompt",
+        "params": {
+          "sessionId": "sess_trace",
+          "prompt": [
+            {
+              "type": "text",
+              "text": "Reply with just: SECOND"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "t": 1431,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn"
+        },
+        "id": 4
+      }
+    },
+    {
+      "t": 1495,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11350,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 1868,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "session_info_update",
+            "title": "Simple Reply Request"
+          }
+        }
+      }
+    },
+    {
+      "t": 3614,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "SECOND"
+            }
+          }
+        }
+      }
+    },
+    {
+      "t": 3767,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "sess_trace",
+          "update": {
+            "sessionUpdate": "usage_update",
+            "used": 11428,
+            "size": 1048576
+          }
+        }
+      }
+    },
+    {
+      "t": 3772,
+      "dir": "agent",
+      "msg": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 13475,
+            "outputTokens": 4,
+            "cachedReadTokens": 9299,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 0,
+            "totalTokens": 22778
+          }
+        },
+        "id": 5
+      }
+    }
+  ]
+}
