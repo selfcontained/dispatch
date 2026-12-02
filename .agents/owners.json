@@ -331,7 +331,13 @@
         "scripts/run-owned*.mjs",
         ".github/workflows/ci.yml",
         ".github/workflows/pr-metadata.yml",
-        "scripts/ci-event-policy.test.mjs"
+        "scripts/ci-event-policy.test.mjs",
+        "apps/server/src/shared/plugin-status.ts",
+        "apps/server/src/routes/plugin.ts",
+        "apps/server/test/plugin-status*.test.ts",
+        "apps/server/test/plugin-routes.test.ts",
+        "apps/web/src/components/app/plugin-update-settings*",
+        "apps/web/src/hooks/use-plugin-status.ts"
       ],
       "personas": ["release-update-owner"]
     },
