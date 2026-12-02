@@ -67,26 +67,35 @@ async function json(file: string): Promise<InstallMetadata | null> {
     return null;
   }
 }
-async function owned(
+type GroupWritePolicy = boolean | "primary-group";
+async function ownershipIssue(
   files: string[],
   writable: boolean,
-  allowGroupWrite = false
-): Promise<boolean> {
-  if (!process.getuid || process.getuid() === 0) return false;
-  try {
-    for (const file of files) {
+  allowGroupWrite: GroupWritePolicy = false
+): Promise<string | undefined> {
+  const uid = process.getuid?.();
+  if (uid === undefined || uid === 0)
+    return "The updater must run as the non-root workload user.";
+  for (const file of files) {
+    try {
       const info = await stat(file);
-      if (
-        info.uid !== process.getuid() ||
-        (info.mode & (allowGroupWrite ? 0o002 : 0o022)) !== 0
-      )
-        return false;
+      if (info.uid !== uid)
+        return `${file} is owned by UID ${info.uid}; expected workload UID ${uid}.`;
+      if ((info.mode & 0o002) !== 0) return `${file} is writable by everyone.`;
+      if ((info.mode & 0o020) !== 0) {
+        if (!allowGroupWrite) return `${file} is group-writable.`;
+        if (
+          allowGroupWrite === "primary-group" &&
+          info.gid !== process.getgid?.()
+        )
+          return `${file} is writable by group ${info.gid}; expected workload primary group ${process.getgid?.()}.`;
+      }
       if (writable) await access(file, constants.W_OK);
+    } catch {
+      return `${file} cannot be inspected${writable ? " or written by the workload user" : ""}.`;
     }
-    return true;
-  } catch {
-    return false;
   }
+  return undefined;
 }
 
 /** Inspect the launch-selected file; never search for a different installation. */
@@ -129,22 +138,25 @@ export async function inspectInstallation(
     directories: string[],
     run: Command,
     identities: string[] = [],
-    allowGroupWrite = false
+    allowGroupWrite: GroupWritePolicy = false
   ) => {
     result.reason = deny;
-    if (
-      !ambiguous &&
-      (await owned(
+    if (ambiguous) return;
+    const issue =
+      (await ownershipIssue(
         [...directories, path.dirname(status.path!)],
         true,
         allowGroupWrite
-      )) &&
-      (await owned([real, ...identities], false, allowGroupWrite))
-    ) {
-      result.canUpdate = true;
-      result.reason = "Verified user-owned installation.";
-      result.run = run;
+      )) ??
+      (await ownershipIssue([real, ...identities], false, allowGroupWrite));
+    if (issue) {
+      if (allowGroupWrite === "primary-group")
+        result.reason = `Antigravity update unavailable: ${issue}`;
+      return;
     }
+    result.canUpdate = true;
+    result.reason = "Verified user-owned installation.";
+    result.run = run;
   };
   if (status.id === "antigravity") {
     result.command = `${quote(status.path)} update`;
@@ -167,12 +179,19 @@ export async function inspectInstallation(
       );
     result.latestKey = `agy:${process.platform}_${arch}${musl ? "_musl" : ""}`;
     const canonical = path.join(home, ".local/bin/agy");
+    result.reason = `Automatic Antigravity updates require a native binary at ${canonical}; the selected path ${status.path} resolves to ${real}.`;
     if (status.path === canonical && real === canonical) {
       result.source = "native";
-      await enable([home, path.join(home, ".local")], {
-        executable: real,
-        args: ["update"],
-      });
+      // Google's installer copies the binary and chmods +x without changing
+      // the workload umask. Linux user homes and its new files/directories can
+      // therefore be 0775 (umask 0002). Trust the workload's own primary group,
+      // as well as its UID; retain the foreign-owner/group and world-write gates.
+      await enable(
+        [home, path.join(home, ".local")],
+        { executable: real, args: ["update"] },
+        [],
+        "primary-group"
+      );
     }
     return result;
   }

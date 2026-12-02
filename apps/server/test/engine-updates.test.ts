@@ -118,6 +118,38 @@ describe("selected installation", () => {
     expect((await inspectInstallation(status, f.home)).canUpdate).toBe(false);
   });
 
+  it("accepts native Antigravity's primary-group umask but reports unsafe ownership precisely", async () => {
+    const f = await fixture(".local");
+    const bin = await f.file("bin/agy", "#!/bin/sh\necho 1.5.22\n");
+    const status = { ...f.status, id: "antigravity" as const, path: bin };
+    for (const file of [f.home, f.prefix, path.dirname(bin), bin])
+      await chmod(file, 0o775);
+    expect((await inspectInstallation(status, f.home)).canUpdate).toBe(true);
+    const gid = process.getgid!();
+    const uid = process.getuid!();
+    const group = vi.spyOn(process, "getgid").mockReturnValue(gid + 1);
+    expect(await inspectInstallation(status, f.home)).toMatchObject({
+      canUpdate: false,
+      reason: expect.stringContaining(`writable by group ${gid}`),
+    });
+    group.mockRestore();
+    const owner = vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+    expect(await inspectInstallation(status, f.home)).toMatchObject({
+      canUpdate: false,
+      reason: expect.stringContaining(`owned by UID ${uid}`),
+    });
+    owner.mockRestore();
+    await chmod(bin, 0o777);
+    expect(await inspectInstallation(status, f.home)).toMatchObject({
+      canUpdate: false,
+      reason: expect.stringContaining(`${bin} is writable by everyone`),
+    });
+    await chmod(bin, 0o755);
+    const elsewhere = await f.file("package/agy", "package-managed");
+    await rm(bin);
+    await symlink(elsewhere, bin);
+    expect((await inspectInstallation(status, f.home)).canUpdate).toBe(false);
+  });
   it.each(["@opencode/cli", "opencode-ai"])(
     "reports and updates only the selected npm channel %s",
     async (packageName) => {
