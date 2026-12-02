@@ -93,6 +93,32 @@ if (args === "--version") {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   afterEach(() => executor?.close());
 
+  it("disables Antigravity auto-update while probing its version", async () => {
+    const cli = path.join(dir, "fake-agy.mjs");
+    writeFileSync(
+      cli,
+      `#!/usr/bin/env node
+if (process.argv[2] !== "--version" || process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") process.exit(1);
+console.log("1.5.21");
+`,
+      { mode: 0o755 }
+    );
+    executor = new EngineRunnerExecutor({
+      uid: 1000,
+      gid: 1000,
+      env: { ...process.env, HOME: dir, AGY_CLI_DISABLE_AUTO_UPDATE: "false" },
+      wrap: passthroughWrap,
+      engines: { antigravity: { bin: cli } },
+    });
+    const { entries } = await executor.callHost("engine.list", {
+      refresh: false,
+      include: [],
+    });
+    expect(entries.find(({ id }) => id === "antigravity")?.installed).toBe(
+      true
+    );
+  });
+
   it("discovers an executable shared Claude only for the default managed path", async () => {
     const managed = path.join(dir, ".local", "bin", "claude");
     const custom = path.join(dir, "custom-claude");

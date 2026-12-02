@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_PROCESS_ENV } from "../../../host/engine-spec.js";
 import type { EngineBins } from "@dispatch/runner-protocol/host";
 import {
   loadProviderPlans,
@@ -753,13 +754,16 @@ export class EngineRunnerExecutor {
    * the real process rather than trusting path presence.
    */
   private async probe(
-    bin: string
+    bin: string,
+    engine?: RunnerEngine
   ): Promise<{ installed: boolean; version: string | null }> {
     let output = "";
     const { code, spawnError } = await this.run(
       bin,
       ["--version"],
-      this.config.env,
+      engine === "antigravity"
+        ? { ...this.config.env, ...ANTIGRAVITY_PROCESS_ENV }
+        : this.config.env,
       5_000,
       (chunk) => {
         output = (output + chunk).slice(-2_000);
@@ -810,14 +814,14 @@ export class EngineRunnerExecutor {
     const cfg = this.config.engines[engine];
     const bin = cfg?.bin ?? null;
     const result = bin
-      ? await this.probe(bin)
+      ? await this.probe(bin, engine)
       : { installed: false, version: null };
     if (!result.installed && this.canUseSharedBin(engine)) {
       for (const dir of new Set(this.config.env.PATH?.split(path.delimiter))) {
         if (!path.isAbsolute(dir)) continue;
         const shared = path.join(dir, engine);
         if (shared === bin) continue;
-        const probed = await this.probe(shared);
+        const probed = await this.probe(shared, engine);
         if (probed.installed) return { bin: shared, ...probed };
       }
     }
