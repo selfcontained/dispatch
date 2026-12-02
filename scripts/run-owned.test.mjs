@@ -5,7 +5,7 @@ import { once } from "node:events";
 import {
   ownedEnvironment,
   killOwnedProcesses,
-} from "../apps/server/src/shared/process/owned-processes.js";
+} from "../packages/runner-utils/src/shared/process/owned-processes.js";
 
 // Fixtures self-expire even if test cancellation interrupts setup/finally.
 const sleeper =
