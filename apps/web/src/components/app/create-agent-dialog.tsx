@@ -271,8 +271,8 @@ function CreateAgentDialogContent({
                 createNewBranch={form.createNewBranch}
                 onCreateNewBranchChange={form.setCreateNewBranch}
               />
+              {accessCard}
             </DialogBody>
-            {accessCard}
             <CreateFailure error={form.submitError} />
             <DialogFooter
               start={

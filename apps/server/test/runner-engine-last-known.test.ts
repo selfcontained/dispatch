@@ -103,6 +103,11 @@ function world() {
   }
   const manager = new EngineManager({
     engineActions: {
+      inventoryRevision: () =>
+        JSON.stringify([
+          service.connectionEpoch(scope.runnerId),
+          service.lastConnectionEpoch(scope.runnerId),
+        ]),
       models: () => ({ defaultModel: null, models: [] }),
       usage: () => {
         throw new Error("Unexpected fixture usage request");

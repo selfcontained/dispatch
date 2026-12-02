@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import type { CatalogResponse } from "./use-agent-model-catalog";
 import type { EngineStatus } from "./use-engines";
 import type { AgentType } from "@/lib/agent-types";
@@ -50,6 +55,43 @@ type Projection = {
   locationLabel?: string;
 };
 
+export const launchTargetsQuery = {
+  queryKey: ["launch-targets"],
+  queryFn: async () =>
+    (await api<{ targets: LaunchTarget[] }>("/api/v1/launch-targets")).targets,
+  staleTime: 30_000,
+  gcTime: 30 * 60_000,
+  refetchInterval: 5000,
+};
+
+/** Warm each runner's metadata on launch intent, without reading any checkout. */
+export async function prefetchLaunchTargets(
+  client: QueryClient,
+  agentType: AgentType
+) {
+  const targets = await client.fetchQuery(launchTargetsQuery);
+  await Promise.all(
+    targets
+      .filter((target) => target.status === "online")
+      .map((target) =>
+        client.prefetchQuery({
+          queryKey: [
+            "agent-models",
+            "launch-target-info",
+            target.key,
+            agentType,
+          ],
+          queryFn: () =>
+            api<TargetData>(
+              `${target.dataUrl}?${new URLSearchParams({ directory: "", agentType })}`
+            ),
+          staleTime: 5 * 60_000,
+          gcTime: 30 * 60_000,
+        })
+      )
+  );
+}
+
 /** Selection belongs to the mounted form. Keys and read URLs are never decoded. */
 export function useLaunchTargets(
   saved?: {
@@ -61,14 +103,7 @@ export function useLaunchTargets(
 ) {
   const [choice, setChoice] = useState<string | null>(null);
   const reset = useCallback(() => setChoice(null), []);
-  const list = useQuery({
-    queryKey: ["launch-targets"],
-    enabled,
-    queryFn: async () =>
-      (await api<{ targets: LaunchTarget[] }>("/api/v1/launch-targets"))
-        .targets,
-    refetchInterval: 5000,
-  });
+  const list = useQuery({ ...launchTargetsQuery, enabled });
   const projection = useQuery({
     queryKey: ["saved-launch-target", saved?.kind, saved?.id],
     enabled: enabled && Boolean(saved),
@@ -130,10 +165,11 @@ export function useLaunchTargetData(
               event.query.queryKey[0] === "engine-status")) &&
           ["invalidate", "success"].includes(event.action.type)
         ) {
-          void client.invalidateQueries(
-            { queryKey: ["agent-models", "launch-target"] },
-            { cancelRefetch: false }
-          );
+          for (const key of ["launch-target", "launch-target-info"])
+            void client.invalidateQueries(
+              { queryKey: ["agent-models", key] },
+              { cancelRefetch: false }
+            );
         }
       }),
     [client]
@@ -180,7 +216,8 @@ export function useLaunchTargetData(
       previous?.catalog.models[agentType] !== undefined
         ? previous
         : undefined,
-    refetchInterval: 10000,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
   });
   const selected = useQuery({
     queryKey: [
@@ -197,7 +234,8 @@ export function useLaunchTargetData(
       api<TargetData>(
         `${target!.dataUrl}?${params}&${new URLSearchParams({ model: model! })}`
       ),
-    refetchInterval: 10000,
+    staleTime: 5 * 60_000,
+    gcTime: 30 * 60_000,
   });
   const info = base.data ?? cachedInfo.data;
   const catalog = info?.catalog;

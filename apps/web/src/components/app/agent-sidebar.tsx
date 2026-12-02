@@ -29,7 +29,8 @@ import {
   toggleSidebarPin,
 } from "@/lib/agent-sidebar-pins";
 import { cn } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { prefetchLaunchTargets } from "@/hooks/use-launch-targets";
 import { agentListQuery } from "@/hooks/use-agents";
 import { AsyncBoundary } from "@/components/ui/async-boundary";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -98,6 +99,13 @@ export function AgentListContent({
   onRequestClose,
   closeOnSessionAction = false,
 }: AgentListContentProps): JSX.Element {
+  const queryClient = useQueryClient();
+  const warmLaunch = () => {
+    void prefetchLaunchTargets(
+      queryClient,
+      defaultCreateType ?? enabledAgentTypes[0] ?? "claude"
+    ).catch(() => undefined);
+  };
   const [agentSidebarOrder, setAgentSidebarOrder] = useAtom(
     agentSidebarOrderAtom
   );
@@ -388,6 +396,8 @@ export function AgentListContent({
             variant="primary"
             className="flex-1"
             onClick={() => onOpenCreateDialog(defaultCreateType)}
+            onPointerEnter={warmLaunch}
+            onFocus={warmLaunch}
             data-testid="create-agent-button"
             menuLabel="Choose agent type"
             menuTestId="create-agent-type-dropdown"

@@ -19,6 +19,8 @@ export function useProjects() {
   return useQuery<Project[]>({
     queryKey: ["projects"],
     queryFn: () => api("/api/v1/projects"),
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
   });
 }
 export function useProjectScope() {

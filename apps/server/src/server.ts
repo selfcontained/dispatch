@@ -1212,8 +1212,14 @@ async function registerRoutes() {
     catalogRefresh.close();
   });
   const modelUpdateStore = (calls: ReturnType<typeof engineCalls>) =>
-    observeModelUpdates(engineOperationStore(pool, calls.settings), (engine) =>
-      catalogRefresh.invalidate(calls.settings.runnerId, engine)
+    observeModelUpdates(
+      engineOperationStore(pool, calls.settings),
+      (engine) => {
+        engineManager.invalidateInventory(
+          engineScopeForRunner(calls.settings.runnerId)
+        );
+        catalogRefresh.invalidate(calls.settings.runnerId, engine);
+      }
     );
   const stopUsageReports: Array<() => void> = [];
   const usageCoordinators = new Map<
@@ -1407,6 +1413,17 @@ async function registerRoutes() {
       catalogRefresh.invalidate(engineCalls(scope).settings.runnerId, engine),
     engineActions: {
       calls: engineCalls,
+      inventoryRevision: (scope) => {
+        const runner = runnerDirectory({
+          remote: remoteRunner,
+          child: () => localRunnerOf(localRunnerProcess),
+        }).for(placementForRunner(engineCalls(scope).settings.runnerId));
+        return JSON.stringify([
+          runner.connection.state,
+          runner.connection.epoch,
+          runner.describe(),
+        ]);
+      },
       models: (scope, engine, model) =>
         readStoredModelCatalog(
           engineCalls(scope).settings.runnerId,
@@ -1426,6 +1443,12 @@ async function registerRoutes() {
         antigravity: config.antigravityBin,
       },
     },
+  });
+  const stopInventoryConnections = remoteRunner?.onConnectionChange((id) =>
+    engineManager.invalidateInventory(engineScopeForRunner(id))
+  );
+  app.addHook("onClose", async () => {
+    stopInventoryConnections?.();
   });
   await registerEngineLoginRoutes(app, engineManager);
   await registerEngineManagementRoutes(app, engineManager, {

@@ -63,6 +63,21 @@ export type EngineManagerChangeListener = (
 
 export class EngineManager {
   private readonly events = new EventEmitter();
+  private readonly inventories = new Map<
+    string,
+    {
+      value?: EngineInventoryEntry[] | null;
+      updatedAt: number;
+      pending?: Promise<EngineInventoryEntry[] | null>;
+    }
+  >();
+
+  invalidateInventory(scope: EngineScope): void {
+    const key = engineScopeKey(scope);
+    for (const cached of this.inventories.keys())
+      if (cached.startsWith(`${key}\0`)) this.inventories.delete(cached);
+  }
+
   /** Each placement's latest sign-in per engine, by scope key. */
   private readonly logins = new Map<string, Map<RunnerEngine, string>>();
 
@@ -72,6 +87,7 @@ export class EngineManager {
       local: LocalEngineDeps;
       engineActions: {
         calls(scope: EngineScope, liveInventory?: boolean): EngineCalls;
+        inventoryRevision?(scope: EngineScope): string;
         models(
           scope: EngineScope,
           engine: RunnerEngine,
@@ -102,9 +118,46 @@ export class EngineManager {
 
   /** Null while a runner's engines are not known yet. */
   async inventory(scope: EngineScope): Promise<EngineInventoryEntry[] | null> {
-    const entries = await this.readInventory(scope, true);
-    if (entries) this.emitChanged(scope, entries);
-    return entries;
+    // A caller without a connection identity cannot safely retain inventory
+    // across reconnect/revoke. Production supplies this through the runner port.
+    const revision = this.deps.engineActions.inventoryRevision?.(scope);
+    if (revision === undefined) {
+      const entries = await this.readInventory(scope, true);
+      if (entries) this.emitChanged(scope, entries);
+      return entries;
+    }
+    const key = `${engineScopeKey(scope)}\0${revision}`;
+    for (const cached of this.inventories.keys())
+      if (cached.startsWith(`${engineScopeKey(scope)}\0`) && cached !== key)
+        this.inventories.delete(cached);
+    let entry = this.inventories.get(key);
+    if (!entry) {
+      entry = { updatedAt: 0 };
+      this.inventories.set(key, entry);
+    }
+    const current = entry;
+    if (
+      !current.pending &&
+      (current.value === undefined || Date.now() - current.updatedAt >= 60_000)
+    ) {
+      current.pending = this.readInventory(scope, true)
+        .then((entries) => {
+          if (this.inventories.get(key) === current) {
+            current.value = entries;
+            current.updatedAt = Date.now();
+            if (entries) this.emitChanged(scope, entries);
+          }
+          return entries;
+        })
+        .finally(() => {
+          current.pending = undefined;
+        });
+    }
+    if (current.value !== undefined) {
+      void current.pending?.catch(() => undefined);
+      return current.value;
+    }
+    return current.pending!;
   }
 
   async rpc(
@@ -154,6 +207,7 @@ export class EngineManager {
           .call(operation.call.op, operation.call.request as never),
       };
     if (operation.type === "install" || operation.type === "update") {
+      this.invalidateInventory(scope);
       try {
         const updates = this.deps.engineActions.updates(scope);
         const started =
@@ -221,6 +275,7 @@ export class EngineManager {
       }
     }
     if (operation.type === "status") {
+      this.invalidateInventory(scope);
       if (scope.kind === "runner") {
         try {
           await this.deps.engineActions
@@ -334,6 +389,7 @@ export class EngineManager {
     const key = JSON.stringify([engineScopeKey(scope), ack.login.id]);
     if (this.completedSignIns.has(key)) return;
     this.completedSignIns.add(key);
+    this.invalidateInventory(scope);
     this.deps.onSignedIn?.(scope, ack.login.engine);
   }
 

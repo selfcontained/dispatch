@@ -587,3 +587,49 @@ describe("model catalogs and sign-in refresh triggers", () => {
     expect(changed).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("inventory read cache", () => {
+  for (const scope of [
+    { kind: "local" },
+    { kind: "runner", runnerId: "fixture" },
+  ] as const) {
+    it(`coalesces and refreshes ${scope.kind} inventory without blocking warm reads`, async () => {
+      const entries = [{ id: "claude", installed: true }];
+      const call = vi.fn().mockResolvedValue({ entries });
+      const calls = { call } as unknown as EngineCalls;
+      const manager = new ActualEngineManager({
+        local: { engines: calls, updates: fakeUpdates() },
+        engineActions: {
+          calls: () => calls,
+          inventoryRevision: () => "fixture-connection-1",
+          models: () => ({ defaultModel: null, models: [] }),
+          updates: () => fakeUpdates(),
+          usage: () => {
+            throw new Error("not used");
+          },
+        },
+      });
+      await Promise.all([manager.inventory(scope), manager.inventory(scope)]);
+      expect(call).toHaveBeenCalledTimes(1);
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+      let finish!: (value: { entries: typeof entries }) => void;
+      call.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      expect(await manager.inventory(scope)).toEqual(entries);
+      expect(await manager.inventory(scope)).toEqual(entries);
+      expect(call).toHaveBeenCalledTimes(2);
+      manager.invalidateInventory(scope);
+      await manager.inventory(scope);
+      expect(call).toHaveBeenCalledTimes(3);
+      finish({ entries: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(await manager.inventory(scope)).toEqual(entries);
+      now.mockRestore();
+    });
+  }
+});

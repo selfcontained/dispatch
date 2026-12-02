@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Provider, createStore } from "jotai";
 import {
   act,
@@ -101,7 +102,9 @@ function setup(pins: string[] = []) {
   const props = propsFor(agents);
   const node = (visible: Agent[]) => (
     <Provider store={store}>
-      <AgentListContent {...props} agents={visible} />
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentListContent {...props} agents={visible} />
+      </QueryClientProvider>
     </Provider>
   );
   const view = render(node(agents));
@@ -210,7 +213,9 @@ describe("dropdown keyboard navigation", () => {
       props.enabledAgentTypes = ["codex", "claude"];
       render(
         <Provider>
-          <AgentListContent {...props} />
+          <QueryClientProvider client={new QueryClient()}>
+            <AgentListContent {...props} />
+          </QueryClientProvider>
         </Provider>
       );
       const trigger = screen.getByTestId("create-agent-type-dropdown");

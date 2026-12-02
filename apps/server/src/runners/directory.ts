@@ -104,6 +104,10 @@ export function runnerDirectory(
       healthReceivedAt: string;
     }
   >();
+  const healthReads = new Map<
+    string,
+    { revision: string; at: number; pending?: Promise<void> }
+  >();
   return {
     for(selected: Placement): Runner & RunnerComposition {
       const boundAgent =
@@ -171,30 +175,50 @@ export function runnerDirectory(
           if (entry.status === "pending" || entry.status === "revoked")
             return entry;
           const runner = this.for(placementOf(runnerIdFromWire(entry.id)));
-          try {
-            const reported = await runner.call(
-              "runner.health",
-              {},
-              { signal: AbortSignal.timeout(5_000) }
-            );
-            const health = parseRunnerHealth(reported);
-            if (!health) throw new Error("Invalid runner health");
-            const snapshot = {
-              health,
-              healthReceivedAt: new Date().toISOString(),
-            };
-            healthCache.set(entry.id, snapshot);
-            return { ...entry, ...snapshot, status: "online" as const };
-          } catch {
-            return {
-              ...entry,
-              ...healthCache.get(entry.id),
-              status:
-                runner.connection.state === "ready"
-                  ? ("online" as const)
-                  : ("offline" as const),
-            };
+          const revision = JSON.stringify([
+            runner.connection.state,
+            runner.connection.epoch,
+            runner.describe(),
+          ]);
+          let read = healthReads.get(entry.id);
+          if (!read || read.revision !== revision) {
+            read = { revision, at: 0 };
+            healthReads.set(entry.id, read);
           }
+          const current = read;
+          if (!current.pending && Date.now() - current.at >= 30_000) {
+            current.pending = (async () => {
+              try {
+                const reported = await runner.call(
+                  "runner.health",
+                  {},
+                  { signal: AbortSignal.timeout(5_000) }
+                );
+                const health = parseRunnerHealth(reported);
+                if (!health) throw new Error("Invalid runner health");
+                const snapshot = {
+                  health,
+                  healthReceivedAt: new Date().toISOString(),
+                };
+                if (healthReads.get(entry.id) === current)
+                  healthCache.set(entry.id, snapshot);
+              } catch {
+                /* Keep the last health report while a peer is away. */
+              } finally {
+                current.at = Date.now();
+                current.pending = undefined;
+              }
+            })();
+          }
+          if (!healthCache.has(entry.id)) await current.pending;
+          return {
+            ...entry,
+            ...healthCache.get(entry.id),
+            status:
+              runner.connection.state === "ready"
+                ? ("online" as const)
+                : ("offline" as const),
+          };
         })
       );
     },

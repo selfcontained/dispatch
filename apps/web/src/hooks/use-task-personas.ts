@@ -35,6 +35,8 @@ export function useTaskPersonas(
     enabled:
       (endpoint === undefined ? Boolean(directory) : Boolean(endpoint)) &&
       !settling,
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
     refetchInterval: (query) => (query.state.data?.refreshing ? 2000 : false),
   });
   return {
