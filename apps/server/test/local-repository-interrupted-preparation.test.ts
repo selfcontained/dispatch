@@ -1,3 +1,7 @@
+import {
+  createRepositorySource,
+  publishRepository,
+} from "./helpers/real-repository.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -43,35 +47,7 @@ async function fixture(
     await mkdtemp(path.join(os.tmpdir(), "local-repo-interrupted-"))
   );
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const source = path.join(root, "source");
-  const remote = path.join(root, "remote.git");
-  const hosts = path.join(root, "hosts");
-  const hookLog = path.join(root, "hooks");
-  await mkdir(path.join(source, ".dispatch"), { recursive: true });
-  await git(source, "init", "-q", "-b", "main");
-  await git(source, "config", "user.name", "Test");
-  await git(source, "config", "user.email", "test@example.test");
-  await writeFile(path.join(source, "base.txt"), "base\n");
-  await writeFile(
-    path.join(source, ".dispatch/tools.json"),
-    JSON.stringify({
-      hooks: Object.fromEntries(
-        ["stop", "archive"].map((hook) => [
-          hook,
-          {
-            command: [
-              "sh",
-              "-c",
-              'printf "%s\\n" "$1" >> "$2"',
-              "sh",
-              hook,
-              hookLog,
-            ],
-          },
-        ])
-      ),
-    })
-  );
+  const { source, remote, hosts, hookLog } = await createRepositorySource(root);
   const installStarted = path.join(root, "install-started");
   const allowInstall = path.join(root, "allow-install");
   const installLog = path.join(root, "install-log");
@@ -101,18 +77,7 @@ else {
       { mode: 0o700 }
     );
   }
-  await git(source, "add", ".");
-  await git(source, "commit", "-qm", "base");
-  await git(root, "clone", "-q", "--bare", source, remote);
-  const repository = "https://github.com/fixture/archive";
-  const config = path.join(root, "gitconfig");
-  await runCommand("git", [
-    "config",
-    "--file",
-    config,
-    `url.file://${remote}.insteadOf`,
-    repository,
-  ]);
+  const { repository, config } = await publishRepository(root, source, remote);
   const child = startTestLocalRunner(hosts, {
     env: {
       GIT_CONFIG_GLOBAL: config,

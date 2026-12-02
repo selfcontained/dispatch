@@ -1,4 +1,8 @@
 import {
+  createRepositorySource,
+  publishRepository,
+} from "./helpers/real-repository.js";
+import {
   resolveSavedTarget,
   savedLaunchTarget,
 } from "../src/runners/saved-location.js";
@@ -58,34 +62,9 @@ async function fixture(
     await mkdtemp(path.join(os.tmpdir(), "local-repo-archive-"))
   );
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const source = path.join(root, "source");
-  const remote = path.join(root, "remote.git");
-  const hosts = path.join(root, "hosts");
-  const hookLog = path.join(root, "hooks");
-  await mkdir(path.join(source, ".dispatch"), { recursive: true });
-  await git(source, "init", "-q", "-b", options.defaultBranch ?? "main");
-  await git(source, "config", "user.name", "Test");
-  await git(source, "config", "user.email", "test@example.test");
-  await writeFile(path.join(source, "base.txt"), "base\n");
-  await writeFile(
-    path.join(source, ".dispatch/tools.json"),
-    JSON.stringify({
-      hooks: Object.fromEntries(
-        ["stop", "archive"].map((hook) => [
-          hook,
-          {
-            command: [
-              "sh",
-              "-c",
-              'printf "%s\\n" "$1" >> "$2"',
-              "sh",
-              hook,
-              hookLog,
-            ],
-          },
-        ])
-      ),
-    })
+  const { source, remote, hosts, hookLog } = await createRepositorySource(
+    root,
+    options.defaultBranch
   );
   if (options.install) {
     await writeFile(
@@ -116,18 +95,7 @@ async function fixture(
       ".dependency-step\n.dependency-pid\nnode_modules/\n"
     );
   }
-  await git(source, "add", ".");
-  await git(source, "commit", "-qm", "base");
-  await git(root, "clone", "-q", "--bare", source, remote);
-  const repository = "https://github.com/fixture/archive";
-  const config = path.join(root, "gitconfig");
-  await runCommand("git", [
-    "config",
-    "--file",
-    config,
-    `url.file://${remote}.insteadOf`,
-    repository,
-  ]);
+  const { repository, config } = await publishRepository(root, source, remote);
   const home = path.join(root, "home"),
     tools = path.join(root, "only-on-path");
   await mkdir(home);
