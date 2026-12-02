@@ -1,4 +1,3 @@
-import { requiresFullAccessOptIn } from "../shared/agent-types.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import path from "node:path";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
@@ -467,13 +466,9 @@ async function handleLaunchAgent(
       "Permission denied: a restricted agent cannot launch full-access OpenCode agents."
     );
   }
-  const inheritedAccess =
-    template && requiresFullAccessOptIn(template.agentType, agentType)
-      ? false
-      : (template?.fullAccess ?? true);
   const fullAccess =
     agentType === "opencode" ||
-    (parent.fullAccess && (input.fullAccess ?? inheritedAccess));
+    (parent.fullAccess && (input.fullAccess ?? template?.fullAccess ?? true));
 
   // Placement is an instance-wide setting the web UI already honours; without
   // this the MCP path silently forced "sibling".

@@ -1,4 +1,3 @@
-import { requiresFullAccessOptIn } from "../shared/agent-types.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { ProjectStore } from "../projects/store.js";
@@ -146,11 +145,6 @@ export class TemplateService {
     if (!existing) throw new Error(`Template "${id}" not found.`);
     if ((input.agentType ?? existing.agentType) === "opencode")
       input = { ...input, fullAccess: true };
-    else if (
-      requiresFullAccessOptIn(existing.agentType, input.agentType) &&
-      input.fullAccess === undefined
-    )
-      input = { ...input, fullAccess: false };
     assertAccessCeiling(
       existing.fullAccess || input.fullAccess === true,
       callerFullAccess

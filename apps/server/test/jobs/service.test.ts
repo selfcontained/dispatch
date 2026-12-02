@@ -1002,7 +1002,7 @@ describe("JobService", () => {
       ["claude", undefined],
       ["codex", true],
     ] as const)(
-      "updates the job and its backing template with fresh access consent from %s to Antigravity (%s)",
+      "updates the job and its backing template with the saved access setting from %s to Antigravity (%s)",
       async (agentType, fullAccess) => {
         const service = new JobService(
           pool,
@@ -1025,7 +1025,7 @@ describe("JobService", () => {
           });
           expect(updated).toMatchObject({
             agentType: "antigravity",
-            fullAccess: fullAccess ?? false,
+            fullAccess: fullAccess ?? true,
           });
           const { rows } = await pool.query(
             "SELECT agent_type, full_access FROM templates WHERE id=$1",
@@ -1033,7 +1033,7 @@ describe("JobService", () => {
           );
           expect(rows[0]).toEqual({
             agent_type: "antigravity",
-            full_access: fullAccess ?? false,
+            full_access: fullAccess ?? true,
           });
         } finally {
           await service.shutdown();

@@ -3,7 +3,7 @@ import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { TemplateConfigFieldsProps } from "@/components/app/automations-form-fields";
 import type { AddTemplateConfig, Template } from "@/hooks/use-templates";
-import { requiresFullAccessOptIn, type AgentType } from "@/lib/agent-types";
+import type { AgentType } from "@/lib/agent-types";
 
 /** The editable fields behind `<TemplateConfigFields>`, as a single value. */
 export interface TemplateDraft {
@@ -145,14 +145,7 @@ export function useTemplateDraft(
       onPromptChange: (value: string) =>
         setDraft((prev) => ({ ...prev, prompt: value })),
       onAgentTypeChange: (value: AgentType) =>
-        setDraft((prev) => ({
-          ...prev,
-          agentType: value,
-          effort: null,
-          fullAccess: requiresFullAccessOptIn(prev.agentType, value)
-            ? false
-            : prev.fullAccess,
-        })),
+        setDraft((prev) => ({ ...prev, agentType: value, effort: null })),
       onPersonaChange: (value: string | null) =>
         setDraft((prev) => ({ ...prev, persona: value })),
       onEffortChange: (value: Effort | null) =>

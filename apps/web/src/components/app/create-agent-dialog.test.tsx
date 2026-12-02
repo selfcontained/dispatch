@@ -49,7 +49,11 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-function mount(type: (typeof types)[number], response: object = catalog) {
+function mount(
+  type: (typeof types)[number],
+  response: object = catalog,
+  store = createStore()
+) {
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === "/api/v1/agent-models") return response;
     if (path === "/api/v1/projects") {
@@ -67,7 +71,7 @@ function mount(type: (typeof types)[number], response: object = catalog) {
   });
   render(
     <QueryClientProvider client={client}>
-      <Provider store={createStore()}>
+      <Provider store={store}>
         <MemoryRouter initialEntries={["/agents?project=p1"]}>
           <CreateAgentDialog
             open
@@ -84,49 +88,60 @@ function mount(type: (typeof types)[number], response: object = catalog) {
   return client;
 }
 
-it.each(["codex", "claude", "opencode"] as const)(
-  "shows %s's stored default and model choices",
-  async (type) => {
-    mount(type);
-    const model = await screen.findByRole("combobox", { name: "Model" });
-    await within(model).findByText(`${type} Second`);
-    fireEvent.keyDown(model, { key: "ArrowDown" });
-    const list = screen.getByRole("listbox");
-    expect(list.className).toContain(
-      "max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]"
-    );
-    const choices = within(list).getAllByRole("option");
-    expect(choices.map((choice) => choice.textContent)).toEqual([
-      `${type} First`,
-      `${type} Second`,
-    ]);
-    expect(choices[1]?.getAttribute("data-state")).toBe("checked");
-  }
-);
-
-it("pins an explicitly selected Antigravity model even when it is the reported default", async () => {
-  mount("antigravity");
+it.each(types)("shows %s's stored default and model choices", async (type) => {
+  mount(type);
   const model = await screen.findByRole("combobox", { name: "Model" });
-  await within(model).findByText("Use engine setting");
+  await within(model).findByText(`${type} Second`);
   fireEvent.keyDown(model, { key: "ArrowDown" });
-  fireEvent.click(
-    await screen.findByRole("option", { name: "antigravity Second" })
+  const list = screen.getByRole("listbox");
+  expect(list.className).toContain(
+    "max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]"
   );
-  await within(model).findByText("antigravity Second");
-  fireEvent.submit(screen.getByTestId("create-agent-form"));
-  await waitFor(() => {
-    const request = vi
-      .mocked(api)
-      .mock.calls.find(
-        ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
-      );
-    expect(request).toBeDefined();
-    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
-      type: "antigravity",
-      model: "antigravity-second",
-      fullAccess: false,
+  const choices = within(list).getAllByRole("option");
+  expect(choices.map((choice) => choice.textContent)).toEqual([
+    `${type} First`,
+    `${type} Second`,
+  ]);
+  expect(choices[1]?.getAttribute("data-state")).toBe("checked");
+});
+
+it("recalls each engine’s saved model after switching types and reopening", async () => {
+  const store = createStore();
+  const change = async (label: string, value: string) => {
+    fireEvent.keyDown(screen.getByRole("combobox", { name: label }), {
+      key: "ArrowDown",
     });
-  });
+    fireEvent.click(await screen.findByRole("option", { name: value }));
+  };
+  mount("antigravity", catalog, store);
+  await within(screen.getByRole("combobox", { name: "Model" })).findByText(
+    "antigravity Second"
+  );
+  await change("Model", "antigravity First");
+  await change("Type", "Codex");
+  await within(screen.getByRole("combobox", { name: "Model" })).findByText(
+    "codex Second"
+  );
+  await change("Model", "codex First");
+  await change("Type", "Antigravity");
+  await within(screen.getByRole("combobox", { name: "Model" })).findByText(
+    "antigravity First"
+  );
+  expect(
+    JSON.parse(localStorage.getItem("dispatch:model:antigravity:/repo")!)
+  ).toBe("antigravity-first");
+  expect(JSON.parse(localStorage.getItem("dispatch:model:codex:/repo")!)).toBe(
+    "codex-first"
+  );
+  cleanup();
+  mount("antigravity", catalog, store);
+  await within(screen.getByRole("combobox", { name: "Model" })).findByText(
+    "antigravity First"
+  );
+  await change("Type", "Codex");
+  await within(screen.getByRole("combobox", { name: "Model" })).findByText(
+    "codex First"
+  );
 });
 
 it.each(types)(
@@ -164,32 +179,31 @@ it("replaces the empty fallback when the open dialog receives a learned catalog"
   expect(model).toHaveProperty("disabled", false);
 });
 
-it("requires an explicit Antigravity access choice and keeps it visible on the context step", async () => {
-  localStorage.setItem("dispatch:fullAccess:/repo", "true");
-  mount("antigravity");
-  const name = /Start in full access mode/;
-  const toggle = await screen.findByRole("checkbox", { name });
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-  fireEvent.click(toggle);
-  fireEvent.click(screen.getByTestId("create-agent-with-context"));
-  await screen.findByTestId("create-agent-context-form");
-  expect(
-    screen.getByRole("checkbox", { name }).getAttribute("aria-checked")
-  ).toBe("true");
-  expect(screen.getByText(/Skip permission prompts/)).toBeDefined();
-  fireEvent.submit(screen.getByTestId("create-agent-context-form"));
-  await waitFor(() => {
-    const request = vi
-      .mocked(api)
-      .mock.calls.find(
-        ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
-      );
-    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
-      type: "antigravity",
-      fullAccess: true,
+it.each(["antigravity", "claude", "codex"] as const)(
+  "reuses the folder access preference for %s, including launches with context",
+  async (type) => {
+    localStorage.setItem("dispatch:fullAccess:/repo", "true");
+    mount(type);
+    const name = /Start in full access mode/;
+    const toggle = await screen.findByRole("checkbox", { name });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId("create-agent-with-context"));
+    await screen.findByTestId("create-agent-context-form");
+    fireEvent.submit(screen.getByTestId("create-agent-context-form"));
+    await waitFor(() => {
+      const request = vi
+        .mocked(api)
+        .mock.calls.find(
+          ([url, init]) => url === "/api/v1/agents" && init?.method === "POST"
+        );
+      expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+        type,
+        fullAccess: false,
+      });
     });
-  });
-});
+  }
+);
 
 it.each(["config", "context"])(
   "blocks form submission when Antigravity becomes incompatible on the %s step",

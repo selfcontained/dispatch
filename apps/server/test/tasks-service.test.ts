@@ -3638,7 +3638,7 @@ describe("task template overrides", () => {
     ["column", "claude"],
     ["task", "codex"],
   ] as const)(
-    "requires fresh access consent when a %s override switches a %s template to Antigravity",
+    "inherits template access when a %s override switches a %s template to Antigravity",
     async (source, agentType) => {
       selected = {
         ...selected!,
@@ -3665,7 +3665,7 @@ describe("task template overrides", () => {
       expect(launches[0]?.resolvedTemplate).toMatchObject({
         agentType: "antigravity",
         model,
-        fullAccess: false,
+        fullAccess: true,
       });
     }
   );

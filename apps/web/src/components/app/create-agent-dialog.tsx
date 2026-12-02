@@ -91,11 +91,7 @@ function CreateAgentDialogContent({
   const accessCard = form.createType !== "opencode" && (
     <OptionCard
       label="Start in full access mode"
-      description={
-        form.createType === "antigravity" && !form.createFullAccess
-          ? "Approvals require Strict tool permissions in agy /config on the runner."
-          : "Skip permission prompts. Turn off to require approvals."
-      }
+      description="Skip permission prompts. Turn off to require approvals."
     >
       <Checkbox
         checked={form.createFullAccess}
@@ -137,9 +133,7 @@ function CreateAgentDialogContent({
                 model={form.createModel}
                 onModelChange={form.setCreateModel}
                 modelOptions={form.modelOptions}
-                catalogDefault={
-                  form.createType === "antigravity" ? null : form.defaultModel
-                }
+                catalogDefault={form.defaultModel}
                 modelLoading={form.modelCatalogLoading}
               />
 
@@ -291,7 +285,6 @@ function CreateAgentDialogContent({
                 testIdPrefix="create-agent-context"
               />
             </DialogBody>
-            {form.createType === "antigravity" && accessCard}
             {form.compatibilityError && (
               <Alert title={form.compatibilityError} />
             )}

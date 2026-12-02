@@ -496,10 +496,7 @@ async function main(): Promise<void> {
       agentId,
       cwd: launch.cwd,
       engine: spec,
-      effort:
-        resume && launch.engine !== "antigravity"
-          ? null
-          : (launch.effort ?? null),
+      effort: resume ? null : (launch.effort ?? null),
       model: launch.model,
       systemPromptAppend:
         spec.personaDelivery === "system_prompt" ? launch.systemPrompt : null,
@@ -521,13 +518,9 @@ async function main(): Promise<void> {
     });
     sessionId = session.sessionId;
     resumed = session.resumed;
-    // The native engines apply and verify the chosen model during the handshake.
-    // The bundled adapters retain their existing fallback to the CLI default.
-    if (
-      launch.model &&
-      launch.engine !== "opencode" &&
-      launch.engine !== "antigravity"
-    ) {
+    // OpenCode applies and verifies the chosen model during its handshake.
+    // Other engines keep their own setting if they refuse the saved model.
+    if (launch.model && launch.engine !== "opencode") {
       const options = driver.getConfigOptions(agentId) ?? [];
       const option = options.find(
         (o) => o.id === "model" || o.category === "model"
@@ -548,22 +541,21 @@ async function main(): Promise<void> {
           });
       }
     }
-    if (launch.engine !== "antigravity")
-      await applyLaunchEffort(
-        driver,
-        agentId,
-        launch.engine,
-        launch.effort,
-        resume
-          ? {
-              onError: (err) =>
-                logger.warn(
-                  { agentId, effort: launch.effort, err: String(err) },
-                  "host: saved effort is unavailable; keeping engine settings on resume"
-                ),
-            }
-          : undefined
-      );
+    await applyLaunchEffort(
+      driver,
+      agentId,
+      launch.engine,
+      launch.effort,
+      resume
+        ? {
+            onError: (err) =>
+              logger.warn(
+                { agentId, effort: launch.effort, err: String(err) },
+                "host: saved effort is unavailable; keeping engine settings on resume"
+              ),
+          }
+        : undefined
+    );
     running = true;
     await writeFile(
       hostFile(stateDir, "session"),

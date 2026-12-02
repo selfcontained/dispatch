@@ -489,7 +489,7 @@ it.each([
   ["opencode", true],
   ["claude", true],
 ] as const)(
-  "uses the explicit access decision for %s to Antigravity with fullAccess %s",
+  "only patches access when specified switching %s to Antigravity with fullAccess %s",
   async (agentType, fullAccess) => {
     const existing = buildTemplate({ agentType, fullAccess: true });
     const service = new TemplateService(
@@ -505,10 +505,8 @@ it.each([
       agentType: "antigravity",
       fullAccess,
     });
-    expect(update).toHaveBeenCalledWith(
-      existing.id,
-      expect.objectContaining({ fullAccess: fullAccess ?? false })
-    );
+    expect(update).toHaveBeenCalledWith(existing.id, expect.any(Object));
+    expect(update.mock.calls[0]?.[1].fullAccess).toBe(fullAccess);
   }
 );
 

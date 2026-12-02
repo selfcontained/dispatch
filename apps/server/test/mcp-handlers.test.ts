@@ -1393,7 +1393,7 @@ describe("createMcpHandlers", () => {
     );
 
     it.each([undefined, false, true])(
-      "requires explicit MCP access consent %s on an Antigravity template override",
+      "applies the access override %s to the inherited template setting for Antigravity",
       async (fullAccess) => {
         vi.mocked(getEnabledAgentTypes).mockResolvedValueOnce(["antigravity"]);
         deps.agentManager.getAgent.mockResolvedValue({
@@ -1415,7 +1415,7 @@ describe("createMcpHandlers", () => {
         expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
           expect.objectContaining({
             type: "antigravity",
-            fullAccess: fullAccess ?? false,
+            fullAccess: fullAccess ?? true,
           })
         );
       }

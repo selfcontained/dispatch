@@ -2529,37 +2529,6 @@ describe("AgentManager", () => {
       expect(started.lastError).toBeNull();
     });
 
-    it("recovers the saved Antigravity conversation with engine effort only on explicit retry", async () => {
-      const agent = await createStoppedAgent({ type: "antigravity" });
-      await pool.query(
-        "UPDATE agents SET requested_effort = 'high', requested_model = 'gemini-4-hydrogen' WHERE id = $1",
-        [agent.id]
-      );
-      runtime.launch.mockRejectedValueOnce(
-        new Error('antigravity does not support effort "high" for this model.')
-      );
-      await expect(manager.startAgent(agent.id)).rejects.toThrow(
-        /does not support effort/
-      );
-      expect((await manager.getAgent(agent.id))?.requestedEffort).toBe("high");
-      expect(lastLaunch().effort).toBe("high");
-      const resumed = await manager.startAgent(agent.id, true);
-      expect(lastLaunch()).toMatchObject({
-        resumeSessionId: agent.cliSessionId,
-        model: "gemini-4-hydrogen",
-        fullAccess: false,
-      });
-      expect(lastLaunch().effort ?? null).toBeNull();
-      expect(resumed).toMatchObject({
-        status: "running",
-        cliSessionId: agent.cliSessionId,
-        requestedEffort: null,
-      });
-      await expect(manager.startAgent(agent.id, true)).rejects.toThrow(
-        /Only a failed/
-      );
-    });
-
     it("preserves a resumed job's run-scoped guidance and MCP credentials", async () => {
       const agent = await createStoppedAgent({ type: "codex" });
       await pool.query(`INSERT INTO jobs (id, directory, name, enabled, agent_type, use_worktree, full_access, timeout_ms, needs_input_timeout_ms, auto_archive)

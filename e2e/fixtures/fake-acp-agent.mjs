@@ -207,6 +207,11 @@ const agent = {
   },
   async setSessionConfigOption(params) {
     if (ENGINE === "antigravity") {
+      const option = configOptions(params.sessionId).find(
+        (item) => item.id === params.configId
+      );
+      if (!option?.options.some((item) => item.value === params.value))
+        throw new Error("Unsupported setting value");
       settingsBySession.set(params.sessionId, {
         ...settingsBySession.get(params.sessionId),
         [params.configId]: params.value,

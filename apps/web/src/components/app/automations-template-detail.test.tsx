@@ -103,7 +103,7 @@ it("shows a failed delete in the dialog and can retry it", async () => {
 });
 
 it.each([false, true])(
-  "saves the explicit Antigravity access decision %s when switching an OpenCode template",
+  "saves the selected access setting %s when switching an OpenCode template",
   async (optIn) => {
     const template = {
       id: "tpl_access",
@@ -140,8 +140,8 @@ it.each([false, true])(
       await screen.findByRole("button", { name: "Choose Antigravity" })
     );
     const access = screen.getByRole("checkbox", { name: "Full Access" });
-    expect(access).toHaveProperty("checked", false);
-    if (optIn) fireEvent.click(access);
+    expect(access).toHaveProperty("checked", true);
+    if (!optIn) fireEvent.click(access);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(saved).toHaveBeenCalledWith(

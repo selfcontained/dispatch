@@ -1,5 +1,3 @@
-import { verifyAntigravityApprovals } from "./antigravity-permissions.js";
-import { applyLaunchEffort } from "./launch-effort.js";
 import {
   backgroundIngress,
   backgroundCapability,
@@ -582,8 +580,6 @@ export class AcpDriver {
       ...launch.env,
       ...engine.env,
     };
-    if (engine.verifyAntigravityApprovals)
-      await verifyAntigravityApprovals(env.HOME);
     const bin = await this.resolveBinary(engine.bin, env);
     signal.throwIfAborted();
     const child = this.spawnFn(bin, engine.args, { cwd: launch.cwd, env });
@@ -668,7 +664,7 @@ export class AcpDriver {
         }
         if (params.update.sessionUpdate === "config_option_update") {
           config.options = params.update.configOptions ?? [];
-          // Publish the verified model once the OpenCode handshake succeeds.
+          // Publish native session settings after the handshake completes.
           if (
             (engine.id === "opencode" || engine.id === "antigravity") &&
             !this.live.has(launch.agentId)
@@ -901,13 +897,13 @@ export class AcpDriver {
         config.options = res.configOptions ?? config.options;
         session = { sessionId: res.sessionId, resumed: false };
       }
-      if (nativeLabel && launch.model) {
+      if (engine.id === "opencode" && launch.model) {
         const model = config.options.find(
           (option) =>
             option.type === "select" &&
             (option.category === "model" || option.id === "model")
         );
-        const message = `${nativeLabel} could not apply model "${launch.model}". Check the models configured for this workspace.`;
+        const message = `OpenCode could not apply model "${launch.model}". Check the models configured for this workspace.`;
         if (!model) throw new Error(message);
         if (model.currentValue !== launch.model) {
           try {
@@ -975,53 +971,6 @@ export class AcpDriver {
           });
         }
       }
-      if (engine.id === "antigravity" && launch.effort != null) {
-        // Verify while startup config events are still private to this handshake.
-        const { sessionId } = session;
-        await applyLaunchEffort(
-          {
-            getConfigOptions: () => config.options,
-            setConfigOption: async (_agentId, configId, value) => {
-              const result = await conn.setSessionConfigOption({
-                sessionId,
-                configId,
-                value,
-              });
-              config.options = result.configOptions;
-              return config.options;
-            },
-          },
-          launch.agentId,
-          engine.id,
-          launch.effort,
-          session.resumed
-            ? {
-                onError(error) {
-                  const message =
-                    error instanceof Error ? error.message : String(error);
-                  throw new Error(
-                    `${message} To keep this conversation with the engine’s effort, choose Resume with default effort in the agent details.`,
-                    { cause: error }
-                  );
-                },
-              }
-            : undefined
-        );
-      }
-      if (
-        engine.id === "antigravity" &&
-        launch.model &&
-        !config.options.some(
-          (option) =>
-            (option.category === "model" || option.id === "model") &&
-            option.currentValue === launch.model
-        )
-      )
-        throw new Error(
-          `Antigravity did not retain the requested model "${launch.model}" after applying the launch settings.`
-        );
-      if (engine.verifyAntigravityApprovals)
-        await verifyAntigravityApprovals(env.HOME);
       return session;
     })();
 

@@ -97,8 +97,6 @@ export type EngineSpec = {
   fullAccess: FullAccess;
   /** Declare `_meta["subagent-transcript"]` at initialize and nest by parentToolUseId. */
   subagentTranscripts: boolean;
-  /** The native Antigravity worker consults runner-level tool rules. */
-  verifyAntigravityApprovals?: boolean;
 };
 
 export function launchedBin(
@@ -150,7 +148,6 @@ export function engineSpecFor(
         env: ANTIGRAVITY_PROCESS_ENV,
         personaDelivery: "first_prompt",
         fullAccess: { kind: fullAccess ? "args" : "approval" },
-        verifyAntigravityApprovals: !fullAccess && !bins.adapter,
         subagentTranscripts: false,
       };
     }

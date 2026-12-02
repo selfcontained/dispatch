@@ -490,7 +490,7 @@ describe("job identity changes", () => {
 
 describe("agent type and model", () => {
   it.each([false, true])(
-    "saves a fresh Full Access choice %s after switching an OpenCode job to Antigravity",
+    "retains or changes the saved Full Access choice to %s after switching an OpenCode job to Antigravity",
     async (optIn) => {
       const { onUpdateJob } = renderTab(
         makeJob({ agentType: "opencode", fullAccess: true })
@@ -502,8 +502,8 @@ describe("agent type and model", () => {
       const access = screen.getByRole("checkbox", {
         name: /Run in full access mode/,
       });
-      expect(access.getAttribute("aria-checked")).toBe("false");
-      if (optIn) fireEvent.click(access);
+      expect(access.getAttribute("aria-checked")).toBe("true");
+      if (!optIn) fireEvent.click(access);
       await clickSave();
       expect(onUpdateJob).toHaveBeenCalledWith(
         expect.objectContaining({ agentType: "antigravity", fullAccess: optIn })

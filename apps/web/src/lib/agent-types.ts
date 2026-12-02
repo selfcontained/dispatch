@@ -10,7 +10,6 @@ export {
   AGENT_TYPES,
   CLI_AGENT_TYPES,
   isAgentType,
-  requiresFullAccessOptIn,
   isCliAgentType,
   sanitizeEnabledAgentTypes,
   type AgentType,

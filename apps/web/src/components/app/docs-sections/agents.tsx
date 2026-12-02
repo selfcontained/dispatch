@@ -9,9 +9,7 @@ export function AgentsContent() {
           For Antigravity, use Settings → Updates for the official installer and
           CLI updates. In Settings → Agents, choose Sign in under Antigravity.
           Open the Google link, then paste the authorization code into Dispatch.
-          Turns use your subscription quota. Dispatch cannot display the
-          remaining balance. Antigravity processes one prompt at a time and does
-          not report background work.
+          Turns use your subscription quota.
         </P>
         <P>
           Click <strong>Create</strong> in the sidebar (or use the dropdown

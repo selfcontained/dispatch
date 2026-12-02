@@ -138,7 +138,7 @@ export function useCreateAgentForm({
     persona: createPersona,
     setPersona: setCreatePersona,
     fullAccess: savedCreateFullAccess,
-    setFullAccess: setSavedFullAccess,
+    setFullAccess: setCreateFullAccess,
     useWorktree: createUseWorktree,
     setUseWorktree: setCreateUseWorktree,
     baseBranch: createBaseBranch,
@@ -148,15 +148,7 @@ export function useCreateAgentForm({
     model: createModel,
     setModel: setCreateModel,
   } = useCreateAgentPrefs(createCwd, createType);
-  const [antigravityFullAccess, setAntigravityFullAccess] = useState(false);
-  const createFullAccess =
-    createType === "antigravity"
-      ? antigravityFullAccess
-      : createType === "opencode" || savedCreateFullAccess;
-  const setCreateFullAccess =
-    createType === "antigravity"
-      ? setAntigravityFullAccess
-      : setSavedFullAccess;
+  const createFullAccess = createType === "opencode" || savedCreateFullAccess;
   const { engines } = useEngines();
   const compatibilityError = engines.find(
     (engine) => engine.id === createType
@@ -404,7 +396,6 @@ export function useCreateAgentForm({
     setCreateName,
     createType,
     setCreateType: (type: AgentType) => {
-      if (type !== createType) setAntigravityFullAccess(false);
       setCreateType(type);
       setCreateEffort(null);
     },
