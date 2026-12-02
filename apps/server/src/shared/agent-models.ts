@@ -113,6 +113,18 @@ export function agentModelDefaults(
 export const AGENT_MODEL_OPTIONS: Partial<
   Record<AgentType, readonly AgentModelOption[]>
 > = {
+  antigravity: [
+    {
+      id: "gemini-4-hydrogen",
+      label: "Gemini 4 Hydrogen",
+      effort: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+        { value: "xhigh", name: "Extra" },
+      ],
+    },
+  ],
   codex: [
     { id: "gpt-6-astra", label: "GPT-6 Astra" },
     // Remote catalog cache only as of 2026-09-22; not yet in the embedded

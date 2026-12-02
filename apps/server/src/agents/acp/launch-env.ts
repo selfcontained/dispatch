@@ -34,6 +34,7 @@ export function localLaunchSettings(
     | "claudeBin"
     | "codexBin"
     | "opencodeBin"
+    | "antigravityBin"
     | "acpAdapter"
   >
 ) {
@@ -45,6 +46,7 @@ export function localLaunchSettings(
       claudeBin: config.claudeBin,
       codexBin: config.codexBin,
       opencodeBin: config.opencodeBin,
+      antigravityBin: config.antigravityBin,
       adapter: config.acpAdapter,
     },
   };

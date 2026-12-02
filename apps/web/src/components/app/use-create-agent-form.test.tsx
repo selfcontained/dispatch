@@ -210,6 +210,7 @@ beforeEach(() => {
     if (path.startsWith("/api/v1/history/projects")) return { projects: [] };
     if (path === "/api/v1/system/defaults") return { homeDir: "/home/srv" };
     if (path === "/api/v1/projects") return [];
+    if (path === "/api/v1/system/engines") return { engines: [] };
     if (path.includes("/path-info?")) return REPO_INFO;
     if (path === "/api/v1/agents") return { agent: createdAgent };
     throw new Error(`unexpected api call: ${path}`);

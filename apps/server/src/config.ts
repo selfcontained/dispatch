@@ -40,6 +40,7 @@ export type AppConfig = {
   dispatchBinDir: string;
   codexBin: string;
   claudeBin: string;
+  antigravityBin?: string;
   opencodeBin?: string;
   /** Per-agent host state (launch file, socket, journal, log). */
   agentStateRoot: string;
@@ -122,6 +123,9 @@ export function loadConfig(): AppConfig {
       process.env.DISPATCH_CODEX_BIN ?? process.env.CODEX_BIN ?? "codex",
     claudeBin:
       process.env.DISPATCH_CLAUDE_BIN ?? process.env.CLAUDE_BIN ?? "claude",
+    antigravityBin: resolveConfiguredBin(
+      process.env.DISPATCH_ANTIGRAVITY_BIN ?? "agy"
+    ),
     opencodeBin: resolveConfiguredBin(
       process.env.DISPATCH_OPENCODE_BIN ??
         process.env.OPENCODE_BIN ??

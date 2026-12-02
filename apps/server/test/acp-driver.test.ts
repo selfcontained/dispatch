@@ -4,6 +4,8 @@ import {
 } from "../src/shared/process/owned-processes.js";
 import { firstPromptContext } from "@dispatch/runner/host/first-prompt";
 import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import recordedOptions from "./fixtures/antigravity/config-options.json";
+import recordedUsage from "./fixtures/antigravity/usage.json";
 import os from "node:os";
 import path from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
@@ -32,6 +34,7 @@ const resolveBinary = async (bin: string) => bin;
 const bins: EngineBins = {
   claudeBin: "/home/u/.local/bin/claude",
   codexBin: "/home/u/.local/bin/codex",
+  antigravityBin: "/home/u/.local/bin/agy",
   opencodeBin: "/home/u/.opencode/bin/opencode",
 };
 
@@ -401,7 +404,7 @@ describe("AcpDriver", () => {
     }
   );
 
-  it.each(["claude", "codex", "opencode"] as const)(
+  it.each(["claude", "codex", "opencode", "antigravity"] as const)(
     "%s: auth failures explain CLI login during startup and turns",
     async (engine) => {
       const command =
@@ -409,7 +412,9 @@ describe("AcpDriver", () => {
           ? "claude auth login"
           : engine === "opencode"
             ? "opencode auth login"
-            : "codex login";
+            : engine === "antigravity"
+              ? "agy acp --login"
+              : "codex login";
       const startup = driverWith(
         createFakeAcpAgent({ sessionError: acp.RequestError.authRequired() })
       );
@@ -989,20 +994,111 @@ describe("AcpDriver", () => {
     await driver.stop("agt_1");
   });
 
-  it("preserves OpenCode context when resume fails", async () => {
-    const fake = createFakeAcpAgent({ resumeFails: true });
-    const driver = new AcpDriver({
-      ownership: { ownedEnvironment, killOwnedProcesses },
-      spawn: () => fake.child,
-      resolveBinary,
-      logger,
-    });
+  it.each([null, "existing"])(
+    "enforces Antigravity default mode and HTTP MCP on session %s",
+    async (sessionId) => {
+      const fake = createFakeAcpAgent({
+        configOptions: recordedOptions.map((o) =>
+          o.category === "mode"
+            ? { ...o, id: "execution", currentValue: "auto" }
+            : o
+        ) as acp.SessionConfigOption[],
+      });
+      const { driver } = driverWith(fake);
+      await driver.start(
+        launch(
+          {
+            sessionId,
+            engine: engineSpecFor("antigravity", bins, false),
+          },
+          "antigravity"
+        )
+      );
+      try {
+        expect(fake.seen.setMode).toEqual([]);
+        expect(fake.seen.setConfig).toContainEqual(
+          expect.objectContaining({ configId: "execution", value: "default" })
+        );
+        const request = sessionId
+          ? fake.seen.resumeSession[0]
+          : fake.seen.newSession[0];
+        expect(request?.mcpServers).toEqual([
+          {
+            type: "http",
+            name: "dispatch",
+            url: "http://127.0.0.1:1/api/mcp/agt_1",
+            headers: [{ name: "Authorization", value: "Bearer tok" }],
+          },
+        ]);
+      } finally {
+        await driver.stop("agt_1");
+      }
+    }
+  );
+  it("rejects restricted Antigravity launches without default mode", async () => {
+    const { driver } = driverWith(createFakeAcpAgent());
     await expect(
-      driver.start({ ...launch({}, "opencode"), sessionId: "sess_gone" })
-    ).rejects.toThrow(/OpenCode could not resume the saved session/);
-    expect(fake.seen.resumeSession).toHaveLength(1);
-    expect(fake.seen.newSession).toHaveLength(0);
+      driver.start(
+        launch(
+          {
+            engine: engineSpecFor("antigravity", bins, false),
+          },
+          "antigravity"
+        )
+      )
+    ).rejects.toThrow("required default permission mode");
   });
+  it("settles Antigravity cancellation once and records subsequent per-turn usage", async () => {
+    let turns = 0;
+    const fake = createFakeAcpAgent({
+      turn: async (_text, _emit, _ask, signal) => {
+        if (turns++ === 0) {
+          await new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true })
+          );
+          return "cancelled";
+        }
+        return { stopReason: "end_turn", usage: recordedUsage[turns - 2]! };
+      },
+    });
+    const { driver } = driverWith(fake);
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await driver.start(launch({}, "antigravity"));
+    try {
+      const turn = driver.prompt("agt_1", "wait");
+      await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+      await driver.cancel("agt_1");
+      await turn;
+      await driver.prompt("agt_1", "one");
+      await driver.prompt("agt_1", "two");
+      expect(
+        events.filter((e) => e.type === "turn" && e.state === "settled")
+      ).toMatchObject([
+        { stopReason: "cancelled" },
+        ...recordedUsage.map((usage) => ({ stopReason: "end_turn", usage })),
+      ]);
+    } finally {
+      await driver.stop("agt_1");
+    }
+  });
+  it.each(["antigravity", "opencode"] as const)(
+    "preserves %s context when resume fails",
+    async (engine) => {
+      const fake = createFakeAcpAgent({ resumeFails: true });
+      const driver = new AcpDriver({
+        ownership: { ownedEnvironment, killOwnedProcesses },
+        spawn: () => fake.child,
+        resolveBinary,
+        logger,
+      });
+      await expect(
+        driver.start({ ...launch({}, engine), sessionId: "sess_gone" })
+      ).rejects.toThrow(/could not resume the saved session/);
+      expect(fake.seen.resumeSession).toHaveLength(1);
+      expect(fake.seen.newSession).toHaveLength(0);
+    }
+  );
 
   it("fails OpenCode startup when it cannot verify the requested model", async () => {
     const fake = createFakeAcpAgent();

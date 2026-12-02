@@ -76,6 +76,7 @@ function programsToBins(
     claudeBin: path("claude") as string,
     codexBin: path("codex") as string | null,
     opencodeBin: path("opencode"),
+    antigravityBin: path("antigravity"),
     ...(adapter && {
       adapter: {
         bin: adapter.path,
@@ -109,6 +110,7 @@ async function resolveLocalBins(
       claude: bins.claudeBin,
       codex: bins.codexBin ?? undefined,
       opencode: bins.opencodeBin ?? undefined,
+      antigravity: bins.antigravityBin ?? undefined,
     })
   ).find((status) => status.id === engine)!;
   if (!status.path)

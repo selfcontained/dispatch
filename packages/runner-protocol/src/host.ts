@@ -133,7 +133,12 @@ export type DriverEvent =
     };
 
 /** The engines the ACP runtime can drive. `agents.type` names one of these. */
-export const ACP_ENGINE_IDS = ["claude", "codex", "opencode"] as const;
+export const ACP_ENGINE_IDS = [
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+] as const;
 export type AcpEngineId = (typeof ACP_ENGINE_IDS)[number];
 
 export function isAcpEngine(type: string): type is AcpEngineId {
@@ -147,6 +152,7 @@ export type EngineBins = {
   codexBin: string | null;
   /** OpenCode provides its own native ACP command. */
   opencodeBin?: string | null;
+  antigravityBin?: string | null;
   /**
    * Runs the adapter instead of this binary's own mode. Only the tests set
    * it, to stand a fake engine in place of a real one.

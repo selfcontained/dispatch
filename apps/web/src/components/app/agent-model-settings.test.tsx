@@ -48,6 +48,7 @@ beforeEach(() => {
     }
     return {
       models: {
+        antigravity: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }],
         codex: ["sol", "astra", "luna"].map((id) => ({ id, label: id })),
       },
       defaults: { codex: "sol" },
@@ -156,4 +157,15 @@ it("reads the settings-only union and saves its model toggles", async () => {
       }),
     })
   );
+});
+
+it("shows the account model in Antigravity settings", async () => {
+  render(<AgentModelSettings agentType="antigravity" />, {
+    wrapper: wrapper(),
+  });
+  const onlyModel = await screen.findByRole("checkbox", {
+    name: /Gemini 4 Hydrogen/,
+  });
+  expect(onlyModel.getAttribute("aria-checked")).toBe("true");
+  expect(onlyModel.hasAttribute("disabled")).toBe(true);
 });

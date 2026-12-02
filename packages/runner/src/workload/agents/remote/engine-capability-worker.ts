@@ -35,6 +35,7 @@ export async function readCatalog(
     claude: bins.claudeBin,
     codex: bins.codexBin,
     opencode: bins.opencodeBin,
+    antigravity: bins.antigravityBin,
   }[engine];
   const cwd = process.env.HOME!;
   const child = spawn(spec.bin, spec.args, {
@@ -121,13 +122,14 @@ export async function readCatalog(
 export async function runEngineHostWorker(): Promise<void> {
   const bins: Partial<Record<RunnerEngine, string>> & {
     adapter?: EngineBins["adapter"];
-  } = { claude: "claude", codex: "codex", opencode: "opencode" };
-  const updates: Partial<
-    Record<"claude" | "codex" | "opencode", ManagedCommand>
-  > = {};
-  const installs: Partial<
-    Record<"claude" | "codex" | "opencode", ManagedCommand>
-  > = {};
+  } = {
+    claude: "claude",
+    codex: "codex",
+    opencode: "opencode",
+    antigravity: "agy",
+  };
+  const updates: Partial<Record<RunnerEngine, ManagedCommand>> = {};
+  const installs: Partial<Record<RunnerEngine, ManagedCommand>> = {};
   const port = localEngineWorkload(bins, { updates, installs });
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
@@ -138,7 +140,12 @@ export async function runEngineHostWorker(): Promise<void> {
         throw new Error("Invalid engine host call.");
       Object.assign(bins, message.bins);
       bins.adapter = message.adapter;
-      for (const engine of ["claude", "codex", "opencode"] as const) {
+      for (const engine of [
+        "claude",
+        "codex",
+        "opencode",
+        "antigravity",
+      ] as const) {
         delete updates[engine];
         delete installs[engine];
       }

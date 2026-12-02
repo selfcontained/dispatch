@@ -77,6 +77,9 @@ export function AgentEngineFields({
       ),
     [engines]
   );
+  const incompatibility = engines.find(
+    (engine) => engine.id === agentType
+  )?.compatibilityError;
   const engineLine = engineSummary(engines, agentType);
   const showModelSelect =
     catalogDefault !== undefined || modelLoading || modelOptions.length > 0;
@@ -123,7 +126,11 @@ export function AgentEngineFields({
           />
         ) : null}
       </AgentConfigRow>
-      {engineLine ? (
+      {incompatibility ? (
+        <p role="alert" className="text-body-sm text-destructive">
+          {incompatibility}
+        </p>
+      ) : engineLine ? (
         <p
           className="-mt-1 truncate text-body-sm text-faint"
           title={engineLine}

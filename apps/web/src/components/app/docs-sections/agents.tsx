@@ -6,20 +6,28 @@ export function AgentsContent() {
       <Section>
         <H3>Creating an agent</H3>
         <P>
+          For Antigravity, use Settings → Updates for the official installer and
+          CLI updates. In Settings → Agents, choose Sign in under Antigravity.
+          Open the Google link, then paste the authorization code into Dispatch.
+          Turns use your subscription quota.
+        </P>
+        <P>
           Click <strong>Create</strong> in the sidebar (or use the dropdown
           arrow to pick a specific agent type). Fill in the create form:
         </P>
         <ul className="grid gap-1.5 pl-4 text-body-md text-muted-foreground list-disc">
           <li>
             <strong>Type</strong> — <Code>claude</Code> (the default) or{" "}
-            <Code>codex</Code>. Disabled types can be enabled in Settings.
+            <Code>codex</Code>, <Code>opencode</Code>, or{" "}
+            <Code>antigravity</Code>. Disabled types can be enabled in Settings.
           </li>
           <li>
             <strong>Model</strong> — shown for CLI types with a curated model
             catalog (<Code>claude</Code>, <Code>codex</Code>,{" "}
-            <Code>opencode</Code>). Pin the agent to a specific model, or leave{" "}
-            <strong>Default</strong> to use the CLI's own setting. The choice
-            sticks with the agent and is reused when it resumes.
+            <Code>opencode</Code>, <Code>antigravity</Code>). Pin the agent to a
+            specific model, or leave <strong>Default</strong> to use the CLI's
+            own setting. The choice sticks with the agent and is reused when it
+            resumes.
           </li>
           <li>
             <strong>Name</strong> — optional display name. Leave it blank and

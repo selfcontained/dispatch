@@ -25,6 +25,7 @@ export const ENGINE_INSTALL_COMMANDS = {
   claude: "npm i -g @anthropic-ai/claude-code",
   codex: "npm i -g @openai/codex",
   opencode: "npm i -g @opencode/cli",
+  antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 } as const;
 
 /** What a scope reports about one engine, for an inventory list. */
@@ -251,6 +252,7 @@ export const RUNNER_ENGINES: readonly RunnerEngine[] = [
   "claude",
   "codex",
   "opencode",
+  "antigravity",
 ];
 
 /**

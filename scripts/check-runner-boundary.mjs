@@ -744,8 +744,8 @@ export function scanSource(file, source, declared = new Set()) {
     const locators = [...source.matchAll(/runner:\/\//gi)];
     // This migration copies placement out of historical locators once.
     const historicalBackfill =
-      file === server + "db/migrations/0067_agent_runner_id.sql" ||
-      file === server + "db/migrations/0068_saved_launch_locations.sql";
+      file === server + "db/migrations/0068_agent_runner_id.sql" ||
+      file === server + "db/migrations/0069_saved_launch_locations.sql";
     for (const _ of locators.slice(historicalBackfill ? 1 : 0))
       hit("R1 locator", "runner:// in SQL");
     return hits;

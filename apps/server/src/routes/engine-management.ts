@@ -33,15 +33,15 @@ const engineOperationSchema = z.union([
   z.object({ type: z.literal("status") }),
   z.object({
     type: z.literal("install"),
-    engine: z.enum(["claude", "codex", "opencode"]),
+    engine: z.enum(["claude", "codex", "opencode", "antigravity"]),
   }),
   z.object({
     type: z.literal("update"),
-    engine: z.enum(["claude", "codex", "opencode"]),
+    engine: z.enum(["claude", "codex", "opencode", "antigravity"]),
   }),
   z.object({
     type: z.literal("login_start"),
-    engine: z.enum(["claude", "codex", "opencode"]),
+    engine: z.enum(["claude", "codex", "opencode", "antigravity"]),
     restart: z.boolean().optional(),
   }),
   z.object({

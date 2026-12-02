@@ -438,7 +438,7 @@ export function engineUpdatePort(engines: EngineCalls) {
   return {
     clearEngineVersionCache,
     prepare: async (
-      engine: "claude" | "codex" | "opencode",
+      engine: "claude" | "codex" | "opencode" | "antigravity",
       _overrides: Partial<Record<AcpEngineId, string>>,
       action: "install" | "update" = "update"
     ) => engines.call("engine.update.inspect", { engine, action }),

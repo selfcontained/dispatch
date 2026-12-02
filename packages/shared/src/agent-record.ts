@@ -93,6 +93,9 @@ export type AgentRecord = {
   filesDir: string | null;
   agentArgs: string[];
   model: string | null;
+  /** Explicit launch selections, independent of the settings the engine reports. */
+  requestedModel?: string | null;
+  requestedEffort?: Effort | null;
   /** Resolved launch effort; null leaves the engine settings in control. */
   effort?: Effort | null;
   fullAccess: boolean;

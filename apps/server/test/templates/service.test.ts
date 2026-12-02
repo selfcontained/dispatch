@@ -530,3 +530,45 @@ it("leaves an unpicked template base for the runner to resolve", async () => {
     ).baseBranch
   ).toBe("master");
 });
+
+it.each([
+  ["opencode", undefined],
+  ["claude", undefined],
+  ["codex", undefined],
+  ["codex", false],
+  ["opencode", true],
+  ["claude", true],
+] as const)(
+  "only patches access when specified switching %s to Antigravity with fullAccess %s",
+  async (agentType, fullAccess) => {
+    const existing = buildTemplate({ agentType, fullAccess: true });
+    const service = new TemplateService(
+      {} as never,
+      {} as never,
+      { info: vi.fn() } as never
+    );
+    vi.spyOn(service.store, "getTemplate").mockResolvedValue(existing);
+    const update = vi
+      .spyOn(service.store, "updateTemplate")
+      .mockResolvedValue(existing);
+    await service.updateTemplate(existing.id, {
+      agentType: "antigravity",
+      fullAccess,
+    });
+    expect(update).toHaveBeenCalledWith(existing.id, expect.any(Object));
+    expect(update.mock.calls[0]?.[1].fullAccess).toBe(fullAccess);
+  }
+);
+
+it("retains the saved access setting on a same-engine Antigravity template launch", async () => {
+  const { resolveTemplateLaunch } =
+    await import("../../src/templates/resolve-launch.js");
+  const template = buildTemplate({
+    agentType: "antigravity",
+    fullAccess: true,
+  });
+  expect(
+    (await resolveTemplateLaunch(template, { agentType: "antigravity" }))
+      .fullAccess
+  ).toBe(true);
+});

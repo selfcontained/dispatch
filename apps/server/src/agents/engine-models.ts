@@ -120,7 +120,12 @@ export async function loadLearnedAgentModels(
  */
 export async function recordEngineModels(
   deps: { pool: Pool; logger: FastifyBaseLogger },
-  agent: { id: string; type: AgentType; model: string | null },
+  agent: {
+    id: string;
+    type: AgentType;
+    model: string | null;
+    requestedModel?: string | null;
+  },
   options: readonly SessionConfigOption[],
   learnCatalog = true,
   catalog: { runnerId: string; settings: RunnerSettings } = {
@@ -148,7 +153,11 @@ export async function recordEngineModels(
 
 async function learnEngineCatalog(
   pool: Pool,
-  agent: { type: AgentType; model: string | null },
+  agent: {
+    type: AgentType;
+    model: string | null;
+    requestedModel?: string | null;
+  },
   options: readonly SessionConfigOption[],
   report: EngineModelReport,
   catalog: { runnerId: string; settings: RunnerSettings },
@@ -211,8 +220,14 @@ async function learnEngineCatalog(
             previous.find((old) => old.id === choice.id)?.effort);
       return known === undefined ? choice : { ...choice, effort: known };
     });
+    const previousDefault = agentModelDefaults(catalog.runnerId)[agent.type];
+    const defaultRemoved =
+      agent.type === "antigravity" &&
+      agent.requestedModel == null &&
+      previousDefault != null &&
+      !report.choices.some((choice) => choice.id === previousDefault);
     const defaultModel =
-      agent.model === null
+      agent.model === null || defaultRemoved
         ? report.current
         : agentModelDefaults(catalog.runnerId)[agent.type];
     const modelsChanged =

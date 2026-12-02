@@ -306,3 +306,55 @@ it("polls login status and reflects a device sign-in settling on its own", async
     { timeout: 5_000 }
   );
 });
+
+it.each([
+  { kind: "local" } as const,
+  { kind: "runner", runnerId: "r1" } as const,
+])("signs Antigravity in through the runner contract (%j)", async (scope) => {
+  vi.mocked(api).mockImplementation(async (_path, init) => {
+    if (init?.method === "POST") {
+      const { operation, scope: requestedScope } = JSON.parse(
+        String(init.body)
+      );
+      expect(requestedScope).toEqual(scope);
+      expect(operation.engine).toBe("antigravity");
+      return {
+        ack: {
+          ok: true,
+          ...(operation.type === "login_start"
+            ? {
+                login: {
+                  id: "agy",
+                  engine: "antigravity",
+                  status: "waiting",
+                  needsCode: true,
+                  url: "https://accounts.google.com/fixture",
+                  expiresAt: "2099-01-01T00:00:00Z",
+                },
+              }
+            : {}),
+        },
+      };
+    }
+    return {
+      entries: [
+        {
+          id: "antigravity",
+          label: "Antigravity",
+          installed: true,
+          signedIn: false,
+          version: "1.5.21",
+          actions: ["login"],
+        },
+      ],
+    };
+  });
+  renderWithClient(scope);
+  const start = await screen.findByTestId("engine-sign-in-start");
+  await waitFor(() => expect(start).toHaveProperty("disabled", false));
+  fireEvent.click(start);
+  expect(
+    await screen.findByText("https://accounts.google.com/fixture")
+  ).toBeTruthy();
+  expect(screen.queryByText(/Dispatch plugin/)).toBeNull();
+});

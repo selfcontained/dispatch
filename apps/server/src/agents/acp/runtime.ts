@@ -332,6 +332,9 @@ function binsToPrograms(
   return {
     ...(bins.claudeBin !== undefined && { claude: program(bins.claudeBin) }),
     ...(bins.codexBin !== undefined && { codex: program(bins.codexBin) }),
+    ...(bins.antigravityBin !== undefined && {
+      antigravity: program(bins.antigravityBin),
+    }),
     ...(bins.opencodeBin !== undefined && {
       opencode: program(bins.opencodeBin),
     }),

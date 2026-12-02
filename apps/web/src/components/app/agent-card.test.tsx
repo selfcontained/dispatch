@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -1496,7 +1497,11 @@ describe("AgentCardActions and child agents", () => {
       expandedAgentId: AGENT_ID,
     });
 
-    expect(screen.getByText("Last error")).toBeTruthy();
-    expect(screen.getByText("worktree checkout failed")).toBeTruthy();
+    const alert = within(screen.getByRole("alert"));
+    expect(alert.getByText("Last error")).toBeTruthy();
+    expect(
+      alert.getByRole("region", { name: "Error message" }).textContent
+    ).toBe("worktree checkout failed");
+    expect(card().className).not.toContain("opacity-60");
   });
 });

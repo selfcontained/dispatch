@@ -16,6 +16,7 @@ import {
   ACP_ENGINE_IDS,
   type AcpEngineId,
 } from "@dispatch/runner-protocol/host";
+import { ANTIGRAVITY_PROCESS_ENV } from "../../host/engine-spec.js";
 import { isPackageBinDir } from "../../host/package-bin-dir.js";
 
 /**
@@ -37,6 +38,7 @@ export type EngineStatus = {
    * withEngineVersions); null when it was not asked or would not say.
    */
   version: string | null;
+  compatibilityError?: string;
   /** How to get it, when it is missing. */
   install: string;
 };
@@ -49,6 +51,11 @@ const ENGINES: Record<
     label: "Claude Code",
     bin: "claude",
     install: ENGINE_INSTALL_COMMANDS.claude,
+  },
+  antigravity: {
+    label: "Antigravity",
+    bin: "agy",
+    install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
   },
   opencode: {
     label: "OpenCode",
@@ -184,7 +191,10 @@ async function readVersion(bin: string): Promise<string | null> {
   try {
     const { stdout } = await runCommand(bin, ["--version"], {
       timeoutMs: 5_000,
-      env: { PATH: withEngineBinDir(process.env.PATH, bin) },
+      env: {
+        ...ANTIGRAVITY_PROCESS_ENV,
+        PATH: withEngineBinDir(process.env.PATH, bin),
+      },
     });
     const line = stdout.trim().split("\n")[0]?.trim() ?? "";
     if (!line) return null;
@@ -194,15 +204,34 @@ async function readVersion(bin: string): Promise<string | null> {
   }
 }
 
+export function engineCompatibilityError(
+  engine: AcpEngineId,
+  version: string | null
+): string | undefined {
+  if (
+    engine === "antigravity" &&
+    version &&
+    compareVersions(version, "1.5.0") < 0
+  )
+    return "Antigravity requires agy 1.5.0 or later. Update the CLI in Settings → Updates.";
+}
+
 /** Statuses with each installed engine's version, for the UI. Launch skips this. */
 export async function withEngineVersions(
   statuses: readonly EngineStatus[],
   version: (bin: string) => Promise<string | null> = engineVersion
 ): Promise<EngineStatus[]> {
   return Promise.all(
-    statuses.map(async (status) => ({
-      ...status,
-      version: status.path ? await version(status.path) : null,
-    }))
+    statuses.map(async (status) => {
+      const installedVersion = status.path ? await version(status.path) : null;
+      return {
+        ...status,
+        version: installedVersion,
+        compatibilityError: engineCompatibilityError(
+          status.id,
+          installedVersion
+        ),
+      };
+    })
   );
 }

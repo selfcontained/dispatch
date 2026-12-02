@@ -34,6 +34,7 @@ export type EngineStatus = {
   path: string | null;
   /** The CLI's own `--version`, reduced to the number; null when unknown. */
   version?: string | null;
+  compatibilityError?: string;
   install: string;
   update?: {
     realPath: string | null;

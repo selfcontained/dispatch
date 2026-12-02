@@ -1,3 +1,4 @@
+import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
 import { targetMatrix } from "./target-matrix.js";
 import { createHash } from "node:crypto";
 /*
@@ -1513,8 +1514,9 @@ const offlineScenarios: readonly Scenario[] = [
         include: [],
       });
       expect(
-        entries.length > 0 &&
-          new Set(entries.map((row) => row.id)).size === entries.length,
+        RUNNER_ENGINES.every((engine) =>
+          entries.some((row) => row.id === engine)
+        ) && new Set(entries.map((row) => row.id)).size === entries.length,
         "Engine inventory is empty or duplicated."
       );
       expect(

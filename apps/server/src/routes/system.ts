@@ -111,7 +111,12 @@ type SystemRouteDeps = {
   rewriteForColor: (color: string) => void;
   /** The configured engine CLIs, so this reports what a launch would run. */
   maintenanceMode?: () => string;
-  engineBins: { claude: string; codex: string; opencode?: string };
+  engineBins: {
+    claude: string;
+    codex: string;
+    antigravity?: string;
+    opencode?: string;
+  };
   localCertificateTrust?: boolean;
   /** Shared with engine-management routes so both see the same operation state. */
   engineUpdates?: EngineUpdateOperations;

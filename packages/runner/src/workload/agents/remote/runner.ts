@@ -593,6 +593,10 @@ export async function runRemoteRunner(
     engines: {
       claude: { bin: config.bins.claudeBin || null, ...config.engines?.claude },
       codex: { bin: config.bins.codexBin || null, ...config.engines?.codex },
+      antigravity: {
+        bin: config.bins.antigravityBin || null,
+        ...config.engines?.antigravity,
+      },
       opencode: {
         bin: config.bins.opencodeBin || null,
         ...config.engines?.opencode,
@@ -614,6 +618,11 @@ export async function runRemoteRunner(
         return {
           ...bins,
           codexBin: await engineExecutor.resolveBin(engine),
+        };
+      case "antigravity":
+        return {
+          ...bins,
+          antigravityBin: await engineExecutor.resolveBin(engine),
         };
       case "opencode":
         return {

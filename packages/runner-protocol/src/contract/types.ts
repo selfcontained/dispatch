@@ -238,7 +238,7 @@ export const engineUpdateCommand = object({
   env: optional(record(string)),
 });
 export const engineStatusView = object({
-  id: literal("claude", "codex", "opencode"),
+  id: literal("claude", "codex", "opencode", "antigravity"),
   label: string,
   installed: boolean,
   path: nullable(string),

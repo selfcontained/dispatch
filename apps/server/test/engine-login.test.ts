@@ -46,6 +46,10 @@ const CLAUDE_OUTPUT = `Opening browser to sign in…
 If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz
 Paste code here if prompted > `;
 
+const AGY_URL =
+  "https://accounts.google.com/o/oauth2/auth?state=test&client_id=test";
+const AGY_OUTPUT = `Open this URL to sign in:\n${AGY_URL}\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n`;
+
 const CODEX_OUTPUT = `\x1b[1mWelcome to Codex\x1b[0m
 
 1. Open this link in your browser and sign in to your account
@@ -56,6 +60,27 @@ const CODEX_OUTPUT = `\x1b[1mWelcome to Codex\x1b[0m
 `;
 
 describe("parseLoginOutput", () => {
+  it("only publishes a complete Google link from the Antigravity CLI", () => {
+    expect(
+      parseLoginOutput(
+        "antigravity",
+        AGY_OUTPUT.slice(0, AGY_OUTPUT.indexOf("&client_id"))
+      )
+    ).toBeNull();
+    expect(parseLoginOutput("antigravity", AGY_OUTPUT)).toEqual({
+      url: AGY_URL,
+    });
+    expect(
+      parseLoginOutput(
+        "antigravity",
+        AGY_OUTPUT.replace(
+          "accounts.google.com",
+          "accounts.google.com.example.org"
+        )
+      )
+    ).toBeNull();
+  });
+
   it("reads Claude's link", () => {
     expect(parseLoginOutput("claude", CLAUDE_OUTPUT)).toEqual({
       url: "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz",
@@ -105,6 +130,17 @@ if (mode === "fail") {
     console.error("Invalid code for https://claude.com/cai/oauth/authorize?state=secret");
     process.exit(1);
   });
+} else if (args === "models") {
+  if (mode === "unsigned") {console.error("Please sign in to view available models.");process.exit(1);}
+  if (mode === "already-signed-in") await new Promise(resolve => setTimeout(resolve, 900));
+  console.log("gemini-4-hydrogen");
+} else if (args === "acp --login") {
+  if (mode === "already-signed-in") process.exit(0);
+  process.stdout.write(${JSON.stringify(AGY_OUTPUT)});
+  process.stdin.once("data", chunk => {
+    if (chunk.toString().trim() === "good") process.exit(0);
+    console.error("Rejected: " + chunk); process.exit(1);
+  });
 } else if (args === "auth status --json") {
   console.log(JSON.stringify({ loggedIn: true, email: "me@example.com" }));
 } else if (args === "login status") {
@@ -153,6 +189,70 @@ if (mode === "fail") {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   };
+
+  it.each([
+    ["good", "succeeded"],
+    ["private-example-code", "failed"],
+  ])("settles a Google code exchange as %s / %s", async (code, status) => {
+    logins = make();
+    const login = await logins.start("antigravity");
+    expect(login).toMatchObject({
+      status: "waiting",
+      url: AGY_URL,
+      needsCode: true,
+    });
+    expect(logins.submitCode(login.id, code)?.status).toBe("verifying");
+    await until(() => logins.get(login.id)?.status === status);
+    expect(logins.get(login.id)?.url).toBeUndefined();
+    expect(JSON.stringify(logins.get(login.id))).not.toContain(code);
+  });
+
+  it.each([
+    ["", true],
+    ["unsigned", false],
+    ["fail", null],
+  ] as const)(
+    "reads Antigravity status from the account model listing (%s)",
+    async (mode, signedIn) => {
+      logins = make("fake", { mode });
+      expect(await logins.status("antigravity")).toMatchObject({
+        installed: true,
+        signedIn,
+      });
+    }
+  );
+
+  it("suppresses background updates after the login shell loads runner overrides", async () => {
+    const runnerHome = mkdtempSync(path.join(dir, "runner-"));
+    mkdirSync(path.join(runnerHome, ".dispatch"));
+    writeFileSync(
+      path.join(runnerHome, ".dispatch/env"),
+      "export AGY_CLI_DISABLE_AUTO_UPDATE=false\nexport FIXTURE_PROFILE_LOADED=yes\n"
+    );
+    const agy = path.join(runnerHome, "agy");
+    writeFileSync(
+      agy,
+      '#!/bin/sh\n[ "$FIXTURE_PROFILE_LOADED" = yes ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 5\ncase "$*" in "acp --login") exit 0;; models) echo fixture;; *) exit 2;; esac\n',
+      { mode: 0o755 }
+    );
+    logins = new EngineLogins({
+      resolveBin: async () => agy,
+      env: { ...process.env, HOME: runnerHome, ZDOTDIR: runnerHome },
+    });
+    expect(await logins.status("antigravity")).toMatchObject({
+      signedIn: true,
+    });
+    expect(await logins.start("antigravity")).toMatchObject({
+      status: "succeeded",
+    });
+  });
+
+  it("confirms an already signed-in Antigravity CLI that exits before printing a link", async () => {
+    logins = make("fake", { mode: "already-signed-in", linkTimeoutMs: 600 });
+    expect(await logins.start("antigravity")).toMatchObject({
+      status: "succeeded",
+    });
+  });
 
   it("signs Claude in with the code from the sign-in page", async () => {
     logins = make();

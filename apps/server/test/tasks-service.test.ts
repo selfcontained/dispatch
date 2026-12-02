@@ -3871,6 +3871,44 @@ describe("task template overrides", () => {
     });
   });
 
+  it.each([
+    ["column", "opencode"],
+    ["task", "opencode"],
+    ["column", "claude"],
+    ["task", "codex"],
+  ] as const)(
+    "inherits template access when a %s override switches a %s template to Antigravity",
+    async (source, agentType) => {
+      selected = {
+        ...selected!,
+        agentType,
+        model: null,
+        fullAccess: true,
+      };
+      const model = "gemini-4-hydrogen";
+      const stage = await withTrigger("ready", {
+        templateId: LEAD,
+        ...(source === "column" ? { agentType: "antigravity", model } : {}),
+      });
+      const task = await service.createTask(
+        {
+          projectId,
+          title: "Runtime override",
+          ...(source === "task"
+            ? { launchAgentType: "antigravity", launchModel: model }
+            : {}),
+        },
+        USER
+      );
+      await service.updateTask(task.id, { columnId: stage }, USER);
+      expect(launches[0]?.resolvedTemplate).toMatchObject({
+        agentType: "antigravity",
+        model,
+        fullAccess: true,
+      });
+    }
+  );
+
   it("normalizes a saved restricted OpenCode template before a task trigger launches", async () => {
     selected = { ...selected!, agentType: "opencode", model: null };
     const stage = await withTrigger("in_progress", {

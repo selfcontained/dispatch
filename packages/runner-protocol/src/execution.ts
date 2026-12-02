@@ -5,7 +5,7 @@ export const MAX_INLINE_FIRST_TEXT_BYTES = 64 * 1024;
 
 export const RUNNER_WIRE_VERSION = 1;
 
-export type RunnerEngine = "claude" | "codex" | "opencode";
+export type RunnerEngine = "claude" | "codex" | "opencode" | "antigravity";
 
 export type ServiceMcp = {
   url: string;

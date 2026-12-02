@@ -1,9 +1,10 @@
 /** The engines Dispatch can sign in from the browser. */
-export type EngineLoginEngine = "claude" | "codex";
+export type EngineLoginEngine = "claude" | "codex" | "antigravity";
 
 export const LOGIN_ENGINES = [
   "claude",
   "codex",
+  "antigravity",
 ] as const satisfies readonly EngineLoginEngine[];
 
 export function isLoginEngine(value: string): value is EngineLoginEngine {
@@ -41,7 +42,7 @@ export type EngineLogin = {
 export type EngineAuthStatus = {
   engine: EngineLoginEngine;
   installed: boolean;
-  signedIn: boolean;
+  signedIn: boolean | null;
   /** The account (Claude's email) or how it signed in (Codex). */
   detail?: string;
 };

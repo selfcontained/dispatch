@@ -856,6 +856,7 @@ export function localEnginePort(bins = configuredLaunchEnvironment()?.bins) {
     adapter: bins?.adapter,
     claude: bins?.claudeBin ?? "claude",
     ...(bins?.codexBin && { codex: bins.codexBin }),
+    ...(bins?.antigravityBin && { antigravity: bins.antigravityBin }),
     ...(bins?.opencodeBin && { opencode: bins.opencodeBin }),
   });
 }

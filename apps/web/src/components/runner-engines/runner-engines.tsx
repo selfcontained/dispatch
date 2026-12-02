@@ -188,9 +188,11 @@ function EngineRow({
         </div>
       </div>
 
-      {capabilities && entry.installed && entry.id !== "opencode" && (
-        <RunnerPlugin scope={scope} engine={entry.id} />
-      )}
+      {capabilities &&
+        entry.installed &&
+        (entry.id === "claude" || entry.id === "codex") && (
+          <RunnerPlugin scope={scope} engine={entry.id} />
+        )}
 
       {operation.isError && (
         <p role="alert" className="text-body-sm text-danger">

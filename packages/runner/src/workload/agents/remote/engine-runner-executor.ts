@@ -318,6 +318,7 @@ export function localEngineWorkload(
           claudeBin: bins.claude ?? "claude",
           codexBin: bins.codex ?? null,
           opencodeBin: bins.opencode,
+          antigravityBin: bins.antigravity,
           adapter: bins.adapter,
         },
         request.model
@@ -425,12 +426,14 @@ const MANAGED_PACKAGES: Record<RunnerEngine, string> = {
   claude: "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   opencode: "opencode-ai",
+  antigravity: "",
 };
 
 const LABELS: Record<RunnerEngine, string> = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
 };
 
 export type ManagedCommand = {
@@ -832,7 +835,8 @@ export class EngineRunnerExecutor {
     step: ManagedCommand
   ): ManagedCommand | null {
     const runtime = this.config.bundledRuntime;
-    if (!runtime || !this.canUseSharedBin(engine)) return null;
+    if (!runtime || !MANAGED_PACKAGES[engine] || !this.canUseSharedBin(engine))
+      return null;
     const prefix = path.join(this.config.env.HOME!, ".local");
     const pkg = MANAGED_PACKAGES[engine] + "@latest";
     const bundled = {

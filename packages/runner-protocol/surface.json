@@ -4119,7 +4119,7 @@
             "optional": {
               "object": {
                 "id": {
-                  "literal": ["claude", "codex", "opencode"]
+                  "literal": ["claude", "codex", "opencode", "antigravity"]
                 },
                 "label": "string",
                 "installed": "boolean",

@@ -6,6 +6,10 @@ import type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
 export { ACP_ENGINE_IDS, isAcpEngine } from "@dispatch/runner-protocol/host";
 export type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
 
+export const ANTIGRAVITY_PROCESS_ENV = {
+  AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+} as const;
+
 /**
  * Claude and Codex adapters are modes of this binary (see main.ts), so each is
  * spawned by re-execing Dispatch rather than by finding a globally
@@ -17,9 +21,16 @@ export function adapterCommand(
   engine: AcpEngineId,
   bins: EngineBins
 ): { bin: string; args: string[] } {
+  const nativeArgs =
+    engine === "antigravity" ? ["acp", "--process-per-session"] : [];
   if (bins.adapter) {
-    return { bin: bins.adapter.bin, args: bins.adapter.args ?? [] };
+    return {
+      bin: bins.adapter.bin,
+      args: [...(bins.adapter.args ?? []), ...nativeArgs],
+    };
   }
+  if (engine === "antigravity")
+    return { bin: engineBin(engine, bins), args: nativeArgs };
   if (engine === "opencode")
     return { bin: engineBin(engine, bins), args: ["acp"] };
   const [bin, ...args] = selfCommand(`${engine}-acp`);
@@ -61,6 +72,16 @@ export type EngineSpec = {
   subagentTranscripts: boolean;
 };
 
+export function launchedBin(
+  engine: AcpEngineId,
+  bins: EngineBins
+): string | null {
+  if (engine === "claude") return bins.claudeBin;
+  if (engine === "codex") return bins.codexBin;
+  if (engine === "antigravity") return bins.antigravityBin ?? null;
+  return bins.opencodeBin ?? null;
+}
+
 /**
  * The launched engine's CLI as an absolute path, or an error saying so.
  * Each adapter falls back to a CLI of its own when its env var is unset —
@@ -70,12 +91,7 @@ export type EngineSpec = {
  * adapter (tests) drives no CLI, so it needs none.
  */
 function engineBin(engine: AcpEngineId, bins: EngineBins): string {
-  const bin =
-    engine === "claude"
-      ? bins.claudeBin
-      : engine === "codex"
-        ? bins.codexBin
-        : bins.opencodeBin;
+  const bin = launchedBin(engine, bins);
   if (bins.adapter) return bin ?? "";
   if (!bin || !path.isAbsolute(bin)) {
     const name = engine;
@@ -93,6 +109,21 @@ export function engineSpecFor(
 ): EngineSpec {
   const bin = engineBin(engine, bins);
   switch (engine) {
+    case "antigravity": {
+      const command = adapterCommand(engine, bins);
+      return {
+        id: engine,
+        bin: command.bin,
+        args: [
+          ...command.args,
+          ...(fullAccess ? ["--dangerously-skip-permissions"] : []),
+        ],
+        env: ANTIGRAVITY_PROCESS_ENV,
+        guidanceDelivery: "first_prompt",
+        fullAccess: { kind: fullAccess ? "args" : "approval" },
+        subagentTranscripts: false,
+      };
+    }
     case "opencode":
       return {
         id: engine,

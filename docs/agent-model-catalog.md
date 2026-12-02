@@ -80,6 +80,10 @@ absent from the loaded catalog to Default at save time, so removed ids don't
 strand their edit forms. Run the relevant server tests plus `pnpm run check`
 before opening a draft PR.
 
+## Antigravity
+
+Settings → Updates shows the official installer and checks Google's native release manifest. A verified user-owned `~/.local/bin/agy` can update in place. Sign in on the runner’s page or run `agy acp --login` on the runner. Set `DISPATCH_ANTIGRAVITY_BIN` to override discovery. Dispatch uses the signed-in subscription and does not report remaining quota. Version 1.5.21 advertised Gemini 4 Hydrogen and four thinking levels through ACP. The first-launch seed comes from the recorded session configuration in `apps/server/test/fixtures/antigravity/config-options.json`. To refresh it, initialize the installed CLI over ACP and inspect `session/new` without submitting a prompt. Account-reported options replace the seed. Restricted sessions use the CLI’s default permission mode. On resume, an unavailable model or effort falls back to the engine setting. Background-work reporting and steering are unavailable.
+
 ## Repeatable audit
 
 `pnpm tsx scripts/audit-agent-models.ts` re-verifies the whole catalog against

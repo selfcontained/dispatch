@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import { runnerEnginesKey } from "@/hooks/use-runner-engines";
 
 export const ENGINE_LOGIN_LABELS: Record<EngineLoginEngine, string> = {
+  antigravity: "Antigravity",
   claude: "Claude Code",
   codex: "Codex",
 };
@@ -23,7 +24,7 @@ export const ENGINE_LOGIN_LABELS: Record<EngineLoginEngine, string> = {
 export function isLoginEngine(
   type: string | null | undefined
 ): type is EngineLoginEngine {
-  return type === "claude" || type === "codex";
+  return type === "claude" || type === "codex" || type === "antigravity";
 }
 
 import { LOCAL_ENGINE_SCOPE, engineScopeQuery } from "@/lib/engine-management";

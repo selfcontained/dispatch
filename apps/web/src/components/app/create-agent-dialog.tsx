@@ -104,6 +104,18 @@ function CreateAgentDialogContent({
   });
 
   const [localProjectMode, setLocalProjectMode] = useState(false);
+  const accessCard = form.createType !== "opencode" && (
+    <OptionCard
+      label="Start in full access mode"
+      description="Skip permission prompts. Turn off to require approvals."
+    >
+      <Checkbox
+        checked={form.createFullAccess}
+        onCheckedChange={() => form.setCreateFullAccess((current) => !current)}
+      />
+    </OptionCard>
+  );
+
   return (
     <DialogContent
       aria-describedby={
@@ -259,21 +271,8 @@ function CreateAgentDialogContent({
                 createNewBranch={form.createNewBranch}
                 onCreateNewBranchChange={form.setCreateNewBranch}
               />
-
-              {form.createType !== "opencode" && (
-                <OptionCard
-                  label="Start in full access mode"
-                  description="Skip permission prompts. Turn off to require approvals."
-                >
-                  <Checkbox
-                    checked={form.createFullAccess}
-                    onCheckedChange={() =>
-                      form.setCreateFullAccess((current) => !current)
-                    }
-                  />
-                </OptionCard>
-              )}
             </DialogBody>
+            {accessCard}
             <CreateFailure error={form.submitError} />
             <DialogFooter
               start={
@@ -282,7 +281,7 @@ function CreateAgentDialogContent({
                   tabIndex={0}
                   disabled={
                     form.creating ||
-                    !form.locationReady ||
+                    !form.launchReady ||
                     (!form.createProjectId && !form.createCwd.trim())
                   }
                   data-testid="create-agent-with-context"
@@ -298,7 +297,7 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.locationReady}
+                disabled={!form.launchReady}
                 data-testid="create-agent-submit"
               >
                 Create agent
@@ -365,6 +364,9 @@ function CreateAgentDialogContent({
                 testIdPrefix="create-agent-context"
               />
             </DialogBody>
+            {form.compatibilityError && (
+              <Alert title={form.compatibilityError} />
+            )}
             <CreateFailure error={form.submitError} />
             <DialogFooter
               start={
@@ -387,7 +389,7 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.locationReady || form.contextDraftInvalid}
+                disabled={!form.launchReady || form.contextDraftInvalid}
                 data-testid="create-agent-context-submit"
               >
                 Create agent

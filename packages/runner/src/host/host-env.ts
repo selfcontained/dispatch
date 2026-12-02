@@ -1,3 +1,4 @@
+import { launchedBin } from "./engine-spec.js";
 import type { Req } from "@dispatch/runner-protocol/contract";
 import { MAX_INLINE_FIRST_TEXT_BYTES } from "@dispatch/runner-protocol";
 import { writeFile } from "node:fs/promises";
@@ -133,12 +134,6 @@ export function buildHostEnv(
     launch.bins && launchedBin(launch.engine, launch.bins)
   );
   return searchPath.withToolSearchPath(env);
-}
-
-function launchedBin(engine: AcpEngineId, bins: EngineBins): string | null {
-  if (engine === "claude") return bins.claudeBin;
-  if (engine === "codex") return bins.codexBin;
-  return bins.opencodeBin ?? null;
 }
 
 function atomicWrite(file: string, data: string) {

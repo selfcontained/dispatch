@@ -1398,6 +1398,7 @@ async function registerRoutes() {
     engineBins: {
       claude: config.claudeBin,
       codex: config.codexBin,
+      antigravity: config.antigravityBin,
       opencode: config.opencodeBin,
     },
   });
@@ -1422,6 +1423,7 @@ async function registerRoutes() {
         claude: config.claudeBin,
         codex: config.codexBin,
         opencode: config.opencodeBin,
+        antigravity: config.antigravityBin,
       },
     },
   });

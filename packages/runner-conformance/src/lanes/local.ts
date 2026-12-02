@@ -202,6 +202,7 @@ export async function startLocalLane(): Promise<Lane> {
           claudeBin: engine,
           codexBin: engine,
           opencodeBin: engine,
+          antigravityBin: engine,
           adapter: { bin: bun, args: [adapter] },
         },
       }),

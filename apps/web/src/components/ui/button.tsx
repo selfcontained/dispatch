@@ -10,6 +10,7 @@ import { Spinner } from "./spinner";
 export const touchTarget =
   "relative pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']";
 
+// Match the taller touch target with roomier horizontal padding in each text size.
 const textSize =
   "gap-1.5 [&>svg]:size-icon-md pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 const iconSize = "shrink-0 p-0";
@@ -43,9 +44,9 @@ const buttonVariants = cva(
         info: "",
       },
       size: {
-        xs: cn(textSize, "h-7 px-2 text-body-sm"),
-        sm: cn(textSize, "h-8 px-2 text-body-md"),
-        md: cn(textSize, "h-9 px-3 text-body-md"),
+        xs: cn(textSize, "h-7 px-2 text-body-sm pointer-coarse:px-4"),
+        sm: cn(textSize, "h-8 px-2 text-body-md pointer-coarse:px-4"),
+        md: cn(textSize, "h-9 px-3 text-body-md pointer-coarse:px-5"),
         "icon-xs": cn(iconSize, touchTarget, "size-6 [&>svg]:size-icon-sm"),
         "icon-sm": cn(
           iconSize,

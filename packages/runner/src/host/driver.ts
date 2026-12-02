@@ -263,18 +263,12 @@ function describeRpcError(
 } {
   if (!(err instanceof Error)) return { message: String(err) };
   if ((err as { code?: number }).code === -32000) {
-    const command =
-      engine === "claude"
-        ? "claude auth login"
-        : engine === "opencode"
-          ? "opencode auth login"
-          : "codex login";
-    const name =
-      engine === "claude"
-        ? "Claude"
-        : engine === "opencode"
-          ? "OpenCode"
-          : "Codex";
+    const [name, command] = {
+      claude: ["Claude", "claude auth login"],
+      codex: ["Codex", "codex login"],
+      opencode: ["OpenCode", "opencode auth login"],
+      antigravity: ["Antigravity", "agy acp --login"],
+    }[engine];
     return {
       message: `${name} sign-in required. Run \`${command}\` in a terminal on the machine running Dispatch, using the same OS account as the Dispatch server. Then restart this agent and resend your message.`,
       errorKind: AUTHENTICATION_REQUIRED,
@@ -619,8 +613,11 @@ export class AcpDriver {
         }
         if (params.update.sessionUpdate === "config_option_update") {
           config.options = params.update.configOptions ?? [];
-          // Publish the verified model once the OpenCode handshake succeeds.
-          if (engine.id === "opencode" && !this.live.has(launch.agentId))
+          // Publish native session settings after the handshake completes.
+          if (
+            (engine.id === "opencode" || engine.id === "antigravity") &&
+            !this.live.has(launch.agentId)
+          )
             return;
           this.emit({
             type: "config",
@@ -788,6 +785,7 @@ export class AcpDriver {
         typeof receipts === "object" &&
         (receipts as { promptReceipts?: unknown }).promptReceipts === true;
       steeringSupported =
+        engine.id !== "antigravity" &&
         !!steering &&
         typeof steering === "object" &&
         (steering as { supported?: unknown }).supported === true;
@@ -804,6 +802,13 @@ export class AcpDriver {
             },
           ]
         : [];
+      let modes: acp.SessionModeState | null | undefined;
+      const nativeLabel =
+        engine.id === "antigravity"
+          ? "Antigravity"
+          : engine.id === "opencode"
+            ? "OpenCode"
+            : null;
       let session: { sessionId: string; resumed: boolean } | null = null;
       if (launch.sessionId) {
         try {
@@ -815,12 +820,13 @@ export class AcpDriver {
             mcpServers,
             ...sessionMeta,
           });
+          modes = resumed.modes;
           config.options = resumed.configOptions ?? config.options;
           session = { sessionId: launch.sessionId, resumed: true };
         } catch (err) {
-          if (engine.id === "opencode") {
+          if (nativeLabel) {
             throw new Error(
-              `OpenCode could not resume the saved session. Retry to keep its context, or create a new agent to start fresh. ${describeRpcError(err, engine.id).message}`,
+              `${nativeLabel} could not resume the saved session. Retry to keep its context, or create a new agent to start fresh. ${describeRpcError(err, engine.id).message}`,
               { cause: err }
             );
           }
@@ -839,6 +845,7 @@ export class AcpDriver {
           mcpServers,
           ...sessionMeta,
         });
+        modes = res.modes;
         config.options = res.configOptions ?? config.options;
         session = { sessionId: res.sessionId, resumed: false };
       }
@@ -877,10 +884,44 @@ export class AcpDriver {
       if (engine.fullAccess.kind === "approval" && engine.id !== "opencode") {
         // Override saved/user default modes before accepting any prompt, including on resume.
         // Failure must fail startup, never silently run with broader permissions.
-        await conn.setSessionMode({
-          sessionId: session.sessionId,
-          modeId: engine.id === "claude" ? "default" : "read-only",
-        });
+        if (
+          engine.id === "antigravity" &&
+          !modes?.availableModes.some((mode) => mode.id === "default")
+        ) {
+          const mode = config.options.find(
+            (o) =>
+              o.type === "select" &&
+              o.category === "mode" &&
+              o.options.some((choice) =>
+                "options" in choice
+                  ? choice.options.some((value) => value.value === "default")
+                  : choice.value === "default"
+              )
+          );
+          if (!mode)
+            throw new Error(
+              "Antigravity does not offer the required default permission mode."
+            );
+          const result = await conn.setSessionConfigOption({
+            sessionId: session.sessionId,
+            configId: mode.id,
+            value: "default",
+          });
+          config.options = result.configOptions;
+          if (
+            config.options.find((o) => o.id === mode.id)?.currentValue !==
+            "default"
+          ) {
+            throw new Error(
+              "Antigravity did not apply the default permission mode."
+            );
+          }
+        } else {
+          await conn.setSessionMode({
+            sessionId: session.sessionId,
+            modeId: engine.id === "codex" ? "read-only" : "default",
+          });
+        }
       }
       return session;
     })();

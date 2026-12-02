@@ -21,6 +21,7 @@ const acp = require("@agentclientprotocol/sdk");
 
 function inferEngine(argv) {
   if (process.env.FAKE_ACP_ENGINE) return process.env.FAKE_ACP_ENGINE;
+  if (argv.includes("--process-per-session")) return "antigravity";
   if (process.env.CLAUDE_CODE_EXECUTABLE) return "claude";
   if (argv.includes("--dangerously-skip-permissions")) return "claude";
   if (argv.includes("--experimental-acp")) return "gemini";
@@ -29,6 +30,14 @@ function inferEngine(argv) {
 }
 const ENGINE = inferEngine(process.argv.slice(2));
 const PROFILE = {
+  antigravity: {
+    plan: null,
+    usage: true,
+    cost: false,
+    model: true,
+    nested: false,
+    ask: false,
+  },
   claude: {
     plan: "plan",
     usage: true,
@@ -118,10 +127,30 @@ const MODEL_OPTION = (current) => ({
     { value: "other-model", name: "Other model" },
   ],
 });
+const recordedOptions = require("../../apps/server/test/fixtures/antigravity/config-options.json");
+const settingsBySession = new Map();
+const fixtureDefaults = {
+  model: "fixture-default",
+  mode: "auto",
+  thought_level: "high",
+};
 const configOptions = (sessionId) =>
-  PROFILE.model
-    ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
-    : [];
+  ENGINE === "antigravity"
+    ? recordedOptions.map((o) => ({
+        ...o,
+        options:
+          o.id === "model"
+            ? [
+                ...o.options,
+                { value: "fixture-default", name: "Fixture default" },
+              ]
+            : o.options,
+        currentValue:
+          settingsBySession.get(sessionId)?.[o.id] ?? fixtureDefaults[o.id],
+      }))
+    : PROFILE.model
+      ? [MODEL_OPTION(modelBySession.get(sessionId) ?? "default-model")]
+      : [];
 
 const agent = {
   async initialize() {
@@ -182,6 +211,17 @@ const agent = {
     return {};
   },
   async setSessionConfigOption(params) {
+    if (ENGINE === "antigravity") {
+      const option = configOptions(params.sessionId).find(
+        (item) => item.id === params.configId
+      );
+      if (!option?.options.some((item) => item.value === params.value))
+        throw new Error("Unsupported setting value");
+      settingsBySession.set(params.sessionId, {
+        ...settingsBySession.get(params.sessionId),
+        [params.configId]: params.value,
+      });
+    }
     if (params.configId === "model")
       modelBySession.set(params.sessionId, params.value);
     return { configOptions: configOptions(params.sessionId) };
@@ -476,6 +516,13 @@ const agent = {
       for (const piece of streamLong
         ? [longReply(Number(streamLong[1]))]
         : [
+            ...(ENGINE === "antigravity"
+              ? [
+                  configOptions(params.sessionId)
+                    .map((o) => o.currentValue)
+                    .join(" / ") + "\n",
+                ]
+              : []),
             "You said: ",
             text.replace(/^[\s\S]*?--- DISPATCH CHAT[^\n]*\n/, ""),
           ]) {

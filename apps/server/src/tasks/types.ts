@@ -1,5 +1,5 @@
 import type { Location } from "../runners/saved-location.js";
-import type { Effort } from "@dispatch/shared";
+import type { CliAgentType, Effort } from "@dispatch/shared";
 /**
  * Task wire types — what the API returns and the web client reads. Kept
  * dependency-free so `apps/web` can `import type` them directly, the way
@@ -10,7 +10,7 @@ import type { Effort } from "@dispatch/shared";
  * current one is `assignedAgentId`.
  */
 
-export type TaskAgentType = "claude" | "codex" | "opencode";
+export type TaskAgentType = CliAgentType;
 
 /** What a column does when a task enters it: launch a template for it. */
 export type TaskColumnTrigger = {

@@ -1,4 +1,4 @@
-import { Bot } from "lucide-react";
+import { Bot, Orbit } from "lucide-react";
 import { siClaude } from "simple-icons";
 
 import { cn } from "@/lib/utils";
@@ -13,8 +13,14 @@ const CODEX_LOGO_PATH =
 
 function normalizeAgentType(
   type?: string | null
-): "codex" | "claude" | "opencode" | "unknown" {
-  if (type === "claude" || type === "codex" || type === "opencode") return type;
+): "codex" | "claude" | "opencode" | "antigravity" | "unknown" {
+  if (
+    type === "antigravity" ||
+    type === "claude" ||
+    type === "codex" ||
+    type === "opencode"
+  )
+    return type;
   return "unknown";
 }
 
@@ -34,6 +40,12 @@ export function AgentTypeIcon({
   const baseClass =
     "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-xs border border-border bg-surface-subtle text-muted-foreground";
 
+  if (normalizedType === "antigravity")
+    return (
+      <span className={cn(baseClass, className)} aria-label="Antigravity agent">
+        <Orbit className="h-3.5 w-3.5" aria-hidden="true" />
+      </span>
+    );
   if (normalizedType === "unknown" || normalizedType === "opencode") {
     return (
       <span className={cn(baseClass, className)} aria-label={`${label} agent`}>
