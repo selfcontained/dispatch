@@ -328,7 +328,7 @@ describe("agent host", () => {
         engine: "antigravity",
         fullAccess: false,
       });
-      const first = runtime.prompt(id, "sleep:1500 root work", post(1, "a"));
+      const first = runtime.prompt(id, "sleep:5000 root work", post(1, "a"));
       await first.accepted;
       await until(() =>
         seen.some(({ event }) => text(event).includes("requested delay"))

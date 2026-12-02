@@ -1308,9 +1308,12 @@ export class AcpDriver {
    *
    * The engine sends nothing that names the follow-up when the model reads
    * it, and does not advertise Dispatch's receipt extension, so this never
-   * claims a pickup. The previous request settling is the handoff: until
+   * claims a pickup. The previous request answering is the handoff: until
    * then the follow-up is not known to be in. A follow-up the engine refuses
-   * before that is declined and goes out as the next ordinary turn.
+   * before that is declined and goes out as the next ordinary turn. If the
+   * previous request fails instead, the follow-up's own request decides: an
+   * answer means the engine took it, a failure fails it (it may have reached
+   * the engine, so it is never resent).
    */
   private async steerByPrompt(
     agentId: string,
@@ -1327,24 +1330,34 @@ export class AcpDriver {
     // prompt() owns the outcome once this is the tail; never leave it unhandled.
     request.catch(() => {});
     entry.turnRequest = request;
-    const settled = (p: Promise<unknown>) =>
-      p.then(
-        () => true,
-        () => true
-      );
+    const own = request.then(
+      () => "handoff" as const,
+      (error: unknown) => ({ error })
+    );
+    const exited = entry.exited.then(() => "exited" as const);
     const first = await Promise.race([
-      settled(previous).then(() => "handoff" as const),
-      request.then(
+      previous.then(
         () => "handoff" as const,
-        (error: unknown) => ({ error })
+        () => "failed" as const
       ),
-      entry.exited.then(() => "exited" as const),
+      own,
+      exited,
     ]);
-    if (first === "exited") {
-      // A request may have reached the engine; the caller must not resend it.
-      throw new Error("the agent exited before the steering prompt was taken");
-    }
-    if (first !== "handoff") {
+    // A request may have reached the engine; the caller must not resend it.
+    const exitedError = () =>
+      new Error("the agent exited before the steering prompt was taken");
+    if (first === "exited") throw exitedError();
+    if (first === "failed") {
+      // The turn failed under the follow-up. prompt() follows the tail on
+      // to this request, whose own answer settles the turn.
+      const outcome = await Promise.race([own, exited]);
+      if (outcome === "exited") throw exitedError();
+      if (outcome !== "handoff") {
+        throw new Error(
+          `The turn failed before the agent took this message: ${describeRpcError(outcome.error, entry.engine).message}`
+        );
+      }
+    } else if (first !== "handoff") {
       if (entry.turnRequest === request) entry.turnRequest = previous;
       this.opts.logger.warn(
         {
@@ -1483,17 +1496,25 @@ export class AcpDriver {
       }
       entry.turnRequest = dispatched;
       onAccepted?.();
-      let current = dispatched;
-      let res = await Promise.race([current, gone]);
-      let usage = res.usage ?? undefined;
       // Each follow-up steered in by prompt takes over the turn; it settles
-      // with the last of them.
-      while (entry.turnRequest && entry.turnRequest !== current) {
+      // with the last of them, even when an earlier request failed under it.
+      let current = dispatched;
+      let res: acp.PromptResponse | undefined;
+      let usage: DriverUsage | undefined;
+      for (;;) {
+        try {
+          res = await Promise.race([current, gone]);
+          usage = addUsage(usage, res.usage ?? undefined);
+        } catch (err) {
+          if (exited || !entry.turnRequest || entry.turnRequest === current)
+            throw err;
+          res = undefined;
+        }
+        if (!entry.turnRequest || entry.turnRequest === current) break;
         current = entry.turnRequest;
-        res = await Promise.race([current, gone]);
-        usage = addUsage(usage, res.usage ?? undefined);
       }
       entry.turnRequest = null;
+      if (!res) throw new Error("the turn ended without an answer");
       // A rejected prompt may never have entered the engine's history. Keep
       // launch context pending until a prompt succeeds so a retry gets it too.
       if (guidance) entry.firstPromptAppend = null;

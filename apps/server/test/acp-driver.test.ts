@@ -1626,6 +1626,78 @@ describe("Antigravity steering by prompt", () => {
     }
   });
 
+  it.each([true, false])(
+    "follows a follow-up past an in-flight request that fails (follow-up answers=%s)",
+    async (answers) => {
+      let failFirst!: () => void;
+      let endFollowUp!: () => void;
+      const first = new Promise<void>((r) => (failFirst = r));
+      const followUp = new Promise<void>((r) => (endFollowUp = r));
+      const fake = createFakeAcpAgent({
+        turn: async (text) => {
+          if (text === "work") {
+            await first;
+            throw new Error("boom");
+          }
+          await followUp;
+          if (!answers) throw new Error("also failed");
+          return { stopReason: "end_turn", usage: recordedUsage[1]! };
+        },
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((event) => events.push(event));
+      await driver.start(launch({}, "antigravity"));
+      try {
+        const turn = driver.prompt("agt_1", "work");
+        turn.catch(() => {});
+        await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+        const steering = driver.steer("agt_1", "follow-up", chat(2));
+        steering.catch(() => {});
+        await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(2));
+        failFirst();
+        await new Promise((r) => setTimeout(r, 20));
+        // The turn stays open on the follow-up's request; nothing claimed yet.
+        expect(lifecycle(events)).toHaveLength(1);
+        endFollowUp();
+        if (answers) {
+          expect(await steering).toBe("injected");
+          await turn;
+          expect(lifecycle(events)).toEqual([
+            expect.objectContaining({ state: "started" }),
+            {
+              type: "steered",
+              agentId: "agt_1",
+              text: "follow-up",
+              source: chat(2),
+            },
+            {
+              type: "turn",
+              agentId: "agt_1",
+              state: "settled",
+              stopReason: "end_turn",
+              usage: recordedUsage[1],
+            },
+          ]);
+        } else {
+          // It may have reached the engine: failed, never declined for resend.
+          await expect(steering).rejects.toThrow(/also failed/);
+          await expect(turn).rejects.toThrow(/also failed/);
+          expect(lifecycle(events)).toMatchObject([
+            { state: "started" },
+            { state: "settled", error: expect.stringMatching(/also failed/) },
+          ]);
+        }
+        expect(fake.seen.prompts).toEqual(["work", "follow-up"]);
+        expect(await driver.steer("agt_1", "after")).toBe("promptRequired");
+      } finally {
+        failFirst();
+        endFollowUp();
+        await driver.stop("agt_1");
+      }
+    }
+  );
+
   it("fails a follow-up the engine dies before taking, and never resends it", async () => {
     const fake = createFakeAcpAgent({
       // A hung engine: neither request is ever answered.
