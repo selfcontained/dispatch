@@ -276,7 +276,17 @@
         "apps/server/test/workspace-prep-real.test.ts",
         "apps/server/test/helpers/checkout-workload.ts",
         "apps/server/test/helpers/checkout-inspection.ts",
-        "apps/server/test/helpers/default-branch-files.ts"
+        "apps/server/test/helpers/default-branch-files.ts",
+        "packages/runner-utils/**",
+        "apps/server/src/shared/lib/compare-semver.ts",
+        "apps/server/src/shared/lib/error-message.ts",
+        "apps/server/src/shared/lib/resolve-tilde.ts",
+        "apps/server/src/shared/mac-path-privacy.ts",
+        "apps/server/test/helpers/checkout-runner.ts",
+        "apps/server/test/helpers/child-recovery.ts",
+        "apps/server/test/helpers/engine-runner.ts",
+        "apps/server/test/helpers/enrolled-runner-mocks.ts",
+        "apps/server/test/helpers/real-repository.ts"
       ],
       "personas": ["agent-runtime-owner"]
     },
@@ -669,7 +679,10 @@
         "packages/runner/src/workload/files/workspace-directory.ts",
         "packages/runner/src/workload/files/workspace-file-index.ts",
         "packages/runner/src/workload/files/workspace-ignore.ts",
-        "packages/runner/src/workload/files/workspace-view.ts"
+        "packages/runner/src/workload/files/workspace-view.ts",
+        "packages/runner-utils/src/files/**",
+        "packages/runner-utils/src/shared/file-types.ts",
+        "packages/runner-utils/src/shared/file-media.ts"
       ],
       "personas": ["workspace-files-owner"]
     },
