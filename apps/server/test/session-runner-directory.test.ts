@@ -138,26 +138,32 @@ it("preserves Local host-failure log formatting without changing raw log calls o
   ).rejects.toThrow("cannot read log");
 });
 
-it.each([
-  ["host_gone", RunnerHostGone],
-  ["unavailable", RunnerUnavailable],
-  ["unknown_outcome", RunnerAcknowledgementLost],
-  ["fenced", RunnerUpdateFenced],
-] as const)(
-  "keeps enrolled %s translation at the carrier boundary",
-  async (code, ErrorType) => {
-    const call = vi.fn(async () => {
-      throw new RunnerCallError({ code, message: code });
-    });
-    const runner = sessionRunnerDirectory(
-      { remote: { available: () => true, call } as never },
-      watch
-    ).for(placementForRunner("r1"));
-    await expect(
-      runner.call("session.alive", { session })
-    ).rejects.toBeInstanceOf(ErrorType);
-  }
-);
+for (const placement of [controllerPlacement, placementForRunner("r1")]) {
+  it.each([
+    ["host_gone", RunnerHostGone],
+    ["unavailable", RunnerUnavailable],
+    ["unknown_outcome", RunnerAcknowledgementLost],
+    ["fenced", RunnerUpdateFenced],
+  ] as const)(
+    `keeps session %s translation at the carrier boundary (${placement.runner})`,
+    async (code, ErrorType) => {
+      const call = vi.fn(async () => {
+        throw new RunnerCallError({ code, message: code });
+      });
+      const runner = sessionRunnerDirectory(
+        {
+          child: () => ({ call }) as never,
+          remote: { available: () => true, call } as never,
+        },
+        watch
+      ).for(placement);
+      await expect(
+        runner.call("session.alive", { session })
+      ).rejects.toBeInstanceOf(ErrorType);
+      expect(call).toHaveBeenCalledTimes(1);
+    }
+  );
+}
 
 it("distinguishes a disabled remote service from a restarting Local child", async () => {
   const directory = sessionRunnerDirectory({}, watch);
@@ -167,7 +173,7 @@ it("distinguishes a disabled remote service from a restarting Local child", asyn
   expect(remote.enabled).toBe(false);
   await expect(
     local.call("session.list", { owner: null })
-  ).rejects.toMatchObject({ code: "unavailable" });
+  ).rejects.toBeInstanceOf(RunnerUnavailable);
   await expect(
     remote.call("session.list", { owner: null })
   ).rejects.toBeInstanceOf(RunnerUnavailable);

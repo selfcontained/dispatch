@@ -26,7 +26,7 @@ import {
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 export { operationChannel } from "@dispatch/runner-client/session";
 import { childProcessEnv } from "../shared/process/child-environment.js";
-import { LOCAL_RUNNER_ID, controllerPlacement } from "./placement.js";
+import { LOCAL_RUNNER_ID } from "./placement.js";
 import {
   createLocalCheckoutRunner as createLocalCheckoutClient,
   type CheckoutSession,
@@ -48,9 +48,7 @@ export {
   type SessionFileBlob,
 } from "@dispatch/runner-client/session-files";
 
-/** The update hold belongs to the controller process, across child restarts. */
-
-/** Compose the Local transport with this controller's native ports and errors. */
+/** Compose the Local child transport with controller metadata. */
 export function createLocalCheckoutRunner(
   agent: CheckoutSession | undefined,
   description: RunnerDescription,
@@ -242,8 +240,8 @@ export function createLocalRunnerFence(input: {
 /**
  * Start this app's local runner as a child (`<this executable> local-runner`)
  * and keep it running: exact build handshake, EOF lifeline, restart with
- * backoff. It never blocks start-up, and nothing is routed through it yet:
- * if it cannot start, the app logs, backs off and retries.
+ * backoff. If it cannot start, operations report unavailable while the
+ * supervisor logs, backs off and retries.
  */
 export function startLocalRunnerProcess(options: {
   stateRoot: string;
@@ -341,7 +339,7 @@ export function startLocalRunnerProcess(options: {
         runner.setEndpoint({ socket: ready.socket, nonce: ready.nonce });
         // A frozen child stores nothing; `thaw` sends the import instead.
         if (!ready.frozen) void importBindings(state.runner);
-        // A start-up self-check over the socket; nothing else uses it yet.
+        // A start-up self-check over the same operation socket.
         const signal = AbortSignal.timeout(10_000);
         void Promise.all([
           runner.call("runner.describe", {}, { signal }),

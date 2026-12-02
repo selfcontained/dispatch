@@ -35,12 +35,6 @@ export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
 
 export type CheckoutCommandRunners = {
-  /**
-   * The app's local runner. Checkout commands no longer go through it (T14):
-   * they run in the child or the workload. Callers still pass it; it leaves
-   * with the in-process fallback (T18).
-   */
-  local?: unknown;
   remote?: RemoteRunnerService;
   /** The local runner child, once the app has started it. */
   child?: () => Runner | undefined;

@@ -1,4 +1,3 @@
-import type { InPlaceFile } from "@dispatch/runner-protocol/in-process";
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { posix, basename } from "node:path";
@@ -90,29 +89,14 @@ export function takeSessionFileBytes(blob: string): Buffer | undefined {
   return bytes;
 }
 
-const IN_PLACE_PREFIX = "dispatch-session-file-in-place:";
-const inPlaceReads = new Map<string, InPlaceFile<Buffer>>();
-
-/** Consume either a transport-owned in-place reference, native bytes, or wire base64. */
+/** Consume bytes received from a runner transport, or an inline wire blob. */
 export function readSessionFileBlob(blob: string): Promise<Buffer> {
-  const file = inPlaceReads.get(blob);
-  if (file) {
-    inPlaceReads.delete(blob);
-    return file.read();
-  }
-  if (blob.startsWith(IN_PLACE_PREFIX))
-    return Promise.reject(
-      new RunnerCallError({ code: "invalid", message: "Unknown session file." })
-    );
   return Promise.resolve(
     takeSessionFileBytes(blob) ?? Buffer.from(blob, "base64")
   );
 }
 
-type SessionFileDownload = { name: string; digest: string } & (
-  | { bytes: Buffer }
-  | { inPlace: InPlaceFile<Buffer> }
-);
+type SessionFileDownload = { name: string; digest: string; bytes: Buffer };
 
 /** Transport-owned I/O; callers and reference deduplication are shared. */
 export type SessionFileTransfer = {
@@ -162,16 +146,11 @@ export function withSessionFiles(
           input as Req<"files.get">,
           options?.signal
         );
-        let blob: string;
-        if ("inPlace" in result) {
-          blob = IN_PLACE_PREFIX + randomUUID();
-          inPlaceReads.set(blob, result.inPlace);
-        } else blob = sessionFileBytesBlob(result.bytes);
         return {
           name: result.name,
-          size: "inPlace" in result ? result.inPlace.size : result.bytes.length,
+          size: result.bytes.length,
           digest: result.digest,
-          blob,
+          blob: sessionFileBytesBlob(result.bytes),
         } as Res<K>;
       }
       const put = input as Req<"files.put">;

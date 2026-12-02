@@ -1,7 +1,7 @@
+import { engineRunner } from "./helpers/engine-runner.js";
 import {
   fixtureEngineActions,
   type FixtureEngineDeps,
-  type RunnerEngineTransport,
 } from "./helpers/engine-actions.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -291,13 +291,14 @@ describe("engine login routes", () => {
       app,
       new EngineManager({
         local: {
-          engines: localEngineCalls(
-            () => undefined,
-            localEngineWorkload({
-              claude: missing,
-              codex: missing,
-              opencode: missing,
-            })
+          engines: localEngineCalls(() =>
+            engineRunner(
+              localEngineWorkload({
+                claude: missing,
+                codex: missing,
+                opencode: missing,
+              })
+            )
           ),
           updates: {} as never,
         },

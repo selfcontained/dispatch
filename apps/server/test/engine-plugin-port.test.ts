@@ -1,3 +1,4 @@
+import { engineRunner } from "./helpers/engine-runner.js";
 import { describe, expect, it, vi } from "vitest";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
@@ -36,7 +37,7 @@ function fixture() {
 describe("plugin operations through the engine port", () => {
   it("retains every failure field through in-process operations and the main adapter", async () => {
     const { port, plugins, result } = fixture();
-    const calls = localEngineCalls(() => undefined, port);
+    const calls = localEngineCalls(() => engineRunner(port));
     const checker = runnerPluginChecker(calls);
     expect(await checker.getStatus("codex", { forceRefresh: true })).toEqual(
       status
@@ -53,7 +54,7 @@ describe("plugin operations through the engine port", () => {
     const { port, plugins, result } = fixture();
     const call = vi.fn(async () => ({ ...status, actions: ["update"] }));
     const child = { connection: { state: "ready" }, call } as unknown as Runner;
-    const checker = runnerPluginChecker(localEngineCalls(() => child, port));
+    const checker = runnerPluginChecker(localEngineCalls(() => child));
     expect(await checker.getStatus("codex")).toEqual(status);
     expect(call).toHaveBeenCalledWith(
       "engine.plugin.status",
@@ -64,7 +65,7 @@ describe("plugin operations through the engine port", () => {
       },
       // One attempt: a child that cannot answer is not waited for. The read's
       // deadline is the adapter's own, not the transport's.
-      expect.objectContaining({ wait: false, timeoutMs: null })
+      expect.objectContaining({ wait: false })
     );
     expect(plugins.getStatus).not.toHaveBeenCalled();
     call.mockRejectedValue(
@@ -73,8 +74,10 @@ describe("plugin operations through the engine port", () => {
         message: "Fixture disconnected",
       })
     );
-    expect(await checker.install("codex")).toEqual(result);
-    expect(plugins.install).toHaveBeenCalledOnce();
+    await expect(checker.install("codex")).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    expect(plugins.install).not.toHaveBeenCalled();
     port.close();
   });
   it("never starts a second engine session: a deferred model lookup at the child is waited for, and made here once only when its connection is lost", async () => {
@@ -91,7 +94,7 @@ describe("plugin operations through the engine port", () => {
         })
     );
     const child = { connection: { state: "ready" }, call } as unknown as Runner;
-    const calls = localEngineCalls(() => child, here);
+    const calls = localEngineCalls(() => child);
     const lookup = calls.call("engine.models", { engine: "codex" } as never);
     // The child's engine session may be running: nothing starts here.
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -100,37 +103,13 @@ describe("plugin operations through the engine port", () => {
       [
         "engine.models",
         { engine: "codex" },
-        expect.objectContaining({ wait: false, timeoutMs: null }),
+        expect.objectContaining({ wait: false }),
       ],
     ]);
     // The child went (its connection lost): it is not running it any more.
     lose(new RunnerCallError({ code: "unknown_outcome", message: "lost" }));
-    await lookup;
-    expect(models).toHaveBeenCalledOnce();
-  });
-
-  it("a caller's abort after the fallback here has started rejects at once", async () => {
-    let started: () => void = () => {};
-    const running = new Promise<void>((resolve) => (started = resolve));
-    const here = {
-      pluginStatus: vi.fn(() => {
-        started();
-        return new Promise(() => {});
-      }),
-    } as unknown as EngineWorkload;
-    const controller = new AbortController();
-    const calls = localEngineCalls(() => undefined, here);
-    const status = calls.call(
-      "engine.plugin.status",
-      { engine: "codex", plugin: "dispatch@dispatch", refresh: false },
-      { signal: controller.signal }
-    );
-    const rejected = expect(status).rejects.toMatchObject({
-      code: "cancelled",
-    });
-    await running;
-    controller.abort();
-    await rejected;
+    await expect(lookup).rejects.toMatchObject({ code: "unknown_outcome" });
+    expect(models).not.toHaveBeenCalled();
   });
 
   it.each(["engine.update.release", "engine.plugin.apply"] as const)(
@@ -147,7 +126,7 @@ describe("plugin operations through the engine port", () => {
         connection: { state: "ready" },
         call,
       } as unknown as Runner;
-      const calls = localEngineCalls(() => child, port);
+      const calls = localEngineCalls(() => child);
       const input =
         op === "engine.update.release"
           ? { operationId: "fixture" }

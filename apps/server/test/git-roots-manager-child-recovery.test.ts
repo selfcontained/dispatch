@@ -1,5 +1,3 @@
-// Register the workload mock before imports that construct the local runner.
-import { fallback } from "./helpers/recovery-workload-mock.js";
 import {
   recoveryRepository,
   recoveryChild,
@@ -13,16 +11,9 @@ import {
   sessionFromWire,
   pathFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+
+import { readFile, rm, writeFile } from "node:fs/promises";
+
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -56,7 +47,6 @@ it("manager roots read identically when a bound child dies during its Git comman
       agent as never,
       { kind: "roots" }
     );
-  const native = vi.spyOn(fallback.workload!, "run");
   const healthy = await recoveryChild(root, "healthy");
   let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
   const marker = join(root, "git-pid");
@@ -72,7 +62,6 @@ it("manager roots read identically when a bound child dies during its Git comman
         repositoryRoot: repo,
       })
     );
-    expect(native).not.toHaveBeenCalled();
     const enable = join(root, "block-git");
     interrupted = await recoveryChild(
       root,
@@ -89,14 +78,17 @@ it("manager roots read identically when a bound child dies during its Git comman
       { timeout: 5_000 }
     );
     kill(childPid);
-    expect(await pending).toEqual(expected);
-    expect(native).toHaveBeenCalledTimes(1);
-    expect(native.mock.calls[0][0]).toBe(op);
+    await expect(pending).rejects.toMatchObject({ statusCode: 503 });
+    await expect(read(interrupted)).rejects.toMatchObject({ statusCode: 503 });
+    await interrupted.stop();
+    interrupted = startTestLocalRunner(join(root, "interrupted"));
+    await interrupted.ready();
+    await interrupted.session.call("runner.describe", {});
+    expect(await read(interrupted)).toEqual(expected);
   } finally {
     await stopBlockedGit(marker);
     await interrupted?.stop();
     await healthy.stop();
-    native.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });

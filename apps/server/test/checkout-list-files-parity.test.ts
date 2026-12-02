@@ -1,4 +1,3 @@
-import { inProcessPorts } from "../src/runners/in-process.js";
 /*
  * A local agent's checkout file listing (`listFiles`, owner reviews' and
  * personas' reads) answers as main's in-process `inspectCheckout` does, with
@@ -19,7 +18,7 @@ import {
   pathFromWire,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import { inspectAgentCheckout } from "../src/agents/checkout-runner.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -111,24 +110,16 @@ afterAll(async () => {
 });
 
 describe("listFiles for a local agent", () => {
-  it.each(paths)(
-    "%j answers as main's in-process read, with no child",
-    async (path) => {
-      expect(await now(path)).toEqual(await main(repo, path));
-    }
-  );
-
   it.each(paths)("%j answers as main's, from a real child", async (path) => {
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      expect(await now(path, viaChild)).toEqual(await main(repo, path));
-    } finally {
-      here.mockRestore();
-    }
+    expect(await now(path, viaChild)).toEqual(await main(repo, path));
   });
 
   it("lists the moved workspace, as main lists the agent's current folder", async () => {
-    expect(await now("notes", undefined, moved)).toEqual(
+    await child.session.call("workspace.select", {
+      session: sessionFromWire(agentId),
+      path: pathFromWire(moved),
+    });
+    expect(await now("notes", viaChild, moved)).toEqual(
       await main(moved, "notes")
     );
     expect(await now("notes", viaChild, moved)).toEqual(
@@ -149,12 +140,11 @@ describe("listFiles for a local agent", () => {
 
 describe("listFiles through the agent's runner", () => {
   it("is served by a healthy child: nothing runs here", async () => {
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      expect(await now("src", viaChild)).toEqual(await main(repo, "src"));
-      expect(here).not.toHaveBeenCalled();
-    } finally {
-      here.mockRestore();
-    }
+    await child.session.call("workspace.select", {
+      session: sessionFromWire(agentId),
+      path: null,
+    });
+
+    expect(await now("src", viaChild)).toEqual(await main(repo, "src"));
   });
 });

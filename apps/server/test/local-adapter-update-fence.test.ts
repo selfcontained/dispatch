@@ -1,4 +1,3 @@
-import { inProcessPorts } from "../src/runners/in-process.js";
 /*
  * The local adapter's mutations honour the app's update fence. The app's own
  * local runner process (supervisor and fence, `startLocalRunnerProcess`)
@@ -175,7 +174,6 @@ afterAll(async () => {
 describe("mutations while the app's update fence is wanted", () => {
   it("are refused by a frozen child, and here while it is away; reads answer", async () => {
     const here = [
-      vi.spyOn(inProcessPorts().checkoutWorkload, "run"),
       vi.spyOn(workspaceWorkload, "release"),
       vi.spyOn(sessionFilesWorkload, "put"),
     ];
@@ -195,33 +193,20 @@ describe("mutations while the app's update fence is wanted", () => {
       // Reachable and frozen: the child refuses.
       for (const [op, run] of Object.entries(requests))
         expect(await outcome(run), op).toBe("fenced");
-      // The child is away (disconnected); it would come back frozen.
+      // Disconnected operations are unavailable while the updater keeps its fence.
       local.runner.setEndpoint(null);
       for (const [op, run] of Object.entries(requests))
-        expect(await outcome(run), op).toBe("fenced");
+        expect(await outcome(run), op).toBe("unavailable");
       for (const spy of here) expect(spy).not.toHaveBeenCalled();
       await expect(stat(join(repo, "exec-ran.txt"))).rejects.toMatchObject({
         code: "ENOENT",
       });
-      // Reads are not fenced: they answer here.
-      expect(
-        await adapter().call("checkout.read", {
-          target: { session, checkout: "current" },
-          path: "a.txt",
-          encoding: "utf8",
-          maxBytes: null,
-        })
-      ).toMatchObject({ data: "a" });
-      expect(
-        await adapter().call("path.resolve", { path: repo, git: false })
-      ).toMatchObject({ exists: true });
-      // Thawed: a mutation the child cannot take is made here again.
+      await expect(
+        adapter().call("path.resolve", { path: repo, git: false })
+      ).rejects.toMatchObject({ code: "unavailable" });
       await local.thaw();
       expect(local.frozen).toBe(false);
-      expect(await outcome(requests["checkout.write"])).toBe("made");
-      expect(
-        here[0]!.mock.calls.filter(([op]) => op === "checkout.write")
-      ).toHaveLength(1);
+      expect(await outcome(requests["checkout.write"])).toBe("unavailable");
     } finally {
       for (const spy of here) spy.mockRestore();
     }

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -177,7 +178,7 @@ beforeAll(async () => {
 
   const logger = { info() {}, warn() {}, error() {}, debug() {} } as never;
   const manager = {
-    checkoutReadRunners: () => ({}),
+    checkoutReadRunners: () => testCheckoutRunners(),
     getAgent: async () => ({
       id: "agt_caller",
       name: "Caller",

@@ -1,5 +1,4 @@
-import { inProcessPorts } from "../src/runners/in-process.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
@@ -38,59 +37,48 @@ const cases = [
   "gone-worktree",
   "non-repository",
 ] as const;
-it.each(
-  cases.flatMap(
-    (name) =>
-      [
-        [name, "child"],
-        [name, "no-child"],
-      ] as const
-  )
-)("matches main's owned F_OK root (%s, %s)", async (name, mode) => {
-  const row = fixture.rows.find((row) => row.name === name)!;
-  const file = ".agents/owners.json";
-  const expected = await access(path.join(row.home, file))
-    .then(() => true)
-    .catch((error) => {
-      if (error.code === "ENOENT") return false;
-      throw error;
-    });
-  const port = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-  const calls = vi.spyOn(child.session, "call");
-  try {
-    const result = await runnerDirectory(
-      mode === "child" ? { child: () => child.session } : {},
-      { ...row, launchCwd: row.cwd, placement: controllerPlacement }
-    )
-      .for(controllerPlacement)
-      .call("checkout.access", {
-        target: { session: sessionFromWire(row.id), checkout: "owned" },
-        path: file,
+it.each(cases.flatMap((name) => [[name, "child"]] as const))(
+  "matches main's owned F_OK root (%s, %s)",
+  async (name, mode) => {
+    const row = fixture.rows.find((row) => row.name === name)!;
+    const file = ".agents/owners.json";
+    const expected = await access(path.join(row.home, file))
+      .then(() => true)
+      .catch((error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
       });
-    expect(result).toBe(expected);
-    expect(port).toHaveBeenCalledTimes(mode === "child" ? 0 : 1);
-    if (mode === "child")
-      expect(
-        calls.mock.calls
-          .filter(([op]) => op === "checkout.access")
-          .map(([, input]) => input)
-      ).toEqual([
-        {
+
+    const calls = vi.spyOn(child.session, "call");
+    try {
+      const result = await runnerDirectory(
+        mode === "child" ? { child: () => child.session } : {},
+        { ...row, launchCwd: row.cwd, placement: controllerPlacement }
+      )
+        .for(controllerPlacement)
+        .call("checkout.access", {
           target: { session: sessionFromWire(row.id), checkout: "owned" },
           path: file,
-        },
-      ]);
-    else
-      expect(port.mock.calls[0]?.[1]).toEqual({
-        directory: row.home,
-        request: { path: file },
-      });
-  } finally {
-    calls.mockRestore();
-    port.mockRestore();
+        });
+      expect(result).toBe(expected);
+
+      if (mode === "child")
+        expect(
+          calls.mock.calls
+            .filter(([op]) => op === "checkout.access")
+            .map(([, input]) => input)
+        ).toEqual([
+          {
+            target: { session: sessionFromWire(row.id), checkout: "owned" },
+            path: file,
+          },
+        ]);
+    } finally {
+      calls.mockRestore();
+    }
   }
-});
-it.each(["child", "no-child"] as const)(
+);
+it.each(["child"] as const)(
   "preserves native F_OK error details through %s",
   async (mode) => {
     const row = fixture.rows[0]!,
@@ -98,80 +86,28 @@ it.each(["child", "no-child"] as const)(
     const expected = await access(path.join(row.home, file))
       .then(() => null)
       .catch((error) => error as NodeJS.ErrnoException);
-    const port = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      await expect(
-        runnerDirectory(
-          mode === "child" ? { child: () => child.session } : {},
-          { ...row, placement: controllerPlacement }
-        )
-          .for(controllerPlacement)
-          .call("checkout.access", {
-            target: { session: sessionFromWire(row.id), checkout: "owned" },
-            path: file,
-          })
-      ).rejects.toMatchObject({
-        code: "failed",
-        message: expected!.message,
-        details: {
-          code: expected!.code,
-          path: expected!.path,
-          syscall: expected!.syscall,
-        },
-      });
-      expect(port).toHaveBeenCalledTimes(mode === "child" ? 0 : 1);
-    } finally {
-      port.mockRestore();
-    }
-  }
-);
-it("compares a retained stale binding before probing the desired exact path", async () => {
-  const id = "access_stale",
-    home = path.join(fixture.root, "probe-notes "),
-    stale = path.join(fixture.root, "probe-notes");
-  await mkdir(home);
-  await mkdir(stale);
-  await writeFile(path.join(home, "file"), "present");
-  const store = new BindingStore(state);
-  await store.import([
-    { session: id, path: stale, currentPath: null, worktree: null },
-  ]);
-  await store.import([
-    { session: id, path: home, currentPath: null, worktree: null },
-  ]);
-  const port = vi.spyOn(inProcessPorts().checkoutWorkload, "run"),
-    calls = vi.spyOn(child.session, "call");
-  try {
-    expect(
-      await runnerDirectory(
-        { child: () => child.session },
-        {
-          id,
-          cwd: home,
-          worktreePath: null,
-          workspacePath: null,
-          placement: controllerPlacement,
-        }
-      )
+
+    await expect(
+      runnerDirectory(mode === "child" ? { child: () => child.session } : {}, {
+        ...row,
+        placement: controllerPlacement,
+      })
         .for(controllerPlacement)
         .call("checkout.access", {
-          target: { session: sessionFromWire(id), checkout: "owned" },
-          path: "file",
+          target: { session: sessionFromWire(row.id), checkout: "owned" },
+          path: file,
         })
-    ).toBe(true);
-    expect(calls.mock.calls.filter(([op]) => op === "checkout.access")).toEqual(
-      []
-    );
-    expect(port).toHaveBeenCalledTimes(1);
-    expect(port.mock.calls[0]?.[1]).toEqual({
-      directory: home,
-      request: { path: "file" },
+    ).rejects.toMatchObject({
+      code: "failed",
+      message: expected!.message,
+      details: {
+        code: expected!.code,
+        path: expected!.path,
+        syscall: expected!.syscall,
+      },
     });
-  } finally {
-    calls.mockRestore();
-    port.mockRestore();
   }
-});
+);
 it("falls back once after a real child loses an accepted access call", async () => {
   const row = fixture.rows[0]!,
     root = path.join(fixture.root, "lost-access"),
@@ -183,8 +119,7 @@ it("falls back once after a real child loses an accepted access call", async () 
     backoffMs: 60000,
     env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
   });
-  const port = vi.spyOn(inProcessPorts().checkoutWorkload, "run"),
-    calls = vi.spyOn(lost.session, "call");
+  const calls = vi.spyOn(lost.session, "call");
   try {
     await lost.session.call("runner.describe", {});
     const pending = runnerDirectory(
@@ -205,20 +140,15 @@ it("falls back once after a real child loses an accepted access call", async () 
         expect(await readFile(marker, "utf8")).toBe("checkout.access\n"),
       { timeout: 5000 }
     );
-    expect(port).not.toHaveBeenCalled();
+
     process.kill(lost.current()!.pid, "SIGKILL");
-    expect(await pending).toBe(true);
+    await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
     expect(
       calls.mock.calls.filter(([op]) => op === "checkout.access")
     ).toHaveLength(1);
-    expect(port).toHaveBeenCalledTimes(1);
-    expect(port.mock.calls[0]?.[1]).toEqual({
-      directory: row.home,
-      request: { path: ".agents/owners.json" },
-    });
   } finally {
     calls.mockRestore();
-    port.mockRestore();
+
     await lost.stop();
   }
 });

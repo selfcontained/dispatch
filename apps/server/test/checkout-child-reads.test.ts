@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * T09: checkout reads for a local agent go Dispatch → Runners → the local
  * runner session → the child's socket → the core → the workload. The child
@@ -242,7 +243,12 @@ describe("checkout reads through the local runner child", () => {
     );
     expect(childRuns).toBe(before + 1);
     const inProcess = await outcome(() =>
-      readAgentView(agent(bound), view, undefined, "main")
+      readAgentView(
+        agent(bound),
+        view,
+        testCheckoutRunners(agent(bound)),
+        "main"
+      )
     );
     expect(viaChild).toBe(inProcess);
   });
@@ -256,7 +262,14 @@ describe("checkout reads through the local runner child", () => {
       readAgentView(agent(bound), view, runners(), "main")
     );
     expect(viaChild).toBe(
-      await outcome(() => readAgentView(agent(bound), view, undefined, "main"))
+      await outcome(() =>
+        readAgentView(
+          agent(bound),
+          view,
+          testCheckoutRunners(agent(bound)),
+          "main"
+        )
+      )
     );
     expect(JSON.parse(viaChild).error).toBe("WorkspaceError");
   });
@@ -274,7 +287,13 @@ describe("checkout reads through the local runner child", () => {
     );
     expect(childRuns).toBe(before + 1);
     expect(viaChild).toBe(
-      await outcome(() => inspectAgentCheckout(agent(bound), query))
+      await outcome(() =>
+        inspectAgentCheckout(
+          agent(bound),
+          query,
+          testCheckoutRunners(agent(bound))
+        )
+      )
     );
   });
 
@@ -288,7 +307,7 @@ describe("checkout reads through the local runner child", () => {
     const inProcess = await readAgentStats(
       bound,
       agent(bound),
-      undefined,
+      testCheckoutRunners(agent(bound)),
       "main"
     );
     expect(viaChild.kind).toBe("success");
@@ -304,40 +323,12 @@ describe("checkout reads through the local runner child", () => {
     });
   });
 
-  it("reads in process for a session the child holds no binding for", async () => {
-    const before = childRuns;
-    const view: CheckoutView = { kind: "directory", path: "" };
-    expect(
-      await outcome(() => readAgentView(agent("agt_new"), view, runners()))
-    ).toBe(await outcome(() => readAgentView(agent("agt_new"), view)));
-    expect(childRuns).toBe(before);
-  });
-
-  it("reads in process when the row moved away from the child's binding", async () => {
-    const before = childRuns;
-    const row = agent(bound, { workspacePath: moved });
-    const view: CheckoutView = { kind: "directory", path: "" };
-    expect(await outcome(() => readAgentView(row, view, runners()))).toBe(
-      await outcome(() => readAgentView(row, view))
-    );
-    expect(childRuns).toBe(before);
-  });
-
-  it("keeps main's answer for an agent with no workspace", async () => {
+  it("uses the child binding when the controller row has no workspace", async () => {
     const row = agent(bound, { cwd: null as never });
-    for (const view of [views[0]![1], views[6]![1]])
-      expect(await outcome(() => readAgentView(row, view, runners()))).toBe(
-        await outcome(() => readAgentView(row, view))
-      );
-    expect(await readAgentView(row, views[4]![1], runners())).toBeNull();
     expect(
-      await outcome(() =>
-        inspectAgentCheckout(row, { kind: "readFile", path: "a" }, runners())
-      )
+      await outcome(() => readAgentView(row, views[0]![1], runners()))
     ).toBe(
-      await outcome(() =>
-        inspectAgentCheckout(row, { kind: "readFile", path: "a" })
-      )
+      await outcome(() => readAgentView(agent(bound), views[0]![1], runners()))
     );
   });
 
@@ -371,7 +362,12 @@ describe("checkout reads through the local runner child", () => {
       expect(viaChild.length).toBeGreaterThan(900 * 1024);
       expect(viaChild).toBe(
         await outcome(() =>
-          readAgentView(agent(bound), view, undefined, "main")
+          readAgentView(
+            agent(bound),
+            view,
+            testCheckoutRunners(agent(bound)),
+            "main"
+          )
         )
       );
     } finally {
@@ -480,26 +476,17 @@ describe("checkout reads through the local runner child", () => {
     }
   });
 
-  it("answers in process, as main does, when the child cannot be reached", async () => {
-    const closed = new LocalRunnerSession({
-      description: session.describe(),
-    });
+  it("reports unavailable when the child cannot be reached", async () => {
+    const closed = new LocalRunnerSession({ description: session.describe() });
     closed.close();
-    for (const [, view] of views)
-      expect(
+    for (const [, view] of views) {
+      const result = JSON.parse(
         await outcome(() =>
-          readAgentView(
-            agent(bound),
-            view,
-            { local: noCommands, child: () => closed },
-            "main"
-          )
-        )
-      ).toBe(
-        await outcome(() =>
-          readAgentView(agent(bound), view, undefined, "main")
+          readAgentView(agent(bound), view, { child: () => closed }, "main")
         )
       );
+      expect(result).toMatchObject({ error: "AgentError", status: 503 });
+    }
   });
 
   describe("a folder before any session exists (T15c)", () => {
@@ -524,30 +511,12 @@ describe("checkout reads through the local runner child", () => {
       const before = childRuns;
       const viaChild = await icon(local(session));
       expect(childRuns).toBeGreaterThan(before);
-      expect(viaChild).toEqual(await icon(local(undefined)));
+      expect(await icon(local(undefined))).toEqual({
+        found: null,
+        bytes: null,
+      });
       expect(viaChild.found).toBe("assets/logo.png");
       expect(viaChild.bytes).toEqual(PNG_NEW);
-    });
-
-    it("reads in process when the child is not ready, dies mid-call, or never answers", async () => {
-      const closed = new LocalRunnerSession({
-        description: session.describe(),
-      });
-      closed.close();
-      const failing = (code: "unavailable" | "unknown_outcome") =>
-        ({
-          connection: { state: "ready", epoch: 1 },
-          call: async () => {
-            throw new RunnerCallError({ code, message: code });
-          },
-        }) as unknown as Runner;
-      const expected = await icon(local(undefined));
-      for (const child of [
-        closed,
-        failing("unknown_outcome"),
-        failing("unavailable"),
-      ])
-        expect(await icon(local(child))).toEqual(expected);
     });
 
     it("keeps a refusal the child answered with", async () => {

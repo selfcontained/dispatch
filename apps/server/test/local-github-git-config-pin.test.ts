@@ -175,7 +175,6 @@ it("reads the PR head once at a real child and uses the port once when the conne
     expect(call).toHaveBeenCalledExactlyOnceWith("github.pr.head", request, {
       signal,
       wait: false,
-      timeoutMs: null,
     });
     expect(fallback).not.toHaveBeenCalled();
     call.mockClear();
@@ -188,9 +187,9 @@ it("reads the PR head once at a real child and uses the port once when the conne
     call.mockClear();
     // The fixture gh is the child's direct subprocess. Lose the connection mid-read.
     await writeFile(bin, '#!/bin/sh\nkill -KILL "$PPID"\n');
-    expect(await read()).toEqual(head);
+    await expect(read()).rejects.toMatchObject({ code: "unknown_outcome" });
     expect(call).toHaveBeenCalledTimes(1);
-    expect(fallback).toHaveBeenCalledExactlyOnceWith(request);
+    expect(fallback).not.toHaveBeenCalled();
   } finally {
     await child.stop();
     fallback.mockRestore();

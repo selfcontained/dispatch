@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import Fastify from "fastify";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -12,7 +13,7 @@ let app: ReturnType<typeof Fastify>;
 let home: string;
 beforeEach(async () => {
   app = Fastify();
-  await registerSystemRoutes(app, {} as never);
+  await registerSystemRoutes(app, { runners: testCheckoutRunners() } as never);
   home = await mkdtemp(path.join(os.tmpdir(), "launch-form-"));
   vi.spyOn(os, "homedir").mockReturnValue(home);
 });

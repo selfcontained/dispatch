@@ -1,7 +1,6 @@
 import {
   fixtureEngineActions,
   type FixtureEngineDeps,
-  type RunnerEngineTransport,
 } from "./helpers/engine-actions.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -10,10 +9,7 @@ import path from "node:path";
 
 import type { FastifyInstance } from "fastify";
 
-import {
-  RunnerCallError,
-  runnerIdFromWire,
-} from "@dispatch/runner-protocol/contract";
+import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
@@ -32,42 +28,11 @@ class EngineManager extends ActualEngineManager {
   }
 }
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import {
-  localEngineCalls,
-  type InProcessEngines,
-} from "../src/runners/local.js";
+import { localEngineCalls } from "../src/runners/local.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
 
-export type GoldenVia = "child" | "in-process";
-
-function untouchable(): InProcessEngines {
-  const fail = () => {
-    throw new Error("The in-process engine port was used.");
-  };
-  // An ID the child does not know is asked here too; this port has none.
-  const none = async () => {
-    throw new RunnerCallError({
-      code: "not_found",
-      message: "Sign-in not found.",
-    });
-  };
-  return {
-    updateInspect: fail,
-    updateSpawn: fail,
-    updateRelease: fail,
-    updateProbe: fail,
-    operation: fail,
-    pluginStatus: fail,
-    pluginApply: fail,
-    list: fail,
-    loginStart: fail,
-    loginSubmit: none,
-    loginStatus: none,
-    loginCancel: none,
-    close: () => {},
-  };
-}
+export type GoldenVia = "child";
 
 /**
  * The app's wiring of the engine sign-in routes on fixture CLIs: the local
@@ -90,10 +55,9 @@ export async function buildEngineLoginApp(
       env: opts.env,
       ...(opts.linkTimeoutMs ? { linkTimeoutMs: opts.linkTimeoutMs } : {}),
     });
-  const inProcess = port();
   let child: LocalRunnerSession | undefined;
   let close = async () => {};
-  if (opts.via === "child") {
+  {
     const served = port();
     const runtime = mkdtempSync(path.join(tmpdir(), "engine-golden-sock-"));
     const socketPath = path.join(runtime, "s");
@@ -115,7 +79,7 @@ export async function buildEngineLoginApp(
       },
     });
     child.setEndpoint({ socket: socketPath, nonce });
-    await child.call("runner.describe", {}).catch(() => {});
+    await child.call("runner.describe", {}, { wait: true }).catch(() => {});
     close = async () => {
       child?.close();
       socket.close();
@@ -126,10 +90,7 @@ export async function buildEngineLoginApp(
   const manager = new EngineManager({
     local: {
       // Through the child, nothing may reach the in-process port.
-      engines: localEngineCalls(
-        () => child,
-        opts.via === "child" ? untouchable() : inProcess
-      ),
+      engines: localEngineCalls(() => child),
       updates: {} as EngineUpdateOperations,
     },
     remote: { send: async () => ({ ok: false, error: "No runners." }) },
@@ -138,6 +99,5 @@ export async function buildEngineLoginApp(
   await registerEngineManagementRoutes(app, manager);
   return async () => {
     await close();
-    inProcess.close();
   };
 }

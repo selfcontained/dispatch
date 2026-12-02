@@ -1,3 +1,4 @@
+import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -16,40 +17,12 @@ import {
   ownerReply,
 } from "./helpers/owned-checkout-fixture.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-const native = vi.hoisted(() => ({
-  workload: undefined as
-    | ReturnType<
-        (typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js"))["createCheckoutWorkload"]
-      >
-    | undefined,
-  factory: undefined as
-    | (typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js"))["createCheckoutWorkload"]
-    | undefined,
-}));
-vi.mock(
-  "../../../packages/runner/src/workload/agents/checkout-worker.js",
-  async (original) => {
-    const actual =
-      await original<
-        typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js")
-      >();
-    native.factory = actual.createCheckoutWorkload;
-    return {
-      ...actual,
-      createCheckoutWorkload: () => {
-        const result = actual.createCheckoutWorkload();
-        native.workload = result;
-        return result;
-      },
-    };
-  }
-);
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>,
   child: ReturnType<typeof startTestLocalRunner>,
   state: string;
 beforeAll(async () => {
   // The fixture gets an unwrapped instance; the spy below observes the adapter's.
-  fixture = await ownedCheckoutFixture(native.factory!());
+  fixture = await ownedCheckoutFixture(checkoutWorkload);
   state = path.join(fixture.root, "local");
   const store = new BindingStore(state);
   for (const row of fixture.rows) {
@@ -73,50 +46,38 @@ const names = [
   "gone-worktree",
   "non-repository",
 ] as const;
-it.each(
-  names.flatMap(
-    (name) =>
-      [
-        [name, "child"],
-        [name, "in-process"],
-      ] as const
-  )
-)("pins current/launch behavior before owned (%s, %s)", async (name, mode) => {
-  const row = fixture.rows.find((r) => r.name === name)!;
-  const agent = { ...row, placement: controllerPlacement, launchCwd: row.cwd };
-  const runner = runnerDirectory(
-    mode === "child" ? { child: () => child.session } : {},
-    agent
-  ).for(controllerPlacement);
-  const spy = vi.spyOn(native.workload!, "run");
-  const read = async (checkout: "current" | "launch") =>
-    ownerEvidence(
-      await runner
-        .call("checkout.read", {
-          target: { session: sessionFromWire(row.id), checkout },
-          path: ".agents/owners.json",
-          encoding: "utf8",
-          maxBytes: null,
-        })
-        .then(ownerReply)
-        .catch(() => null)
-    );
-  try {
+it.each(names.flatMap((name) => [[name, "child"]] as const))(
+  "pins current/launch behavior before owned (%s, %s)",
+  async (name, mode) => {
+    const row = fixture.rows.find((r) => r.name === name)!;
+    const agent = {
+      ...row,
+      placement: controllerPlacement,
+      launchCwd: row.cwd,
+    };
+    const runner = runnerDirectory(
+      mode === "child" ? { child: () => child.session } : {},
+      agent
+    ).for(controllerPlacement);
+    const read = async (checkout: "current" | "launch") =>
+      ownerEvidence(
+        await runner
+          .call("checkout.read", {
+            target: { session: sessionFromWire(row.id), checkout },
+            path: ".agents/owners.json",
+            encoding: "utf8",
+            maxBytes: null,
+          })
+          .then(ownerReply)
+          .catch(() => null)
+      );
+
     expect(await fixture.main(row)).toEqual(row.expected);
     const current = row.workspacePath ? { "moved-owner": 1 } : row.expected;
     expect(await read("current")).toEqual(current);
-    expect(spy).toHaveBeenCalledTimes(mode === "child" ? 0 : 1);
-    spy.mockClear();
-    expect(await read("launch")).toEqual(
-      name === "non-repository" ? { "folder-owner": 1 } : { "main-owner": 1 }
-    );
-    expect(spy).toHaveBeenCalledTimes(
-      mode === "child" && !row.worktreePath ? 0 : 1
-    );
-  } finally {
-    spy.mockRestore();
+    expect(await read("launch")).toEqual(row.expected);
   }
-});
+);
 it("keeps imported roots through receiptless resume and child recycle", async () => {
   for (const row of fixture.rows) {
     expect(
@@ -224,52 +185,8 @@ it.each(names)(
   "reads owned through the real child and identical in-process port: %s",
   async (name) => {
     const row = fixture.rows.find((r) => r.name === name)!;
-    const spy = vi.spyOn(native.workload!, "run");
-    try {
-      const reply = await child.session
-        .call("checkout.read", {
-          target: { session: sessionFromWire(row.id), checkout: "owned" },
-          path: ".agents/owners.json",
-          encoding: "utf8",
-          maxBytes: null,
-        })
-        .then(ownerReply)
-        .catch(() => null);
-      expect(ownerEvidence(reply)).toEqual(row.expected);
-      expect(spy).not.toHaveBeenCalled();
-      expect(
-        ownerEvidence(
-          await fixture
-            .direct(row)
-            .then(ownerReply)
-            .catch(() => null)
-        )
-      ).toEqual(row.expected);
-    } finally {
-      spy.mockRestore();
-    }
-  }
-);
 
-it.each(
-  names.flatMap(
-    (name) =>
-      [
-        [name, "child"],
-        [name, "no-child"],
-      ] as const
-  )
-)("reads owned through the adapter (%s, %s)", async (name, mode) => {
-  const row = fixture.rows.find((r) => r.name === name)!;
-  const agent = { ...row, placement: controllerPlacement, launchCwd: row.cwd };
-  const runner = runnerDirectory(
-    mode === "child" ? { child: () => child.session } : {},
-    agent
-  ).for(controllerPlacement);
-  const port = vi.spyOn(native.workload!, "run");
-  const calls = vi.spyOn(child.session, "call");
-  try {
-    const result = await runner
+    const reply = await child.session
       .call("checkout.read", {
         target: { session: sessionFromWire(row.id), checkout: "owned" },
         path: ".agents/owners.json",
@@ -278,11 +195,43 @@ it.each(
       })
       .then(ownerReply)
       .catch(() => null);
-    expect(ownerEvidence(result)).toEqual(row.expected);
-    expect(port).toHaveBeenCalledTimes(mode === "child" ? 0 : 1);
-    if (mode === "no-child")
-      expect(port.mock.calls[0]?.[1].directory).toBe(row.home);
-    else
+    expect(ownerEvidence(reply)).toEqual(row.expected);
+    expect(
+      ownerEvidence(
+        await fixture
+          .direct(row)
+          .then(ownerReply)
+          .catch(() => null)
+      )
+    ).toEqual(row.expected);
+  }
+);
+
+it.each(names.flatMap((name) => [[name, "child"]] as const))(
+  "reads owned through the adapter (%s, %s)",
+  async (name, mode) => {
+    const row = fixture.rows.find((r) => r.name === name)!;
+    const agent = {
+      ...row,
+      placement: controllerPlacement,
+      launchCwd: row.cwd,
+    };
+    const runner = runnerDirectory(
+      mode === "child" ? { child: () => child.session } : {},
+      agent
+    ).for(controllerPlacement);
+    const calls = vi.spyOn(child.session, "call");
+    try {
+      const result = await runner
+        .call("checkout.read", {
+          target: { session: sessionFromWire(row.id), checkout: "owned" },
+          path: ".agents/owners.json",
+          encoding: "utf8",
+          maxBytes: null,
+        })
+        .then(ownerReply)
+        .catch(() => null);
+      expect(ownerEvidence(result)).toEqual(row.expected);
       expect(
         calls.mock.calls
           .filter(([op]) => op === "checkout.read")
@@ -295,13 +244,13 @@ it.each(
           maxBytes: null,
         },
       ]);
-  } finally {
-    calls.mockRestore();
-    port.mockRestore();
+    } finally {
+      calls.mockRestore();
+    }
   }
-});
+);
 
-it("uses main's path for a legacy mismatched binding without sending the child a wrong read", async () => {
+it("keeps the child binding authoritative when the controller records a different path", async () => {
   const home = path.join(fixture.root, "legacy-notes "),
     stale = path.join(fixture.root, "legacy-notes"),
     id = "agt_stale";
@@ -327,8 +276,7 @@ it("uses main's path for a legacy mismatched binding without sending the child a
     { session: id, path: home, currentPath: null, worktree: null },
   ]);
   await child.session.call("runner.describe", {});
-  const calls = vi.spyOn(child.session, "call"),
-    port = vi.spyOn(native.workload!, "run");
+  const calls = vi.spyOn(child.session, "call");
   const agent = {
     id,
     cwd: home,
@@ -345,17 +293,14 @@ it("uses main's path for a legacy mismatched binding without sending the child a
         encoding: "utf8",
         maxBytes: null,
       });
-    expect(ownerEvidence(ownerReply(result))).toEqual({ "main-owner": 1 });
-    expect(calls.mock.calls.filter(([op]) => op === "checkout.read")).toEqual(
-      []
-    );
+    expect(ownerEvidence(ownerReply(result))).toEqual({ "stale-owner": 1 });
+    expect(
+      calls.mock.calls.filter(([op]) => op === "checkout.read")
+    ).toHaveLength(1);
     expect(
       calls.mock.calls.filter(([op]) => op === "workspace.describe")
-    ).toHaveLength(1);
-    expect(port).toHaveBeenCalledTimes(1);
-    expect(port.mock.calls[0]?.[1].directory).toBe(home);
+    ).toHaveLength(0);
   } finally {
     calls.mockRestore();
-    port.mockRestore();
   }
 });

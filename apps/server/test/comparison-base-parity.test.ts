@@ -1,5 +1,9 @@
+import {
+  startTestLocalRunner,
+  type TestLocalRunner,
+} from "./helpers/local-runner-child.js";
 import { placementForRunner } from "../src/runners/placement.js";
-import { inProcessPorts } from "../src/runners/in-process.js";
+
 /*
  * The comparison base a local agent's Changes and review read, pinned on real
  * repositories against the in-process rule it replaced: the repository's
@@ -20,6 +24,8 @@ import {
 } from "../src/agents/effective-base.js";
 
 let root: string;
+let child: TestLocalRunner;
+const runners = { child: () => child.session };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" })
     .toString()
@@ -58,9 +64,15 @@ beforeAll(async () => {
   fixtures.plain = join(root, "plain");
   await mkdir(fixtures.plain);
   fixtures.gone = join(root, "gone");
+  child = startTestLocalRunner(join(root, "state"));
+  await child.ready();
+  await child.session.call("runner.describe", {});
 }, 60_000);
 
-afterAll(() => rm(root, { recursive: true, force: true }));
+afterAll(async () => {
+  await child.stop();
+  await rm(root, { recursive: true, force: true });
+});
 
 const worktreeAgent = (path: string): ComparisonBaseAgent => ({
   cwd: path,
@@ -83,8 +95,12 @@ describe("a local agent's comparison base", () => {
     ["a folder that is gone", "gone", null],
   ])("%s", async (_name, key, changes) => {
     const agent = worktreeAgent(fixtures[key]!);
-    expect(await agentComparisonBase(agent, "review")).toBe(changes);
-    expect(await agentComparisonBase(agent, "changes")).toBe(changes);
+    expect(await agentComparisonBase(agent, "review", undefined, runners)).toBe(
+      changes
+    );
+    expect(
+      await agentComparisonBase(agent, "changes", undefined, runners)
+    ).toBe(changes);
   });
 
   it("without a worktree compares against nothing unless one is recorded", async () => {
@@ -94,13 +110,17 @@ describe("a local agent's comparison base", () => {
       worktreeBranch: null,
     };
     for (const use of USES) {
-      expect(await agentComparisonBase(plainCheckout, use)).toBeNull();
+      expect(
+        await agentComparisonBase(plainCheckout, use, undefined, runners)
+      ).toBeNull();
     }
     const probed = {
       ...plainCheckout,
       gitContext: { worktreePath: fixtures.worktree!, isWorktree: true },
     };
-    expect(await agentComparisonBase(probed, "changes")).toBe("develop");
+    expect(
+      await agentComparisonBase(probed, "changes", undefined, runners)
+    ).toBe("develop");
   });
 
   it("for a runner agent is left to its runner", async () => {
@@ -116,32 +136,25 @@ describe("a local agent's comparison base", () => {
 
   it("is read through the runner child when it answers, else in process", async () => {
     const agent = worktreeAgent(fixtures.trunk!);
-    const inProcess = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      const call = vi.fn(async () => ({
-        branch: null,
-        currentBranch: "from-child",
-      }));
-      const child = { call } as unknown as Runner;
-      expect(
-        await agentComparisonBase(agent, "changes", undefined, {
-          child: () => child,
-        })
-      ).toBe("from-child");
-      expect(call).toHaveBeenCalledWith(
-        "git.defaultBranch",
-        { target: { path: fixtures.trunk } },
-        expect.anything()
-      );
-      expect(inProcess).not.toHaveBeenCalled();
-      expect(await agentComparisonBase(agent, "changes")).toBe("trunk");
-      expect(inProcess).toHaveBeenCalledWith(
-        "git.defaultBranch",
-        expect.objectContaining({ directory: fixtures.trunk }),
-        expect.anything()
-      );
-    } finally {
-      inProcess.mockRestore();
-    }
+
+    const call = vi.fn(async () => ({
+      branch: null,
+      currentBranch: "from-child",
+    }));
+    const child = { call } as unknown as Runner;
+    expect(
+      await agentComparisonBase(agent, "changes", undefined, {
+        child: () => child,
+      })
+    ).toBe("from-child");
+    expect(call).toHaveBeenCalledWith(
+      "git.defaultBranch",
+      { target: { path: fixtures.trunk } },
+      expect.anything()
+    );
+
+    expect(
+      await agentComparisonBase(agent, "changes", undefined, {})
+    ).toBeNull();
   });
 });

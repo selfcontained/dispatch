@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { AgentManager } from "../src/agents/manager.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -51,7 +52,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
       worktreePath: null,
       workspacePath: null,
     };
-    const manager = { checkoutReadRunners: () => ({ local: undefined }) };
+    const manager = { checkoutReadRunners: () => testCheckoutRunners(agent) };
     const result = await AgentManager.prototype.inspectCheckout.call(
       manager as never,
       agent as never,
@@ -66,7 +67,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
       checkoutRoot,
     });
     expect(
-      await runnerDirectory({})
+      await runnerDirectory(testCheckoutRunners())
         .for(controllerPlacement)
         .call("git.roots", { target: { path: pathFromWire(cwd) } })
     ).toEqual({ repositoryRoot, checkoutRoot });
@@ -98,7 +99,15 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
   const module = join(repo, "module");
   await check(module, module, module);
   const moved = await AgentManager.prototype.inspectCheckout.call(
-    { checkoutReadRunners: () => ({ local: undefined }) } as never,
+    {
+      checkoutReadRunners: () =>
+        testCheckoutRunners({
+          id: "moved-pin",
+          cwd: repo,
+          worktreePath: worktree,
+          workspacePath: source,
+        }),
+    } as never,
     {
       id: "moved-pin",
       cwd: repo,

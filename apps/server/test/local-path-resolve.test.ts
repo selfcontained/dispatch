@@ -62,7 +62,7 @@ describe("path.resolve on the local runner", () => {
     expect(call).toHaveBeenCalledWith(
       "path.resolve",
       { path: "/child/answers" },
-      expect.objectContaining({ wait: false, timeoutMs: null })
+      expect.objectContaining({ wait: false })
     );
   });
 
@@ -77,10 +77,10 @@ describe("path.resolve on the local runner", () => {
         connection: { state: "ready", epoch: 1, onChange: () => () => {} },
       },
     ],
-  ])("resolves in process with %s", async (_name, child) => {
-    expect(
-      await local(child as never).call("path.resolve", { path: plain })
-    ).toEqual(reply({ git: null }));
+  ])("reports unavailable with %s", async (_name, child) => {
+    await expect(
+      local(child as never).call("path.resolve", { path: plain })
+    ).rejects.toMatchObject({ code: "unavailable" });
   });
 });
 

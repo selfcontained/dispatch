@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { localEngineCalls, inProcessEngines } from "../src/runners/local.js";
+import { localEngineCalls } from "../src/runners/local.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 const roots: string[] = [];
@@ -401,12 +401,10 @@ describe("engine update host lifetime", () => {
     const runner = startTestLocalRunner(state, {
       env: { HOME: state, RUNNER_DIE_AFTER_ENGINE_SPAWN: crash },
     });
-    const fallback = inProcessEngines({ claudeBin: "fixture" });
-    const spawn = vi.spyOn(fallback, "updateSpawn");
     try {
       await runner.ready();
       await runner.session.call("runner.health", {});
-      const calls = localEngineCalls(() => runner.session, fallback);
+      const calls = localEngineCalls(() => runner.session);
       await expect(
         calls.call("engine.update.spawn", request("lost-ack", 20))
       ).rejects.toMatchObject({
@@ -414,12 +412,10 @@ describe("engine update host lifetime", () => {
       });
       await runner.ready(1);
       expect(runner.pids).toHaveLength(2);
-      expect(spawn).not.toHaveBeenCalled();
       await expect(
         runner.session.call("engine.operation", { operationId: "lost-ack" })
       ).rejects.toMatchObject({ code: "not_found" });
     } finally {
-      fallback.close();
       await runner.stop();
     }
   });
@@ -529,27 +525,17 @@ it("a real local child lost reset reply is never re-sent after restart or on fal
       RUNNER_DIE_AFTER_RESET: crash,
     },
   });
-  const fallback = inProcessEngines({ claudeBin: "fixture" });
-  const spend = vi.spyOn(fallback, "quotaReset");
-  vi.spyOn(fallback, "usage").mockResolvedValue({
-    checkedAt: "2026-11-24T12:00:00Z",
-    providers: [],
-  });
   try {
     await runner.ready();
     await runner.session.call("runner.health", {});
-    const usage = createRunnerUsage(
-      localEngineCalls(() => runner.session, fallback)
-    );
+    const usage = createRunnerUsage(localEngineCalls(() => runner.session));
     const key = "a8b3cda6-7890-4a17-a031-9affc78a1eba";
     const result = await usage.redeemCodexReset(key);
     expect(result.error?.possiblyConsumed).toBe(true);
     await runner.ready(1);
     expect(await usage.redeemCodexReset(key)).toEqual(result);
     expect(readFileSync(log, "utf8")).toBe(key + "\n");
-    expect(spend).not.toHaveBeenCalled();
   } finally {
-    fallback.close();
     await runner.stop();
   }
 });
@@ -584,94 +570,38 @@ const fencedMutations = [
 it.each(fencedMutations)(
   "a child fence on %s never reaches the fallback host",
   async (op, method, input) => {
-    const fallback = inProcessEngines({ claudeBin: "fixture" });
-    const mutate = vi.spyOn(fallback, method).mockResolvedValue({} as never);
     const call = vi.fn(async () => {
       throw new RunnerCallError({ code: "fenced", message: "fixture frozen" });
     });
-    try {
-      const calls = localEngineCalls(
-        () => ({ connection: { state: "ready" }, call }) as never,
-        fallback
-      );
-      await expect(calls.call(op, input as never)).rejects.toMatchObject({
-        code: "fenced",
-      });
-      expect(mutate).not.toHaveBeenCalled();
-      expect(call).toHaveBeenCalledWith(op, input, { wait: false });
-    } finally {
-      fallback.close();
-    }
+
+    const calls = localEngineCalls(
+      () => ({ connection: { state: "ready" }, call }) as never
+    );
+    await expect(calls.call(op, input as never)).rejects.toMatchObject({
+      code: "fenced",
+    });
+    expect(call).toHaveBeenCalledWith(op, input, { wait: false });
   }
 );
 it.each(fencedMutations)(
-  "the in-process port fences %s even with no child",
+  "a disconnected child reports unavailable for %s",
   async (op, _method, input) => {
-    const fallback = inProcessEngines(
-      {
-        claudeBin: "/fixture/never-run",
-        codexBin: "/fixture/never-run",
-        opencodeBin: "/fixture/never-run",
-      },
-      () => true
-    );
-    try {
-      const calls = localEngineCalls(() => undefined, fallback);
-      await expect(calls.call(op, input as never)).rejects.toMatchObject({
-        code: "fenced",
-      });
-      await expect(calls.call("engine.usage", {})).resolves.toEqual({
-        checkedAt: "2026-11-24T12:00:00Z",
-        providers: [],
-      });
-      // This read uses the actual in-memory host and still answers while frozen.
-      await expect(
-        calls.call("engine.operation", { operationId: "fixture-absent" })
-      ).rejects.toMatchObject({ code: "not_found" });
-    } finally {
-      fallback.close();
-    }
+    await expect(
+      localEngineCalls(() => undefined).call(op, input as never)
+    ).rejects.toMatchObject({ code: "unavailable" });
   }
 );
-
-it("model discovery cannot bypass a fenced child or an absent frozen child", async () => {
-  const fallback = inProcessEngines({
-    claudeBin: "/fixture/never-run",
-    codexBin: "/fixture/never-run",
-    opencodeBin: "/fixture/never-run",
-  });
-  const models = vi
-    .spyOn(fallback, "models")
-    .mockResolvedValue({ defaultModel: null, models: [] });
+it("model discovery preserves a child fence and reports an absent child", async () => {
   const call = vi.fn(async () => {
     throw new RunnerCallError({ code: "fenced", message: "fixture frozen" });
   });
-  try {
-    await expect(
-      localEngineCalls(
-        () => ({ connection: { state: "ready" }, call }) as never,
-        fallback
-      ).call("engine.models", { engine: "codex" })
-    ).rejects.toMatchObject({ code: "fenced" });
-    expect(models).not.toHaveBeenCalled();
-  } finally {
-    fallback.close();
-  }
-  const frozen = inProcessEngines(
-    {
-      claudeBin: "/fixture/never-run",
-      codexBin: "/fixture/never-run",
-      opencodeBin: "/fixture/never-run",
-    },
-    () => true
-  );
-  try {
-    await expect(
-      localEngineCalls(() => undefined, frozen).call("engine.models", {
-        engine: "codex",
-      })
-    ).rejects.toMatchObject({ code: "fenced" });
-  } finally {
-    frozen.close();
-  }
+  await expect(
+    localEngineCalls(() => ({ call }) as never).call("engine.models", {
+      engine: "codex",
+    })
+  ).rejects.toMatchObject({ code: "fenced" });
+  expect(call).toHaveBeenCalledTimes(1);
+  await expect(
+    localEngineCalls(() => undefined).call("engine.models", { engine: "codex" })
+  ).rejects.toMatchObject({ code: "unavailable" });
 });

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -52,9 +53,11 @@ it.each(cases)(
         "remote.origin.url",
         origin,
       ]);
-    expect(await inferProjectRepository(cwd)).toBe(expected);
+    expect(await inferProjectRepository(cwd, testCheckoutRunners())).toBe(
+      expected
+    );
     const raw = await inferRepositoryUrl(cwd).catch(() => null);
-    const answer = await runnerDirectory({})
+    const answer = await runnerDirectory(testCheckoutRunners())
       .for(controllerPlacement)
       .call("git.origin", { path: cwd });
     expect(answer.url).toBe(raw === null ? null : projectRepositoryUrl(raw));
@@ -62,7 +65,9 @@ it.each(cases)(
   }
 );
 it("pins main's non-repository result", async () => {
-  expect(await inferProjectRepository(await fixture(false))).toBeNull();
+  expect(
+    await inferProjectRepository(await fixture(false), testCheckoutRunners())
+  ).toBeNull();
 });
 it("pins main's include-only origin result", async () => {
   const cwd = await fixture();
@@ -79,5 +84,5 @@ it("pins main's include-only origin result", async () => {
     "include.path",
     include,
   ]);
-  expect(await inferProjectRepository(cwd)).toBeNull();
+  expect(await inferProjectRepository(cwd, testCheckoutRunners())).toBeNull();
 });

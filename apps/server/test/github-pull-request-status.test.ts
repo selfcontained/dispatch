@@ -14,19 +14,6 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import type { Pool } from "pg";
 
-const childFallback = vi.hoisted(() => ({
-  pullRequestStatus: vi.fn(),
-}));
-vi.mock(
-  "../../../packages/runner/src/workload/agents/checkout-worker.js",
-  async (original) => ({
-    ...(await original<
-      typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js")
-    >()),
-    githubWorkload: childFallback,
-  })
-);
-
 import {
   GitHubPullRequestStatus,
   localPullRequestStatus,
@@ -74,7 +61,6 @@ function commands(stdout = plainStdout) {
 
 afterEach(() => {
   vi.useRealTimers();
-  childFallback.pullRequestStatus.mockReset();
 });
 
 describe("the pull request status executor", () => {
@@ -194,16 +180,13 @@ describe("PR reads through the agent's runner", () => {
     expect(childCall).toHaveBeenCalledWith(
       "github.pr.status",
       target,
-      expect.objectContaining({ wait: false, timeoutMs: null })
+      expect.objectContaining({ wait: false })
     );
-    expect(childFallback.pullRequestStatus).not.toHaveBeenCalled();
 
-    childFallback.pullRequestStatus.mockResolvedValue(scoped);
     const inProcess = createLocalCheckoutRunner(undefined, description);
-    expect(await inProcess.call("github.pr.status", target)).toEqual(scoped);
-    expect(childFallback.pullRequestStatus).toHaveBeenCalledWith(target, {
-      signal: undefined,
-    });
+    await expect(
+      inProcess.call("github.pr.status", target)
+    ).rejects.toMatchObject({ code: "unavailable" });
   });
 
   it("reads in process when the child dies mid-call, but keeps the child's gh failure", async () => {
@@ -226,7 +209,6 @@ describe("PR reads through the agent's runner", () => {
       connection: { state: "ready", epoch: 1, onChange: () => () => {} },
       call: childCall,
     } as unknown as Runner;
-    childFallback.pullRequestStatus.mockResolvedValue(scoped);
     const url = "https://github.com/a/b/pull/1";
     const query = vi.fn(async (sql: string) => ({
       rows: sql.includes("FROM blocks")
@@ -252,15 +234,12 @@ describe("PR reads through the agent's runner", () => {
       service.start();
       await vi.advanceTimersByTimeAsync(200);
       expect(childCall).toHaveBeenCalledTimes(1);
-      expect(childFallback.pullRequestStatus).toHaveBeenCalledTimes(1);
       expect(service.get("a")[0]).toMatchObject({
-        title: "Scoped",
-        status: "Open",
-        ci: expect.objectContaining({ availability: "available" }),
+        status: "Unavailable",
       });
-      // The normal five-minute cadence, not the failure backoff.
+      // A failed runner read uses the same failure backoff as enrolled reads.
       await vi.advanceTimersByTimeAsync(PULL_REQUEST_ACTIVE_REFRESH_MS + 1_000);
-      expect(childCall).toHaveBeenCalledTimes(2);
+      expect(childCall).toHaveBeenCalledTimes(1);
 
       childCall.mockRejectedValueOnce(
         new RunnerCallError({ code: "failed", message: "gh failed" })
@@ -268,7 +247,6 @@ describe("PR reads through the agent's runner", () => {
       await expect(service.refreshOne("a", url)).rejects.toThrow(
         "Could not refresh PR. Check GitHub authentication and try again."
       );
-      expect(childFallback.pullRequestStatus).toHaveBeenCalledTimes(2);
     } finally {
       await service.stop();
     }

@@ -120,6 +120,11 @@ export function startTestLocalRunner(
   const ready = async (after = 0) => {
     while (pids.length <= after || !current)
       await new Promise<void>((resolve) => waiters.push(resolve));
+    await session.call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(5000) }
+    );
   };
   return {
     session,

@@ -1,3 +1,4 @@
+import { checkoutHandlers } from "../../../../packages/runner/src/core/checkout.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -36,7 +37,7 @@ export function withTestWorkspaceRunner(
       super(pool, log, config, options);
       const directory = config.agentStateRoot;
       const store = new BindingStore(directory);
-      const handlers = workspaceHandlers(directory, store, {
+      const workspace = workspaceHandlers(directory, store, {
         ...workspaceWorkload,
         // These manager fixtures model a main-default repository.
         defaultBranch: async () => "main",
@@ -48,6 +49,16 @@ export function withTestWorkspaceRunner(
           };
         },
       });
+      const handlers = {
+        ...checkoutHandlers(store, {
+          workload: checkoutWorkload,
+          workspace: workspaceWorkload,
+        }),
+        ...workspace,
+      };
+      type FilePath = { path: string; mustExist: boolean };
+      const blobs = new Map<string, FilePath>();
+      const takes = new Map<string, (file: FilePath) => void>();
       const unsupported = () =>
         new RunnerCallError({
           code: "unsupported",
@@ -173,15 +184,22 @@ export function withTestWorkspaceRunner(
           }
           if (op === "git.defaultBranch")
             return { branch: "main", currentBranch: "main" } as Res<K>;
-          if (op === "workspace.describe")
-            throw new RunnerCallError({
-              code: "not_found",
-              message: "No checkout is served by this fixture.",
-            });
+          if (
+            op.startsWith("checkout.") ||
+            op.startsWith("files.") ||
+            op === "git.context" ||
+            op === "git.roots" ||
+            op === "workspace.describe"
+          )
+            await store.import(await readLocalBindings(pool));
           const handle = handlers[op];
           if (!handle) throw unsupported();
           await mkdir(directory, { recursive: true });
-          return (await handle(request, {
+          return (await handle(request as never, {
+            receiveBlobPath: (id: string) =>
+              blobs.has(id)
+                ? Promise.resolve(blobs.get(id)!)
+                : new Promise<FilePath>((resolve) => takes.set(id, resolve)),
             receiveBlob: async () => {
               throw unsupported();
             },
@@ -189,6 +207,31 @@ export function withTestWorkspaceRunner(
           })) as Res<K>;
         },
       };
+      Object.assign(runner, {
+        async getFile(input: Req<"files.get">) {
+          const file = await workspaceWorkload.readFileStream(input.path);
+          try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of file.source)
+              chunks.push(Buffer.from(chunk));
+            return Buffer.concat(chunks);
+          } finally {
+            await file.close();
+          }
+        },
+        async sendBlob(
+          id: string,
+          source: { path: string; inPlace: { mustExist: boolean } }
+        ) {
+          const file = {
+            path: source.path,
+            mustExist: source.inPlace.mustExist,
+          };
+          blobs.set(id, file);
+          takes.get(id)?.(file);
+          takes.delete(id);
+        },
+      });
       this.attachLocalRunner(() => runner);
     }
   };

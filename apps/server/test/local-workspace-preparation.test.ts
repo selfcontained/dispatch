@@ -112,6 +112,7 @@ async function startChild(hosts: string, env: Record<string, string> = {}) {
     await supervisor.stop(2_000);
   });
   await ready;
+  await session.call("runner.describe", {}, { wait: true });
   return {
     session,
     pids,
@@ -369,7 +370,11 @@ it("finishes a launch whose runner died after Git made the worktree, without a s
     createNewBranch: true,
     location: "nested" as const,
   };
-  // The call is sent again to the restarted child (its retry is by key).
+  // Loss is observable; retry the same recorded request after the child returns.
+  await expect(
+    prepareLocalWorkspace(session, "crash", native, request, progress())
+  ).rejects.toMatchObject({ code: "unknown_outcome" });
+  await session.call("runner.describe", {}, { wait: true });
   const prepared = await prepareLocalWorkspace(
     session,
     "crash",
@@ -420,13 +425,21 @@ it("binds a launch whose runner died after preparing and before binding", async 
     native,
     request,
     progress()
-  );
+  ).catch((error: unknown) => error);
   while (pids.length < 2) await new Promise((r) => setTimeout(r, 20));
   await child().importBindings(
     [{ session: "late", path: checkout, currentPath: null, worktree: null }],
     10_000
   );
-  const prepared = await launch;
+  expect(await launch).toMatchObject({ code: "unknown_outcome" });
+  await session.call("runner.describe", {}, { wait: true });
+  const prepared = await prepareLocalWorkspace(
+    session,
+    "late",
+    native,
+    request,
+    progress()
+  );
   expect(await worktrees(checkout)).toBe(2);
   expect(await stored(hosts, "late")).toMatchObject({
     path: prepared.effectiveCwd,

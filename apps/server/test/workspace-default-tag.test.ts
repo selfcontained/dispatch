@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +25,9 @@ it("preserves main's shorthand lookup when main is a tag and feature is the only
       "fixture"
     );
     git("tag", "main");
-    const runner = runnerDirectory({}).for(controllerPlacement);
+    const runner = runnerDirectory(testCheckoutRunners()).for(
+      controllerPlacement
+    );
     const result = await runner.call("git.defaultBranch", {
       target: { path: pathFromWire(dir) },
     });

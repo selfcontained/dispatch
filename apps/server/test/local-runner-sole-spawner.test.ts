@@ -231,11 +231,20 @@ describe("the local runner child is the only spawner", () => {
     expect(existsSync(path.join(dir, "host.pid"))).toBe(false);
     expect(answers).toBe(0);
     mark(proof, "spawned", t0);
+    const lost = expect(launch).rejects.toMatchObject({
+      code: "unknown_outcome",
+    });
     process.kill(firstChild, "SIGKILL");
     const killed = performance.now();
     await runner.ready(1);
     mark(proof, "childBack", killed);
-    await launch;
+    await lost;
+    await requestLocalSession(
+      runner.session,
+      "session.launch",
+      requestFor(agentId, "launch-1")
+    );
+    answers += 1;
     mark(proof, "answeredAfterKill", killed);
     expect(answers).toBe(1);
     expect(runner.pids.length).toBe(2);
@@ -297,10 +306,19 @@ describe("the local runner child is the only spawner", () => {
     }).then(() => (answers += 1));
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(pidAlive(host!)).toBe(true);
+    const lost = expect(stop).rejects.toMatchObject({
+      code: "unknown_outcome",
+    });
     process.kill(runner.current()!.pid, "SIGKILL");
     const killed = performance.now();
     mark(proof, "killedAt", t0);
-    await stop;
+    await lost;
+    await runner.ready(1);
+    await requestLocalSession(runner.session, "session.stop", {
+      session: sessionFromWire(agentId),
+      force: false,
+    });
+    answers += 1;
     mark(proof, "stoppedAfterKill", killed);
     expect(answers).toBe(1);
     expect(runner.pids.length).toBe(2);

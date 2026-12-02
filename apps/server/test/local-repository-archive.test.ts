@@ -513,11 +513,11 @@ it("launches, compares, reviews and archives against master without an explicit 
   expect(
     await selected.call("git.defaultBranch", { target: { session: f.session } })
   ).toEqual({ branch: "master", currentBranch: "feature/archive" });
-  expect(
-    await runnerDirectory({}, f.agent)
+  await expect(
+    runnerDirectory({}, f.agent)
       .for(controllerPlacement)
       .call("git.defaultBranch", { target: { session: f.session } })
-  ).toEqual({ branch: "master", currentBranch: "feature/archive" });
+  ).rejects.toMatchObject({ code: "unavailable" });
   await expect(
     selected.call("git.defaultBranch", {
       target: { session: sessionFromWire("agt_other") },

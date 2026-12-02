@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import type { RepositoryCheckout } from "@dispatch/runner-protocol";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -174,7 +175,9 @@ it.each([
         {
           ...context,
           defaultBranch: async () => {
-            const { branch, currentBranch } = await runnerDirectory({})
+            const { branch, currentBranch } = await runnerDirectory(
+              testCheckoutRunners()
+            )
               .for(controllerPlacement)
               .call("git.defaultBranch", {
                 target: { path: pathFromWire(cwd) },
@@ -230,15 +233,24 @@ it.each([
           )
         ).toBe(branch);
         expect(
-          await agentComparisonBase({ ...agent, baseBranch: null }, use)
+          await agentComparisonBase(
+            { ...agent, baseBranch: null },
+            use,
+            undefined,
+            testCheckoutRunners()
+          )
         ).toBe(branch);
       }
-      const changes = await readAgentView(agent, {
-        kind: "diff",
-        baseBranch: null,
-        includeUncommitted: true,
-        ignoreWhitespace: false,
-      });
+      const changes = await readAgentView(
+        agent,
+        {
+          kind: "diff",
+          baseBranch: null,
+          includeUncommitted: true,
+          ignoreWhitespace: false,
+        },
+        testCheckoutRunners(agent)
+      );
       const review = await inspectCheckout(
         worktreePath,
         {
@@ -288,6 +300,7 @@ it("defaults a native Create Agent request to its Git default trunk", async () =
           git: { status: "ok", value: {} },
         }),
       },
+      localRunnerChild: testCheckoutRunners().child,
       prepareCreateInputs,
     }) as AgentManager;
     await expect(

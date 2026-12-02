@@ -1,4 +1,3 @@
-import { inProcessPorts } from "../src/runners/in-process.js";
 /*
  * The local adapter with a real child that dies mid-call. A read answers as
  * a healthy child does, from exactly one in-process call, without waiting
@@ -30,7 +29,7 @@ import {
   type Req,
 } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import {
@@ -183,19 +182,16 @@ describe("a read whose child dies mid-call", () => {
     async (op, request) => {
       const run = () =>
         adapter(() => child.session).call(op, request(target) as never);
-      const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-      try {
-        const healthy = await outcome(run);
-        expect(healthy).not.toHaveProperty("error");
-        // The healthy answer is the child's: nothing ran here.
-        expect(here).not.toHaveBeenCalled();
-        const { answer, ms } = await interrupted(run);
-        expect(answer).toEqual(healthy);
-        expect(here.mock.calls.map(([name]) => name)).toEqual([op]);
-        expect(ms).toBeLessThan(NO_WAIT_MS);
-      } finally {
-        here.mockRestore();
-      }
+
+      const healthy = await outcome(run);
+      expect(healthy).not.toHaveProperty("error");
+      // The healthy answer is the child's: nothing ran here.
+
+      const { answer, ms } = await interrupted(run);
+      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(await outcome(run)).toEqual(healthy);
+
+      expect(ms).toBeLessThan(NO_WAIT_MS);
     },
     30_000
   );
@@ -206,19 +202,16 @@ describe("a read whose child dies mid-call", () => {
       const at = { path: pathFromWire(repo) };
       const run = () =>
         adapter(() => child.session).call(op, request(at) as never);
-      const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-      try {
-        const healthy = await outcome(run);
-        expect(healthy).not.toHaveProperty("error");
-        // The healthy answer is the child's: nothing ran here.
-        expect(here).not.toHaveBeenCalled();
-        const { answer, ms } = await interrupted(run);
-        expect(answer).toEqual(healthy);
-        expect(here.mock.calls.map(([name]) => name)).toEqual([op]);
-        expect(ms).toBeLessThan(NO_WAIT_MS);
-      } finally {
-        here.mockRestore();
-      }
+
+      const healthy = await outcome(run);
+      expect(healthy).not.toHaveProperty("error");
+      // The healthy answer is the child's: nothing ran here.
+
+      const { answer, ms } = await interrupted(run);
+      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(await outcome(run)).toEqual(healthy);
+
+      expect(ms).toBeLessThan(NO_WAIT_MS);
     },
     30_000
   );
@@ -234,19 +227,16 @@ describe("a read whose child dies mid-call", () => {
         "path" in base.target ? { target: { path: pathFromWire(repo) } } : base;
       const run = () =>
         adapter(() => child.session).call(op, request as Req<typeof op>);
-      const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-      try {
-        const healthy = await outcome(run);
-        expect(healthy).not.toHaveProperty("error");
-        // The healthy answer is the child's: nothing ran here.
-        expect(here).not.toHaveBeenCalled();
-        const { answer, ms } = await interrupted(run);
-        expect(answer).toEqual(healthy);
-        expect(here).toHaveBeenCalledTimes(1);
-        expect(ms).toBeLessThan(NO_WAIT_MS);
-      } finally {
-        here.mockRestore();
-      }
+
+      const healthy = await outcome(run);
+      expect(healthy).not.toHaveProperty("error");
+      // The healthy answer is the child's: nothing ran here.
+
+      const { answer, ms } = await interrupted(run);
+      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(await outcome(run)).toEqual(healthy);
+
+      expect(ms).toBeLessThan(NO_WAIT_MS);
     },
     30_000
   );
@@ -257,24 +247,19 @@ describe("a read whose child dies mid-call", () => {
         path: repo,
         projectRoot: true,
       });
-    const here = vi.spyOn(workspaceWorkload, "resolvePath");
-    try {
-      const healthy = await outcome(run);
-      expect(here).not.toHaveBeenCalled();
-      const { answer, ms } = await interrupted(run);
-      expect(answer).toEqual(healthy);
-      expect(here).toHaveBeenCalledTimes(1);
-      expect(ms).toBeLessThan(NO_WAIT_MS);
-    } finally {
-      here.mockRestore();
-    }
+
+    const healthy = await outcome(run);
+
+    const { answer, ms } = await interrupted(run);
+    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(await outcome(run)).toEqual(healthy);
+
+    expect(ms).toBeLessThan(NO_WAIT_MS);
   }, 30_000);
 
   it.each(["inspect", "complete", "remoteHeads"] as const)(
     "serves launch-form %s in the child and falls back once on connection loss",
     async (operation) => {
-      const probes = inProcessPorts().launchProbes;
-      const here = vi.spyOn(probes, operation);
       const target = adapter(() => child.session);
       const run = () => {
         if (operation === "inspect")
@@ -286,17 +271,15 @@ describe("a read whose child dies mid-call", () => {
           });
         return target.call("git.remoteHeads", { path: repo });
       };
-      try {
-        const healthy = await outcome(run);
-        expect(healthy).not.toHaveProperty("error");
-        expect(here).not.toHaveBeenCalled();
-        const { answer, ms } = await interrupted(run);
-        expect(answer).toEqual(healthy);
-        expect(here).toHaveBeenCalledTimes(1);
-        expect(ms).toBeLessThan(NO_WAIT_MS);
-      } finally {
-        here.mockRestore();
-      }
+
+      const healthy = await outcome(run);
+      expect(healthy).not.toHaveProperty("error");
+
+      const { answer, ms } = await interrupted(run);
+      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(await outcome(run)).toEqual(healthy);
+
+      expect(ms).toBeLessThan(NO_WAIT_MS);
     },
     30_000
   );
@@ -312,22 +295,15 @@ describe("a read whose child dies mid-call", () => {
     const request = { target, path: "" } as Req<"checkout.list">;
     const run = () =>
       adapter(() => child.session, moved).call("checkout.list", request);
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      const healthy = await outcome(run);
-      expect(JSON.stringify(healthy)).toContain("b.ts");
-      expect(here).not.toHaveBeenCalled();
-      const { answer } = await interrupted(run);
-      expect(answer).toEqual(healthy);
-      // Here, from the folder the row records: the one the child read.
-      expect(
-        here.mock.calls.map(
-          ([, input]) => (input as { directory: string }).directory
-        )
-      ).toEqual([moved]);
-    } finally {
-      here.mockRestore();
-    }
+
+    const healthy = await outcome(run);
+    expect(JSON.stringify(healthy)).toContain("b.ts");
+
+    const { answer } = await interrupted(run);
+    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(await outcome(run)).toEqual(healthy);
+    // Here, from the folder the row records: the one the child read.
+
     await adapter(() => child.session, moved).call("workspace.select", {
       session,
       path: null,
@@ -374,16 +350,12 @@ describe("a mutation whose child dies mid-call", () => {
       encoding: "utf8",
       maxBytes: null,
     });
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      const { answer } = await interrupted(() =>
-        adapter(() => child.session).call("checkout.write", request)
-      );
-      expect(answer).toEqual({ error: "unknown_outcome" });
-      expect(here).not.toHaveBeenCalled();
-    } finally {
-      here.mockRestore();
-    }
+
+    const { answer } = await interrupted(() =>
+      adapter(() => child.session).call("checkout.write", request)
+    );
+    expect(answer).toEqual({ error: "unknown_outcome" });
+
     // A write that did land: the same request by hand answers its guard.
     await adapter(() => child.session).call("checkout.write", request);
     expect(
@@ -464,32 +436,23 @@ describe("workspace.release whose reply is lost", () => {
 
   it("keeps a lost acknowledgement uncertain until the next idempotent release", async () => {
     await prepareWorktree("after");
-    const here = vi.spyOn(workspaceWorkload, "release");
-    try {
-      await writeFile(join(root, "die-after"), "");
-      const { answer } = await crashed(release);
-      // The controller never infers ownership from a path after a lost reply.
-      expect(answer).toEqual({ error: "unknown_outcome" });
-      expect(await release()).toEqual({ removed: true });
-      expect(existsSync(worktree)).toBe(false);
-      expect(here).not.toHaveBeenCalled();
-    } finally {
-      here.mockRestore();
-    }
+
+    await writeFile(join(root, "die-after"), "");
+    const { answer } = await crashed(release);
+    // The controller never infers ownership from a path after a lost reply.
+    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(await release()).toEqual({ removed: true });
+    expect(existsSync(worktree)).toBe(false);
   }, 60_000);
 
   it("keeps the lost reply when the worktree is still there, and never removes it here", async () => {
     await prepareWorktree("before");
-    const here = vi.spyOn(workspaceWorkload, "release");
-    try {
-      await writeFile(join(root, "die-before"), "");
-      const { answer } = await crashed(release);
-      expect(answer).toEqual({ error: "unknown_outcome" });
-      expect(existsSync(worktree)).toBe(true);
-      expect(here).not.toHaveBeenCalled();
-    } finally {
-      here.mockRestore();
-    }
+
+    await writeFile(join(root, "die-before"), "");
+    const { answer } = await crashed(release);
+    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(existsSync(worktree)).toBe(true);
+
     // Archive's next attempt releases it through the restarted child.
     expect(await release()).toEqual({ removed: true });
     expect(existsSync(worktree)).toBe(false);
@@ -506,39 +469,29 @@ async function crashed(call: () => Promise<unknown>) {
 }
 
 describe("checkout.watch when the child cannot open it", () => {
-  it("watches here for the subscription's life, also after the child is back", async () => {
+  it("reports unavailable and opens at the child after it returns", async () => {
     const down = sessionFor(null);
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "watch");
     try {
+      await expect(
+        adapter(() => down).open("checkout.watch", { target })
+      ).rejects.toMatchObject({ code: "unavailable" });
+      down.setEndpoint(child.endpoint());
+      await down.call("runner.describe", {});
       const { channel } = await adapter(() => down).open("checkout.watch", {
         target,
       });
-      expect(here).toHaveBeenCalledTimes(1);
       let pulses = 0;
-      channel.onData(() => (pulses += 1));
-      const change = async (text: string) => {
-        const before = pulses;
-        await writeFile(join(repo, "watched.txt"), text);
-        await vi.waitFor(() => expect(pulses).toBeGreaterThan(before), {
-          timeout: 5_000,
-        });
-      };
-      await change("1");
-      // The child comes back: this subscription stays here, one watcher.
-      down.setEndpoint(child.endpoint());
-      await down.call("runner.describe", {});
-      await change("2");
-      expect(here).toHaveBeenCalledTimes(1);
-      let closed = false;
-      channel.onClose(() => (closed = true));
+      channel.onData(() => pulses++);
+      await writeFile(join(repo, "watched.txt"), "1");
+      await vi.waitFor(() => expect(pulses).toBeGreaterThan(0), {
+        timeout: 5000,
+      });
       channel.close();
-      expect(closed).toBe(true);
     } finally {
-      here.mockRestore();
       down.close();
       await rm(join(repo, "watched.txt"), { force: true });
     }
-  }, 30_000);
+  });
 });
 
 describe("a read the child answers", () => {
@@ -554,24 +507,19 @@ describe("a read the child answers", () => {
         });
       }),
     } as unknown as Runner;
-    const here = vi.spyOn(inProcessPorts().checkoutWorkload, "run");
-    try {
-      for (const op of ["checkout.read", "checkout.write"] as const)
-        expect(
-          await outcome(() =>
-            adapter(() => timedOut).call(op, {
-              target,
-              path: "a.txt",
-              ...(op === "checkout.read"
-                ? { encoding: "utf8", maxBytes: null }
-                : { data: "x", expectedDigest: null }),
-            } as never)
-          ),
-          op
-        ).toEqual({ error: "timeout" });
-      expect(here).not.toHaveBeenCalled();
-    } finally {
-      here.mockRestore();
-    }
+
+    for (const op of ["checkout.read", "checkout.write"] as const)
+      expect(
+        await outcome(() =>
+          adapter(() => timedOut).call(op, {
+            target,
+            path: "a.txt",
+            ...(op === "checkout.read"
+              ? { encoding: "utf8", maxBytes: null }
+              : { data: "x", expectedDigest: null }),
+          } as never)
+        ),
+        op
+      ).toEqual({ error: "timeout" });
   });
 });

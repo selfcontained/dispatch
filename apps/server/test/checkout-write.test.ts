@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   mkdir,
   mkdtemp,
@@ -129,7 +130,11 @@ describe("checkout.write through the local adapter", () => {
       workspacePath: null,
       placement: { runner: "local" },
     } as never;
-    const runner = createLocalCheckoutRunner(agent, {} as never);
+    const runner = createLocalCheckoutRunner(
+      agent,
+      {} as never,
+      testCheckoutRunners(agent).child!()
+    );
     await expect(
       runner.call("checkout.write", {
         target: { session: sessionFromWire("agent"), checkout: "current" },

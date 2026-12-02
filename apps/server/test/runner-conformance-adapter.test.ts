@@ -1,3 +1,5 @@
+import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+
 /*
  * Conformance on the temporary in-app local adapter (`runners/local.ts`),
  * for the operations it routes today: here its in-process workload, the
@@ -9,7 +11,10 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import { afterAll, expect, it, vi } from "vitest";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  sessionFromWire,
+  pathFromWire,
+} from "@dispatch/runner-protocol/contract";
 import {
   compareBaseline,
   readBaseline,
@@ -36,7 +41,18 @@ it("matches the adapter lane's baseline", async () => {
     workspacePath: null,
     placement: controllerPlacement,
   };
-  const { directory, placement } = checkoutRunners({}, agent);
+  const child = startTestLocalRunner(path.join(root, "state"));
+  await child.ready();
+  await child.session.call("workspace.prepare", {
+    session: sessionFromWire(agent.id),
+    source: { directory: pathFromWire(checkout) },
+    copyIgnored: [],
+    installDependencies: false,
+  });
+  const { directory, placement } = checkoutRunners(
+    { child: () => child.session },
+    agent
+  );
   const adapter = directory.for(placement);
   const results = await runLane(
     async () => ({
@@ -50,5 +66,6 @@ it("matches the adapter lane's baseline", async () => {
     }),
     scenarios.filter((scenario) => ROUTED.has(scenario.op))
   );
+  await child.stop();
   expect(compareBaseline("adapter", results, readBaseline())).toEqual([]);
 });

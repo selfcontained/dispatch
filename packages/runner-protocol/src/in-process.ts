@@ -1,4 +1,4 @@
-/** Implementation ports supplied by the entry when workload and controller share a process. */
+/** Shared engine and launch-probe ports implemented by runner platforms. */
 import type { Req, Res } from "./contract/index.js";
 
 export type InProcessEngines = {
@@ -42,13 +42,6 @@ export type InProcessEngines = {
     request: Req<"engine.login.cancel">
   ): Promise<Res<"engine.login.cancel">>;
   close(): void;
-};
-
-/** A file already visible to this process: bytes are read only when consumed. */
-export type InPlaceFile<Bytes extends Uint8Array> = {
-  path: string;
-  size: number;
-  read(): Promise<Bytes>;
 };
 
 export interface LaunchFolderProbes {

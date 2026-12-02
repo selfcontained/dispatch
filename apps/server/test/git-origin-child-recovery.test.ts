@@ -1,5 +1,3 @@
-// Register the workload mock before imports that construct the local runner.
-import { fallback } from "./helpers/recovery-workload-mock.js";
 import {
   recoveryRepository,
   recoveryChild,
@@ -8,16 +6,9 @@ import {
   killRecoveryProcess,
   stopBlockedGit,
 } from "./helpers/child-recovery.js";
-import { execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+
+import { readFile, rm } from "node:fs/promises";
+
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { runnerDirectory } from "../src/runners/directory.js";
@@ -28,7 +19,6 @@ it("git.origin reads identically when a real child dies during its Git command",
   const op = "git.origin" as const;
   const { root, repo } = await recoveryRepository();
   const request = { path: repo };
-  const native = vi.spyOn(fallback.workload!, "run");
   const healthy = await recoveryChild(root, "healthy");
   let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
   const marker = join(root, "git-pid");
@@ -38,7 +28,6 @@ it("git.origin reads identically when a real child dies during its Git command",
     const expected = await runnerDirectory({ child: () => healthy.session })
       .for(controllerPlacement)
       .call(op, request);
-    expect(native).not.toHaveBeenCalled();
     interrupted = await recoveryChild(
       root,
       "interrupted",
@@ -55,14 +44,25 @@ it("git.origin reads identically when a real child dies during its Git command",
       { timeout: 5_000 }
     );
     kill(childPid);
-    expect(await pending).toEqual(expected);
-    expect(native).toHaveBeenCalledTimes(1);
-    expect(native.mock.calls[0][0]).toBe(op);
+    await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+    await expect(
+      runnerDirectory({ child: () => child.session })
+        .for(controllerPlacement)
+        .call(op, request as never)
+    ).rejects.toMatchObject({ code: "unavailable" });
+    await interrupted.stop();
+    interrupted = startTestLocalRunner(join(root, "interrupted"));
+    await interrupted.ready();
+    await interrupted.session.call("runner.describe", {});
+    expect(
+      await runnerDirectory({ child: () => interrupted!.session })
+        .for(controllerPlacement)
+        .call(op, request as never)
+    ).toEqual(expected);
   } finally {
     await stopBlockedGit(marker);
     await interrupted?.stop();
     await healthy.stop();
-    native.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });

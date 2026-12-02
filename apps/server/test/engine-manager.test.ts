@@ -1,3 +1,4 @@
+import { engineRunner } from "./helpers/engine-runner.js";
 import {
   forgetLearnedAgentModels,
   setLearnedAgentModels,
@@ -168,7 +169,7 @@ describe("EngineManager local scope", () => {
     );
     const manager = new EngineManager({
       local: {
-        engines: localEngineCalls(() => undefined, port),
+        engines: localEngineCalls(() => engineRunner(port)),
         updates: fakeUpdates(),
       },
       remote: fakeTransport(),

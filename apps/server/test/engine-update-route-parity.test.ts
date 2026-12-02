@@ -66,6 +66,22 @@ describe("main engine update HTTP parity", () => {
         },
       }),
       appLog: app.log,
+      engineCalls: {
+        call: async (op: string, input: { engine?: string }) => {
+          const statuses = await mocks.statuses();
+          return op === "engine.list"
+            ? {
+                entries: statuses.map((status: { id: string }) => ({
+                  id: status.id,
+                })),
+              }
+            : {
+                status: statuses.find(
+                  (status: { id: string }) => status.id === input.engine
+                ),
+              };
+        },
+      },
       engineBins: bins,
       engineUpdates: { read, start },
       canManageEngineUpdates: async () => true,

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import {
   runnerDirectory,
@@ -7,7 +8,6 @@ import { placementForRunner } from "../src/runners/placement.js";
 import {
   RunnerCallError,
   type Runner,
-  type Runners,
 } from "@dispatch/runner-protocol/contract";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js";
@@ -62,12 +62,12 @@ function repository(defaultBranch: string, count: number, detached = false) {
 }
 async function setup(
   runners: Pick<CheckoutDirectory, "for" | "managementList"> = runnerDirectory(
-    {}
+    testCheckoutRunners()
   )
 ) {
   const app = Fastify();
   apps.push(app);
-  await registerSystemRoutes(app, {} as never);
+  await registerSystemRoutes(app, { runners: testCheckoutRunners() } as never);
   app.get("/api/runners", async () => ({ runners: [] }));
   await registerLaunchTargetRoutes(app, {
     agents: {} as never,
@@ -168,10 +168,11 @@ it.each(["absent", "not-ready", "ready", "unavailable", "unknown_outcome"])(
           } as unknown as Runner);
     const app = await setup(runnerDirectory({ child: () => child }));
     const response = await app.inject(await branchUrl(app, root));
-    expect(response.statusCode).toBe(200);
-    expect(response.json().branches).toEqual(
-      (await listLocalRemoteBranches(root)).branches
-    );
+    expect(response.statusCode).toBe(state === "ready" ? 200 : 500);
+    if (state === "ready")
+      expect(response.json().branches).toEqual(
+        (await listLocalRemoteBranches(root)).branches
+      );
     // One attempt whenever there is a child, never a second.
     expect(
       call.mock.calls.filter(([op]) => op === "git.branches")

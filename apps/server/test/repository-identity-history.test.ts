@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { placementForRunner } from "../src/runners/placement.js";
@@ -41,7 +42,7 @@ beforeAll(async () => {
       },
     },
     runners: {
-      ...runnerDirectory({}),
+      ...runnerDirectory(testCheckoutRunners()),
       managementList: async () => [
         {
           id: "local",

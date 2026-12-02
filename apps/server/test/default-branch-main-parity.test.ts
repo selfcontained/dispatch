@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * A folder's default branch, as origin/main's `detectDefaultBranch` reads it
  * (copied verbatim below): origin/HEAD, else the first of main/master that
@@ -146,7 +147,9 @@ it.each(cases)("%s answers as main", async (_, steps) => {
   const dir = await repo(steps);
   const expected = await mainDetectDefaultBranch(dir);
   expect(await detectDefaultBranch(dir)).toBe(expected);
-  const runner = runnerDirectory({}).for(controllerPlacement);
+  const runner = runnerDirectory(testCheckoutRunners()).for(
+    controllerPlacement
+  );
   expect(
     (
       await runner.call("git.defaultBranch", {

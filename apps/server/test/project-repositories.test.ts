@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,9 +57,12 @@ it.each([
 ])(
   "identifies a checkout from origin only (%#)",
   async ({ origins, expected }) => {
-    expect(await inferProjectRepository(await checkout(...origins))).toBe(
-      expected
-    );
+    expect(
+      await inferProjectRepository(
+        await checkout(...origins),
+        testCheckoutRunners()
+      )
+    ).toBe(expected);
   }
 );
 
@@ -108,6 +112,7 @@ async function projectApp(pool: Pool) {
   const app = Fastify();
   await registerProjectRoutes(app, {
     pool,
+    agents: { checkoutReadRunners: () => testCheckoutRunners() } as never,
     publishUiEvent: vi.fn(),
     taskService: {
       taskIdsForProject: vi.fn(),
@@ -258,7 +263,12 @@ it("merges into the oldest project and preserves non-colliding project data", as
       VALUES ('old', 'a'), ('new', 'a'), ('new', 'b'), ('other', 'a');
     `);
     const log = { info: vi.fn(), warn: vi.fn() };
-    await backfillProjectRepositories(pool, log);
+    await backfillProjectRepositories(
+      pool,
+      log,
+      undefined,
+      testCheckoutRunners()
+    );
     expect(log.warn).not.toHaveBeenCalled();
     // An unresolved older checkout is retried after it comes online.
     expect(await new ProjectStore(pool).getRepository("old")).toEqual({
@@ -271,7 +281,12 @@ it("merges into the oldest project and preserves non-colliding project data", as
       "remote.origin.url",
       "https://user:password@example.com/owner/repo.git"
     );
-    await backfillProjectRepositories(pool, log);
+    await backfillProjectRepositories(
+      pool,
+      log,
+      undefined,
+      testCheckoutRunners()
+    );
     expect(log.warn).not.toHaveBeenCalled();
     expect(log.info.mock.calls).toEqual([
       [

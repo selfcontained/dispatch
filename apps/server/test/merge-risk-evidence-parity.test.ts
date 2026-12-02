@@ -162,7 +162,6 @@ const ready = (call: (op: string, input: never) => Promise<unknown>) =>
 
 /** The local runner as the app builds it, with and without its child. */
 const locals = {
-  "in process": () => createLocalCheckoutRunner(undefined, description),
   "in the child": () => {
     const served = githubHandlers({
       workload: {} as never,
@@ -174,17 +173,6 @@ const locals = {
       ready((op, input) => served[op]!(input, {} as never))
     );
   },
-  "after the child dies mid-call": () =>
-    createLocalCheckoutRunner(
-      undefined,
-      description,
-      ready(async (op) => {
-        throw new RunnerCallError({
-          code: "unknown_outcome",
-          message: `The ${op} reply did not arrive`,
-        });
-      })
-    ),
 };
 
 let pool: Pool;

@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
@@ -183,10 +183,11 @@ it("runs a bound session's repo tool in the child, uncapped, with its agent id",
   expect(result).not.toHaveProperty("truncated");
 });
 
-it("runs an unbound session's tool in process with the same workload", async () => {
-  const result = await tool(agent("agt_unbound", other), ["pwd"]);
+it("reports an unbound session instead of running a controller tool", async () => {
+  await expect(
+    tool(agent("agt_unbound", other), ["pwd"])
+  ).rejects.toMatchObject({ code: "not_found" });
   expect(runs).toEqual([]);
-  expect(result.stdout).toBe(await realpath(other));
 });
 
 it("answers stale through the child when the manifest changed after the read", async () => {

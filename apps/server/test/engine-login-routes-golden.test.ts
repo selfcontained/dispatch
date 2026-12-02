@@ -102,7 +102,7 @@ afterEach(async () => {
   cleanup = null;
 });
 
-let via: GoldenVia = "in-process";
+let via: GoldenVia = "child";
 
 async function build(
   opts: { installed?: boolean; mode?: string; linkTimeoutMs?: number } = {}
@@ -172,7 +172,7 @@ function alive(pid: number): boolean {
 const loginId = (raw: string) =>
   (JSON.parse(raw) as { login: { id: string } }).login.id;
 
-describe.each(["child", "in-process"] as const)(
+describe.each(["child"] as const)(
   "main's engine sign-in routes, local runner %s",
   (mode) => {
     beforeAll(() => {

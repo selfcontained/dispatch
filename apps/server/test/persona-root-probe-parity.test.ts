@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
@@ -37,7 +38,7 @@ it("pins the independent worktree probe when common-directory probing fails", as
     expect(await resolveWorktreeRoot(repo)).toBe(repo);
     expect(await resolveRepoRoot(repo).catch(() => null)).toBeNull();
     expect(
-      await runnerDirectory({})
+      await runnerDirectory(testCheckoutRunners())
         .for(controllerPlacement)
         .call("git.roots", { target: { path: pathFromWire(repo) } })
     ).toEqual({ repositoryRoot: null, checkoutRoot: null });
@@ -122,7 +123,7 @@ it("pins main's independent root results for repository, worktree, plain and mis
         checkoutRoot
       );
       expect(
-        await runnerDirectory({})
+        await runnerDirectory(testCheckoutRunners())
           .for(controllerPlacement)
           .call("git.roots", { target: { path: pathFromWire(cwd) } })
       ).toEqual({ repositoryRoot, checkoutRoot });

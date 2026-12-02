@@ -1,9 +1,5 @@
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import {
-  scopedEngineCalls,
-  localEngineCalls,
-  inProcessEngines,
-} from "../src/runners/local.js";
+import { scopedEngineCalls, localEngineCalls } from "../src/runners/local.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -265,18 +261,15 @@ describe("runner usage coordinator", () => {
 });
 
 it("a lost local-child reset acknowledgement never calls the in-process host", async () => {
-  const fallback = inProcessEngines();
-  const spend = vi.spyOn(fallback, "quotaReset");
-  vi.spyOn(fallback, "usage").mockResolvedValue(report);
-  const call = vi.fn(async () => {
+  const call = vi.fn(async (op: string) => {
+    if (op === "engine.usage") return report;
     throw new RunnerCallError({
       code: "unknown_outcome",
       message: "fixture lost reply",
     });
   });
   const calls = localEngineCalls(
-    () => ({ connection: { state: "ready" }, call }) as never,
-    fallback
+    () => ({ connection: { state: "ready" }, call }) as never
   );
   const usage = createRunnerUsage(calls);
   const result = await usage.redeemCodexReset(key);
@@ -292,8 +285,6 @@ it("a lost local-child reset acknowledgement never calls the in-process host", a
     { engine: "codex", account: "", requestId: key },
     { wait: false }
   );
-  expect(spend).not.toHaveBeenCalled();
-  fallback.close();
 });
 
 it("the host port retains snapshot details and full reset outcomes with fixture transport", async () => {

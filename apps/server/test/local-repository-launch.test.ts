@@ -158,13 +158,12 @@ it("replays the recorded repository request through the same local runner protoc
     baseBranch: null,
     worktreeBranch: null,
   });
+  expect(agent.repositorySource).toBe(true);
   const runner = archiveRunner(
     { child: () => child },
     agent,
     controllerPlacement
   );
-  expect(runner.archive.failure).toBe("pending");
-  expect(runner.archive.coOwner).toBe("observed");
   call.mockResolvedValue({ removed: true });
   await runner.call("workspace.release", {
     session: "repo",

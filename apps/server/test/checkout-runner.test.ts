@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
@@ -49,7 +50,11 @@ describe("checkout.exec", () => {
     try {
       await writeFile(join(root, read.path), text + "é");
       await expect(
-        requestCheckoutCommand({}, { ...agent, cwd: root }, read)
+        requestCheckoutCommand(
+          testCheckoutRunners({ ...agent, cwd: root }),
+          { ...agent, cwd: root },
+          read
+        )
       ).resolves.toMatchObject({ content: text + "é" });
       const enrolled = {
         ...agent,
@@ -81,7 +86,10 @@ describe("checkout.exec", () => {
       await mkdir(join(root, ".dispatch"));
       await writeFile(join(root, path), "{}");
       const local = { ...agent, cwd: root };
-      const { directory, placement } = checkoutRunners({}, local);
+      const { directory, placement } = checkoutRunners(
+        testCheckoutRunners(local),
+        local
+      );
       const runner = directory.for(placement);
       const file = await runner.call("checkout.read", {
         target: req.target,
@@ -130,7 +138,7 @@ describe("checkout.exec", () => {
       const checkout = await mkdtemp(join(directory, "owned-"));
       await writeFile(join(checkout, "manifest"), "{}");
       const local = { ...agent, cwd: checkout };
-      const binding = checkoutRunners({}, local);
+      const binding = checkoutRunners(testCheckoutRunners(local), local);
       const runner = binding.directory.for(binding.placement);
       const target = {
         session: sessionFromWire(agent.id),
@@ -202,17 +210,17 @@ describe("checkout.exec", () => {
       }))
     );
 
-    // A binding elsewhere: the workload runs it here, against its own guard.
+    // The child is authoritative even when the controller row has an old path.
     const elsewhere = checkoutRunners(
       { child: () => child },
       { ...agent, cwd: "/other" }
     );
     await expect(
       elsewhere.directory.for(elsewhere.placement).call("checkout.exec", req)
-    ).rejects.toThrow();
+    ).resolves.toMatchObject({ stdout: "child" });
     expect(
       child.call.mock.calls.filter(([op]) => op === "checkout.exec")
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 });
 

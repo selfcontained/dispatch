@@ -76,9 +76,6 @@ describe("session file routing", () => {
       "agt_files",
       localSessionFiles({
         peer: { call: call as Runner["call"], sendBlob },
-        bound: async () => true,
-        fallback,
-        mayWrite: vi.fn(),
       })
     );
     await withSessionFileBlob(local, async (blob) => {
@@ -108,9 +105,6 @@ describe("session file routing", () => {
         }) as Runner["call"],
         sendBlob: vi.fn(async () => {}),
       },
-      bound: async () => true,
-      fallback,
-      mayWrite: vi.fn(),
     });
     await expect(
       transfer.upload({ ...input, blob: "token" }, file())
@@ -118,71 +112,16 @@ describe("session file routing", () => {
     expect(fallback.put).not.toHaveBeenCalled();
   });
 
-  it("reads Local bytes once in place without probing or calling a child", async () => {
-    const bytes = Buffer.from("same buffer");
-    const peer = { call: vi.fn(), getFile: vi.fn() };
-    const bound = vi.fn();
-    const get = vi.fn(async () => bytes);
-    const transfer = localSessionFiles({
-      peer,
-      bound,
-      fallback: { put: vi.fn(), get },
-      mayWrite: vi.fn(),
-    });
-    const result = await transfer.download({ session, path: "../source" });
+  it("reads Local bytes through the child, and reports unavailable without it", async () => {
+    const bytes = Buffer.from("child bytes");
+    const peer = { call: vi.fn(), getFile: vi.fn(async () => bytes) };
+    const transfer = localSessionFiles({ peer });
+    const request = { session, path: "/source" };
+    const result = await transfer.download(request);
     expect("bytes" in result && result.bytes).toBe(bytes);
-    expect(get).toHaveBeenCalledExactlyOnceWith("../source");
-    expect(bound).not.toHaveBeenCalled();
-    expect(peer.call).not.toHaveBeenCalled();
-    expect(peer.getFile).not.toHaveBeenCalled();
-    const error = Object.assign(new Error("native refusal"), {
-      code: "EACCES",
-      path: "../source",
-    });
-    get.mockRejectedValueOnce(error);
-    await expect(
-      transfer.download({ session, path: "../source" })
-    ).rejects.toBe(error);
-  });
-  it("hands back an in-place get reference with real metadata before reading bytes", async () => {
-    const bytes = Buffer.from("same buffer");
-    const read = vi.fn(async () => bytes);
-    const reference = vi.fn(async (path: string) => ({
-      path,
-      size: bytes.length,
-      read,
-    }));
-    const get = vi.fn();
-    const bound = vi.fn();
-    const peer = { call: vi.fn(), getFile: vi.fn() };
-    const runner = withSessionFiles(
-      base,
-      "agt_files",
-      localSessionFiles({
-        peer,
-        bound,
-        fallback: { put: vi.fn(), get, reference },
-        mayWrite: vi.fn(),
-      })
+    expect(peer.getFile).toHaveBeenCalledExactlyOnceWith(request, undefined);
+    await expect(localSessionFiles({}).download(request)).rejects.toMatchObject(
+      { code: "unavailable" }
     );
-    const reply = await runner.call("files.get", {
-      session,
-      path: "../source",
-    });
-    expect(reply).toMatchObject({
-      name: "source",
-      size: bytes.length,
-      digest: "",
-    });
-    expect(read).not.toHaveBeenCalled();
-    expect(get).not.toHaveBeenCalled();
-    expect(bound).not.toHaveBeenCalled();
-    expect(peer.call).not.toHaveBeenCalled();
-    expect(peer.getFile).not.toHaveBeenCalled();
-    expect(await readSessionFileBlob(reply.blob)).toBe(bytes);
-    expect(read).toHaveBeenCalledTimes(1);
-    await expect(readSessionFileBlob(reply.blob)).rejects.toMatchObject({
-      code: "invalid",
-    });
   });
 });

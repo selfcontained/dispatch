@@ -1,5 +1,3 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
 /*
  * Session files on the local runner. A put goes to the child when it is
  * ready and holds the session: the socket passes the file's path in place,
@@ -14,8 +12,6 @@ import { PassThrough } from "node:stream";
 import {
   chmodSync,
   mkdtempSync,
-  mkdirSync,
-  symlinkSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -42,7 +38,6 @@ import {
 import { createLocalCheckoutRunner } from "../src/runners/local.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
-import { readSessionFileBlob } from "../src/files/session-file-blob.js";
 
 const description = {
   runnerId: runnerIdFromWire("local"),
@@ -188,7 +183,11 @@ describe("files.put on the local runner", () => {
     ],
     ["a child that never received it", dying("unavailable")],
   ])("runs the same port in process with %s", async (_name, child) => {
-    expect(await putRules(child)).toBe(0);
+    const file = path.join(root, "unavailable-upload.txt");
+    writeFileSync(file, "x");
+    await expect(
+      putSessionFile(runner(child), handle, file, "upload.txt", "prompt")
+    ).rejects.toMatchObject({ code: "unavailable" });
   });
 
   it("answers a put whose reply was lost with a clean error, never a second put", async () => {
@@ -208,27 +207,6 @@ describe("files.put on the local runner", () => {
     expect(deliver).not.toHaveBeenCalled();
     deliver.mockRestore();
   });
-
-  it("runs in process for a session the child holds no binding for", async () => {
-    const other = createLocalCheckoutRunner(
-      { ...row, id: "agt_unbound", cwd: root },
-      description,
-      session
-    );
-    const file = path.join(root, "unbound.txt");
-    writeFileSync(file, "x");
-    ops = [];
-    expect(
-      await putSessionFile(
-        other,
-        sessionFromWire("agt_unbound"),
-        file,
-        "unbound.txt",
-        "prompt"
-      )
-    ).toBe(file);
-    expect(ops).not.toContain("files.put");
-  });
 });
 
 describe("files.get on the local runner", () => {
@@ -243,103 +221,13 @@ describe("files.get on the local runner", () => {
       expect(await getSessionFile(runner(session), handle, file)).toEqual(
         bytes
       );
-      expect(transfer).not.toHaveBeenCalled();
-      expect(read).toHaveBeenCalledExactlyOnceWith(file);
-      expect(ops).toEqual([]);
-    } finally {
-      read.mockRestore();
-      transfer.mockRestore();
-    }
-  });
-
-  it("returns a sized in-place get reference before allocating file bytes", async () => {
-    const file = path.join(root, "deferred.bin");
-    writeFileSync(file, "in place");
-    const read = vi.spyOn(sessionFilesWorkload, "get");
-    const transfer = vi.spyOn(session, "getFile");
-    try {
-      ops = [];
-      const reply = await runner(session).call("files.get", {
-        session: handle,
-        path: file,
-      });
-      expect(reply).toMatchObject({
-        name: "deferred.bin",
-        size: 8,
-        digest: "",
-      });
+      expect(transfer).toHaveBeenCalledTimes(1);
       expect(read).not.toHaveBeenCalled();
-      expect(transfer).not.toHaveBeenCalled();
       expect(ops).toEqual([]);
-      expect((await readSessionFileBlob(reply.blob)).toString()).toBe(
-        "in place"
-      );
-      expect(read).toHaveBeenCalledExactlyOnceWith(file);
     } finally {
       read.mockRestore();
       transfer.mockRestore();
     }
-  });
-
-  it.skipIf(process.platform === "win32")(
-    "keeps native FIFO reads and reports their actual byte length",
-    async () => {
-      const file = path.join(root, "named-pipe");
-      execFileSync("mkfifo", [file]);
-      const writer = spawn(
-        process.execPath,
-        [
-          "-e",
-          "require('node:fs').writeFileSync(process.argv[1], 'fifo')",
-          file,
-        ],
-        { stdio: "ignore" }
-      );
-      const exited = once(writer, "exit");
-      try {
-        const reply = await runner(session).call("files.get", {
-          session: handle,
-          path: file,
-        });
-        expect(reply.size).toBe(4);
-        expect((await readSessionFileBlob(reply.blob)).toString()).toBe("fifo");
-      } finally {
-        if (writer.exitCode === null && writer.signalCode === null)
-          writer.kill("SIGTERM");
-        await exited;
-      }
-    }
-  );
-
-  it("preserves symlink traversal, relative paths, and native error metadata", async () => {
-    const nested = path.join(root, "nested");
-    mkdirSync(path.join(nested, "subdir"), { recursive: true });
-    symlinkSync(path.join(nested, "subdir"), path.join(root, "link"));
-    writeFileSync(path.join(root, "pick.txt"), "wrong");
-    writeFileSync(path.join(nested, "pick.txt"), "right");
-    for (const prefix of [root, path.relative(process.cwd(), root)]) {
-      const source = `${prefix}/link/../pick.txt`;
-      expect(
-        (await getSessionFile(runner(session), handle, source)).toString()
-      ).toBe("right");
-    }
-    const missing = `${path.relative(process.cwd(), root)}/absent`;
-    const expected = await sessionFilesWorkload
-      .get(missing)
-      .catch((error) => error);
-    await expect(
-      getSessionFile(runner(session), handle, missing)
-    ).rejects.toMatchObject({
-      code: expected.code,
-      errno: expected.errno,
-      syscall: expected.syscall,
-      path: expected.path,
-      message: expected.message,
-    });
-    const empty = await sessionFilesWorkload.get("").catch((error) => error);
-    await expect(
-      getSessionFile(runner(session), handle, "")
-    ).rejects.toMatchObject({ code: empty.code, message: empty.message });
   });
 
   it("preserves cancellation on explicit contract socket reads", async () => {
@@ -378,26 +266,18 @@ describe("files.get on the local runner", () => {
     expect(actual.equals(bytes)).toBe(true);
     await expect(
       getSessionFile(runner(session), handle, file + ".missing")
-    ).rejects.toMatchObject({ code: "ENOENT", path: file + ".missing" });
+    ).rejects.toMatchObject({
+      code: "not_found",
+      details: { path: file + ".missing" },
+    });
   });
 
   it.each([
     ["no child", undefined],
     ["an unavailable child", dying("unavailable")],
-    [
-      "an old inline-only child",
-      {
-        ...dying("unavailable"),
-        getFile: vi.fn(async () => {
-          throw new RunnerCallError({ code: "invalid", message: "No stream" });
-        }),
-      } as unknown as Runner,
-    ],
-  ])("preserves native recovery reads with %s", async (_name, peer) => {
-    const file = path.join(root, "recovery.bin");
-    writeFileSync(file, "recover");
-    expect(await getSessionFile(runner(peer), handle, file)).toEqual(
-      Buffer.from("recover")
-    );
+  ])("reports unavailable with %s", async (_name, peer) => {
+    await expect(
+      getSessionFile(runner(peer), handle, path.join(root, "source"))
+    ).rejects.toMatchObject({ code: "unavailable" });
   });
 });

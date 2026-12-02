@@ -1,19 +1,9 @@
-// Register the workload mock before imports that construct the local runner.
-import { fallback } from "./helpers/recovery-workload-mock.js";
-import {
-  recoveryRepository,
-  recoveryChild,
-  readyRecoveryChild,
-  blockingGit,
-  killRecoveryProcess,
-  stopBlockedGit,
-} from "./helpers/child-recovery.js";
+import { recoveryChild } from "./helpers/child-recovery.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdtemp,
   mkdir,
   readFile,
-  readdir,
   open,
   realpath,
   rm,
@@ -51,7 +41,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
             encoding: "utf8" as const,
             maxBytes: null,
           };
-    const native = vi.spyOn(fallback.workload!, "run");
+
     const healthy = await recoveryChild(root, "healthy");
     let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
     try {
@@ -63,14 +53,13 @@ it.each(["checkout.list", "checkout.read"] as const)(
       const expected = await runnerDirectory({ child: () => healthy.session })
         .for(controllerPlacement)
         .call(op, request as never);
-      expect(native).not.toHaveBeenCalled();
-      expect(
-        await runnerDirectory({})
+
+      await expect(
+        runnerDirectory({})
           .for(controllerPlacement)
           .call(op, request as never)
-      ).toEqual(expected);
-      expect(native).toHaveBeenCalledTimes(1);
-      native.mockClear();
+      ).rejects.toMatchObject({ code: "unavailable" });
+
       const marker = join(root, "paused");
       await mkdir(join(root, "interrupted"));
       interrupted = startTestLocalRunner(join(root, "interrupted"), {
@@ -91,15 +80,24 @@ it.each(["checkout.list", "checkout.read"] as const)(
         async () => expect(await readFile(marker, "utf8")).toBe(op + "\n"),
         { timeout: 5000 }
       );
-      expect(native).not.toHaveBeenCalled();
+
       process.kill(child.current()!.pid, "SIGKILL");
-      expect(await pending).toEqual(expected);
-      expect(native).toHaveBeenCalledTimes(1);
+      await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+      await interrupted.stop();
+      interrupted = startTestLocalRunner(join(root, "interrupted"));
+      await interrupted.ready();
+      await interrupted.session.call("runner.describe", {});
+      expect(
+        await runnerDirectory({ child: () => interrupted!.session })
+          .for(controllerPlacement)
+          .call(op, request as never)
+      ).toEqual(expected);
+
       expect(sent.mock.calls.filter((args) => args[0] === op)).toHaveLength(1);
     } finally {
       await interrupted?.stop();
       await healthy.stop();
-      native.mockRestore();
+
       await rm(root, { recursive: true, force: true });
     }
   }
@@ -116,7 +114,7 @@ it("restores controller-relative error spelling when the child has a different c
   const child = startTestLocalRunner(join(root, "state"), {
     env: { RUNNER_FIXTURE_CWD: join(root, "elsewhere") },
   });
-  const native = vi.spyOn(fallback.workload!, "run");
+
   try {
     await child.session.call(
       "runner.describe",
@@ -131,10 +129,9 @@ it("restores controller-relative error spelling when the child has a different c
     expect(warnings).toEqual([
       `Could not load persona .agents/personas/a.md: ENOENT: no such file or directory, open '${path.join(relative, ".agents/personas/a.md")}'`,
     ]);
-    expect(native).not.toHaveBeenCalled();
   } finally {
     await child.stop();
-    native.mockRestore();
+
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -153,7 +150,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
     const child = startTestLocalRunner(join(root, "state"), {
       env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
     });
-    const native = vi.spyOn(fallback.workload!, "run");
+
     let stopped: number | undefined;
     try {
       await child.session.call(
@@ -192,34 +189,20 @@ it.each(["checkout.list", "checkout.read"] as const)(
       stopped = child.current()!.pid;
       process.kill(stopped, "SIGSTOP");
       await new Promise((resolve) => setTimeout(resolve, 500));
-      expect(native).not.toHaveBeenCalled();
+
       // The child dies: its connection is lost and the read is made here once.
       process.kill(stopped, "SIGKILL");
       stopped = undefined;
-      await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(1), {
-        timeout: 5000,
-      });
-      if (op === "checkout.read") {
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        expect(settled).toBe(false);
-        await writeFile(file, "content");
-        expect(await pending).toMatchObject({ data: "content" });
-      } else
-        expect(await pending).toEqual({
-          entries: [],
-          names: await readdir(root),
-          truncated: false,
-        });
-      expect(native).toHaveBeenCalledTimes(1);
+      await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+      expect(settled).toBe(true);
       expect(sent.mock.calls.filter((args) => args[0] === op)).toHaveLength(1);
       expect(sent.mock.calls.find((args) => args[0] === op)![2]).toMatchObject({
         wait: false,
-        timeoutMs: null,
       });
     } finally {
       if (stopped) process.kill(stopped, "SIGCONT");
       await child.stop();
-      native.mockRestore();
+
       await rm(root, { recursive: true, force: true });
     }
   }
@@ -237,7 +220,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
     const child = startTestLocalRunner(join(root, "state"), {
       env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
     });
-    const native = vi.spyOn(fallback.workload!, "run");
+
     try {
       await child.session.call(
         "runner.describe",
@@ -271,10 +254,9 @@ it.each(["checkout.list", "checkout.read"] as const)(
       );
       controller.abort();
       await rejected;
-      expect(native).not.toHaveBeenCalled();
     } finally {
       await child.stop();
-      native.mockRestore();
+
       await rm(root, { recursive: true, force: true });
     }
   }
@@ -289,7 +271,7 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
   const file = join(root, "a.md");
   execFileSync("mkfifo", [file]);
   const child = startTestLocalRunner(join(root, "state"));
-  const native = vi.spyOn(fallback.workload!, "run");
+
   let writer: Awaited<ReturnType<typeof open>> | undefined;
   try {
     await child.session.call(
@@ -323,11 +305,10 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
     const reply = await pending;
     expect(reply?.data.length).toBe(prefix.length + suffix.length);
     expect(reply?.data).toBe(prefix + suffix);
-    expect(native).not.toHaveBeenCalled();
   } finally {
     await writer?.close();
     await child.stop();
-    native.mockRestore();
+
     await rm(root, { recursive: true, force: true });
   }
 });
