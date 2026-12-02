@@ -13,6 +13,7 @@ import { toAgentConfigOptions } from "../src/agents/usage-report.js";
 import { registerAgentUsageRoutes } from "../src/routes/agents/usage-routes.js";
 import { registerSystemRoutes } from "../src/routes/system.js";
 import {
+  AGENT_MODEL_OPTIONS,
   agentModelAvailability,
   agentModelCatalog,
   applyAgentConfigDefaults,
@@ -481,12 +482,14 @@ describe("settings route", () => {
           unseen: ["next"],
         },
         opencode: { autoEnable: true, disabled: [], unseen: [] },
+        antigravity: { autoEnable: true, disabled: [], unseen: [] },
       };
       expect(
         (await app.inject({ method: "GET", url: "/api/v1/agent-models" })).body
       ).toBe(
         JSON.stringify({
           models: {
+            antigravity: AGENT_MODEL_OPTIONS.antigravity,
             codex,
             claude: [{ id: "c", label: "C" }],
             opencode: [{ id: "o", label: "O" }],

@@ -33,7 +33,7 @@ import {
 } from "./driver.js";
 import { openCodeInstructionsEnv } from "./opencode-instructions.js";
 import { buildHostEnv } from "./host-env.js";
-import { engineCompatibilityError } from "../workload/agents/engine-availability.js";
+import { engineCompatibilityError } from "./engine-compatibility.js";
 import { engineSpecFor, launchedBin } from "./engine-spec.js";
 import {
   type ClientMessage,

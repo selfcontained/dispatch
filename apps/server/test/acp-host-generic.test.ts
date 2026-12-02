@@ -250,6 +250,7 @@ describe("the host's import closure", () => {
       "../../../packages/runner/src/host/background-ingress.ts",
       "../../../packages/runner/src/host/background-work.ts",
       "../../../packages/runner/src/host/driver.ts",
+      "../../../packages/runner/src/host/engine-compatibility.ts",
       "../../../packages/runner/src/host/engine-spec.ts",
       "../../../packages/runner/src/host/first-prompt.ts",
       "../../../packages/runner/src/host/host-command.ts",
