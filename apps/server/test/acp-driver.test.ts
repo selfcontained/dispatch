@@ -1,5 +1,10 @@
 import recordedOptions from "./fixtures/antigravity/config-options.json";
 import recordedUsage from "./fixtures/antigravity/usage.json";
+import cancelAfterSteerTrace from "./fixtures/antigravity/steering/cancel-after-steer.json";
+import doubleSteerTrace from "./fixtures/antigravity/steering/double-steer.json";
+import lateAfterEndTrace from "./fixtures/antigravity/steering/late-after-end.json";
+import raceEndOfTurnTrace from "./fixtures/antigravity/steering/race-end-of-turn.json";
+import steerTrace from "./fixtures/antigravity/steering/steer.json";
 import { firstPromptContext } from "../src/agents/acp/persona-context.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -18,6 +23,10 @@ import {
   unstableSessionCapabilities,
 } from "../src/agents/acp/driver.js";
 import { selfCommand } from "../src/agents/acp/runtime.js";
+import {
+  replayAntigravity,
+  type RecordedTrace,
+} from "./helpers/antigravity-replay.js";
 import { createFakeAcpAgent } from "./helpers/fake-acp-agent.js";
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
@@ -1406,6 +1415,308 @@ describe("normal prompt receipts", () => {
       finish();
       await driver.stop("agt_1");
     }
+  });
+});
+
+describe("Antigravity steering by prompt", () => {
+  const chunks = (events: DriverEvent[]) =>
+    events.filter(
+      (e) =>
+        e.type === "update" && e.update.sessionUpdate === "agent_message_chunk"
+    ).length;
+  const lifecycle = (events: DriverEvent[]) =>
+    events.filter((e) =>
+      ["turn", "steered", "steering_picked_up", "prompt_delivered"].includes(
+        e.type
+      )
+    );
+  const chat = (n: number) => ({
+    source: "chat" as const,
+    chatMessageId: `message-${n}`,
+    userMessage: true,
+    conversation: { streamId: "agt_1", threadId: "thread-1" },
+  });
+
+  it("advertises no steering or receipt extension, yet steers", async () => {
+    // Recorded from agy 1.5.21: neither `steering` nor `dispatch/steering`.
+    expect(steerTrace.initialize).toEqual({
+      agentCapabilities: expect.objectContaining({
+        _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+      }),
+      _meta: null,
+    });
+    const fake = createFakeAcpAgent();
+    const { driver } = driverWith(fake);
+    await driver.start(launch({}, "antigravity"));
+    try {
+      expect(driver.supportsSteering("agt_1")).toBe(true);
+      // Nothing to steer: the runtime starts an ordinary turn instead.
+      expect(await driver.steer("agt_1", "idle")).toBe("promptRequired");
+      expect(fake.seen.prompts).toEqual([]);
+    } finally {
+      await driver.stop("agt_1");
+    }
+  });
+
+  it.each([
+    ["steer", steerTrace],
+    ["race-end-of-turn", raceEndOfTurnTrace],
+    ["double-steer", doubleSteerTrace],
+  ] as const)(
+    "replays %s: each follow-up joins the turn once, without a pickup claim",
+    async (_name, trace) => {
+      const replay = replayAntigravity(trace as RecordedTrace);
+      const fake = createFakeAcpAgent({ turn: replay.turn });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((event) => events.push(event));
+      await driver.start(launch({}, "antigravity"));
+      try {
+        const [first, ...followUps] = replay.prompts;
+        const turn = driver.prompt("agt_1", first!, undefined, chat(1));
+        // As recorded: each follow-up went out once the turn was streaming.
+        await vi.waitFor(() => expect(chunks(events)).toBeGreaterThan(0));
+        const outcomes = [];
+        for (const [i, text] of followUps.entries())
+          outcomes.push(await driver.steer("agt_1", text, chat(i + 2)));
+        expect(outcomes).toEqual(followUps.map(() => "injected"));
+        await turn;
+
+        // Sent once each, as plain prompts: no Dispatch receipt metadata.
+        expect(fake.seen.prompts).toEqual(replay.prompts);
+        for (const request of fake.seen.promptRequests.slice(1)) {
+          expect(request._meta).toBeUndefined();
+          expect(request.prompt).toHaveLength(1);
+        }
+        const final = replay.results.at(-1)!;
+        expect(lifecycle(events)).toEqual([
+          expect.objectContaining({
+            type: "turn",
+            state: "started",
+            text: first,
+            source: chat(1),
+          }),
+          ...followUps.map((text, i) => ({
+            type: "steered",
+            agentId: "agt_1",
+            text,
+            source: chat(i + 2),
+          })),
+          {
+            type: "turn",
+            agentId: "agt_1",
+            state: "settled",
+            stopReason: final.stopReason,
+            usage: final.usage,
+          },
+        ]);
+        // The whole recorded reply streamed inside the one turn.
+        const settledAt = events.findIndex(
+          (e) => e.type === "turn" && e.state === "settled"
+        );
+        expect(events.slice(settledAt).some((e) => e.type === "update")).toBe(
+          false
+        );
+        expect(await driver.steer("agt_1", "after")).toBe("promptRequired");
+        expect(fake.seen.prompts).toHaveLength(replay.prompts.length);
+      } finally {
+        await driver.stop("agt_1");
+      }
+    }
+  );
+
+  it("replays a follow-up that arrives after the turn ended as a new turn", async () => {
+    const replay = replayAntigravity(lateAfterEndTrace as RecordedTrace);
+    const fake = createFakeAcpAgent({ turn: replay.turn });
+    const { driver } = driverWith(fake);
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await driver.start(launch({}, "antigravity"));
+    try {
+      const [first, second] = replay.prompts;
+      await driver.prompt("agt_1", first!);
+      // Declined before anything is sent; the runtime requeues it.
+      expect(await driver.steer("agt_1", second!, chat(2))).toBe(
+        "promptRequired"
+      );
+      expect(fake.seen.prompts).toEqual([first]);
+      await driver.prompt("agt_1", second!, undefined, chat(2));
+      expect(fake.seen.prompts).toEqual(replay.prompts);
+      expect(lifecycle(events)).toMatchObject([
+        { state: "started", text: first },
+        { state: "settled", usage: replay.results[0]!.usage },
+        { state: "started", text: second, source: chat(2) },
+        { state: "settled", usage: replay.results[1]!.usage },
+      ]);
+    } finally {
+      await driver.stop("agt_1");
+    }
+  });
+
+  it("replays a cancel after steering: the turn settles cancelled once", async () => {
+    const replay = replayAntigravity(cancelAfterSteerTrace as RecordedTrace);
+    const fake = createFakeAcpAgent({ turn: replay.turn });
+    const { driver } = driverWith(fake);
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await driver.start(launch({}, "antigravity"));
+    try {
+      const [first, followUp, after] = replay.prompts;
+      const turn = driver.prompt("agt_1", first!);
+      await vi.waitFor(() => expect(chunks(events)).toBeGreaterThan(0));
+      expect(await driver.steer("agt_1", followUp!, chat(2))).toBe("injected");
+      await driver.cancel("agt_1");
+      // Stop refuses new steering while the cancel winds the turn down.
+      expect(await driver.steer("agt_1", "late")).toBe("promptRequired");
+      await turn;
+      await driver.prompt("agt_1", after!);
+      expect(fake.seen.prompts).toEqual(replay.prompts);
+      expect(fake.seen.cancels).toBe(1);
+      expect(lifecycle(events)).toMatchObject([
+        { state: "started", text: first },
+        { type: "steered", text: followUp },
+        {
+          state: "settled",
+          stopReason: "cancelled",
+          usage: replay.results[1]!.usage,
+        },
+        { state: "started", text: after },
+        { state: "settled", stopReason: "end_turn" },
+      ]);
+    } finally {
+      await driver.stop("agt_1");
+    }
+  });
+
+  it("queues a follow-up the engine refuses, and the turn settles as its own", async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    const fake = createFakeAcpAgent({
+      turn: async (text) => {
+        if (text === "refused") throw new Error("a turn is already running");
+        await gate;
+        return { stopReason: "end_turn", usage: recordedUsage[0]! };
+      },
+    });
+    const { driver } = driverWith(fake);
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await driver.start(launch({}, "antigravity"));
+    try {
+      const turn = driver.prompt("agt_1", "work");
+      await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+      expect(await driver.steer("agt_1", "refused", chat(2))).toBe(
+        "promptRequired"
+      );
+      finish();
+      await turn;
+      expect(lifecycle(events)).toEqual([
+        expect.objectContaining({ state: "started" }),
+        {
+          type: "turn",
+          agentId: "agt_1",
+          state: "settled",
+          stopReason: "end_turn",
+          usage: recordedUsage[0],
+        },
+      ]);
+    } finally {
+      finish();
+      await driver.stop("agt_1");
+    }
+  });
+
+  it.each([true, false])(
+    "follows a follow-up past an in-flight request that fails (follow-up answers=%s)",
+    async (answers) => {
+      let failFirst!: () => void;
+      let endFollowUp!: () => void;
+      const first = new Promise<void>((r) => (failFirst = r));
+      const followUp = new Promise<void>((r) => (endFollowUp = r));
+      const fake = createFakeAcpAgent({
+        turn: async (text) => {
+          if (text === "work") {
+            await first;
+            throw new Error("boom");
+          }
+          await followUp;
+          if (!answers) throw new Error("also failed");
+          return { stopReason: "end_turn", usage: recordedUsage[1]! };
+        },
+      });
+      const { driver } = driverWith(fake);
+      const events: DriverEvent[] = [];
+      driver.onEvent((event) => events.push(event));
+      await driver.start(launch({}, "antigravity"));
+      try {
+        const turn = driver.prompt("agt_1", "work");
+        turn.catch(() => {});
+        await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+        const steering = driver.steer("agt_1", "follow-up", chat(2));
+        steering.catch(() => {});
+        await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(2));
+        failFirst();
+        await new Promise((r) => setTimeout(r, 20));
+        // The turn stays open on the follow-up's request; nothing claimed yet.
+        expect(lifecycle(events)).toHaveLength(1);
+        endFollowUp();
+        if (answers) {
+          expect(await steering).toBe("injected");
+          await turn;
+          expect(lifecycle(events)).toEqual([
+            expect.objectContaining({ state: "started" }),
+            {
+              type: "steered",
+              agentId: "agt_1",
+              text: "follow-up",
+              source: chat(2),
+            },
+            {
+              type: "turn",
+              agentId: "agt_1",
+              state: "settled",
+              stopReason: "end_turn",
+              usage: recordedUsage[1],
+            },
+          ]);
+        } else {
+          // It may have reached the engine: failed, never declined for resend.
+          await expect(steering).rejects.toThrow(/also failed/);
+          await expect(turn).rejects.toThrow(/also failed/);
+          expect(lifecycle(events)).toMatchObject([
+            { state: "started" },
+            { state: "settled", error: expect.stringMatching(/also failed/) },
+          ]);
+        }
+        expect(fake.seen.prompts).toEqual(["work", "follow-up"]);
+        expect(await driver.steer("agt_1", "after")).toBe("promptRequired");
+      } finally {
+        failFirst();
+        endFollowUp();
+        await driver.stop("agt_1");
+      }
+    }
+  );
+
+  it("fails a follow-up the engine dies before taking, and never resends it", async () => {
+    const fake = createFakeAcpAgent({
+      // A hung engine: neither request is ever answered.
+      turn: () => new Promise(() => {}),
+    });
+    const { driver } = driverWith(fake);
+    const events: DriverEvent[] = [];
+    driver.onEvent((event) => events.push(event));
+    await driver.start(launch({}, "antigravity"));
+    const turn = driver.prompt("agt_1", "work");
+    turn.catch(() => {});
+    await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(1));
+    const steering = driver.steer("agt_1", "follow-up", chat(2));
+    await vi.waitFor(() => expect(fake.seen.prompts).toHaveLength(2));
+    fake.child.kill("SIGKILL");
+    await expect(steering).rejects.toThrow(/exited/);
+    await expect(turn).rejects.toThrow(/exited/);
+    expect(fake.seen.prompts).toEqual(["work", "follow-up"]);
+    expect(events.some((e) => e.type === "steered")).toBe(false);
   });
 });
 

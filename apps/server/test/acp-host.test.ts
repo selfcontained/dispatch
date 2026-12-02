@@ -307,6 +307,86 @@ describe("agent host", () => {
     }
   }, 30_000);
 
+  it("steers an Antigravity follow-up into the running turn once, keeping other discussions queued", async () => {
+    const id = "agt_agy_steer";
+    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
+    const post = (n: number, threadId: string) => ({
+      source: "chat" as const,
+      chatMessageId: `message-${n}`,
+      userMessage: true,
+      conversation: { streamId: id, threadId },
+    });
+    const text = (event: DriverEvent) =>
+      event.type === "update" &&
+      event.update.sessionUpdate === "agent_message_chunk" &&
+      event.update.content.type === "text"
+        ? event.update.content.text
+        : "";
+    try {
+      await runtime.launch({
+        ...launchFor(id, cwd),
+        engine: "antigravity",
+        fullAccess: false,
+      });
+      const first = runtime.prompt(id, "sleep:5000 root work", post(1, "a"));
+      await first.accepted;
+      await until(() =>
+        seen.some(({ event }) => text(event).includes("requested delay"))
+      );
+      let firstSettled = false;
+      void first.settled.then(() => (firstSettled = true));
+      const same = runtime.prompt(id, "same thread follow-up", post(2, "a"), {
+        delivery: "auto",
+      });
+      const other = runtime.prompt(id, "other thread post", post(3, "b"), {
+        delivery: "auto",
+      });
+      await same.accepted;
+      expect(firstSettled).toBe(false);
+      await Promise.all([first.settled, same.settled, other.settled]);
+
+      const mine = seen.filter((s) => s.agentId === id).map((s) => s.event);
+      const turns = mine.filter((e) => e.type === "turn");
+      expect(turns).toMatchObject([
+        { state: "started", source: post(1, "a") },
+        { state: "settled", stopReason: "end_turn" },
+        { state: "started", source: post(3, "b") },
+        { state: "settled", stopReason: "end_turn" },
+      ]);
+      const firstEnd = mine.indexOf(turns[1]!);
+      const secondStart = mine.indexOf(turns[2]!);
+      // Steered into the turn of its own discussion, with no pickup claim.
+      expect(
+        mine.filter((e) =>
+          ["steered", "steering_picked_up", "prompt_delivered"].includes(e.type)
+        )
+      ).toEqual([
+        {
+          type: "steered",
+          agentId: id,
+          text: "same thread follow-up",
+          source: post(2, "a"),
+        },
+      ]);
+      const steeredReply = mine.findIndex((e) =>
+        text(e).includes("Steered: same thread follow-up")
+      );
+      expect(steeredReply).toBeGreaterThan(-1);
+      expect(steeredReply).toBeLessThan(firstEnd);
+      // Handled once: never run again as a turn of its own.
+      expect(
+        mine.filter((e) => text(e).includes("same thread follow-up"))
+      ).toHaveLength(1);
+      // The other discussion's post waited and got its own turn.
+      const otherReply = mine.findIndex((e) =>
+        text(e).includes("other thread post")
+      );
+      expect(otherReply).toBeGreaterThan(secondStart);
+    } finally {
+      await runtime.stop(id, true);
+    }
+  }, 30_000);
+
   it("stops an idle orphan without replay and resumes the same session for the next prompt", async () => {
     const id = "agt_recovery_idle";
     const first = runtimeWith(stateRoot, () => 0);
