@@ -249,7 +249,7 @@ describe("agent host", () => {
   let cwd: string;
   const agentId = "agt_host_test_1";
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // Keep the socket path within macOS’s Unix socket path limit.
     stateRoot = mkdtempSync("/tmp/dispatch-host-state-");
     cwd = mkdtempSync(path.join(os.tmpdir(), "unrelated-user-repo-"));
@@ -260,6 +260,7 @@ describe("agent host", () => {
       mainTs,
       "agent-host",
     ]);
+    await localRunnerFor(stateRoot).ready();
   });
 
   afterAll(async () => {
@@ -657,6 +658,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const { runtime, seen } = runtimeWith(scanState, () => 0, null, undefined, {
       localRunner: () => scanChild.session,
     });
+    await scanChild.ready();
     const target = "agt_scan";
     const peer = "agt_peer";
     const before = execFileSync("git", ["status", "--porcelain"], {
@@ -1052,6 +1054,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "../src/agents/acp/runtime.ts")).href)};
       import {sessionFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
       const child = sessionFor(${JSON.stringify(child.endpoint())});
+      await child.call("runner.describe", {}, {wait:true, signal:AbortSignal.timeout(5000)});
       const runtime = createAcpRuntime({
         config: ${JSON.stringify({ agentStateRoot: stateRoot, acpAdapter: adapter })},
         logger: {info(){}, warn(){}, debug(){}, error(){}},
