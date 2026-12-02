@@ -102,7 +102,7 @@ export class EngineManager {
 
   /** Null while a runner's engines are not known yet. */
   async inventory(scope: EngineScope): Promise<EngineInventoryEntry[] | null> {
-    const entries = await this.readInventory(scope, false);
+    const entries = await this.readInventory(scope, true);
     if (entries) this.emitChanged(scope, entries);
     return entries;
   }

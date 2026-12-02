@@ -194,6 +194,13 @@ function EngineRow({
           <RunnerPlugin scope={scope} engine={entry.id} />
         )}
 
+      {entry.unsupported &&
+        Object.entries(entry.unsupported).map(([action, reason]) => (
+          <p key={action} className="text-body-sm text-muted-foreground">
+            {reason}
+          </p>
+        ))}
+
       {operation.isError && (
         <p role="alert" className="text-body-sm text-danger">
           {operation.error.message}

@@ -70,7 +70,7 @@ const currentLoginSchema = z.object({
   scope: scopeSchema,
   operation: z.object({
     type: z.literal("login_status"),
-    engine: z.enum(["claude", "codex"]),
+    engine: z.enum(["claude", "codex", "antigravity"]),
     loginId: z.undefined(),
   }),
 });

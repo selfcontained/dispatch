@@ -342,7 +342,7 @@ export class EngineUpdateOperations {
       const advanced = Boolean(
         action === "install"
           ? success && version
-          : before && version && compareVersions(version, before) > 0
+          : success && before && version && compareVersions(version, before) > 0
       );
       record.status = advanced ? "succeeded" : "failed";
       record.message = advanced

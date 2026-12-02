@@ -20,6 +20,51 @@ export type EngineSupportedAction =
   | "login"
   | "login_cancel";
 
+/** Every new engine must explicitly account for every user-facing operation. */
+export const ENGINE_OPERATION_SUPPORT: Record<
+  RunnerEngine,
+  Record<EngineSupportedAction | "signIn" | "version" | "models", true | string>
+> = {
+  claude: {
+    install: true,
+    update: true,
+    login: true,
+    login_cancel: true,
+    signIn: true,
+    version: true,
+    models: true,
+  },
+  codex: {
+    install: true,
+    update: true,
+    login: true,
+    login_cancel: true,
+    signIn: true,
+    version: true,
+    models: true,
+  },
+  antigravity: {
+    install: true,
+    update: true,
+    login: true,
+    login_cancel: true,
+    signIn: true,
+    version: true,
+    models: true,
+  },
+  opencode: {
+    install: true,
+    update: true,
+    version: true,
+    models: true,
+    login:
+      "OpenCode uses provider credentials configured through its CLI; it has no managed browser sign-in flow.",
+    login_cancel: "OpenCode has no managed sign-in to cancel.",
+    signIn:
+      "OpenCode credentials are provider-specific; no single signed-in status is available.",
+  },
+};
+
 /** Installation labels shared by engine status and launch presentations. */
 export const ENGINE_INSTALL_COMMANDS = {
   claude: "npm i -g @anthropic-ai/claude-code",
@@ -47,6 +92,10 @@ export type EngineInventoryEntry = {
    */
   issue?: string;
   compatibilityError?: string;
+  /** Explicit reasons for unavailable engine operations, shown by the UI. */
+  unsupported?: Partial<
+    Record<EngineSupportedAction | "signIn" | "version" | "models", string>
+  >;
   actions: EngineSupportedAction[];
 };
 

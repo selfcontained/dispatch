@@ -9,6 +9,7 @@ import {
   compareVersions,
   clearEngineVersionCache,
   engineStatuses,
+  findEngineBin,
   engineVersion,
   withEngineVersions,
   type EngineStatus,
@@ -919,7 +920,10 @@ export class EngineUpdateHost {
     clearEngineVersionCache();
     return {
       alive,
-      version: request.bin ? await engineVersion(request.bin) : null,
+      // Local installs can begin with a command name before its path exists.
+      version: request.bin
+        ? await engineVersion((await findEngineBin(request.bin)) ?? request.bin)
+        : null,
     };
   }
 }

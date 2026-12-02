@@ -1,0 +1,220 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { ACP_ENGINE_IDS } from "@dispatch/runner-protocol/host";
+import {
+  ENGINE_HOST_CALLS,
+  ENGINE_OPERATION_SUPPORT,
+  RUNNER_ENGINES,
+} from "@dispatch/runner-protocol/engine-management";
+import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
+import { enrolledEngineCalls } from "../../../packages/runner/src/workload/agents/remote/machine-operations.js";
+import {
+  defaultEngineInstall,
+  localEngineWorkload,
+  EngineRunnerExecutor,
+} from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
+const state = vi.hoisted(() => ({ installed: false }));
+vi.mock(
+  "../../../packages/runner/src/workload/agents/engine-availability.js",
+  async (original) => ({
+    ...(await original<object>()),
+    engineStatuses: async () =>
+      RUNNER_ENGINES.map((id) => ({
+        id,
+        installed: state.installed,
+        path: state.installed ? `/fixture/${id}` : null,
+        version: state.installed ? "2.0.0" : null,
+      })),
+    withEngineVersions: async (rows: unknown[]) => rows,
+  })
+);
+vi.mock(
+  "../../../packages/runner/src/workload/agents/engine-updates.js",
+  async (original) => ({
+    ...(await original<object>()),
+    inspectInstallation: async () => ({
+      canUpdate: true,
+      run: { executable: "/fixture/updater", args: [] },
+    }),
+    withEngineUpdates: async (rows: object[]) =>
+      rows.map((row) => ({ ...row, update: { canUpdate: true } })),
+  })
+);
+vi.mock(
+  "../../../packages/runner/src/workload/agents/engine-login.js",
+  async (original) => ({
+    ...(await original<object>()),
+    EngineLogins: class {
+      async status() {
+        return { signedIn: true };
+      }
+      async start(engine: string) {
+        return { id: engine, engine, status: "waiting" };
+      }
+      cancel(id: string) {
+        return { id, status: "cancelled" };
+      }
+      close() {}
+    },
+  })
+);
+vi.mock(
+  "../../../packages/runner/src/workload/agents/remote/engine-capability-worker.js",
+  () => ({
+    readCatalog: async () => ({
+      models: [{ id: "fixture", label: "Fixture" }],
+      defaultModel: "fixture",
+    }),
+  })
+);
+afterEach(() => vi.restoreAllMocks());
+it("accounts for every protocol engine/action through both production handler assemblies", async () => {
+  expect(RUNNER_ENGINES).toEqual(expect.arrayContaining([...ACP_ENGINE_IDS]));
+  expect(Object.keys(ENGINE_OPERATION_SUPPORT).sort()).toEqual(
+    [...ACP_ENGINE_IDS].sort()
+  );
+  const port = localEngineWorkload(
+    {},
+    { env: { HOME: "/fixture", PATH: "/fixture" } }
+  );
+  const executor = new EngineRunnerExecutor({
+    uid: 1,
+    gid: 1,
+    env: { HOME: "/fixture", PATH: "/fixture" },
+    engines: Object.fromEntries(
+      RUNNER_ENGINES.map((id) => [
+        id,
+        {
+          bin: `/fixture/${id}`,
+          ...(id === "antigravity"
+            ? {}
+            : { install: defaultEngineInstall(id) }),
+          update: { executable: "/fixture/updater", args: [] },
+        },
+      ])
+    ),
+    hostCall: async (op, request) => {
+      const handlers = engineHandlers({ engines: port } as never);
+      return (await handlers[op]!(request as never, {} as never)) as never;
+    },
+  });
+  // No process, installer, credential read, or network call can escape this fake.
+  vi.spyOn(executor as never, "run").mockImplementation((async (
+    _bin: string,
+    args: string[],
+    _env: unknown,
+    _timeout: unknown,
+    chunk?: (text: string) => void
+  ) => {
+    chunk?.("2.0.0");
+    return { code: state.installed || args[0] === "--version" ? 0 : 1 };
+  }) as never);
+  vi.spyOn(executor as never, "resolveEngine").mockImplementation((async (
+    id: string
+  ) => ({
+    bin: `/fixture/${id}`,
+    installed: state.installed,
+    version: state.installed ? "2.0.0" : null,
+  })) as never);
+  try {
+    for (const handlers of [
+      engineHandlers({ engines: port } as never),
+      enrolledEngineCalls(executor),
+    ]) {
+      for (const op of ENGINE_HOST_CALLS)
+        expect(handlers[op], op).toBeTypeOf("function");
+      state.installed = false;
+      const missing = await handlers["engine.list"]!(
+        { refresh: true },
+        {} as never
+      );
+      state.installed = true;
+      const installed = await handlers["engine.list"]!(
+        { refresh: true },
+        {} as never
+      );
+      for (const id of ACP_ENGINE_IDS) {
+        const row = installed.entries.find((row) => row.id === id)!;
+        const absent = missing.entries.find((row) => row.id === id)!;
+        expect(absent.actions, id).toContain("install");
+        expect(row.actions, id).toContain("update");
+        expect(row.version, id).toBe("2.0.0");
+        for (const action of ["login", "login_cancel", "signIn"] as const) {
+          if (ENGINE_OPERATION_SUPPORT[id][action] !== true) {
+            expect(row.unsupported?.[action], `${id}/${action}`).toBeTruthy();
+          } else if (action === "signIn") expect(row.signedIn, id).toBe(true);
+          else {
+            expect(row.actions, id).toContain(action);
+            const login = await handlers["engine.login.start"]!(
+              { engine: id, restart: false, requestId: id },
+              {} as never
+            );
+            expect(
+              (
+                await handlers["engine.login.cancel"]!(
+                  { loginId: login.id },
+                  {} as never
+                )
+              ).status
+            ).toBe("cancelled");
+          }
+        }
+        expect(
+          (await handlers["engine.models"]!({ engine: id }, {} as never)).models
+            .length,
+          id
+        ).toBeGreaterThan(0);
+        expect(
+          (
+            await handlers["engine.update.inspect"]!(
+              { engine: id, action: "install" },
+              {} as never
+            )
+          ).run,
+          id
+        ).toBeTruthy();
+      }
+    }
+    expect(defaultEngineInstall("antigravity")).toEqual({
+      executable: "/bin/bash",
+      args: [
+        "-o",
+        "pipefail",
+        "-c",
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      ],
+    });
+  } finally {
+    executor.close();
+    port.close();
+  }
+});
+
+it.each([
+  { kind: "local" } as const,
+  { kind: "runner", runnerId: "ubu" } as const,
+])("reads live inventory after mutations on $kind", async (scope) => {
+  const { EngineManager } =
+    await import("../src/agents/remote/engine-manager.js");
+  const { scopedEngineCalls } = await import("../src/runners/local.js");
+  const stale = [{ id: "antigravity", installed: false }];
+  const fresh = [
+    { id: "antigravity", installed: true, version: "1.5.0", signedIn: true },
+  ];
+  const call = vi.fn(async () => ({ entries: fresh }));
+  const calls = scopedEngineCalls(
+    { call } as never,
+    {
+      engineInventorySnapshot: () => stale as never,
+      callEngine: call as never,
+    },
+    scope
+  );
+  const manager = new EngineManager({
+    engineActions: { calls: () => calls },
+  } as never);
+  expect(await manager.inventory(scope)).toEqual(fresh);
+  if (scope.kind === "local")
+    expect(call).toHaveBeenCalledWith("engine.list", { refresh: true });
+  else
+    expect(call).toHaveBeenCalledWith("ubu", "engine.list", { refresh: true });
+});

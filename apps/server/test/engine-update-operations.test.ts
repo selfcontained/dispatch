@@ -91,7 +91,7 @@ describe("durable engine update operations", () => {
     }
   );
   it.each(["claude", "codex", "antigravity"] as const)(
-    "%s rejects a no-op command and recognizes a version advance after timeout",
+    "%s rejects a no-op command and a failed command even if the version advances",
     async (id) => {
       const verify = vi.fn(async (_bin?: string, _phase?: string) => "1.0.0");
       const run = vi.fn(async () => done);
@@ -114,7 +114,7 @@ describe("durable engine update operations", () => {
       run.mockResolvedValue({ exitCode: 1, stdout: "", stderr: "timed out" });
       await manager.start(id, {});
       await vi.waitFor(async () =>
-        expect((await manager.read())[id]?.status).toBe("succeeded")
+        expect((await manager.read())[id]?.status).toBe("failed")
       );
     }
   );

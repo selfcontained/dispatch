@@ -12,6 +12,7 @@ import {
   type EngineScope,
 } from "@dispatch/runner-protocol/engine-management";
 
+import type { EngineUpdateOperation } from "@/hooks/use-engines";
 import { engineStatusKey } from "@/hooks/use-engines";
 import { api } from "@/lib/api";
 
@@ -88,12 +89,40 @@ export function useRunnerEngineOperation(scope: EngineScope) {
   const queryClient = useQueryClient();
   const key = runnerEnginesKey(scope);
   return useMutation<{ ack: EngineOperationAck }, Error, EngineOperation>({
-    mutationFn: (operation) =>
-      api(`/api/v1/engine-management/operations`, {
-        method: "POST",
-        body: JSON.stringify({ scope, operation }),
-      }),
-    onSuccess: () => {
+    mutationFn: async (operation) => {
+      const response = await api<{ ack: EngineOperationAck }>(
+        `/api/v1/engine-management/operations`,
+        {
+          method: "POST",
+          body: JSON.stringify({ scope, operation }),
+        }
+      );
+      if (!response.ack.ok || !response.ack.operationId) return response;
+      const id = response.ack.operationId;
+      // Acknowledgement means started, not completed. Keep the mutation pending
+      // until the coordinator has verified the installed binary.
+      for (;;) {
+        const { operations } = await api<{
+          operations: Record<string, EngineUpdateOperation>;
+        }>(`/api/v1/engine-management/operations?${scopeQuery(scope)}`);
+        const result = Object.values(operations).find(
+          (entry) => entry.id === id
+        );
+        if (!result)
+          throw new Error(
+            "Engine operation is no longer available. Recheck the runner status."
+          );
+        if (result.status !== "running")
+          return {
+            ack:
+              result.status === "succeeded"
+                ? { ok: true, message: result.message }
+                : { ok: false, error: result.message },
+          };
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: key });
       void queryClient.invalidateQueries({ queryKey: engineStatusKey(scope) });
     },

@@ -275,7 +275,10 @@ write_config() {
   "engines": {
     "claude": $(engine_commands @anthropic-ai/claude-code),
     "codex": $(engine_commands @openai/codex),
-    "opencode": $(engine_commands opencode-ai)
+    "opencode": $(engine_commands opencode-ai),
+    "antigravity": {
+      "install": {"executable": "/bin/bash", "args": ["-o", "pipefail", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]}
+    }
   }
 }
 CONFIG

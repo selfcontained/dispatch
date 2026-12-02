@@ -358,3 +358,63 @@ it.each([
   ).toBeTruthy();
   expect(screen.queryByText(/Dispatch plugin/)).toBeNull();
 });
+
+it.each([
+  [{ kind: "local" } as const, "succeeded"],
+  [{ kind: "runner", runnerId: "ubu" } as const, "succeeded"],
+  [{ kind: "local" } as const, "failed"],
+  [{ kind: "runner", runnerId: "ubu" } as const, "failed"],
+] as const)(
+  "waits for the verified install on %o: %s",
+  async (scope, outcome) => {
+    let installed = false;
+    let finish!: (value: unknown) => void;
+    const terminal = new Promise((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(api).mockImplementation(async (url, init) => {
+      if (init?.method === "POST")
+        return { ack: { ok: true, operationId: "install-op" } };
+      if (url.includes("/operations?")) return terminal;
+      return {
+        entries: [
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            installed,
+            version: installed ? "1.5.0" : null,
+            signedIn: null,
+            actions: installed ? [] : ["install"],
+          },
+        ],
+      };
+    });
+    renderWithClient(scope);
+    await waitFor(() =>
+      screen.getByTestId("runner-engine-antigravity-install")
+    );
+    fireEvent.click(screen.getByTestId("runner-engine-antigravity-install"));
+    await waitFor(() => expect(screen.getByText("Installing…")).toBeTruthy());
+    expect(screen.queryByText("Done.")).toBeNull();
+    expect(
+      screen.queryByTestId("runner-engine-antigravity-action-success")
+    ).toBeNull();
+    installed = outcome === "succeeded";
+    const message = installed
+      ? "Install completed. Verified installed version 1.5.0."
+      : "Install command failed.";
+    finish({
+      operations: {
+        antigravity: { id: "install-op", status: outcome, message },
+      },
+    });
+    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    if (installed)
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("runner-engine-antigravity").textContent
+        ).toContain("v1.5.0")
+      );
+    else expect(screen.getByRole("alert").textContent).toContain("failed");
+  }
+);

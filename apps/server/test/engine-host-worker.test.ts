@@ -225,10 +225,11 @@ console.log('codex-cli '+require('node:fs').readFileSync(${JSON.stringify(versio
         engine: "codex",
         action: "install",
       });
-      expect(manual.canUpdate).toBe(false);
-      expect(manual.reason).toBe(
-        "Codex is installed manually on this machine; there is no automatic install here."
-      );
+      expect(manual.canUpdate).toBe(true);
+      expect(manual.run).toMatchObject({
+        executable: "npm",
+        args: ["install", "--global", "@openai/codex@latest"],
+      });
       let records = {};
       let queue = Promise.resolve();
       const store: EngineOperationStore = {

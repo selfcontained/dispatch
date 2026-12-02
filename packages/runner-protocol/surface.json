@@ -3972,6 +3972,11 @@
                 "compatibilityError": {
                   "optional": "string"
                 },
+                "unsupported": {
+                  "optional": {
+                    "record": "string"
+                  }
+                },
                 "actions": {
                   "array": {
                     "literal": ["install", "update", "login", "login_cancel"]

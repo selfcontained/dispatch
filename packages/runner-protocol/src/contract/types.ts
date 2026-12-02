@@ -196,6 +196,7 @@ export const engineInventoryEntry = object({
   detail: optional(string),
   issue: optional(string),
   compatibilityError: optional(string),
+  unsupported: optional(record(string)),
   actions: array(engineAction),
 });
 export const engineLogin = object({

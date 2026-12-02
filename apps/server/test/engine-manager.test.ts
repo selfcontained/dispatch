@@ -178,6 +178,7 @@ describe("EngineManager local scope", () => {
     const claude = inventory.find((e) => e.id === "claude")!;
     expect(claude).toEqual({
       id: "claude",
+      unsupported: {},
       path: "/bin/claude",
       label: "Claude Code",
       installed: true,
@@ -189,7 +190,7 @@ describe("EngineManager local scope", () => {
 
     const codex = inventory.find((e) => e.id === "codex")!;
     expect(codex.installed).toBe(false);
-    expect(codex.actions).toEqual([]);
+    expect(codex.actions).toEqual(["install"]);
     port.close();
   });
 

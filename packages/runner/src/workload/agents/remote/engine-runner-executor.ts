@@ -39,6 +39,8 @@ import {
   type EngineInventoryEntry,
   type EngineLoginView,
   type EngineSupportedAction,
+  ENGINE_INSTALL_COMMANDS,
+  ENGINE_OPERATION_SUPPORT,
 } from "@dispatch/runner-protocol/engine-management";
 
 import type { AcpEngineId } from "@dispatch/runner-protocol/host";
@@ -50,6 +52,25 @@ import {
   type EngineLoginDeps,
 } from "../engine-login.js";
 import { inspectInstallation, withEngineUpdates } from "../engine-updates.js";
+
+/** Official installers run only in the runner workload, under its identity. */
+export function defaultEngineInstall(engine: RunnerEngine): ManagedCommand {
+  // pipefail preserves download failures instead of accepting an empty script.
+  if (engine === "antigravity")
+    return {
+      executable: "/bin/bash",
+      args: ["-o", "pipefail", "-c", ENGINE_INSTALL_COMMANDS.antigravity],
+    };
+  const packages: Record<Exclude<RunnerEngine, "antigravity">, string> = {
+    claude: "@anthropic-ai/claude-code",
+    codex: "@openai/codex",
+    opencode: "@opencode/cli",
+  };
+  return {
+    executable: "npm",
+    args: ["install", "--global", packages[engine] + "@latest"],
+  };
+}
 
 /**
  * One engine's installation, and the install or update it offers: the half
@@ -244,6 +265,27 @@ export class EngineWorkload {
             ? { compatibilityError: installation.compatibilityError }
             : {}),
           actions,
+          unsupported: {
+            ...Object.fromEntries(
+              Object.entries(ENGINE_OPERATION_SUPPORT[id]).filter(
+                ([, support]) => typeof support === "string"
+              )
+            ),
+            ...(!actions.includes("install") && !installed
+              ? {
+                  install:
+                    installation.detail ??
+                    "No installer is configured for this runner.",
+                }
+              : {}),
+            ...(!actions.includes("update") && installed
+              ? {
+                  update:
+                    installation.detail ??
+                    "The selected installation cannot be safely updated automatically; use its installer.",
+                }
+              : {}),
+          },
         };
       })
     );
@@ -301,7 +343,7 @@ export class EngineWorkload {
 /**
  * This machine's engines as the agents run them (the `posix-user`
  * platform): found as main finds them, updated by main's detected update,
- * never installed automatically, and signed in through the person's login
+ * installed on request, and signed in through the person's login
  * shell. `bins` are the configured CLIs (`DISPATCH_CLAUDE_BIN` and so on).
  */
 export function localEngineWorkload(
@@ -355,19 +397,18 @@ export function localEngineWorkload(
       }
       const override =
         action === "install"
-          ? seams.installs?.[status.id]
+          ? (seams.installs?.[status.id] ?? defaultEngineInstall(status.id))
           : seams.updates?.[status.id];
-      if (action === "install" && !override)
-        return installationOnWire({
-          ...installation,
-          canUpdate: false,
-          reason: `${LABELS[status.id]} is installed manually on this machine; there is no automatic install here.`,
-        });
       if (override)
         return installationOnWire({
           ...installation,
           canUpdate: true,
-          probePath: installation.probePath ?? bins[status.id] ?? status.id,
+          probePath:
+            installation.probePath ??
+            bins[status.id] ??
+            (status.id === "antigravity"
+              ? path.join(seams.env?.HOME ?? os.homedir(), ".local/bin/agy")
+              : status.id),
           reason: "",
           command: [override.executable, ...override.args].join(" "),
           run: override,
@@ -411,8 +452,12 @@ export function localEngineWorkload(
         ...(status.compatibilityError
           ? { compatibilityError: status.compatibilityError }
           : {}),
-        // Local install is always manual (see missingEngineMessage).
-        actions: status.installed && status.update.canUpdate ? ["update"] : [],
+        detail: status.update.reason,
+        actions: !status.installed
+          ? ["install"]
+          : status.update.canUpdate || seams.updates?.[status.id]
+            ? ["update"]
+            : [],
       }));
     },
     logins: {
@@ -519,6 +564,13 @@ export class EngineRunnerExecutor {
   private readonly wrap: NonNullable<EngineRunnerExecutorConfig["wrap"]>;
 
   constructor(private readonly config: EngineRunnerExecutorConfig) {
+    // Older enrolled configurations predate Antigravity's managed installer.
+    const agy = config.engines.antigravity;
+    if (agy?.bin && !agy.install)
+      config.engines.antigravity = {
+        ...agy,
+        install: defaultEngineInstall("antigravity"),
+      };
     this.wrap = config.wrap ?? setprivWrap(config.uid, config.gid);
     this.workload = new EngineWorkload({
       installations: (parts) =>
@@ -895,6 +947,7 @@ export class EngineRunnerExecutor {
     if (installed) {
       const plan = await this.callHost("engine.update.inspect", { engine });
       if (plan.canUpdate) actions.push("update");
+      else detail = plan.reason;
     }
     return {
       id: engine,
