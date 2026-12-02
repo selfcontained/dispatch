@@ -299,8 +299,7 @@ describe("PluginUpdateSettings", () => {
         expect(
           screen.getAllByRole("listitem").map((item) => item.textContent)
         ).toEqual([
-          "git clone --depth 1 https://github.com/selfcontained/dispatch.git dispatch-plugin",
-          "agy plugin install ./dispatch-plugin/plugins/dispatch",
+          'dir="$(mktemp -d)" && git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" && agy plugin install "$dir/plugins/dispatch"',
         ]);
         expect(
           screen.queryByText(

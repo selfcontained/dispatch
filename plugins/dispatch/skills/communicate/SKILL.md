@@ -71,18 +71,16 @@ needed for an answer. Do not repeat the answer in your ordinary reply.
 Continue the main task there, surfacing any consequence of the side exchange
 that changes its scope, approach, or outcome.
 
-For an ordinary post, `placement: "current"` is the default: the active turn's
-location, falling back to home outside a turn. `placement: "home"` selects your
-own stream root, or your launch-card thread if you are a child. `placement:
-"root"` selects the top level of your own shared stream even for a child. These
-always refer to your own shared stream, not the origin of newly received advice.
-Use `replyTo` instead for a specific discussion; do not combine it with placement.
+An explicit `post` with no `replyTo`, `taskId` or `agentHome` lands at the top
+level of your own home stream, even while the turn is in a thread. `placement`
+(`current`, `home` or `root`) names that same home root. Only ordinary streamed
+replies follow the turn's location. Use `replyTo` to post in a specific
+discussion; do not combine it with placement.
 
 When working in a review or other side thread, surface primary-task progress or
 an overall result with a brief `post({ placement: "home", text: "…" })` and the
-relevant attachments. Children normally report at home; use root deliberately
-for a broader blocker, important result, or user-requested update. Placement
-does not deliver to another agent: also use `to` when that agent must act.
+relevant attachments. A child's home is its own stream. Placement does not
+deliver to another agent: also use `to` when that agent must act.
 A task contained entirely in a thread can finish there. Do not promote every
 turn ending or finding resolution as overall completion. State the actual
 milestone and its evidence; “finding fixed” is different from “merged”.
@@ -98,10 +96,11 @@ questions, forms, and reviews keep their existing routing and reject placement.
 Location and delivery are separate. These fields choose where the block is
 stored:
 
-- **Nothing**: the active turn's location (see placement above).
+- **Nothing**: the top level of your own home, even mid-thread. Use `replyTo`
+  to post in a discussion.
 - **`replyTo: <block id>`**: that block's discussion.
 - **`taskId: <task id>`**: that task's chat. `task_comment` also works.
-- **`placement`**: your own stream (`current`, `home`, `root`).
+- **`placement`**: `current`, `home` and `root` all name that same home root.
 - **`agentHome: <agent id>`**: a home stream, either yours, your direct
   parent's, or a direct child's. It is chosen independently of `to`.
 
@@ -117,7 +116,8 @@ Combinations the server rejects:
 - Questions, forms and reviews with `agentHome` or `placement`.
 
 **`delivery`**: `auto` (the default) lets a busy recipient read the block during
-its current turn. `queue` waits until that turn ends.
+its current turn when its engine supports that; posts with images wait. `queue`
+waits until that turn ends.
 
 The result `{ id, kind, streamId, threadId, replyTo, createdAt }` names where
 the block was actually stored. Keep `id` for `update` and for replies.

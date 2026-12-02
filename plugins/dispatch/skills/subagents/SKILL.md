@@ -47,7 +47,7 @@ own checkout when its edits must not collide with yours:
 | Want                           | Pass                                                                                                           |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | A new branch in a new worktree | `useWorktree: true, createNewBranch: true`; optional `worktreeBranch` (name) and `baseBranch` (default `main`) |
-| An existing branch             | `useWorktree: true, baseBranch: "<branch>"`, with `createNewBranch` omitted or false                           |
+| An existing branch             | `useWorktree: true, baseBranch: "<branch>", createNewBranch: false`                                            |
 
 - `worktreeBranch` is ignored unless `createNewBranch` is true. Without it, the
   new branch is named after the agent.
@@ -55,8 +55,10 @@ own checkout when its edits must not collide with yours:
 - git checks out a branch in only one worktree at a time. You can't check out
   `main`, or any branch another worktree already has, as an "existing branch".
   Start a new branch from it instead.
-- With `templateId`, the template's worktree settings fill in whatever you don't
-  pass, and `createNewBranch` then defaults to true.
+- `createNewBranch` defaults to true only when a `templateId` template itself
+  uses a worktree; otherwise it defaults to false. Pass it explicitly either way.
+- With `templateId`, the template's other worktree settings fill in whatever you
+  don't pass.
 
 ### Choosing a type
 

@@ -23,9 +23,11 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/ui/async-boundary";
 import { LoadingSkeleton } from "@/components/ui/skeleton";
 
+// One chained command so it re-runs cleanly for an update: a fresh temp
+// checkout every time, and a failed clone never installs stale files. agy
+// copies the plugin into its own config, so the checkout can be discarded.
 const ANTIGRAVITY_COMMANDS = [
-  "git clone --depth 1 https://github.com/selfcontained/dispatch.git dispatch-plugin",
-  "agy plugin install ./dispatch-plugin/plugins/dispatch",
+  'dir="$(mktemp -d)" && git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" && agy plugin install "$dir/plugins/dispatch"',
 ] as const;
 
 const MANUAL_COMMANDS = {
@@ -52,7 +54,7 @@ const MANUAL_COMMANDS = {
     ],
   },
   // agy has no marketplace: it installs a plugin folder, and installing
-  // again replaces it, so install and update are the same two steps.
+  // again replaces it, so install and update are the same command.
   antigravity: {
     install: ANTIGRAVITY_COMMANDS,
     update: ANTIGRAVITY_COMMANDS,

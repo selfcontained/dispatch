@@ -105,10 +105,9 @@ own thread.
 
 When the broader primary task reaches a milestone, such as a verified merge,
 surface a brief summary with `post({ placement: "home", text: "…" })` and the PR
-attachment if the ongoing turn is still in a finding thread. A child's home is
-its launch-card thread; `placement: "root"` deliberately posts to the shared
-stream's top level when the user needs a broader update there. Use `to` as well
-if the parent must receive it. Do not repeat the full finding discussion or
+attachment if the ongoing turn is still in a finding thread. That lands at the
+top level of your own home stream; a child's home is its own stream. Use `to` as
+well if the parent must receive it. Do not repeat the full finding discussion or
 claim completion just because a finding resolved. Placement does not move
 subsequent ordinary replies and cannot be used on review blocks themselves.
 

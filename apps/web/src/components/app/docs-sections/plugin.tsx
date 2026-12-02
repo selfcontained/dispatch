@@ -4,19 +4,21 @@ export function PluginContent() {
   return (
     <>
       <P>
-        Dispatch publishes an official plugin for <strong>Claude Code</strong>{" "}
-        and <strong>Codex</strong>. It ships skills that teach agents how to use
-        the capabilities documented here — the Brain, subagents, repo tools, the
-        stream and artifact sharing, the review workflow, jobs, templates,
-        personas, personalities, and UI validation — so an agent discovers them
-        at the moment it needs one instead of having to be told. The Dispatch
-        repo doubles as the marketplace it's served from.
+        Dispatch publishes an official plugin for <strong>Claude Code</strong>,{" "}
+        <strong>Codex</strong> and <strong>Antigravity</strong>. It ships skills
+        that teach agents how to use the capabilities documented here — the
+        Brain, subagents, repo tools, the stream and artifact sharing, the
+        review workflow, jobs, templates, personas, personalities, and UI
+        validation — so an agent discovers them at the moment it needs one
+        instead of having to be told. For Claude Code and Codex, the Dispatch
+        repo doubles as the marketplace it's served from; Antigravity installs
+        the same plugin folder directly.
       </P>
 
       <Section>
         <H3 id="plugin-trust">Before you install</H3>
         <P>
-          Plugins on both platforms are{" "}
+          Plugins on all three platforms are{" "}
           <strong>
             unsigned and unsandboxed, and run with your full local user
             privileges
@@ -34,9 +36,9 @@ export function PluginContent() {
       <Section>
         <H3 id="plugin-install">Installing</H3>
         <P>
-          Installing from a marketplace is two steps on both platforms: register
-          the catalog, then install the plugin from it. Adding the marketplace
-          installs nothing on its own.
+          For Claude Code and Codex, installing from a marketplace is two steps:
+          register the catalog, then install the plugin from it. Adding the
+          marketplace installs nothing on its own.
         </P>
         <P>
           <strong>Claude Code</strong> — from inside a session:
@@ -59,6 +61,14 @@ export function PluginContent() {
         </P>
         <CodeBlock>{`codex plugin marketplace add selfcontained/dispatch
 codex plugin add dispatch@dispatch`}</CodeBlock>
+        <P>
+          <strong>Antigravity</strong> — there is no marketplace step.{" "}
+          <Code>agy plugin install</Code> takes a plugin folder and copies it
+          into agy&apos;s own config, so install from a fresh checkout:
+        </P>
+        <CodeBlock>{`dir="$(mktemp -d)" &&
+  git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" &&
+  agy plugin install "$dir/plugins/dispatch"`}</CodeBlock>
       </Section>
 
       <Section>
@@ -133,17 +143,17 @@ codex plugin add dispatch@dispatch`}</CodeBlock>
         <H3 id="plugin-updating">Keeping it updated</H3>
         <P>
           <strong>Settings → Updates</strong> shows the installed Dispatch
-          plugin version for each enabled Claude Code or Codex CLI, including
-          plugins that are already up to date or disabled. Missing plugins have
-          an
-          <strong> Install</strong> button that registers the marketplace and
-          installs the plugin on the Dispatch server. When a newer version is
-          available, <strong>Update</strong> refreshes the marketplace and
-          applies it. Start a fresh agent session after installation or updating
-          to load the new skills. Use <strong>Check again</strong> to refresh
-          status. Failed checks appear as unavailable rather than not installed.
-          Only enabled agent types (<strong>Settings → Agents</strong>) are
-          checked.
+          plugin version for each enabled Claude Code, Codex or Antigravity CLI,
+          including plugins that are already up to date or disabled. Missing
+          plugins have an <strong>Install</strong> button that installs the
+          plugin on the Dispatch server: for Claude Code and Codex it registers
+          the marketplace first; for Antigravity it downloads the plugin source.
+          When a newer version is available, <strong>Update</strong> refreshes
+          the marketplace (or the downloaded source) and applies it. Start a
+          fresh agent session after installation or updating to load the new
+          skills. Use <strong>Check again</strong> to refresh status. Failed
+          checks appear as unavailable rather than not installed. Only enabled
+          agent types (<strong>Settings → Agents</strong>) are checked.
         </P>
         <P>
           The plugin carries an explicit version in its manifests, so updates
@@ -165,6 +175,13 @@ codex plugin add dispatch@dispatch`}</CodeBlock>
           catalog snapshot — running <Code>add</Code> alone reinstalls the stale
           version while reporting success. <Code>codex plugin list</Code> won't
           tell you a newer version exists.
+        </P>
+        <P>
+          <strong>Antigravity</strong> — there is no update subcommand or
+          marketplace to refresh. Re-run the install command above: it clones a
+          fresh copy, and <Code>agy plugin install</Code> replaces the existing
+          installation. In Settings, an Antigravity install or update only
+          counts as successful once agy reports the new version and every skill.
         </P>
       </Section>
     </>

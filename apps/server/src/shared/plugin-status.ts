@@ -508,11 +508,18 @@ async function pathExists(target: string): Promise<boolean> {
  * fresh into a staging sibling and swapped in only once complete, so a
  * failed clone never destroys the last good snapshot. Returns command
  * labels without local paths — they reach the client on failure.
+ *
+ * `repair` decides whether a failed fetch or reset falls through to that
+ * reclone. Install and update always repair. The status probe repairs only a
+ * snapshot it can't read: offline, a reclone would just fail again after
+ * another network timeout, and the probe already falls back to the snapshot
+ * on disk while the whole plugins section waits on it.
  */
 async function refreshPluginSource(
   run: CommandRunner,
   source: PluginSource,
-  logger: PluginStatusLogger
+  logger: PluginStatusLogger,
+  opts: { repair: boolean }
 ): Promise<{ ranCommands: string[]; error: string | null }> {
   const ranCommands: string[] = [];
   if (await pathExists(path.join(source.dir, ".git"))) {
@@ -534,23 +541,21 @@ async function refreshPluginSource(
     );
     if (!stepFailed(fetched)) {
       ranCommands.push("git reset --hard FETCH_HEAD");
+      // A blob-filtered clone downloads changed files lazily here, so this
+      // is a network step, not a local one.
       const reset = await runStep(
         run,
         source.git,
         ["-C", source.dir, "reset", "--hard", "FETCH_HEAD"],
-        LOCAL_TIMEOUT_MS,
+        MARKETPLACE_REFRESH_TIMEOUT_MS,
         GIT_ENV
       );
       if (!stepFailed(reset)) return { ranCommands, error: null };
-      logger.warn(
-        { err: reset.error },
-        "plugin source reset failed; recloning"
-      );
+      logger.warn({ err: reset.error }, "plugin source reset failed");
+      if (!opts.repair) return { ranCommands, error: reset.error };
     } else {
-      logger.warn(
-        { err: fetched.error },
-        "plugin source fetch failed; recloning"
-      );
+      logger.warn({ err: fetched.error }, "plugin source fetch failed");
+      if (!opts.repair) return { ranCommands, error: fetched.error };
     }
   }
 
@@ -577,11 +582,12 @@ async function refreshPluginSource(
     );
     if (stepFailed(cloned)) throw new Error(cloned.error);
     ranCommands.push(`git sparse-checkout set ${PLUGIN_SUBDIR}`);
+    // The clone fetched no blobs; this is what downloads the plugin's files.
     const sparse = await runStep(
       run,
       source.git,
       ["-C", staging, "sparse-checkout", "set", PLUGIN_SUBDIR],
-      LOCAL_TIMEOUT_MS,
+      INSTALL_TIMEOUT_MS,
       GIT_ENV
     );
     if (stepFailed(sparse)) throw new Error(sparse.error);
@@ -593,6 +599,10 @@ async function refreshPluginSource(
     logger.warn({ err }, "plugin source clone failed");
     return { ranCommands, error: errorMessage(err) };
   }
+}
+
+function sourceManifestPath(source: PluginSource): string {
+  return path.join(source.dir, PLUGIN_SUBDIR, ".claude-plugin", "plugin.json");
 }
 
 /** The snapshot's plugin version and skill names; null when it can't be read. */
@@ -681,7 +691,9 @@ async function checkAntigravity(
   if (refreshSource) {
     // Best-effort, like a marketplace refresh: fall back to the last
     // snapshot on disk when the network is unavailable.
-    const refreshed = await refreshPluginSource(run, source, logger);
+    const refreshed = await refreshPluginSource(run, source, logger, {
+      repair: !(await pathExists(sourceManifestPath(source))),
+    });
     if (refreshed.error) {
       logger.warn(
         { err: refreshed.error },
@@ -739,7 +751,9 @@ async function applyAntigravityPlugin(
     };
   };
 
-  const refreshed = await refreshPluginSource(run, source, logger);
+  const refreshed = await refreshPluginSource(run, source, logger, {
+    repair: true,
+  });
   if (refreshed.error) {
     return await recheck(
       refreshed.ranCommands,

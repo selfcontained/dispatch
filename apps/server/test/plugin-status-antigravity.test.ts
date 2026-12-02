@@ -31,14 +31,19 @@ const repoRoot = path.resolve(
 );
 const SKILLS = ["brain", "communicate", "tasks"];
 
-type Call = { command: string; args: string[]; env?: NodeJS.ProcessEnv };
+type Call = {
+  command: string;
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+};
 
 /** Ordered canned results; an Error rejects, as the real runCommand does on a non-zero exit. */
 function fakeRunner(responses: Array<RunCommandResult | Error>) {
   const calls: Call[] = [];
   let i = 0;
   const runner: CommandRunner = async (command, args, opts) => {
-    calls.push({ command, args, env: opts?.env });
+    calls.push({ command, args, env: opts?.env, timeoutMs: opts?.timeoutMs });
     const next = responses[i++];
     if (next instanceof Error) throw next;
     if (!next) throw new Error(`fakeRunner: no response queued for call ${i}`);
@@ -197,8 +202,26 @@ describe("antigravity plugin status", () => {
     });
   });
 
-  it("falls back to the last snapshot when the source refresh fails", async () => {
+  it("falls back to a readable snapshot without recloning when the fetch fails", async () => {
     await writeSource(source.dir, "0.9.1");
+    const { runner, calls } = fakeRunner([
+      agyList([
+        { name: "dispatch", version: "0.9.0", enabled: true, skills: SKILLS },
+      ]),
+      fail("offline"), // git fetch
+    ]);
+    expect(await check(runner)).toMatchObject({
+      latestVersion: "0.9.1",
+      updateAvailable: true,
+    });
+    // Offline, a reclone would only add another network timeout while the
+    // whole plugins section waits.
+    expect(calls).toHaveLength(2);
+    expect(await readdir(path.dirname(source.dir))).toEqual(["source"]);
+  });
+
+  it("repairs an unreadable snapshot during a status check", async () => {
+    await mkdir(path.join(source.dir, ".git"), { recursive: true });
     const { runner, calls } = fakeRunner([
       agyList([
         { name: "dispatch", version: "0.9.0", enabled: true, skills: SKILLS },
@@ -207,11 +230,11 @@ describe("antigravity plugin status", () => {
       fail("offline"), // git clone into staging
     ]);
     expect(await check(runner)).toMatchObject({
-      latestVersion: "0.9.1",
-      updateAvailable: true,
+      latestVersion: null,
+      updateAvailable: false,
     });
-    expect(calls[2].args.slice(0, 1)).toEqual(["clone"]);
-    // The failed clone left the existing snapshot in place.
+    expect(calls[2].args[0]).toBe("clone");
+    // The failed clone left the existing checkout in place.
     expect(await readdir(path.dirname(source.dir))).toEqual(["source"]);
   });
 
@@ -365,6 +388,59 @@ describe("antigravity plugin install and update", () => {
     expect(result.error).toBe("Failed to download the Dispatch plugin.");
     expect(result.status.installed).toBe(false);
     expect(calls.some((c) => c.args[1] === "install")).toBe(false);
+  });
+
+  it("reclones a stale snapshot whose fetch fails before installing", async () => {
+    await writeSource(source.dir, "0.9.0");
+    const { runner, calls } = fakeRunner([
+      fail("corrupt pack"), // git fetch
+      ok(), // git clone
+      ok(), // git sparse-checkout (seeded below)
+      ok(), // agy plugin install
+      agyList([
+        { name: "dispatch", version: "0.9.1", enabled: true, skills: SKILLS },
+      ]),
+    ]);
+    const seeding: CommandRunner = async (command, args, opts) => {
+      if (args[2] === "sparse-checkout") await writeSource(args[1]!, "0.9.1");
+      return await runner(command, args, opts);
+    };
+    const result = await apply(seeding, "update");
+    expect(result.error).toBeNull();
+    expect(result.status.currentVersion).toBe("0.9.1");
+    expect(calls[1].args[0]).toBe("clone");
+  });
+
+  it("gives the steps that download files a network timeout", async () => {
+    await writeSource(source.dir, "0.9.1");
+    const fetchPath = fakeRunner([
+      ok(), // git fetch
+      ok(), // git reset
+      ok(),
+      agyList([
+        { name: "dispatch", version: "0.9.1", enabled: true, skills: SKILLS },
+      ]),
+    ]);
+    await apply(fetchPath.runner, "update");
+    const reset = fetchPath.calls.find((c) => c.args.includes("reset"))!;
+    expect(reset.timeoutMs).toBeGreaterThanOrEqual(15_000);
+
+    await rm(source.dir, { recursive: true, force: true });
+    const clonePath = fakeRunner([
+      ok(), // git clone
+      ok(), // git sparse-checkout
+      ok(),
+      agyList([]),
+    ]);
+    const seeding: CommandRunner = async (command, args, opts) => {
+      if (args[2] === "sparse-checkout") await writeSource(args[1]!, "0.9.1");
+      return await clonePath.runner(command, args, opts);
+    };
+    await apply(seeding, "install");
+    const sparse = clonePath.calls.find((c) =>
+      c.args.includes("sparse-checkout")
+    )!;
+    expect(sparse.timeoutMs).toBeGreaterThanOrEqual(30_000);
   });
 
   it("reports a failed agy install with the rechecked status", async () => {
