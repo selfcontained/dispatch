@@ -106,6 +106,7 @@
         "apps/server/test/claude-steering-patch.test.ts",
         "apps/server/test/codex-adapter-*.test.ts",
         "apps/server/test/helpers/fake-acp-agent.ts",
+        "apps/server/test/helpers/antigravity-replay.ts",
         "apps/server/src/projects/**",
         "apps/server/src/routes/projects.ts",
         "apps/server/test/*project*",
