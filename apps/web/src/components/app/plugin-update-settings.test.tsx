@@ -213,4 +213,127 @@ describe("PluginUpdateSettings", () => {
       screen.getByText("claude plugin marketplace add selfcontained/dispatch")
     ).toBeTruthy();
   });
+
+  describe("Antigravity", () => {
+    const agy = (overrides: Partial<PluginStatus> = {}) =>
+      fixture({
+        agentType: "antigravity",
+        currentVersion: "0.9.0",
+        latestVersion: "0.9.0",
+        skillCount: 13,
+        ...overrides,
+      });
+
+    it.each([
+      {
+        name: "absent",
+        status: agy({
+          installed: false,
+          enabled: false,
+          currentVersion: null,
+          latestVersion: null,
+          skillCount: undefined,
+        }),
+        badge: "Not installed",
+        detail: "Dispatch skills",
+        button: "Install Antigravity plugin",
+      },
+      {
+        name: "installed",
+        status: agy(),
+        badge: "Up to date",
+        detail: "Installed v0.9.0 · 13 skills",
+        button: null,
+      },
+      {
+        name: "outdated",
+        status: agy({
+          currentVersion: "0.8.0",
+          latestVersion: "0.9.0",
+          updateAvailable: true,
+        }),
+        badge: "Update available",
+        detail: "Installed v0.8.0 → v0.9.0 · 13 skills",
+        button: "Update Antigravity plugin",
+      },
+      {
+        name: "failed probe",
+        status: agy({
+          installed: false,
+          enabled: false,
+          currentVersion: null,
+          latestVersion: null,
+          skillCount: undefined,
+          detectionError: "Could not find this CLI. Install it, then retry.",
+        }),
+        badge: "Status unavailable",
+        detail: "Could not find this CLI. Install it, then retry.",
+        button: null,
+      },
+    ])("shows the $name state", async ({ status, badge, detail, button }) => {
+      apiMock.mockResolvedValueOnce({ statuses: [status] });
+      setup();
+      expect(await screen.findByText("Antigravity")).toBeTruthy();
+      expect(screen.getByText(badge)).toBeTruthy();
+      expect(screen.getByText(detail)).toBeTruthy();
+      for (const name of [
+        "Install Antigravity plugin",
+        "Update Antigravity plugin",
+      ]) {
+        expect(screen.queryByRole("button", { name }) !== null).toBe(
+          name === button
+        );
+      }
+    });
+
+    it.each([false, true])(
+      "lists the agy install commands when installed=%s",
+      async (installed) => {
+        apiMock.mockResolvedValueOnce({
+          statuses: [agy({ installed })],
+        });
+        setup();
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Manual commands" })
+        );
+        expect(
+          screen.getAllByRole("listitem").map((item) => item.textContent)
+        ).toEqual([
+          "git clone --depth 1 https://github.com/selfcontained/dispatch.git dispatch-plugin",
+          "agy plugin install ./dispatch-plugin/plugins/dispatch",
+        ]);
+        expect(
+          screen.queryByText(
+            "Skip step 1 if the dispatch marketplace is already added."
+          )
+        ).toBeNull();
+      }
+    );
+
+    it("applies an update and shows the verified version", async () => {
+      apiMock.mockResolvedValueOnce({
+        statuses: [
+          agy({
+            currentVersion: "0.8.0",
+            latestVersion: "0.9.0",
+            updateAvailable: true,
+          }),
+        ],
+      });
+      apiMock.mockResolvedValueOnce({ status: agy() });
+      setup();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Update Antigravity plugin" })
+      );
+      expect(
+        await screen.findByText("Installed v0.9.0 · 13 skills")
+      ).toBeTruthy();
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/v1/plugin/update",
+        expect.objectContaining({
+          body: JSON.stringify({ agentType: "antigravity" }),
+        })
+      );
+    });
+  });
 });

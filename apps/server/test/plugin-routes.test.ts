@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   findEngineBin: vi.fn(),
   checkerDeps: null as null | {
-    binFor: (agentType: "claude" | "codex") => string | Promise<string>;
+    binFor: (
+      agentType: "claude" | "codex" | "antigravity"
+    ) => string | Promise<string>;
   },
 }));
 vi.mock("../src/agents/engine-availability.js", () => ({
@@ -67,6 +69,23 @@ describe("plugin install route", () => {
     expect(mocks.install).toHaveBeenCalledWith("claude");
     expect(mocks.update).not.toHaveBeenCalled();
   });
+  it("installs for an enabled Antigravity", async () => {
+    mocks.enabled.mockResolvedValue(["claude", "antigravity"]);
+    const status = {
+      agentType: "antigravity",
+      installed: true,
+      enabled: true,
+      currentVersion: "0.9.0",
+      latestVersion: "0.9.0",
+      updateAvailable: false,
+      skillCount: 13,
+    };
+    mocks.install.mockResolvedValue({ status, error: null });
+    const response = await request({ agentType: "antigravity" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status });
+    expect(mocks.install).toHaveBeenCalledWith("antigravity");
+  });
   it.each([{ agentType: "opencode" }, {}])(
     "rejects invalid install targets %j",
     async (body) => {
@@ -98,7 +117,11 @@ describe("plugin CLI resolution", () => {
     const app = Fastify();
     await registerPluginRoutes(app, {
       pool: {} as Pool,
-      config: { claudeBin: "claude", codexBin: "codex" } as AppConfig,
+      config: {
+        claudeBin: "claude",
+        codexBin: "codex",
+        antigravityBin: "/opt/agy/bin/agy",
+      } as AppConfig,
       appLog: app.log,
     });
     await app.close();
@@ -111,5 +134,10 @@ describe("plugin CLI resolution", () => {
     );
     // Not found anywhere: the configured name, so the probe reports it.
     await expect(mocks.checkerDeps!.binFor("codex")).resolves.toBe("codex");
+    // Antigravity runs the configured agy, as agent launches do.
+    await expect(mocks.checkerDeps!.binFor("antigravity")).resolves.toBe(
+      "/opt/agy/bin/agy"
+    );
+    expect(mocks.findEngineBin).toHaveBeenCalledWith("/opt/agy/bin/agy");
   });
 });

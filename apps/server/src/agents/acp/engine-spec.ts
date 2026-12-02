@@ -2,7 +2,10 @@ import path from "node:path";
 
 import type { AgentType } from "@dispatch/shared";
 
+import { ANTIGRAVITY_PROCESS_ENV } from "./antigravity-env.js";
 import { selfCommand } from "./runtime.js";
+
+export { ANTIGRAVITY_PROCESS_ENV };
 
 /** The engines the ACP runtime can drive. `agents.type` names one of these. */
 export const ACP_ENGINE_IDS = [
@@ -16,11 +19,6 @@ export type AcpEngineId = (typeof ACP_ENGINE_IDS)[number];
 export function isAcpEngine(type: AgentType | string): type is AcpEngineId {
   return (ACP_ENGINE_IDS as readonly string[]).includes(type);
 }
-
-// Only the durable Settings update operation should replace a runner executable.
-export const ANTIGRAVITY_PROCESS_ENV = {
-  AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-} as const;
 
 export type EngineBins = {
   /** Absolute path to the host's `claude`, for `CLAUDE_CODE_EXECUTABLE`. */

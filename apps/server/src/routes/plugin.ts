@@ -26,7 +26,11 @@ export async function registerPluginRoutes(
     // app's especially) rarely has ~/.local/bin, where claude installs.
     binFor: async (agentType) => {
       const configured =
-        agentType === "claude" ? deps.config.claudeBin : deps.config.codexBin;
+        agentType === "claude"
+          ? deps.config.claudeBin
+          : agentType === "codex"
+            ? deps.config.codexBin
+            : (deps.config.antigravityBin ?? "agy");
       return (await findEngineBin(configured)) ?? configured;
     },
     logger: deps.appLog,

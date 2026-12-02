@@ -28,11 +28,24 @@
  * second update for the same agent type can still race the same on-disk
  * clone, which is what `createPluginStatusChecker`'s per-agent-type
  * serialization closes.
+ *
+ * Antigravity (`agy`) has no marketplace registry or `plugin update`
+ * command: `agy plugin install <path>` stages a plugin directory into its
+ * own config, and installing again replaces it. So Dispatch keeps its own
+ * snapshot of the plugin source — a shallow, sparse git checkout of
+ * `plugins/dispatch` — and treats refreshing that checkout the way the other
+ * CLIs treat a marketplace refresh: it must succeed before an install or
+ * update, and the latest version is read from its manifest. Because agy
+ * reports each plugin's skills, an install or update is only reported as
+ * successful once `agy plugin list --json` shows the snapshot's version and
+ * every skill in it.
  */
 import path from "node:path";
-import { readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 
 import { withEngineBinDir } from "../agents/acp/engine-bin-dir.js";
+import { ANTIGRAVITY_PROCESS_ENV } from "../agents/acp/antigravity-env.js";
+import { statePath } from "../state-dir.js";
 import { isPluginAgentType, PLUGIN_AGENT_TYPES } from "./agent-types.js";
 import type { PluginAgentType } from "./agent-types.js";
 import { compareSemver } from "./lib/compare-semver.js";
@@ -49,9 +62,25 @@ export type PluginStatus = {
   currentVersion: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
+  /** Skills the CLI reports loaded from the plugin, when it reports them (Antigravity). */
+  skillCount?: number;
   /** Present when the installed-plugin probe could not be trusted. */
   detectionError?: string;
 };
+
+/** Where Dispatch keeps its checkout of the plugin source for CLIs without a marketplace (Antigravity). */
+export type PluginSource = {
+  /** Checkout root; the plugin lives at `<dir>/plugins/dispatch`. */
+  dir: string;
+  /** git binary used to clone and refresh it. */
+  git: string;
+  /** Repository to clone; defaults to Dispatch on GitHub. Tests point it at a local repo. */
+  repo?: string;
+};
+
+export function defaultPluginSource(): PluginSource {
+  return { dir: statePath("plugin-sources", "dispatch"), git: "git" };
+}
 
 export type PluginUpdateResult = {
   status: PluginStatus;
@@ -87,6 +116,14 @@ const MARKETPLACE_REFRESH_TIMEOUT_MS = 15_000;
 // install into a timeout.
 const INSTALL_TIMEOUT_MS = 30_000;
 
+// Antigravity's plugin source: this repository, narrowed to the plugin tree.
+const PLUGIN_SOURCE_REPO = "https://github.com/selfcontained/dispatch.git";
+const PLUGIN_SOURCE_BRANCH = "main";
+const PLUGIN_SUBDIR = path.join("plugins", "dispatch");
+const ANTIGRAVITY_PLUGIN_NAME = "dispatch";
+// Never let git stop to ask for credentials on a server with no terminal.
+const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" } as const;
+
 function notInstalled(agentType: PluginAgentType): PluginStatus {
   return {
     agentType,
@@ -98,19 +135,32 @@ function notInstalled(agentType: PluginAgentType): PluginStatus {
   };
 }
 
-function unknownStatus(agentType: PluginAgentType): PluginStatus {
+function unknownStatus(
+  agentType: PluginAgentType,
+  missingCli = false
+): PluginStatus {
+  // A CLI that isn't on disk at all is the common case on a fresh machine;
+  // say so plainly rather than hinting at plugin support.
   return {
     ...notInstalled(agentType),
-    detectionError:
-      "Could not check this CLI's plugin status. Check that the CLI is installed and supports plugins, then retry.",
+    detectionError: missingCli
+      ? "Could not find this CLI. Install it, then retry."
+      : "Could not check this CLI's plugin status. Check that the CLI is installed and supports plugins, then retry.",
   };
 }
 
 type StepResult =
   | { stdout: string; error?: undefined }
-  | { stdout?: undefined; error: string };
+  | {
+      stdout?: undefined;
+      error: string;
+      /** The binary itself was not found (spawn ENOENT, under Node or Bun). */
+      missing: boolean;
+    };
 
-function stepFailed(r: StepResult): r is { stdout?: undefined; error: string } {
+function stepFailed(
+  r: StepResult
+): r is Extract<StepResult, { error: string }> {
   return r.error !== undefined;
 }
 
@@ -125,18 +175,23 @@ async function runStep(
   run: CommandRunner,
   bin: string,
   args: string[],
-  timeoutMs: number
+  timeoutMs: number,
+  extraEnv?: Record<string, string>
 ): Promise<StepResult> {
   try {
     // A CLI found outside PATH may be an npm script whose `node` sits only
     // beside it — the same PATH fix agent launches get.
-    const env = path.isAbsolute(bin)
+    const pathEnv = path.isAbsolute(bin)
       ? { PATH: withEngineBinDir(process.env.PATH, bin) }
       : undefined;
+    const env = pathEnv || extraEnv ? { ...extraEnv, ...pathEnv } : undefined;
     const result = await run(bin, args, { timeoutMs, env });
     return { stdout: result.stdout };
   } catch (err) {
-    return { error: errorMessage(err) };
+    return {
+      error: errorMessage(err),
+      missing: (err as { code?: unknown } | null)?.code === "ENOENT",
+    };
   }
 }
 
@@ -190,6 +245,8 @@ type CheckOutcome = {
    * answer.
    */
   probeFailed: boolean;
+  /** Skill names the CLI reported for the plugin (Antigravity only); null when it reported none. */
+  skills?: string[] | null;
 };
 
 function updateAvailable(
@@ -314,7 +371,10 @@ async function checkClaude(
       { err: listResult.error },
       "claude plugin list failed; reporting status unavailable"
     );
-    return { status: unknownStatus("claude"), probeFailed: true };
+    return {
+      status: unknownStatus("claude", listResult.missing),
+      probeFailed: true,
+    };
   }
 
   let installed: Array<{ id?: unknown; version?: unknown; enabled?: unknown }>;
@@ -379,7 +439,10 @@ async function checkCodex(
       { err: listResult.error },
       "codex plugin list failed; reporting status unavailable"
     );
-    return { status: unknownStatus("codex"), probeFailed: true };
+    return {
+      status: unknownStatus("codex", listResult.missing),
+      probeFailed: true,
+    };
   }
 
   let entry:
@@ -430,17 +493,349 @@ async function checkCodex(
   };
 }
 
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Brings Dispatch's checkout of the plugin source up to date. An existing
+ * checkout is fast-forwarded in place; a missing or unusable one is cloned
+ * fresh into a staging sibling and swapped in only once complete, so a
+ * failed clone never destroys the last good snapshot. Returns command
+ * labels without local paths — they reach the client on failure.
+ */
+async function refreshPluginSource(
+  run: CommandRunner,
+  source: PluginSource,
+  logger: PluginStatusLogger
+): Promise<{ ranCommands: string[]; error: string | null }> {
+  const ranCommands: string[] = [];
+  if (await pathExists(path.join(source.dir, ".git"))) {
+    ranCommands.push(`git fetch origin ${PLUGIN_SOURCE_BRANCH}`);
+    const fetched = await runStep(
+      run,
+      source.git,
+      [
+        "-C",
+        source.dir,
+        "fetch",
+        "--depth",
+        "1",
+        "origin",
+        PLUGIN_SOURCE_BRANCH,
+      ],
+      MARKETPLACE_REFRESH_TIMEOUT_MS,
+      GIT_ENV
+    );
+    if (!stepFailed(fetched)) {
+      ranCommands.push("git reset --hard FETCH_HEAD");
+      const reset = await runStep(
+        run,
+        source.git,
+        ["-C", source.dir, "reset", "--hard", "FETCH_HEAD"],
+        LOCAL_TIMEOUT_MS,
+        GIT_ENV
+      );
+      if (!stepFailed(reset)) return { ranCommands, error: null };
+      logger.warn(
+        { err: reset.error },
+        "plugin source reset failed; recloning"
+      );
+    } else {
+      logger.warn(
+        { err: fetched.error },
+        "plugin source fetch failed; recloning"
+      );
+    }
+  }
+
+  const staging = `${source.dir}.staging-${process.pid}-${Date.now()}`;
+  try {
+    await mkdir(path.dirname(source.dir), { recursive: true });
+    ranCommands.push("git clone --sparse selfcontained/dispatch");
+    const cloned = await runStep(
+      run,
+      source.git,
+      [
+        "clone",
+        "--depth",
+        "1",
+        "--filter=blob:none",
+        "--sparse",
+        "--branch",
+        PLUGIN_SOURCE_BRANCH,
+        source.repo ?? PLUGIN_SOURCE_REPO,
+        staging,
+      ],
+      INSTALL_TIMEOUT_MS,
+      GIT_ENV
+    );
+    if (stepFailed(cloned)) throw new Error(cloned.error);
+    ranCommands.push(`git sparse-checkout set ${PLUGIN_SUBDIR}`);
+    const sparse = await runStep(
+      run,
+      source.git,
+      ["-C", staging, "sparse-checkout", "set", PLUGIN_SUBDIR],
+      LOCAL_TIMEOUT_MS,
+      GIT_ENV
+    );
+    if (stepFailed(sparse)) throw new Error(sparse.error);
+    await rm(source.dir, { recursive: true, force: true });
+    await rename(staging, source.dir);
+    return { ranCommands, error: null };
+  } catch (err) {
+    await rm(staging, { recursive: true, force: true }).catch(() => {});
+    logger.warn({ err }, "plugin source clone failed");
+    return { ranCommands, error: errorMessage(err) };
+  }
+}
+
+/** The snapshot's plugin version and skill names; null when it can't be read. */
+async function readPluginSource(
+  source: PluginSource,
+  logger: PluginStatusLogger
+): Promise<{ version: string; skills: string[] } | null> {
+  const manifest = await readManifestVersion(
+    source.dir,
+    ".claude-plugin",
+    logger
+  );
+  if (manifest.failed || manifest.version === null) return null;
+  try {
+    const entries = await readdir(
+      path.join(source.dir, PLUGIN_SUBDIR, "skills"),
+      { withFileTypes: true }
+    );
+    const skills = entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    return skills.length > 0 ? { version: manifest.version, skills } : null;
+  } catch (err) {
+    logger.warn({ err }, "plugin source skills unreadable");
+    return null;
+  }
+}
+
+type AntigravityEntry = {
+  name?: unknown;
+  version?: unknown;
+  enabled?: unknown;
+  skills?: unknown;
+};
+
+async function checkAntigravity(
+  bin: string,
+  run: CommandRunner,
+  refreshSource: boolean,
+  logger: PluginStatusLogger,
+  source: PluginSource
+): Promise<CheckOutcome> {
+  const listResult = await runStep(
+    run,
+    bin,
+    ["plugin", "list", "--json"],
+    FIRST_CALL_TIMEOUT_MS,
+    ANTIGRAVITY_PROCESS_ENV
+  );
+  if (stepFailed(listResult)) {
+    logger.warn(
+      { err: listResult.error },
+      "agy plugin list failed; reporting status unavailable"
+    );
+    return {
+      status: unknownStatus("antigravity", listResult.missing),
+      probeFailed: true,
+    };
+  }
+
+  let entry: AntigravityEntry | undefined;
+  try {
+    const parsed = JSON.parse(listResult.stdout) as unknown;
+    if (!Array.isArray(parsed)) throw new Error("Invalid plugin list");
+    entry = (parsed as AntigravityEntry[]).find(
+      (p) => p?.name === ANTIGRAVITY_PLUGIN_NAME
+    );
+  } catch (err) {
+    logger.warn(
+      { err },
+      "agy plugin list output didn't parse; reporting status unavailable"
+    );
+    return { status: unknownStatus("antigravity"), probeFailed: true };
+  }
+  if (!entry)
+    return { status: notInstalled("antigravity"), probeFailed: false };
+
+  const currentVersion =
+    typeof entry.version === "string" ? entry.version : null;
+  const enabled = entry.enabled === true;
+  const skills = Array.isArray(entry.skills)
+    ? entry.skills.filter((s): s is string => typeof s === "string")
+    : null;
+
+  if (refreshSource) {
+    // Best-effort, like a marketplace refresh: fall back to the last
+    // snapshot on disk when the network is unavailable.
+    const refreshed = await refreshPluginSource(run, source, logger);
+    if (refreshed.error) {
+      logger.warn(
+        { err: refreshed.error },
+        "plugin source refresh failed; reading last known snapshot"
+      );
+    }
+  }
+  const latest = await readManifestVersion(
+    source.dir,
+    ".claude-plugin",
+    logger
+  );
+
+  const partial = { enabled, currentVersion, latestVersion: latest.version };
+  return {
+    status: {
+      agentType: "antigravity",
+      installed: true,
+      enabled,
+      currentVersion,
+      latestVersion: latest.version,
+      updateAvailable: updateAvailable(partial),
+      ...(skills ? { skillCount: skills.length } : {}),
+    },
+    skills,
+    probeFailed: latest.failed,
+  };
+}
+
+/**
+ * agy stages a plugin directory into its own config and replaces it when
+ * the same plugin is installed again, so install and update are one
+ * command against a freshly refreshed source. The result counts only once
+ * agy itself reports the source's version and every one of its skills —
+ * a successful exit alone could still leave a stale or partial copy.
+ */
+async function applyAntigravityPlugin(
+  bin: string,
+  run: CommandRunner,
+  logger: PluginStatusLogger,
+  action: "update" | "install",
+  source: PluginSource
+): Promise<PluginUpdateResult> {
+  const recheck = async (
+    ranCommands: string[],
+    error: string,
+    refresh: boolean
+  ): Promise<PluginUpdateResult> => {
+    const outcome = await checkAntigravity(bin, run, refresh, logger, source);
+    return {
+      status: outcome.status,
+      ranCommands,
+      error,
+      probeFailed: outcome.probeFailed,
+    };
+  };
+
+  const refreshed = await refreshPluginSource(run, source, logger);
+  if (refreshed.error) {
+    return await recheck(
+      refreshed.ranCommands,
+      "Failed to download the Dispatch plugin.",
+      false
+    );
+  }
+  const ranCommands = [...refreshed.ranCommands];
+  const expected = await readPluginSource(source, logger);
+  if (!expected) {
+    return await recheck(
+      ranCommands,
+      "The downloaded Dispatch plugin is unreadable. Please retry.",
+      false
+    );
+  }
+
+  // The client sees ranCommands, so name the source rather than its path.
+  ranCommands.push("plugin install <dispatch plugin source>");
+  const installed = await runStep(
+    run,
+    bin,
+    ["plugin", "install", path.join(source.dir, PLUGIN_SUBDIR)],
+    INSTALL_TIMEOUT_MS,
+    ANTIGRAVITY_PROCESS_ENV
+  );
+  if (stepFailed(installed)) {
+    logger.warn({ err: installed.error, action }, "agy plugin install failed");
+    return await recheck(
+      ranCommands,
+      action === "install"
+        ? "Failed to install the plugin."
+        : "Failed to update the plugin.",
+      false
+    );
+  }
+
+  ranCommands.push("plugin list --json");
+  const outcome = await checkAntigravity(bin, run, false, logger, source);
+  const { status } = outcome;
+  let error: string | null = null;
+  if (status.detectionError) {
+    error = "Installed, but Antigravity's plugin list could not be read.";
+  } else if (!status.installed) {
+    error = "Antigravity does not list the plugin after installing it.";
+  } else if (status.currentVersion !== expected.version) {
+    error = `Antigravity reports v${status.currentVersion ?? "unknown"}, expected v${expected.version}.`;
+  } else if (outcome.skills === null || outcome.skills === undefined) {
+    error = "Antigravity did not report the plugin's skills.";
+  } else {
+    const loaded = new Set(outcome.skills);
+    const missing = expected.skills.filter((skill) => !loaded.has(skill));
+    if (missing.length > 0) {
+      error = `Antigravity is missing skills: ${missing.join(", ")}.`;
+    }
+  }
+  if (error) {
+    logger.warn({ action, status, error }, "agy plugin verification failed");
+  }
+  return {
+    status,
+    ranCommands,
+    error,
+    // An unverified result shouldn't sit in the cache for an hour.
+    probeFailed: outcome.probeFailed || error !== null,
+  };
+}
+
 async function checkPluginStatusInternal(
   agentType: PluginAgentType,
   bin: string,
   commandRunner: CommandRunner,
   refreshMarketplace: boolean,
-  logger: PluginStatusLogger
+  logger: PluginStatusLogger,
+  source: PluginSource
 ): Promise<CheckOutcome> {
   try {
-    return agentType === "claude"
-      ? await checkClaude(bin, commandRunner, refreshMarketplace, logger)
-      : await checkCodex(bin, commandRunner, refreshMarketplace, logger);
+    switch (agentType) {
+      case "claude":
+        return await checkClaude(
+          bin,
+          commandRunner,
+          refreshMarketplace,
+          logger
+        );
+      case "codex":
+        return await checkCodex(bin, commandRunner, refreshMarketplace, logger);
+      case "antigravity":
+        return await checkAntigravity(
+          bin,
+          commandRunner,
+          refreshMarketplace,
+          logger,
+          source
+        );
+    }
   } catch (err) {
     logger.warn(
       { err, agentType },
@@ -455,14 +850,16 @@ export async function checkPluginStatus(
   agentType: PluginAgentType,
   bin: string,
   commandRunner: CommandRunner = runCommand,
-  logger: PluginStatusLogger = noopLogger
+  logger: PluginStatusLogger = noopLogger,
+  source: PluginSource = defaultPluginSource()
 ): Promise<PluginStatus> {
   const outcome = await checkPluginStatusInternal(
     agentType,
     bin,
     commandRunner,
     true,
-    logger
+    logger,
+    source
   );
   return outcome.status;
 }
@@ -481,8 +878,18 @@ export async function applyPluginUpdate(
   bin: string,
   commandRunner: CommandRunner = runCommand,
   logger: PluginStatusLogger = noopLogger,
-  action: "update" | "install" = "update"
+  action: "update" | "install" = "update",
+  source: PluginSource = defaultPluginSource()
 ): Promise<PluginUpdateResult> {
+  if (agentType === "antigravity") {
+    return await applyAntigravityPlugin(
+      bin,
+      commandRunner,
+      logger,
+      action,
+      source
+    );
+  }
   const steps: Array<{
     friendlyError: string;
     args: string[];
@@ -553,7 +960,8 @@ export async function applyPluginUpdate(
         bin,
         commandRunner,
         false,
-        logger
+        logger,
+        source
       );
       return {
         status: outcome.status,
@@ -589,7 +997,8 @@ export async function applyPluginUpdate(
         bin,
         commandRunner,
         true,
-        logger
+        logger,
+        source
       );
       return {
         status: outcome.status,
@@ -609,7 +1018,8 @@ export async function applyPluginUpdate(
     bin,
     commandRunner,
     false,
-    logger
+    logger,
+    source
   );
   return {
     status: outcome.status,
@@ -656,8 +1066,10 @@ export function createPluginStatusChecker(deps: {
   commandRunner?: CommandRunner;
   logger?: PluginStatusLogger;
   now?: () => number;
+  pluginSource?: PluginSource;
 }): PluginStatusChecker {
   const run = deps.commandRunner ?? runCommand;
+  const source = deps.pluginSource ?? defaultPluginSource();
   const logger = deps.logger ?? noopLogger;
   const now = deps.now ?? Date.now;
   const cache = new Map<
@@ -702,7 +1114,8 @@ export function createPluginStatusChecker(deps: {
         await deps.binFor(agentType),
         run,
         true,
-        logger
+        logger,
+        source
       );
       cache.set(agentType, {
         status: outcome.status,
@@ -723,7 +1136,8 @@ export function createPluginStatusChecker(deps: {
         await deps.binFor(agentType),
         run,
         logger,
-        action
+        action,
+        source
       );
       cache.set(agentType, {
         status: result.status,
