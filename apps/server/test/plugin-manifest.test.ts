@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseVisualization, parseVisualizationGroup } from "@dispatch/shared";
 import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 
@@ -149,4 +150,43 @@ describe("plugin skills", () => {
 
     expect(total).toBeLessThan(2891);
   });
+});
+
+describe("visualization payload reference", () => {
+  // The visualize skill's payloads.md is the only typed spec of `data` the
+  // model sees: post_visualization's schema leaves it an untyped object. So
+  // every documented example must pass the validator the server runs.
+  const reference = readFileSync(
+    path.join(SKILLS_DIR, "visualize", "references", "payloads.md"),
+    "utf8"
+  );
+  const examples = [...reference.matchAll(/```js\n([\s\S]*?)```/g)]
+    .map((match) => match[1]!)
+    .filter((code) => code.trimStart().startsWith("post_visualization({"));
+
+  it("documents an example of each kind", () => {
+    const kinds = examples.map(
+      (code) => /kind: "(metric|chart|group)"/.exec(code)?.[1]
+    );
+    expect(kinds.sort()).toEqual(["chart", "group", "metric"]);
+  });
+
+  it.each(examples.map((code) => [code.split("\n")[1]!.trim(), code]))(
+    "accepts the documented example (%s)",
+    (_kind, code) => {
+      const calls: Array<{ kind: string; data: unknown }> = [];
+      // Examples are plain object literals; evaluate them against a stub.
+      new Function("post_visualization", code)(
+        (args: { kind: string; data: unknown }) => calls.push(args)
+      );
+      expect(calls).toHaveLength(1);
+      const { kind, data } = calls[0]!;
+      if (kind === "group")
+        expect(() => parseVisualizationGroup(data)).not.toThrow();
+      else
+        expect(() =>
+          parseVisualization(kind as "metric" | "chart", data)
+        ).not.toThrow();
+    }
+  );
 });

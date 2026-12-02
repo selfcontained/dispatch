@@ -45,8 +45,8 @@ length: anything longer than a screen goes in a file, however plain it is.
 
 ## Numeric results and comparisons
 
-Use `post({ metric: ... })` for a headline number, `post({ chart: ... })` for a
-comparison, distribution or trend, and `post({ visualizationGroup: ... })` for
+Use `post_visualization` with `kind: "metric"` for a headline number,
+`kind: "chart"` for a comparison, distribution or trend, and `kind: "group"` for
 related metrics or charts that should appear together. Dispatch handles responsive
 columns. Read [the visualize skill](../visualize/SKILL.md) for chart selection,
 versioned payloads, units, missing data and replacement updates. Keep ordinary
