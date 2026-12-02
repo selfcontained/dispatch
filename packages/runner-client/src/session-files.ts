@@ -199,64 +199,68 @@ export function withSessionFiles(
   };
 }
 
-type LocalFilePeer = Pick<Runner, "call"> & {
-  sendBlob?(
-    id: string,
-    source: { path: string; inPlace: { mustExist: boolean } }
-  ): Promise<void>;
-};
-/** Local transport compatibility belongs here, including its in-place and recovery I/O. */
-export function localSessionFiles(options: {
-  peer?: LocalFilePeer;
-  bound(
-    session: Req<"files.get">["session"],
-    signal?: AbortSignal
-  ): Promise<boolean>;
-  fallback: {
-    put(source: string, purpose: SessionFileBlob["purpose"]): Promise<string>;
-    get(source: string): Promise<Buffer>;
-    reference?(source: string): Promise<InPlaceFile<Buffer> | null>;
+type LocalFilePeer = Pick<Runner, "call"> &
+  Partial<Pick<Runner, "connection">> & {
+    sendBlob?(
+      id: string,
+      source: { path: string; inPlace: { mustExist: boolean } }
+    ): Promise<void>;
+    getFile?(input: Req<"files.get">, signal?: AbortSignal): Promise<Buffer>;
   };
-  mayWrite(): void;
+/** Local files use the child connection, including in-place upload handoff. */
+export function localSessionFiles({
+  peer,
+}: {
+  peer?: LocalFilePeer;
 }): SessionFileTransfer {
-  const { peer, fallback } = options;
+  const connected = () => {
+    if (!peer || (peer.connection && peer.connection.state !== "ready"))
+      throw new RunnerCallError({
+        code: "unavailable",
+        message: "The session runner is unavailable.",
+      });
+    return peer;
+  };
   return {
     copyReferences: false,
-    scope: peer ?? fallback,
+    scope: peer ?? {},
     namespace: "local",
     async upload(input, file) {
-      if (peer?.sendBlob && (await options.bound(input.session))) {
-        const blob = `file:${randomUUID()}`;
-        const [answer] = await Promise.allSettled([
-          peer.call("files.put", { ...input, blob }, { wait: false } as never),
-          peer.sendBlob(blob, {
-            path: file.path,
-            inPlace: { mustExist: file.purpose === "prompt" },
-          }),
-        ]);
-        if (answer.status === "fulfilled") return answer.value;
-        if (
-          !(
-            answer.reason instanceof RunnerCallError &&
-            answer.reason.code === "unavailable"
-          )
-        )
-          throw answer.reason;
-      }
-      options.mayWrite();
-      return {
-        path: pathFromWire(await fallback.put(file.path, file.purpose)),
-      };
+      const child = connected();
+      if (!child.sendBlob)
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: "File upload is unsupported.",
+        });
+      const blob = `file:${randomUUID()}`;
+      const [answer, sent] = await Promise.allSettled([
+        child.call("files.put", { ...input, blob }, { wait: false } as never),
+        child.sendBlob(blob, {
+          path: file.path,
+          inPlace: { mustExist: file.purpose === "prompt" },
+        }),
+      ]);
+      if (answer.status === "rejected") throw answer.reason;
+      if (sent.status === "rejected") throw sent.reason;
+      return answer.value;
     },
-    async download(input) {
-      // The Local workload shares this filesystem. Preserve its native read:
-      // no socket round trip, binding probe, byte copy, cap, or error translation.
-      // Inline/streamed contract reads remain available on the child transport.
-      const inPlace = await fallback.reference?.(input.path);
-      const result = inPlace
-        ? { inPlace }
-        : { bytes: await fallback.get(input.path) };
-      return { ...result, name: basename(input.path), digest: "" };
+    async download(input, signal) {
+      const child = connected();
+      if (child.getFile)
+        return {
+          bytes: await child.getFile(input, signal),
+          name: basename(input.path),
+          digest: "",
+        };
+      const result = await child.call("files.get", input, {
+        signal,
+        wait: false,
+      } as never);
+      return {
+        bytes: Buffer.from(result.blob, "base64"),
+        name: result.name,
+        digest: result.digest,
+      };
     },
   };
 }

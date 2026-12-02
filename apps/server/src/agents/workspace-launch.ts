@@ -214,7 +214,7 @@ function required(runner: Runner | undefined): Runner {
   if (!runner)
     throw new RunnerCallError({
       code: "unavailable",
-      message: "The local runner is unavailable",
+      message: "The session runner is unavailable.",
     });
   return runner;
 }
@@ -225,7 +225,7 @@ function required(runner: Runner | undefined): Runner {
  */
 const withoutDeadline = <K extends "workspace.prepare" | "workspace.resume">(
   options: CallOptions<K>
-) => ({ ...options, timeoutMs: null }) as CallOptions<K>;
+) => ({ ...options, wait: false, timeoutMs: null }) as CallOptions<K>;
 
 /** A local launch's request to `workspace.prepare`, without its session. */
 export type LocalPreparation = Omit<Req<"workspace.prepare">, "session">;

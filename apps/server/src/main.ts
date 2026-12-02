@@ -2,17 +2,6 @@ import { captureStartupAcpAdapter } from "./startup/acp-adapter.js";
 import { restoreLegacyMacLaunchAgentEnvironment } from "./startup/shell-environment.js";
 
 const loadRunnerComposition = () => import("@dispatch/runner/composition");
-const loadCheckoutWorker = () =>
-  loadRunnerComposition().then((entry) => entry.loadCheckoutWorker());
-async function loadLaunchProbes() {
-  const { createLaunchFolderProbes } = await loadRunnerComposition().then(
-    (entry) => entry.loadLocalWorkspaceProbes()
-  );
-  const { shouldSkipAutomaticMacPathProbe } =
-    await import("./shared/mac-path-privacy.js");
-  return createLaunchFolderProbes(shouldSkipAutomaticMacPathProbe);
-}
-
 // Modes of this binary, checked before anything else so none of them
 // touches the server's environment restoration, database, or config:
 //
@@ -71,8 +60,6 @@ async function serve(): Promise<void> {
   captureStartupAcpAdapter();
   const shellEnvironment = await restoreLegacyMacLaunchAgentEnvironment();
 
-  const { loadInProcessPorts } = await import("./runners/in-process.js");
-  await loadInProcessPorts(loadCheckoutWorker, await loadLaunchProbes());
   const { app, shutdown, start } = await import("./server.js");
 
   if (shellEnvironment.state === "resolved") {

@@ -1,9 +1,5 @@
 /** Implementation ports supplied by the entry when workload and controller share a process. */
 import type { Req, Res } from "./contract/index.js";
-import type { CheckoutState } from "./checkout.js";
-import type { CheckoutReadName } from "./checkout-reads.js";
-import type { GitQueryName } from "./execution.js";
-import type { EngineBins } from "./host.js";
 
 export type InProcessEngines = {
   models(request: Req<"engine.models">): Promise<Res<"engine.models">>;
@@ -48,29 +44,6 @@ export type InProcessEngines = {
   close(): void;
 };
 
-type Selector = "current" | "launch" | "moved";
-type WorkloadOp =
-  | CheckoutReadName
-  | GitQueryName
-  | "git.context"
-  | "checkout.exec"
-  | "checkout.write"
-  | "path.resolve";
-type Input<K extends WorkloadOp> = {
-  directory: string;
-  request: Omit<Req<K>, "target">;
-} & (K extends "checkout.exec" ? { selector: Selector } : unknown) &
-  (K extends "git.context" ? { checkoutBranch?: string } : unknown);
-
-type Read<K extends "github.pr.head" | "github.pr.diff" | "github.pr.details"> =
-  (request: Req<K>) => Promise<Res<K>>;
-
-export interface LaunchFolderProbes {
-  inspect(path: string): Promise<Res<"path.resolve">>;
-  complete(request: Req<"path.complete">): Promise<Res<"path.complete">>;
-  remoteHeads(request: Req<"git.remoteHeads">): Promise<Res<"git.remoteHeads">>;
-}
-
 /** A file already visible to this process: bytes are read only when consumed. */
 export type InPlaceFile<Bytes extends Uint8Array> = {
   path: string;
@@ -78,48 +51,8 @@ export type InPlaceFile<Bytes extends Uint8Array> = {
   read(): Promise<Bytes>;
 };
 
-export interface InProcessPorts<Bytes extends Uint8Array> {
-  launchProbes: LaunchFolderProbes;
-  checkoutWorkload: {
-    run<K extends WorkloadOp>(
-      op: K,
-      input: Input<K>,
-      options: { signal?: AbortSignal }
-    ): Promise<Res<K>>;
-    watch(
-      directory: string,
-      changed: () => void,
-      closed: () => void
-    ): () => void;
-  };
-  workspaceWorkload: {
-    resolvePath(
-      path: string,
-      options?: Omit<Req<"path.resolve">, "path">
-    ): Promise<Res<"path.resolve">>;
-    observe(path: string): Promise<CheckoutState | null>;
-    gone(path: string): Promise<boolean>;
-    git(path: string): Promise<{ worktreePath: string } | null | "error">;
-    release(
-      session: string,
-      checkout: { path: string; identity?: string },
-      request: Pick<Req<"workspace.release">, "deleteBranch" | "originalBranch">
-    ): Promise<boolean>;
-  };
-  githubWorkload: {
-    pullRequestHead: Read<"github.pr.head">;
-    pullRequestDetails: Read<"github.pr.details">;
-    pullRequestDiff: Read<"github.pr.diff">;
-    pullRequestStatus(
-      request: Req<"github.pr.status">,
-      options: { signal?: AbortSignal }
-    ): Promise<Res<"github.pr.status">>;
-  };
-  sessionFilesWorkload: {
-    put(source: string, purpose: "prompt" | "reference"): Promise<string>;
-    get(source: string): Promise<Bytes>;
-    reference?(source: string): Promise<InPlaceFile<Bytes> | null>;
-  };
-  localEnginePort(bins?: EngineBins): InProcessEngines;
-  hostCommand(): string[];
+export interface LaunchFolderProbes {
+  inspect(path: string): Promise<Res<"path.resolve">>;
+  complete(request: Req<"path.complete">): Promise<Res<"path.complete">>;
+  remoteHeads(request: Req<"git.remoteHeads">): Promise<Res<"git.remoteHeads">>;
 }

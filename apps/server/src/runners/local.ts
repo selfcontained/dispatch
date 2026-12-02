@@ -7,13 +7,10 @@ import type {
   EngineScope,
   EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
-import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import {
-  operations,
   RunnerCallError,
   runnerIdToWire,
   type CallOptions,
-  type OperationSpec,
   type Req,
   type Res,
   type Runner,
@@ -29,17 +26,9 @@ import {
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 export { operationChannel } from "@dispatch/runner-client/session";
 import { childProcessEnv } from "../shared/process/child-environment.js";
-import { inProcessPorts } from "./in-process.js";
-import type {
-  InProcessEngines,
-  InProcessPorts,
-} from "@dispatch/runner-protocol/in-process";
-export type { InProcessEngines } from "@dispatch/runner-protocol/in-process";
 import { LOCAL_RUNNER_ID, controllerPlacement } from "./placement.js";
 import {
   createLocalCheckoutRunner as createLocalCheckoutClient,
-  readAtChild,
-  untilAborted,
   type CheckoutSession,
 } from "@dispatch/runner-client/checkout";
 export {
@@ -47,7 +36,6 @@ export {
   recordedDiffDirectory,
   type CheckoutSession,
 } from "@dispatch/runner-client/checkout";
-import { AgentError } from "../agents/errors.js";
 
 // Public file helpers enter through the same client boundary as session calls.
 export {
@@ -61,7 +49,6 @@ export {
 } from "@dispatch/runner-client/session-files";
 
 /** The update hold belongs to the controller process, across child restarts. */
-const updateFences = new WeakMap<object, () => boolean>();
 
 /** Compose the Local transport with this controller's native ports and errors. */
 export function createLocalCheckoutRunner(
@@ -73,11 +60,6 @@ export function createLocalCheckoutRunner(
     agent,
     description,
     child,
-    ports: inProcessPorts,
-    origin: controllerPlacement,
-    expandPath: resolveTilde,
-    invalidWorkspace: (message) => new AgentError(message, 400),
-    isFrozen: () => !!child && !!updateFences.get(child)?.(),
   });
 }
 
@@ -146,175 +128,20 @@ export type EngineCalls = {
   ): Promise<Res<K>>;
 };
 
-/** A call the child never answered: it was not there, or went mid-call. */
-const childMissed = (error: unknown) =>
-  error instanceof RunnerCallError &&
-  (error.code === "unavailable" ||
-    error.code === "unknown_outcome" ||
-    error.code === "fenced");
-
-/** The child's engine port in this process, with the app's configured CLIs. */
-export function inProcessEngines(
-  bins: Parameters<InProcessPorts<Buffer>["localEnginePort"]>[0],
-  frozen: () => boolean = () => false
-): InProcessEngines {
-  const port = inProcessPorts().localEnginePort(bins);
-  const guard =
-    <A extends unknown[], R>(run: (...args: A) => R) =>
-    (...args: A): R => {
-      if (frozen())
-        throw new RunnerCallError({
-          code: "fenced",
-          message: "The runner is frozen for an update",
-        });
-      return run(...args);
-    };
-  port.models = guard(port.models.bind(port));
-  port.quotaReset = guard(port.quotaReset.bind(port));
-  port.updateSpawn = guard(port.updateSpawn.bind(port));
-  port.updateRelease = guard(port.updateRelease.bind(port));
-  port.pluginApply = guard(port.pluginApply.bind(port));
-  return port;
-}
-
-/**
- * The local placement's engines: in the child when it serves, else in
- * process with the same port (R3, as for reads). A sign-in the child does
- * not know may be one started in process while it was away, so a login
- * looked up by ID is asked of both.
- */
+/** Engines execute on the same child connection as every other runner operation. */
 export function localEngineCalls(
-  child: () => Runner | undefined,
-  inProcess: InProcessEngines
+  child: () => Runner | undefined
 ): RunnerEngineCalls {
-  async function here<K extends EngineCallName>(
-    op: K,
-    input: Req<K>,
-    options?: CallOptions<K>
-  ): Promise<Res<K>> {
-    switch (op) {
-      case "engine.models":
-        return (await inProcess.models(
-          input as Req<"engine.models">
-        )) as Res<K>;
-      case "engine.usage":
-        return (await inProcess.usage(input as Req<"engine.usage">)) as Res<K>;
-      case "engine.quota.reset":
-        return (await inProcess.quotaReset(
-          input as Req<"engine.quota.reset">
-        )) as Res<K>;
-      case "engine.update.inspect":
-        return (await inProcess.updateInspect(
-          input as Req<"engine.update.inspect">
-        )) as Res<K>;
-      case "engine.update.spawn":
-        return (await inProcess.updateSpawn(
-          input as Req<"engine.update.spawn">
-        )) as Res<K>;
-      case "engine.update.release":
-        return (await inProcess.updateRelease(
-          input as Req<"engine.update.release">
-        )) as Res<K>;
-      case "engine.update.probe":
-        return (await inProcess.updateProbe(
-          input as Req<"engine.update.probe">
-        )) as Res<K>;
-      case "engine.operation":
-        return (await inProcess.operation(
-          input as Req<"engine.operation">
-        )) as Res<K>;
-      case "engine.plugin.status":
-        return (await inProcess.pluginStatus(
-          input as Req<"engine.plugin.status">
-        )) as Res<K>;
-      case "engine.plugin.apply":
-        return (await inProcess.pluginApply(
-          input as Req<"engine.plugin.apply">
-        )) as Res<K>;
-      case "engine.list":
-        return (await inProcess.list(input as Req<"engine.list">)) as Res<K>;
-      case "engine.login.start":
-        return (await inProcess.loginStart(
-          input as Req<"engine.login.start">,
-          (login) =>
-            (
-              options as CallOptions<"engine.login.start"> | undefined
-            )?.onEvent?.({ type: "login_update", login })
-        )) as Res<K>;
-      case "engine.login.submit":
-        return (await inProcess.loginSubmit(
-          input as Req<"engine.login.submit">
-        )) as Res<K>;
-      case "engine.login.status":
-        return (await inProcess.loginStatus(
-          input as Req<"engine.login.status">
-        )) as Res<K>;
-      default:
-        return (await inProcess.loginCancel(
-          input as Req<"engine.login.cancel">
-        )) as Res<K>;
-    }
-  }
   return {
     settings: localRunnerSettings,
     async call(op, input, options) {
       const runner = child();
-      // Mutation replay protection belongs to the owning host. A lost
-      // acknowledgement must not replay against a restarted or fallback host.
-      const singleAttempt =
-        op === "engine.quota.reset" ||
-        op === "engine.update.spawn" ||
-        op === "engine.update.release" ||
-        op === "engine.plugin.apply";
-      // A sign-in is unchanged: it may wait for a restarting child (and a
-      // fenced one is made here, in the engine's own store). Every other
-      // operation is one attempt: a read then runs here at once.
-      const signIn =
-        op === "engine.login.start" ||
-        op === "engine.login.submit" ||
-        op === "engine.login.cancel";
-      // A read (the contract's retry rule) is waited for at the child, as
-      // checkout reads are: never run here while the child may be running it
-      // (`engine.models` starts an engine session).
-      const read =
-        !signIn && (operations[op] as OperationSpec).retry.kind === "read";
-      if (runner?.connection.state === "ready")
-        try {
-          if (read)
-            return await readAtChild(
-              (attempt) =>
-                runner.call(op, input, { ...options, ...attempt } as never),
-              options?.signal
-            );
-          const attempt = signIn ? options : { ...options, wait: false };
-          return await runner.call(op, input, attempt);
-        } catch (error) {
-          if (
-            op === "engine.models" &&
-            error instanceof RunnerCallError &&
-            error.code === "fenced"
-          )
-            throw error;
-          if (
-            singleAttempt &&
-            (!(error instanceof RunnerCallError) ||
-              error.code !== "unavailable")
-          )
-            throw error;
-          const byId = op !== "engine.list" && op !== "engine.login.start";
-          if (
-            !childMissed(error) &&
-            !(
-              byId &&
-              error instanceof RunnerCallError &&
-              error.code === "not_found"
-            )
-          )
-            throw error;
-          options?.signal?.throwIfAborted();
-        }
-      // The caller's cancellation ends the wait here too.
-      return untilAborted(here(op, input, options), options?.signal);
+      if (!runner)
+        throw new RunnerCallError({
+          code: "unavailable",
+          message: "The runner is unavailable.",
+        });
+      return runner.call(op, input, { ...options, wait: false } as never);
     },
   };
 }
@@ -483,8 +310,6 @@ export function startLocalRunnerProcess(options: {
     frozen: options.frozen === true,
     log,
   });
-  // The adapter's mutations made in process answer to this same fence.
-  updateFences.set(runner, () => fence.wanted);
   const supervisor = superviseRunner({
     command: options.command ?? selfCommand("local-runner"),
     // Main's child-environment scrub: no database URL, tokens or API keys.
@@ -503,7 +328,7 @@ export function startLocalRunnerProcess(options: {
         displayName: "Local",
         engines: [],
         // The child's environment is scrubbed; the host's argv is the app's.
-        hostCommand: inProcessPorts().hostCommand(),
+        hostCommand: serverHostCommand(),
       },
     },
     frozen: () => fence.wanted,
@@ -634,4 +459,17 @@ export function engineScopeForRunner(runnerId: string): EngineScope {
   return runnerId === runnerIdToWire(LOCAL_RUNNER_ID)
     ? { kind: "local" }
     : { kind: "runner", runnerId };
+}
+
+/** Bootstrap metadata: the child must know which server executable mode starts hosts. */
+function serverHostCommand(): string[] {
+  const override = process.env.DISPATCH_AGENT_HOST_COMMAND;
+  if (override) {
+    try {
+      const value = JSON.parse(override);
+      if (Array.isArray(value)) return value.map(String);
+    } catch {}
+    return override.split(/\s+/).filter(Boolean);
+  }
+  return selfCommand("agent-host");
 }

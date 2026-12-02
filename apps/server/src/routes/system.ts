@@ -1,8 +1,4 @@
-import {
-  inProcessEngines,
-  localEngineCalls,
-  type EngineCalls,
-} from "../runners/local.js";
+import { localEngineCalls, type EngineCalls } from "../runners/local.js";
 import { displayPath } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
@@ -182,18 +178,7 @@ export async function registerSystemRoutes(
     };
   });
 
-  const engines =
-    deps.engineCalls ??
-    localEngineCalls(
-      () => undefined,
-      inProcessEngines(
-        deps.engineBins && {
-          claudeBin: deps.engineBins.claude,
-          codexBin: deps.engineBins.codex,
-          opencodeBin: deps.engineBins.opencode,
-        }
-      )
-    );
+  const engines = deps.engineCalls ?? localEngineCalls(() => undefined);
   const engineUpdates =
     deps.engineUpdates ??
     new EngineUpdateOperations(engineOperationStore(deps.pool), {

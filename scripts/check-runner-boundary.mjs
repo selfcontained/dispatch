@@ -889,12 +889,6 @@ export function scanSource(file, source, declared = new Set()) {
       const builtin = hostBuiltins.get(specifier.replace(/^node:/, ""));
       if (builtin && !typeOnly)
         hostUse(builtin, specifier.replace(/^node:/, ""));
-      // T09's in-process fallback: the local adapter runs the checkout
-      // workload itself for sessions the child holds no current binding for.
-      const inProcessReads =
-        relative === "runners/local.ts" &&
-        (target === server + "agents/checkout-worker" ||
-          target === server + "runners/in-process");
       const namedValue = (name) =>
         ts.isImportDeclaration(node) &&
         !node.importClause?.name &&
@@ -904,17 +898,12 @@ export function scanSource(file, source, declared = new Set()) {
           .filter((item) => !item.isTypeOnly)
           .map((item) => (item.propertyName ?? item.name).text)
           .join(",") === name;
-      // Same workload ports as the child, used for local recovery.
-      if (
-        (inProcessReads &&
-          !(
-            target === server + "runners/in-process" &&
-            namedValue("inProcessPorts")
-          )) ||
-        (target === server + "runners/in-process" &&
-          relative !== "runners/local.ts" &&
-          !(relative === "main.ts" && form === "import()"))
-      )
+      // The controller may compose transports, but never execute checkout work.
+      const inProcessReads =
+        target === server + "runners/in-process" ||
+        (relative === "runners/local.ts" &&
+          target === server + "agents/checkout-worker");
+      if (inProcessReads)
         hit(
           "R3 local adapter delegation",
           "checkout reads in process without a current child binding",

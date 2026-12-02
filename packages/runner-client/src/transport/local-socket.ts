@@ -374,7 +374,7 @@ export class LocalSocketConnection {
       this.open = false;
       const lost = fail(
         "unknown_outcome",
-        "The local runner connection closed before it answered"
+        "The runner connection closed before it answered"
       );
       for (const pending of this.pending.values())
         pending.reject(this.lostReply(pending, lost));
@@ -419,7 +419,7 @@ export class LocalSocketConnection {
         timeoutMs
       );
       socket.on("error", () => {
-        if (!connection) refuse("The local runner is unavailable");
+        if (!connection) refuse("The session runner is unavailable.");
       });
       socket.once("close", () => {
         if (!connection) refuse("The local runner refused the connection");
@@ -586,7 +586,9 @@ export class LocalSocketConnection {
     const id = this.nextId++;
     const reply = new Promise<unknown>((resolve, reject) => {
       if (!this.connected)
-        return reject(fail("unavailable", "The local runner is unavailable"));
+        return reject(
+          fail("unavailable", "The session runner is unavailable.")
+        );
       if (signal?.aborted)
         return reject(fail("cancelled", "The call was cancelled"));
       const done = () => {
@@ -652,7 +654,7 @@ export class LocalSocketConnection {
       } catch {
         this.pending.delete(id);
         done();
-        reject(fail("unavailable", "The local runner is unavailable"));
+        reject(fail("unavailable", "The session runner is unavailable."));
       }
     });
     return { id, reply };
@@ -936,7 +938,9 @@ export class LocalSocketConnection {
     };
     return new Promise((resolve, reject) => {
       if (!this.connected)
-        return reject(fail("unavailable", "The local runner is unavailable"));
+        return reject(
+          fail("unavailable", "The session runner is unavailable.")
+        );
       if (this.blobs.has(id))
         return reject(fail("invalid", "That blob is already being sent"));
       this.blobs.set(id, { resolve, reject });
@@ -949,7 +953,7 @@ export class LocalSocketConnection {
         } satisfies BlobPathFrame);
       } catch {
         this.blobs.delete(id);
-        reject(fail("unavailable", "The local runner is unavailable"));
+        reject(fail("unavailable", "The session runner is unavailable."));
       }
     });
   }

@@ -60,7 +60,7 @@ export type LocalRunnerSessionOptions = {
   connectTimeoutMs?: number;
 };
 
-const unavailable = (message = "The local runner is unavailable") =>
+const unavailable = (message = "The session runner is unavailable.") =>
   new RunnerCallError({ code: "unavailable", message });
 
 const sameEndpoint = (a: LocalEndpoint | null, b: LocalEndpoint | null) =>
@@ -127,7 +127,7 @@ export class LocalRunnerSession implements Runner {
     this.current?.close();
     this.current = null;
     for (const waiter of this.waiters)
-      waiter.reject(unavailable("The local runner session is closed"));
+      waiter.reject(unavailable("The session runner is unavailable."));
     this.waiters.clear();
     this.setState("closed");
   }
@@ -202,7 +202,7 @@ export class LocalRunnerSession implements Runner {
     wait: boolean,
     signal?: AbortSignal
   ): Promise<LocalSocketConnection> {
-    if (this.closed) throw unavailable("The local runner session is closed");
+    if (this.closed) throw unavailable("The session runner is unavailable.");
     if (this.current?.connected) return this.current;
     if (!wait) {
       this.dial();
@@ -266,7 +266,7 @@ export class LocalRunnerSession implements Runner {
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
   ): Promise<{ info: Res<K>; channel: Duplex }> {
-    const connection = await this.connected(opts.wait === true, opts.signal);
+    const connection = await this.connected(opts.wait !== false, opts.signal);
     return connection.openChannel(op, req, { signal: opts.signal });
   }
 

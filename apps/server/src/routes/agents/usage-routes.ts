@@ -1,4 +1,4 @@
-import { inProcessEngines, localEngineCalls } from "../../runners/local.js";
+import { localEngineCalls } from "../../runners/local.js";
 import { createRunnerUsage } from "../../agents/codex-reset.js";
 import { createCodexResetCoordinator } from "../../agents/codex-reset.js";
 import * as z from "zod/v4";
@@ -29,15 +29,7 @@ export async function registerAgentUsageRoutes(
   app: FastifyInstance,
   deps: AgentRouteDeps
 ): Promise<void> {
-  const fallbackEngines =
-    deps.providerPlans && deps.redeemCodexReset
-      ? undefined
-      : inProcessEngines(undefined);
-  if (fallbackEngines)
-    app.addHook("onClose", async () => fallbackEngines.close());
-  const fallbackUsage =
-    fallbackEngines &&
-    createRunnerUsage(localEngineCalls(() => undefined, fallbackEngines));
+  const fallbackUsage = createRunnerUsage(localEngineCalls(() => undefined));
   const providerPlans = deps.providerPlans ?? fallbackUsage!.providerPlans;
 
   app.get("/api/v1/agents/:id/config", async (request, reply) => {

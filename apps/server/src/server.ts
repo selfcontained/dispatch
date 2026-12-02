@@ -18,7 +18,6 @@ import { runnerDirectory } from "./runners/directory.js";
 import {
   scopedEngineCalls,
   engineScopeForRunner,
-  inProcessEngines,
   localEngineCalls,
   localRunnerOf,
   startLocalRunnerProcess,
@@ -1173,24 +1172,9 @@ async function registerRoutes() {
     withStreamFlag,
   });
 
-  const localEnginesInProcess = inProcessEngines(
-    {
-      adapter: config.acpAdapter,
-      claudeBin: config.claudeBin,
-      codexBin: config.codexBin,
-      opencodeBin: config.opencodeBin,
-    },
-    () =>
-      localRunnerProcess?.frozen ??
-      updateRecoveryRuntime.localRunnerStartsFrozen()
-  );
-  app.addHook("onClose", async () => localEnginesInProcess.close());
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
     scopedEngineCalls(
-      localEngineCalls(
-        () => localRunnerOf(localRunnerProcess),
-        localEnginesInProcess
-      ),
+      localEngineCalls(() => localRunnerOf(localRunnerProcess)),
       remoteRunner,
       scope,
       liveInventory
@@ -1344,10 +1328,7 @@ async function registerRoutes() {
     modelUpdateStore(engineCalls(engineScopeForRunner("local"))),
     {
       ...engineUpdatePort(
-        localEngineCalls(
-          () => localRunnerOf(localRunnerProcess),
-          localEnginesInProcess
-        )
+        localEngineCalls(() => localRunnerOf(localRunnerProcess))
       ),
       onError: (error) =>
         app.log.error({ err: error }, "Engine update persistence failed"),
@@ -1384,10 +1365,7 @@ async function registerRoutes() {
         engineUpdates: updatesFor(scope),
       };
     },
-    engineCalls: localEngineCalls(
-      () => localRunnerOf(localRunnerProcess),
-      localEnginesInProcess
-    ),
+    engineCalls: localEngineCalls(() => localRunnerOf(localRunnerProcess)),
     engineUpdates,
     runnerBranches: remoteRunner?.listRepositoryBranches.bind(remoteRunner),
     publishModelsChanged: (agentType) =>
@@ -1438,10 +1416,7 @@ async function registerRoutes() {
       usage: (scope) => usageForCalls(engineCalls(scope)),
     },
     local: {
-      engines: localEngineCalls(
-        () => localRunnerOf(localRunnerProcess),
-        localEnginesInProcess
-      ),
+      engines: localEngineCalls(() => localRunnerOf(localRunnerProcess)),
       updates: engineUpdates,
       overrides: {
         claude: config.claudeBin,
@@ -1505,10 +1480,7 @@ async function registerRoutes() {
       runnerPluginChecker(engineCalls(engineScopeForRunner(runnerId))),
     pool,
     plugins: runnerPluginChecker(
-      localEngineCalls(
-        () => localRunnerOf(localRunnerProcess),
-        localEnginesInProcess
-      )
+      localEngineCalls(() => localRunnerOf(localRunnerProcess))
     ),
   });
 

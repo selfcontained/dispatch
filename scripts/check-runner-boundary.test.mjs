@@ -316,7 +316,7 @@ test("T09 records its in-process read fallback once, beside the adapter delegati
       app + "runners/local.ts",
       'import { inProcessPorts } from "./in-process.js";'
     ).map(({ kind, detail, task }) => [kind, detail, task]),
-    []
+    [["R3 local adapter delegation", fallback.detail, "T18"]]
   );
   assert.ok(
     scanSource(

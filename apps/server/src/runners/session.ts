@@ -74,7 +74,7 @@ export function localSessionRunner(
     if (!current)
       throw new RunnerCallError({
         code: "unavailable",
-        message: "The local runner is unavailable",
+        message: "The session runner is unavailable.",
       });
     return current;
   };
@@ -116,7 +116,7 @@ export function localSessionRunner(
             current,
             "session.stop",
             input as Req<"session.stop">,
-            { signal: options?.signal }
+            { signal: options?.signal, wait: true }
           ) as Promise<Res<K>>;
         try {
           return (await current.call(
@@ -175,11 +175,27 @@ export function localSessionRunner(
       return { info, channel: operationChannel(op, channel) };
     },
   };
+  const call = runner.call.bind(runner);
+  runner.call = async (op, input, options) => {
+    try {
+      return await call(op, input, options);
+    } catch (error) {
+      return sessionFailure(error);
+    }
+  };
+  const openStream = runner.openStream.bind(runner);
+  runner.openStream = async (op, input, options) => {
+    try {
+      return await openStream(op, input, options);
+    } catch (error) {
+      return sessionFailure(error);
+    }
+  };
   return runner;
 }
 
-/** Translate enrolled carrier refusals at its transport boundary. */
-function enrolledFailure(error: unknown): never {
+/** Translate carrier refusals consistently for both placements. */
+function sessionFailure(error: unknown): never {
   if (!(error instanceof RunnerCallError)) throw error;
   if (error.code === "host_gone") throw new RunnerHostGone(error.message);
   if (error.code === "unavailable") throw new RunnerUnavailable(error.message);
@@ -227,7 +243,7 @@ export function enrolledSessionRunner(
           ? await remote().call(runnerId, op, input, wireOptions)
           : await remote().call(runnerId, op, input);
       } catch (error) {
-        return enrolledFailure(error);
+        return sessionFailure(error);
       }
     },
     async openStream(op, input, options) {
@@ -236,7 +252,7 @@ export function enrolledSessionRunner(
           ? await remote().openStream(runnerId, op, input, options.signal)
           : await remote().openStream(runnerId, op, input);
       } catch (error) {
-        return enrolledFailure(error);
+        return sessionFailure(error);
       }
     },
     async open(op, input, options) {

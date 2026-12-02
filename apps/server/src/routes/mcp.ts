@@ -5,7 +5,7 @@ import {
 } from "../shared/agent-models.js";
 import { createRiskReader } from "../shared/mcp/pull-request-risk-tools.js";
 import type { PullRequestRefresher } from "../agents/pull-request-refresher.js";
-import { inProcessEngines, localEngineCalls } from "../runners/local.js";
+import { localEngineCalls } from "../runners/local.js";
 import { createRunnerUsage } from "../agents/codex-reset.js";
 import type { RedeemCodexReset } from "../agents/codex-reset.js";
 import type { ScheduledMessageService } from "../scheduled-messages/service.js";
@@ -376,15 +376,9 @@ export async function registerMcpRoutes(
   app: FastifyInstance,
   deps: McpRouteDeps
 ): Promise<void> {
-  const fallbackEngines = deps.providerPlans
-    ? undefined
-    : inProcessEngines(undefined);
-  if (fallbackEngines)
-    app.addHook("onClose", async () => fallbackEngines.close());
   const providerPlans =
     deps.providerPlans ??
-    createRunnerUsage(localEngineCalls(() => undefined, fallbackEngines!))
-      .providerPlans;
+    createRunnerUsage(localEngineCalls(() => undefined)).providerPlans;
 
   function modelOptionsForRunner(
     runnerId: string

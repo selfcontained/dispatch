@@ -44,7 +44,7 @@ export function openLocalSession<K extends OpenName>(
   return unavailableAfter(ATTACH_WAIT_MS, (signal) =>
     child.openStream(op, input, {
       ...options,
-      wait: true,
+      wait: options.wait === true,
       signal: joinedSignal(signal, options.signal),
     })
   );
@@ -87,6 +87,7 @@ export function readLocalSession<
 ): Promise<Res<K>> {
   return unavailableAfter(SESSION_READ_WAIT_MS, (signal) =>
     child.call(op, input, {
+      wait: false,
       ...options,
       signal: joinedSignal(signal, options.signal),
     })
@@ -120,6 +121,7 @@ export function requestLocalSession<
 ): Promise<Res<K>> {
   return unavailableAfter(SESSION_WRITE_WAIT_MS[op], (signal) =>
     child.call(op, input, {
+      wait: false,
       ...options,
       signal: joinedSignal(signal, options.signal),
       timeoutMs: null,
@@ -145,7 +147,7 @@ async function unavailableAfter<T>(
     )
       throw new RunnerCallError({
         code: "unavailable",
-        message: "The local runner is unavailable",
+        message: "The session runner is unavailable.",
       });
     throw error;
   }
