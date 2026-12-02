@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * T34 pins: the exact bytes of every local repository key Dispatch stores
  * Brain memory, task scope and loop handoffs under. Brain memory and task
@@ -92,9 +93,13 @@ const cases: Array<[string, () => string, () => string | null]> = [
 describe("local repository key pins", () => {
   // Brain, list_agents and PR risk: the MCP routes' repository root.
   it.each(cases)("MCP repository root: %s", async (_name, input, expected) => {
-    const reply = await inspectAgentCheckout(localAgent(input()), {
-      kind: "roots",
-    });
+    const reply = await inspectAgentCheckout(
+      localAgent(input()),
+      {
+        kind: "roots",
+      },
+      testCheckoutRunners(localAgent(input()))
+    );
     expect(reply).toMatchObject({ kind: "roots" });
     expect(reply.kind === "roots" ? reply.repositoryRoot : undefined).toBe(
       expected()
@@ -113,7 +118,13 @@ describe("local repository key pins", () => {
         workspacePath: join(root, "wt"),
         worktreePath: join(root, "plain"),
       }),
-      { kind: "roots" }
+      { kind: "roots" },
+      testCheckoutRunners(
+        localAgent(join(root, "plain"), {
+          workspacePath: join(root, "wt"),
+          worktreePath: join(root, "plain"),
+        })
+      )
     );
     expect(reply).toEqual({
       kind: "roots",
@@ -165,7 +176,10 @@ describe("loop handoff key pins (jobs)", () => {
     };
     const service = new JobService(
       {} as never,
-      { checkoutReadRunners: () => ({}), getAgent: async () => null } as never,
+      {
+        checkoutReadRunners: () => testCheckoutRunners(),
+        getAgent: async () => null,
+      } as never,
       { warn() {}, info() {}, error() {} } as never,
       {} as never,
       brain as never

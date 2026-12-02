@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import Fastify from "fastify";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -19,7 +20,7 @@ const scope = (cwd: string, source: "catalog" | "workspace") =>
 async function route(cwd: string) {
   const app = Fastify();
   await registerPersonaRoutes(app, {
-    agentManager: { checkoutReadRunners: () => ({}) },
+    agentManager: { checkoutReadRunners: () => testCheckoutRunners() },
     projects: {},
     streams: {},
   } as never);

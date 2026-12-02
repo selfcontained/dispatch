@@ -1,9 +1,9 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * Persona authoring through an agent's checkout (its runner) answers
  * exactly as main's in-process authoring at the same root: the bytes, the
  * mode, the result and every message, for each case main's tool handles.
- * The local agent here has no runner child, so the local adapter runs the
- * same workload in process.
+ * The fixture's explicit runner port serves the same core workload.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -56,7 +56,7 @@ function checkoutFiles(root: string): PersonaFiles {
   } as never;
   return sessionPersonaFiles(
     {
-      checkoutReadRunners: () => ({}) as never,
+      checkoutReadRunners: () => testCheckoutRunners(agent),
       inspectCheckout: (_agent, query) =>
         inspectCheckout(root, query, { recordedBase: false }),
     },

@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * Local persona discovery and resolution as origin/main does them. Every
  * expectation here was taken from main's `discoverPersonas` and
@@ -177,7 +178,8 @@ describe("local personas match origin/main", () => {
     };
     await registerPersonaRoutes(app, {
       agentManager: {
-        checkoutReadRunners: () => ({}),
+        checkoutReadRunners: () =>
+          testCheckoutRunners({ ...agent, placement: undefined }),
         getAgent: async () => agent,
         inspectCheckout: (_agent: unknown, query: never) =>
           inspectCheckout(worktree, query, { recordedBase: false }),
