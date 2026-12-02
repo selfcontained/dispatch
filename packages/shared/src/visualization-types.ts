@@ -187,14 +187,12 @@ export function parseVisualization(
       numeric(n, `${where}.values[${j}]`, true);
     if (v.type === "scatter") numeric(p.x, `${where}.x`);
     else if (p.x !== undefined)
-      throw new Error("x is only supported by scatter.");
+      throw new Error(`${where}.x is only supported by scatter.`);
     if (v.type === "histogram") {
       numeric(p.from, `${where}.from`);
       numeric(p.to, `${where}.to`);
       if ((p.from as number) >= (p.to as number))
-        throw new Error(
-          "Histogram bins must be ordered, non-overlapping ranges."
-        );
+        throw new Error(`${where}: histogram bins need from < to.`);
       const width = (p.to as number) - (p.from as number);
       if (binWidth !== undefined) {
         // Account for endpoint subtraction rounding without treating a whole
@@ -215,26 +213,32 @@ export function parseVisualization(
           Math.abs((p.from as number) - (previousEnd as number)) > tolerance
         )
           throw new Error(
-            "Histogram bins must have equal widths and be contiguous."
+            `${where}: histogram bins must have equal widths and be contiguous (from = the previous to).`
           );
       }
       binWidth ??= width;
       previousEnd = p.to as number;
       if (p.values.some((n) => n !== null && (n as number) < 0))
-        throw new Error("Histogram counts cannot be negative.");
+        throw new Error(
+          `${where}.values: histogram counts cannot be negative.`
+        );
     } else if (p.from !== undefined || p.to !== undefined)
-      throw new Error("Bin boundaries are only supported by histogram.");
+      throw new Error(
+        `${where}: from/to bin boundaries are only supported by histogram.`
+      );
     if (
       range &&
       ((p.values[0] === null) !== (p.values[1] === null) ||
         (p.values[0] !== null &&
           (p.values[0] as number) > (p.values[1] as number)))
     )
-      throw new Error("Ranges need ordered finite endpoints or two nulls.");
+      throw new Error(
+        `${where}.values: a range needs start <= end, or two nulls.`
+      );
     if (v.type === "waterfall") {
       if (p.values[0] !== null) total += p.values[0] as number;
       if (!Number.isFinite(total) || Math.abs(total) > 1e15)
-        throw new Error("Waterfall total overflow.");
+        throw new Error(`${where}: waterfall running total exceeds ±1e15.`);
     }
   }
   return v as unknown as ChartData;
