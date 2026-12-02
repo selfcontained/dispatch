@@ -59,6 +59,7 @@ async function setup(
     installed: boolean;
     signedIn: boolean;
   }> | null = [{ id: "codex", installed: false, signedIn: false }];
+  const connection = { state: "ready", epoch: 1 };
   const operations = vi.fn();
   const legacyReads = vi.fn();
   const historyReads = vi.fn();
@@ -207,6 +208,7 @@ async function setup(
     runners: {
       managementList: async () => runnerRows,
       for: (placement) => ({
+        connection,
         describe: () => ({
           capabilities: {
             sources: sameRunner(placement, controllerPlacement)
@@ -245,6 +247,7 @@ async function setup(
   return {
     app,
     get,
+    connection,
     targets,
     branches,
     operations,
@@ -661,4 +664,23 @@ describe("project repository lookup", () => {
     expect(response.json()).toEqual({ repositories: [] });
     expect(call.mock.calls).toEqual([["local", "github.account"]]);
   });
+});
+
+it("revises opaque target metadata on reconnect and description changes for every runner", async () => {
+  const { get, targets, connection, runnerSources } = await setup();
+  const list = async () => (await get("/api/v1/launch-targets")).json().targets;
+  const initial = await list();
+  expect(
+    initial.map((target: { revision: string }) => target.revision)
+  ).toEqual(targets.map((target: { revision: string }) => target.revision));
+  connection.epoch++;
+  const reconnected = await list();
+  for (let index = 0; index < targets.length; index++) {
+    expect(reconnected[index].key).toBe(initial[index].key);
+    expect(reconnected[index].revision).not.toBe(initial[index].revision);
+  }
+  runnerSources.defaultBaseBranch = "new-default";
+  const changed = await list();
+  expect(changed[1].revision).not.toBe(reconnected[1].revision);
+  expect(changed[0].revision).toBe(reconnected[0].revision);
 });

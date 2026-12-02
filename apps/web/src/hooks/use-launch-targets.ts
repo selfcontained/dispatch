@@ -14,6 +14,8 @@ import { api } from "@/lib/api";
 export type LaunchFields = Record<string, string>;
 export type LaunchTarget = {
   key: string;
+  /** Opaque runner connection/build revision supplied by the directory. */
+  revision?: string;
   name: string;
   status: string;
   location: {
@@ -80,6 +82,7 @@ export async function prefetchLaunchTargets(
             "launch-target-info",
             target.key,
             agentType,
+            target.revision ?? "",
           ],
           queryFn: () =>
             api<TargetData>(
@@ -185,6 +188,7 @@ export function useLaunchTargetData(
     "launch-target-info",
     target?.key,
     agentType,
+    target?.revision ?? "",
   ] as const;
   const cachedInfo = useQuery<
     Pick<TargetData, "catalog" | "agentTypes" | "engineOptions">
@@ -197,6 +201,7 @@ export function useLaunchTargetData(
       directory,
       projectId ?? null,
       agentType,
+      target?.revision ?? "",
     ],
     enabled: enabled && Boolean(target),
     queryFn: async () => {
@@ -228,6 +233,7 @@ export function useLaunchTargetData(
       projectId ?? null,
       agentType,
       model,
+      target?.revision ?? "",
     ],
     enabled: enabled && Boolean(target && model),
     queryFn: () =>

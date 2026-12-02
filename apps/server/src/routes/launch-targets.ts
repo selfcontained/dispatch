@@ -30,6 +30,7 @@ import {
 
 type Target = {
   key: string;
+  revision: string;
   name: string;
   id: string;
   location: {
@@ -123,6 +124,16 @@ export async function registerLaunchTargetRoutes(
         };
         return {
           key: keyFor(entry.id),
+          revision: createHash("sha256")
+            .update(
+              JSON.stringify([
+                entry.status,
+                runner.connection?.state,
+                runner.connection?.epoch,
+                runner.describe(),
+              ])
+            )
+            .digest("hex"),
           id: entry.id,
           name: entry.name,
           status: "status" in entry ? entry.status : "online",
@@ -144,6 +155,7 @@ export async function registerLaunchTargetRoutes(
   const fields = (target: Target) => target.launchFields;
   const publicTarget = (target: Target) => ({
     key: target.key,
+    revision: target.revision,
     name: target.name,
     status: target.status,
     location: target.location,
