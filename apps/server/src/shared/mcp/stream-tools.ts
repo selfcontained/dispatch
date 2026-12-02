@@ -265,11 +265,11 @@ const POST_DESCRIPTION =
 // schema. The stream service validates the data in full (parseVisualization),
 // and its errors name the failing field.
 const POST_VISUALIZATION_DESCRIPTION =
-  "Post a metric card, a chart, or a group of them; read the visualize skill for chart-type rules. Routing works as in post (no placement). " +
+  "Post a metric card, a chart, or a group of them; read the visualize skill for chart-type rules. Routing works as in post (no placement). To attach files, post first, then update({ id, attachments }). " +
   'kind "metric", data: { version: 1, title, unit, dataKind: "measured"|"estimated"|"synthetic", value: number|null, comparison?: { value, label }, description?, source?, asOf? }. ' +
   'kind "chart", data: the same version, title, unit, dataKind, description?, source? and asOf?, plus type: bar|line|area|scatter|heatmap|histogram|waterfall|interval|bullet|timeline, xLabel, xUnit? (required for scatter and histogram), ' +
   "series: 1–6 of { id, label, color: cyan|pink|lime|orange|purple|yellow } with unique ids and colors, points: up to 200 of { label, values: one number|null per series, x? (scatter), from?/to? (histogram bins) }. " +
-  "interval/timeline/waterfall use one series (interval/timeline values are [start, end]); bullet uses [actual, target] series. Missing values are null, never 0. " +
+  "interval/timeline/waterfall use one series (interval/timeline values are [start, end]; waterfall values are signed deltas, not running totals); bullet uses [actual, target] series; histogram bins are equal-width and contiguous. Missing values are null, never 0. " +
   'kind "group", data: { version: 1, title?, items: 1–6 of { kind: "metric"|"chart", data } }, all metrics or all charts. ' +
   "Returns { id, kind, streamId, threadId, replyTo, createdAt }; revise with update({ id, data }) giving the complete data.";
 

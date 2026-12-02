@@ -239,6 +239,21 @@ describe("visualization errors", () => {
         { ...base, points: [{ label: "Mon", values: ["42"] }] },
         /^points\[0\]\.values\[0\] must be a finite number/,
       ],
+      [
+        { ...base, points: [{ label: "Mon", values: [1], x: 3 }] },
+        /^points\[0\]\.x is only supported by scatter/,
+      ],
+      [
+        {
+          ...base,
+          type: "interval",
+          points: [
+            { label: "a", values: [1, 2] },
+            { label: "b", values: [5, 3] },
+          ],
+        },
+        /^points\[1\]\.values: a range needs start <= end/,
+      ],
     ];
     for (const [data, message] of cases)
       expect(() => parseVisualization("chart", data)).toThrow(message);
