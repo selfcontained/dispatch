@@ -17,7 +17,6 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import type { Socket } from "node:net";
 import path from "node:path";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import {
@@ -111,93 +110,13 @@ type LaunchRecord = {
 };
 
 /** A file the core reads from private state for verification. */
-type PrivateRecord = {
-  trusted(): Promise<boolean>;
-  read(): Promise<string>;
-  close(): Promise<void>;
-};
-
 /**
  * The runner's session core (`@dispatch/runner`'s `createSessionCore`),
  * injected by the `remote-runner` entry. It owns host records, the session
  * lock, spawn, attach, alive, stop and logs; bindings and checkouts stay here.
  */
-export type SessionCoreFactory = (options: {
-  processes: {
-    alive(identity: RecordedSessionIdentity): boolean;
-    spawn(
-      command: string[],
-      cwd: string,
-      env: NodeJS.ProcessEnv,
-      log: number,
-      record: (identity: RecordedSessionIdentity) => Promise<void>,
-      onExit: (identity: RecordedSessionIdentity) => void
-    ): Promise<void>;
-    stop(identity: RecordedSessionIdentity, force: boolean): Promise<void>;
-    cleanup(identity: RecordedSessionIdentity): Promise<void>;
-    cleanupLegacy(marker: string): Promise<void>;
-    socketMatchesHost(
-      socket: string,
-      identity: RecordedSessionIdentity
-    ): boolean;
-    socketInUse(socket: string): boolean;
-    pinSocket(socket: string): { address: string; release(): void };
-    parseIdentity(raw: string): RecordedSessionIdentity;
-  };
-  layout: {
-    hostDir(key: string): string;
-    socket(key: string): string;
-    sockets(key: string): string[];
-    identityFile(key: string): string;
-    markerFile(key: string): string;
-    launchFile(key: string): string;
-    logFile(key: string): string;
-    trackedKeys(): Promise<string[]>;
-  };
-  state: {
-    read(file: string): Promise<string | null>;
-    write(file: string, contents: string): Promise<void>;
-    remove(file: string): Promise<void>;
-    exists(file: string): Promise<boolean>;
-    openPrivate(file: string): Promise<PrivateRecord | null>;
-  };
-  mayRun?: () => boolean;
-}) => {
-  lock<T>(key: string, operation: () => Promise<T>): Promise<T>;
-  locks<T>(keys: string[], operation: () => Promise<T>): Promise<T>;
-  readIdentity(key: string): Promise<RecordedSessionIdentity | null>;
-  readLaunch(key: string): Promise<LaunchRecord | null>;
-  saveLaunch(key: string, record: LaunchRecord): Promise<void>;
-  removeLaunch(key: string): Promise<void>;
-  alive(key: string): Promise<boolean>;
-  isAlive(identity: RecordedSessionIdentity): boolean;
-  clean(key: string, identity: RecordedSessionIdentity | null): Promise<void>;
-  cleanLegacy(key: string): Promise<void>;
-  checkUntrackedSocket(key: string): void;
-  spawn(
-    key: string,
-    hostCommand: () => string[],
-    cwd: string,
-    env: NodeJS.ProcessEnv,
-    extra: Record<string, unknown>
-  ): Promise<void>;
-  attach(key: string): Promise<Socket | null>;
-  stop(key: string, force: boolean): Promise<void>;
-  logs(
-    key: string,
-    maxBytes?: number
-  ): Promise<{ live: boolean; text: string }>;
-  removeLog(key: string): Promise<void>;
-  trackedKeys(): Promise<string[]>;
-  sample(
-    roots: ReadonlyMap<SessionHandle, number>
-  ): Promise<Res<"session.sample">["samples"]>;
-  inspect(
-    key: string,
-    verify: (identity: RecordedSessionIdentity) => Promise<boolean>
-  ): Promise<RecordedSessionIdentity | null | undefined>;
-  close(): void;
-};
+export type SessionCoreFactory =
+  typeof import("../../../core/sessions.js").createSessionCore<RecordedSessionIdentity>;
 
 type SupervisorOptions = {
   build: BuildIdentity;

@@ -4597,8 +4597,7 @@ export class AgentManager {
 
   async beginArchive(
     id: string,
-    cleanupWorktree: WorktreeCleanupMode = "auto",
-    checkoutState: string | null = null
+    cleanupWorktree: WorktreeCleanupMode = "auto"
   ): Promise<AgentRecord> {
     return this.terminateLifecycle(
       id,
@@ -4614,8 +4613,7 @@ export class AgentManager {
         const archived = await beginArchiveImpl(
           this.archiveDeps(),
           id,
-          cleanupWorktree,
-          checkoutState
+          cleanupWorktree
         );
         await this.releaseSecrets(id);
         return archived;
@@ -4746,7 +4744,7 @@ export class AgentManager {
             agent,
             placementFromRow(agent)
           );
-          if (archive.archive.awaitsStoppedHost) {
+          {
             if (enrolledRunnerId(placementFromRow(agent)) && !this.remote)
               continue;
             await this.runtime.stop(id, true);

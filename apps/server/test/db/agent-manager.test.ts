@@ -659,7 +659,7 @@ describe("AgentManager", () => {
         ownership: "owned",
         checkoutState: stateId,
       });
-      await resumed.beginArchive(agent.id, "auto", stateId);
+      await resumed.beginArchive(agent.id, "auto");
       available.mockReturnValue(false);
       await expect(resumed.checkWorktreeStatus(agent.id)).rejects.toMatchObject(
         { statusCode: 503 }
@@ -5213,7 +5213,7 @@ describe("AgentManager", () => {
           await writeFile(path.join(root, "dirty.txt"), "x\n");
           const { checkoutState } = await manager.checkWorktreeStatus(owner.id);
           expect(checkoutState).toMatch(/^[0-9a-f]{64}$/);
-          await manager.beginArchive(borrower.id, "force", checkoutState!);
+          await manager.beginArchive(borrower.id, "force");
           await manager.executeArchive(borrower.id, {
             onPhaseChange: vi.fn(),
             onComplete: vi.fn(),

@@ -174,8 +174,7 @@ export async function previewArchive(
 }
 
 /** The agent's runner, with what the composition gives it for archives. */
-export type ArchiveRunner = Runner &
-  Pick<RunnerComposition, "archive" | "cleanupBudgetMs">;
+export type ArchiveRunner = Runner & Pick<RunnerComposition, "cleanupBudgetMs">;
 
 /**
  * Finish an agent's checkout on its runner through the one archive
@@ -194,7 +193,6 @@ export async function archiveCheckout(
   hooks: ArchiveCheckoutHooks | undefined,
   runner: ArchiveRunner
 ): Promise<ArchiveOutcome> {
-  const policy = runner.archive;
   const executor = archiveExecutor(pool, agent, runner, stopped);
   const budget = runner.cleanupBudgetMs;
   if (budget === undefined)
@@ -225,7 +223,7 @@ export async function archiveCheckout(
       }),
     ]);
   } catch (err) {
-    const failure = archiveFailure(policy);
+    const failure = archiveFailure();
     logger.warn(
       { err, agentId: agent.id, worktreePath: agent.worktreePath },
       failure.message
@@ -286,27 +284,16 @@ export async function finishCheckout(
 export async function beginArchive(
   deps: ArchiveDeps,
   id: string,
-  cleanupWorktree: WorktreeCleanupMode = "auto",
-  checkoutState: string | null = null
+  cleanupWorktree: WorktreeCleanupMode = "auto"
 ): Promise<AgentRecord> {
   const { pool } = deps;
 
-  if (checkoutState !== null) {
-    const agent = await deps.getAgent(id);
-    if (
-      agent &&
-      archiveRunner({ remote: deps.remote }, agent, agent.placement).archive
-        .coOwner === "observed"
-    )
-      checkoutState = null;
-  }
-
   const result = await pool.query(
     `UPDATE agents
-     SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = $3, updated_at = NOW()
+     SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = NULL, updated_at = NOW()
      WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
      RETURNING id`,
-    [id, cleanupWorktree, checkoutState]
+    [id, cleanupWorktree]
   );
 
   if (result.rowCount === 0) {

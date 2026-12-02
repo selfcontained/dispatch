@@ -1,7 +1,4 @@
-import {
-  UNOBSERVED_STATE,
-  type CheckoutObservation,
-} from "@dispatch/runner-protocol";
+import { type CheckoutObservation } from "@dispatch/runner-protocol";
 import type { Pool } from "pg";
 import {
   displayPath,
@@ -35,7 +32,7 @@ export function archiveRunner(
   runners: Pick<CheckoutCommandRunners, "child" | "remote">,
   row: ArchiveCheckoutAgent,
   placement: Placement
-): Runner & Pick<RunnerComposition, "archive" | "cleanupBudgetMs"> {
+): Runner & Pick<RunnerComposition, "cleanupBudgetMs"> {
   const { directory } = checkoutRunners(runners, {
     ...row,
     workspacePath: null,
@@ -123,17 +120,6 @@ async function observeOnRunner(
   );
 }
 
-export async function rememberArchiveCheckoutState(
-  pool: Pool,
-  id: string,
-  state: string
-) {
-  await pool.query(
-    "UPDATE agents SET archive_checkout_state = $2 WHERE id = $1",
-    [id, state]
-  );
-}
-
 export function authorizesArchiveRelease(
   mode: WorktreeCleanupMode,
   checkout: CheckoutObservation["checkout"]
@@ -146,15 +132,6 @@ export function authorizesArchiveRelease(
       (checkout.unmerged || checkout.uncommittedFiles.length)
     )
   );
-}
-
-/** The snapshot to release, or null when the archive should keep the checkout. */
-export function archiveReleaseState(
-  mode: WorktreeCleanupMode,
-  checkout: CheckoutObservation["checkout"]
-): string | null {
-  if (!authorizesArchiveRelease(mode, checkout)) return null;
-  return checkout?.stateId ?? UNOBSERVED_STATE;
 }
 
 /** A kept checkout that never bound is still located by its preparation receipt. */

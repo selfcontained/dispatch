@@ -56,52 +56,7 @@ export type RunnerComposition = {
    * bounds it.
    */
   cleanupBudgetMs?: number;
-  /** How an archive finishes this runner's checkouts (N35: one owner decision). */
-  archive: ArchivePolicy;
 };
-
-/**
- * The two archive rules in use, as the composition gives them per runner.
- * The archive executor reads only this, never the placement or the row.
- */
-export type ArchivePolicy = {
-  /**
-   * `recorded` (main's): the worktree the row records is the agent's own; no
-   * recorded worktree is not managed; another live row naming it keeps it,
-   * and removal releases the observed snapshot. `observed` (N35): the
-   * runner reports ownership and borrowers, and removal is the caller's
-   * decision carried out by the runner (bound release).
-   */
-  coOwner: "observed";
-  /**
-   * Who else uses the checkout, for the status read before archive.
-   * `recorded` (main's): a row without its own worktree reads its owner's
-   * binding, and live rows on the checkout's path that hold it borrow it.
-   * `observed` (N35): the runner's own observation, as it reports it.
-   */
-  borrowers: "observed";
-  /** Force removes without observing first (main: no Git status or fetch). */
-  forceSkipsObserve: boolean;
-  /**
-   * What an error anywhere in the cleanup means: `kept` (main's warning,
-   * left on disk) or `pending` (retried).
-   */
-  failure: "kept" | "pending";
-  /** The runner refuses to release a checkout while its host still runs. */
-  awaitsStoppedHost: boolean;
-};
-
-/** Archive decisions use runner ownership and remain retryable until stopped cleanup completes. */
-export const runnerArchivePolicy: ArchivePolicy = {
-  coOwner: "observed",
-  borrowers: "observed",
-  forceSkipsObserve: false,
-  failure: "pending",
-  awaitsStoppedHost: true,
-};
-// Kept as import aliases while callers migrate to the single policy.
-export const localArchivePolicy = runnerArchivePolicy;
-export const enrolledArchivePolicy = runnerArchivePolicy;
 
 export interface CheckoutDirectory extends Runners {
   managementList(includeCleared?: boolean): Promise<
@@ -166,7 +121,6 @@ export function runnerDirectory(
             settings: localRunnerSettings,
             manifestMaxBytes: null,
             cleanupBudgetMs: boundAgent?.repositorySource ? undefined : 60_000,
-            archive: runnerArchivePolicy,
           }
         );
 
@@ -194,7 +148,6 @@ export function runnerDirectory(
         {
           settings: enrolledRunnerSettings(runnerIdToWire(id)),
           manifestMaxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
-          archive: enrolledArchivePolicy,
         }
       );
     },

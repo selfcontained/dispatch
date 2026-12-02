@@ -33,7 +33,7 @@ export async function* resolveArchiveHooks(
 ) {
   const { directory, placement } = checkoutRunners(runners, agent);
   const runner = directory.for(placement);
-  if (runner.archive.borrowers === "observed") {
+  {
     const observation = await whileFenced(() =>
       runner.call("workspace.observe", {
         session: sessionFromWire(agent.id),

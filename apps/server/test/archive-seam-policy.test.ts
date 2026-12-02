@@ -11,16 +11,6 @@ import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
 import { archiveCheckout, type ArchiveRunner } from "../src/agents/archive.js";
 import type { ArchiveOutcome } from "../src/agents/archive-policy.js";
-import {
-  enrolledArchivePolicy,
-  localArchivePolicy,
-  runnerDirectory,
-} from "../src/runners/directory.js";
-import {
-  controllerPlacement,
-  placementForRunner,
-} from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
 import type { WorktreeCleanupMode } from "../src/agents/types.js";
 
 type Checkout = "clean" | "dirty" | "unreadable" | "gone";
@@ -84,7 +74,6 @@ function fixtureRunner(policy: "local" | "enrolled", f: Fixture = {}) {
   const runner = {
     call,
     connection: { state: "ready" },
-    archive: policy === "local" ? localArchivePolicy : enrolledArchivePolicy,
     ...(policy === "local" && { cleanupBudgetMs: 60_000 }),
   } as unknown as ArchiveRunner;
   return { runner, call };
@@ -138,23 +127,6 @@ const released: ArchiveOutcome = { kind: "released" };
 const kept = (reason: string) => ({ kind: "kept", reason });
 const pending = (reason: string) => ({ kind: "pending", reason });
 
-describe("one archive policy", () => {
-  it("both directory entries use the same policy object", () => {
-    const directory = runnerDirectory({ remote: {} as RemoteRunnerService });
-    expect(directory.for(controllerPlacement).archive).toBe(localArchivePolicy);
-    expect(directory.for(placementForRunner("runner-a")).archive).toBe(
-      localArchivePolicy
-    );
-    expect(enrolledArchivePolicy).toBe(localArchivePolicy);
-    expect(localArchivePolicy).toEqual({
-      coOwner: "observed",
-      borrowers: "observed",
-      forceSkipsObserve: false,
-      failure: "pending",
-      awaitsStoppedHost: true,
-    });
-  });
-});
 describe.each(["local", "enrolled"] as const)("%s policy", (placement) => {
   it.each([
     ["clean", "auto", {}, released],

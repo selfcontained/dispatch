@@ -303,11 +303,7 @@ describe("beginArchive", () => {
 
     await beginArchive(deps, "a1");
 
-    expect(pool.query).toHaveBeenCalledWith(expect.any(String), [
-      "a1",
-      "auto",
-      null,
-    ]);
+    expect(pool.query).toHaveBeenCalledWith(expect.any(String), ["a1", "auto"]);
   });
 });
 

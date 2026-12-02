@@ -1,23 +1,17 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 
-import {
-  type CheckoutObservation,
-  type CheckoutReleaseResult,
-} from "@dispatch/runner-protocol";
+import { type CheckoutObservation } from "@dispatch/runner-protocol";
 import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import {
   archiveObservation,
-  archiveReleaseState,
   authorizesArchiveRelease,
-  rememberArchiveCheckoutState,
   type ArchiveCheckoutAgent,
 } from "./archive-checkout.js";
 import type { WorktreeCleanupMode } from "./types.js";
-import type { ArchivePolicy, RunnerComposition } from "../runners/directory.js";
 
 /**
  * What archiving did with an agent's checkout. `pending` is the only outcome
@@ -45,15 +39,8 @@ export type ArchiveExecutor = {
   observe(
     mode: Exclude<WorktreeCleanupMode, "keep">
   ): Promise<CheckoutObservation>;
-  /** Live sessions the observation says still use the checkout. */
-  borrowers(observation: CheckoutObservation | null): string[];
-  /**
-   * Finalize the session and apply the removal decision. The runner checks
-   * `expectedState` before removing. Null keeps the checkout.
-   */
-  release(expectedState: string | null): Promise<CheckoutReleaseResult>;
-  /** Capable peers carry out the caller's decision without a snapshot. */
-  releaseBound?: () => Promise<boolean>;
+  /** Carry out the authorized removal of the bound checkout. */
+  releaseBound(): Promise<boolean>;
   observedCoOwner?: (
     observation: CheckoutObservation
   ) => Promise<string | null>;
@@ -88,71 +75,38 @@ export async function finishArchiveCheckout(
       observation = await executor.observe(mode);
     }
     if (budget?.aborted) return { kind: "pending", reason: "unavailable" };
-    if (executor.releaseBound) {
-      if (hooks.durations && observation)
-        hooks.durations.outstandingChangesCheck = Date.now() - started;
-      if (
-        observation?.ownership === "owned" &&
-        (observation.borrowers.length > 0 ||
-          (await executor.observedCoOwner?.(observation)))
-      )
-        return { kind: "pending", reason: "borrowed" };
-      if (
-        !observation ||
-        !(
-          observation.ownership === "none" ||
-          (observation.ownership === "owned" &&
-            authorizesArchiveRelease(mode, observation.checkout))
-        )
-      ) {
-        if (observation?.ownership === "owned")
-          await pool.query(
-            "UPDATE agents SET archive_cleanup_mode = 'keep' WHERE id = $1",
-            [agent.id]
-          );
-        return { kind: "kept", reason: "notAuthorized" };
-      }
-      await hooks.onCleanupStart?.();
-      const releaseStarted = Date.now();
-      if (budget?.aborted) return { kind: "pending", reason: "unavailable" };
-      const removed = await executor.releaseBound();
-      if (hooks.durations)
-        hooks.durations.worktreeCleanup = Date.now() - releaseStarted;
-      return removed
-        ? { kind: "released" }
-        : { kind: "pending", reason: "borrowed" };
-    }
-    const owned = observation?.ownership === "owned";
-    const expectedState =
-      observation?.ownership === "owned"
-        ? archiveReleaseState(mode, observation.checkout)
-        : null;
     if (hooks.durations && observation)
       hooks.durations.outstandingChangesCheck = Date.now() - started;
-    if (expectedState !== null) {
-      // Record the authorization before a release that can outlive the
-      // connection or be deferred while a borrower still holds it.
-      await rememberArchiveCheckoutState(pool, agent.id, expectedState);
-      if (executor.borrowers(observation).length)
-        return { kind: "pending", reason: "borrowed" };
-      await hooks.onCleanupStart?.();
-    } else if (owned) {
-      // Persist the keep decision across a lost reply or server restart.
-      await pool.query(
-        "UPDATE agents SET archive_cleanup_mode = 'keep' WHERE id = $1",
-        [agent.id]
-      );
+    if (
+      observation?.ownership === "owned" &&
+      (observation.borrowers.length > 0 ||
+        (await executor.observedCoOwner?.(observation)))
+    )
+      return { kind: "pending", reason: "borrowed" };
+    if (
+      !observation ||
+      !(
+        observation.ownership === "none" ||
+        (observation.ownership === "owned" &&
+          authorizesArchiveRelease(mode, observation.checkout))
+      )
+    ) {
+      if (observation?.ownership === "owned")
+        await pool.query(
+          "UPDATE agents SET archive_cleanup_mode = 'keep' WHERE id = $1",
+          [agent.id]
+        );
+      return { kind: "kept", reason: "notAuthorized" };
     }
+    await hooks.onCleanupStart?.();
     const releaseStarted = Date.now();
     if (budget?.aborted) return { kind: "pending", reason: "unavailable" };
-    const result = await executor.release(expectedState);
-    if (hooks.durations && expectedState !== null)
+    const removed = await executor.releaseBound();
+    if (hooks.durations)
       hooks.durations.worktreeCleanup = Date.now() - releaseStarted;
-    if (result === "inUse") return { kind: "pending", reason: "borrowed" };
-    if (result === "released") return { kind: "released" };
-    if (expectedState === null)
-      return { kind: "kept", reason: "notAuthorized" };
-    return { kind: "kept", reason: "changed" };
+    return removed
+      ? { kind: "released" }
+      : { kind: "pending", reason: "borrowed" };
   } catch (err) {
     if (budget?.aborted) return { kind: "pending", reason: "unavailable" };
     logger.warn(
@@ -194,18 +148,11 @@ export async function observedCoOwner(
 }
 
 /** What an error anywhere in the cleanup means, by the runner's policy. */
-export function archiveFailure(
-  policy: ArchivePolicy
-): ArchiveExecutor["onError"] {
-  return policy.failure === "kept"
-    ? {
-        outcome: { kind: "kept", reason: "failed" },
-        message: "Worktree cleanup failed; leaving on disk.",
-      }
-    : {
-        outcome: { kind: "pending", reason: "unavailable" },
-        message: "Runner checkout release remains pending.",
-      };
+export function archiveFailure(): ArchiveExecutor["onError"] {
+  return {
+    outcome: { kind: "pending", reason: "unavailable" },
+    message: "Runner checkout release remains pending.",
+  };
 }
 
 /**
@@ -215,11 +162,10 @@ export function archiveFailure(
 export function archiveExecutor(
   pool: Pool,
   agent: ArchiveCheckoutAgent,
-  runner: Runner & Pick<RunnerComposition, "archive">,
+  runner: Runner,
   /** The agent's host stopped. */
   stopped: boolean
 ): ArchiveExecutor {
-  const policy = runner.archive;
   const session = sessionFromWire(agent.id);
   const decision = {
     deleteBranch: Boolean(
@@ -230,19 +176,9 @@ export function archiveExecutor(
     ),
     originalBranch: agent.worktreeBranch,
   };
-  const executor: ArchiveExecutor = {
-    ready:
-      !policy.awaitsStoppedHost ||
-      (stopped && runner.connection.state === "ready"),
+  return {
+    ready: stopped && runner.connection.state === "ready",
     async observe(mode) {
-      // Force needs no Git status or fetch to authorize removal.
-      if (mode === "force" && policy.forceSkipsObserve)
-        return {
-          ownership: "owned",
-          owner: agent.id,
-          borrowers: [],
-          checkout: null,
-        };
       // A forced removal needs only ownership: no checkout state is read
       // (no Git status or fetch on the runner).
       return archiveObservation(
@@ -252,19 +188,7 @@ export function archiveExecutor(
         })
       );
     },
-    borrowers: () => [],
-    async release(expectedState) {
-      if (expectedState === null) return "retained";
-      const { removed } = await runner.call("workspace.release", {
-        session,
-        ...decision,
-      });
-      return removed ? "released" : "retained";
-    },
-    onError: archiveFailure(policy),
-  };
-  return {
-    ...executor,
+    onError: archiveFailure(),
     releaseBound: async () =>
       (await runner.call("workspace.release", { session, ...decision }))
         .removed,

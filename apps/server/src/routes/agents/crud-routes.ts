@@ -562,8 +562,7 @@ export async function registerAgentCrudRoutes(
     try {
       const agent = await deps.agentManager.beginArchive(
         params.id,
-        cleanupWorktree,
-        ...(isCheckoutStateId(query.checkoutState) ? [query.checkoutState] : [])
+        cleanupWorktree
       );
       deps.publishUiEvent({
         type: "agent.upsert",
