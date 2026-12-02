@@ -5207,7 +5207,7 @@ describe("AgentManager", () => {
         }
       });
 
-      it("a forced archive carrying the owner's remembered state leaves the owner's checkout alone", async () => {
+      it("a forced borrower archive after reading owner status leaves the owner's checkout alone", async () => {
         const { root, owner, borrower } = await ownerAndBorrower();
         try {
           await writeFile(path.join(root, "dirty.txt"), "x\n");

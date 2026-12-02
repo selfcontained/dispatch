@@ -40,7 +40,7 @@ export async function stopBlockedGit(marker: string) {
 export async function recoveryChild(
   root: string,
   name: string,
-  env?: NodeJS.ProcessEnv
+  env?: Record<string, string>
 ) {
   await mkdir(join(root, name));
   return startTestLocalRunner(

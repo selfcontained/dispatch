@@ -37,7 +37,9 @@ const { reportIdentity, dial, spawnWorker, bound, passwdShell } = vi.hoisted(
 );
 
 vi.mock("node:process", async (original) => {
-  const { default: process } = await original<typeof import("node:process")>();
+  const { default: process } = await original<{
+    default: typeof import("node:process");
+  }>();
   return {
     default: Object.create(process, {
       platform: { value: "linux" },
