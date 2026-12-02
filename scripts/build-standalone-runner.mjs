@@ -61,7 +61,7 @@ try {
     throw new Error("Missing runner entry in build graph");
   for (const file of inputs) {
     if (
-      !/^(?:packages\/runner(?:-protocol|-client)?\/|node_modules\/)/.test(
+      !/^(?:packages\/runner(?:-protocol|-client|-utils)?\/|node_modules\/)/.test(
         file
       ) ||
       /(?:^|\/)node_modules\/(?:postgres|pg|drizzle-orm)(?:\/|$)/.test(file)

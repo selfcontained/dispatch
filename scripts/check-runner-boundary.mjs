@@ -45,6 +45,7 @@ export const movePolicyFixture = JSON.parse(
   )
 );
 const packages = [
+  "runner-utils",
   "runner-protocol",
   "runner-client",
   "runner",

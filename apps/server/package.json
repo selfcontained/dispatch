@@ -39,7 +39,8 @@
     "pg": "^8.20.0",
     "pngjs": "^7.0.0",
     "yaml": "^2.8.3",
-    "zod": "^4.3.6"
+    "zod": "^4.3.6",
+    "@dispatch/runner-utils": "workspace:*"
   },
   "devDependencies": {
     "@dispatch/runner-conformance": "workspace:*",
