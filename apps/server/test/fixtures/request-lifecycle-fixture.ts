@@ -69,6 +69,7 @@ export const scenarios = [
   "lost-stream",
   "hijack-drain",
   "lost-hijack",
+  "lost-owned-hijack",
 
   "backpressure",
 ] as const;
@@ -102,6 +103,7 @@ const expectedMutations: Record<(typeof scenarios)[number], number> = {
   "lost-stream": 0,
   "hijack-drain": 1,
   "lost-hijack": 1,
+  "lost-owned-hijack": 1,
   backpressure: 0,
 };
 export type Scenario = (typeof scenarios)[number];
@@ -337,6 +339,9 @@ export async function runScenario(
         inner.post(
           "/api/work",
           {
+            config: {
+              retireLostAfterHandler: scenario === "lost-owned-hijack",
+            },
             ...(scenario === "delayed-transformed-stream-loss"
               ? {
                   onSend: async () => {
@@ -409,7 +414,11 @@ export async function runScenario(
               entered.resolve();
               return reply.send(stream);
             }
-            if (["hijack-drain", "lost-hijack"].includes(scenario)) {
+            if (
+              ["hijack-drain", "lost-hijack", "lost-owned-hijack"].includes(
+                scenario
+              )
+            ) {
               reply.hijack();
               entered.resolve();
               await held.promise;
@@ -504,6 +513,7 @@ export async function runScenario(
         "lost-stream",
         "lost-transformed-stream",
         "lost-hijack",
+        "lost-owned-hijack",
       ].includes(scenario);
       if (lost) {
         client!.destroy();

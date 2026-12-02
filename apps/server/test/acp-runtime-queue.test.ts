@@ -538,6 +538,7 @@ async function heldTurnHost(
     images?: PromptImage[];
   }>;
   settle: () => void;
+  startEngine: () => void;
 }> {
   let finishPrompt = () => {};
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
@@ -674,6 +675,17 @@ async function heldTurnHost(
   return {
     stateRoot,
     prompts,
+    startEngine: () =>
+      live?.write(
+        encodeMessage(
+          event({
+            type: "turn",
+            agentId,
+            state: "started",
+            source: { source: "engine", text: "engine turn" },
+          })
+        )
+      ),
     settle,
     steers,
     cancels: () => cancelCount,
@@ -1391,6 +1403,60 @@ describe("AcpRuntime delivery during a turn", () => {
       await Promise.all([work.settled, attachedText.settled]);
     }
   );
+  it("does not settle undispatched input when an engine turn ends during beforeSubmit", async () => {
+    const host = await heldTurnHost();
+    const runtime = await attached(host.stateRoot);
+    let release!: () => void;
+    let entered = false;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const next = runtime.prompt(
+      agentId,
+      "scheduled",
+      { source: "system", text: "scheduled" },
+      {
+        beforeSubmit: async () => {
+          entered = true;
+          await held;
+          return true;
+        },
+      }
+    );
+    await expect.poll(() => entered).toBe(true);
+    host.startEngine();
+    await expect.poll(() => runtime.inputState(agentId).active).toBe(true);
+    host.settle();
+    await expect.poll(() => runtime.inputState(agentId).active).toBe(false);
+    release();
+    await next.accepted;
+    let settled = false;
+    void next.settled.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    host.settle();
+    await next.settled;
+    expect(runtime.isBusy(agentId)).toBe(false);
+  });
+
+  it("settles steering accepted into an engine-started turn without leaking pending", async () => {
+    const host = await heldTurnHost("injected");
+    const runtime = await attached(host.stateRoot);
+    host.startEngine();
+    await expect.poll(() => runtime.isBusy(agentId)).toBe(true);
+    const steered = runtime.prompt(
+      agentId,
+      "advice",
+      { source: "chat", chatMessageId: "advice", userMessage: false },
+      { delivery: "auto" }
+    );
+    await withinSeconds(steered.accepted, "engine steering accepted");
+    host.settle();
+    await expect.poll(() => runtime.isBusy(agentId)).toBe(false);
+    await steered.settled;
+  });
 
   it("steers consecutive messages while explicit queue waits, without canceling", async () => {
     const host = await heldTurnHost("injected");

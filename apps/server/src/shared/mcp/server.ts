@@ -444,7 +444,8 @@ export async function handleMcpRequest(
     worktreeRoot: null,
   }
 ): Promise<void> {
-  const server = await createDispatchMcpServer(context);
+  const requestWork = new Set<Promise<unknown>>();
+  const server = await createDispatchMcpServer(context, requestWork);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   });
@@ -454,7 +455,13 @@ export async function handleMcpRequest(
   });
 
   await server.connect(transport);
-  await transport.handleRequest(req, res, parsedBody);
+  try {
+    await transport.handleRequest(req, res, parsedBody);
+  } finally {
+    // The SDK dispatches callbacks without awaiting them. A closed transport
+    // is not settlement: tools may still be writing after the client leaves.
+    while (requestWork.size) await Promise.allSettled([...requestWork]);
+  }
 }
 
 /**
@@ -465,8 +472,8 @@ export async function handleMcpRequest(
  */
 function instrumentToolInvocations(
   server: McpServer,
-  agentId: string,
-  publish: (event: ToolInvokedEvent) => void
+  agentId: string | undefined,
+  publish: ((event: ToolInvokedEvent) => void) | undefined
 ): void {
   type AnyRegister = (
     name: string,
@@ -476,7 +483,7 @@ function instrumentToolInvocations(
   const original = server.registerTool.bind(server) as unknown as AnyRegister;
   const instrumented: AnyRegister = (name, config, callback) =>
     original(name, config, (...args) => {
-      {
+      if (agentId && publish) {
         try {
           publish({
             type: "agent.tool_invoked",
@@ -495,15 +502,36 @@ function instrumentToolInvocations(
 }
 
 export async function createDispatchMcpServer(
-  context: McpRequestContext
+  context: McpRequestContext,
+  requestWork?: Set<Promise<unknown>>
 ): Promise<McpServer> {
   const server = new McpServer({
     name: "dispatch",
     version: "0.0.0",
   });
-  if (context.agent && context.publishUiEvent) {
-    instrumentToolInvocations(server, context.agent.id, context.publishUiEvent);
+  if (requestWork) {
+    // Wrap the public registration API before any tools are registered. Track
+    // the entire dispatch (including async schema validation before the tool),
+    // rather than only the callback, which the SDK may enter later.
+    type RegisterHandler = (
+      schema: unknown,
+      handler: (...args: any[]) => any
+    ) => void;
+    const register = server.server.setRequestHandler.bind(
+      server.server
+    ) as RegisterHandler;
+    server.server.setRequestHandler = ((schema, handler) =>
+      register(schema, (...args) => {
+        const work = Promise.resolve().then(() => handler(args[0], args[1]));
+        requestWork.add(work);
+        void work.then(
+          () => requestWork.delete(work),
+          () => requestWork.delete(work)
+        );
+        return work;
+      })) as typeof server.server.setRequestHandler;
   }
+  instrumentToolInvocations(server, context.agent?.id, context.publishUiEvent);
   const defaultCwd = context.agent?.cwd ?? undefined;
   const agentType: AgentCapabilityType = context.jobTools ? "job" : "agent";
   const allowed = new Set(TOOL_SETS[agentType]);

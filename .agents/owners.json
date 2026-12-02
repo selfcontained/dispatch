@@ -371,6 +371,7 @@
         "apps/server/test/*mcp*",
         "apps/server/test/crud-tools-*.test.ts",
         "apps/server/test/fixtures/mcp-caller-parity-baseline.json",
+        "apps/server/test/fixtures/mcp-request-settlement.ts",
         "apps/server/test/repo-tool-environment.test.ts",
         "apps/server/test/repo-tools.test.ts",
         "apps/server/test/shell-environment.test.ts",

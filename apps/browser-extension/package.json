@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/browser-extension",
-  "version": "1.7.41",
+  "version": "1.7.42",
   "private": true,
   "type": "module",
   "scripts": {
