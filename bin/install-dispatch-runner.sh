@@ -269,7 +269,8 @@ write_config() {
   "bins": {
     "claudeBin": "$home_json/.local/bin/claude",
     "codexBin": "$home_json/.local/bin/codex",
-    "opencodeBin": "$home_json/.local/bin/opencode"
+    "opencodeBin": "$home_json/.local/bin/opencode",
+    "antigravityBin": "$home_json/.local/bin/agy"
   },
   "engines": {
     "claude": $(engine_commands @anthropic-ai/claude-code),

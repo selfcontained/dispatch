@@ -460,6 +460,7 @@ node - "$root/settings/runner.json" "$root/runtime/dispatch" <<'JS'
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+assert.equal(config.bins.antigravityBin, config.home + "/.local/bin/agy");
 const packages = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", opencode: "opencode-ai" };
 for (const [engine, pkg] of Object.entries(packages)) {
   const prefix = config.home + "/.local";
