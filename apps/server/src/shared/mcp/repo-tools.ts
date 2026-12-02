@@ -11,6 +11,7 @@ const hooksCache = new Map<string, { mtime: number; hooks: RepoHooks }>();
 const REPO_TOOL_PREFIX = "repo_";
 const BUILTIN_TOOL_NAMES = new Set([
   "post",
+  "post_visualization",
   "update",
   "react",
   "get_review",
