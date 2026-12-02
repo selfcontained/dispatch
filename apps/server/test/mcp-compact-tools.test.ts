@@ -21,9 +21,9 @@ import {
 // is over. These caps keep a new tool or a long one-liner from silently
 // pushing `post` and friends out again. Raise them only with a live check
 // that every tool is still visible in an Antigravity session. Measured
-// 2026-12-02: agent 37,913 B (full listing 105,096 B), job 37,134 B.
-const AGENT_LISTING_MAX_BYTES = 40_000;
-const JOB_LISTING_MAX_BYTES = 39_000;
+// 2026-12-02: agent 34,919 B (full listing 101,778 B), job 34,140 B.
+const AGENT_LISTING_MAX_BYTES = 37_000;
+const JOB_LISTING_MAX_BYTES = 36_000;
 const ONE_LINER_MAX_CHARS = 130;
 
 // Every optional callback and service present, so every built-in tool
@@ -147,11 +147,10 @@ describe("Antigravity compact tool listing", () => {
     expect(post.properties.placement.description).toBeUndefined();
     // Properties that happen to be called "description" or "title" are data,
     // not documentation, and must survive.
-    expect(post.properties.chart.properties.description).toEqual({
-      type: "string",
-    });
-    expect(post.properties.chart.properties.title).toEqual({ type: "string" });
-    expect(post.properties.chart.required).toContain("title");
+    const file = post.properties.attachments.items.oneOf[0];
+    expect(file.properties.description).toEqual({ type: "string" });
+    expect(post.properties.link.properties.title).toEqual({ type: "string" });
+    expect(post.properties.link.required).toEqual(["url"]);
   });
 
   it("keeps a record's value type", () => {

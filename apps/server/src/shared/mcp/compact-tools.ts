@@ -31,7 +31,9 @@ export function usesCompactToolList(type: string | null | undefined): boolean {
  */
 export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   // Stream and messaging
-  post: "Post to a stream: text, attachments, question, form, review, checklist, chart. Read the communicate skill first.",
+  post: "Post to a stream: text, attachments, question, form, review, checklist. Read the communicate skill first.",
+  post_visualization:
+    "Post a metric, chart or group of them. Read the visualize skill for the data format.",
   update:
     "Revise your block, or set state on one sent to you (resolve finding, tick item, close ask). See the communicate skill.",
   react:

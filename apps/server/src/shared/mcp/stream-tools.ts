@@ -1,8 +1,3 @@
-import {
-  metricSchema,
-  chartSchema,
-  visualizationGroupSchema,
-} from "../../chat/visualization-schema.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import {
@@ -222,13 +217,61 @@ const textSchema = z
   .max(BLOCK_TEXT_MAX_CHARS)
   .describe(`Markdown body, up to ${BLOCK_TEXT_MAX_CHARS} characters.`);
 
+// Routing shared by post and post_visualization.
+const toField = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Recipient agent id for delivery only; does not select storage location. Omit to avoid explicit agent delivery."
+  );
+const agentHomeField = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Explicit agent home destination: self, direct parent, or direct child only, independent of to. Cannot combine with replyTo, taskId, placement, question, form, or review."
+  );
+const taskIdField = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Explicit task chat destination. Cannot combine with replyTo, agentHome, or placement. Posting never moves ordinary future turns."
+  );
+const replyToField = z
+  .uuid()
+  .optional()
+  .describe(
+    "Exact block id from a DISPATCH POST envelope or post result. Use with text for a scoped side answer; ordinary replies use the active turn’s frozen location."
+  );
+const deliveryField = z
+  .enum(["auto", "queue"])
+  .optional()
+  .describe(
+    "auto (default): a busy recipient reads the post during its current turn when its engine supports that (posts with images wait); an idle one starts a turn. queue: always wait for the recipient's current turn to finish. Sending does not cancel a running tool; the receipt is not confirmation of pickup or an answer."
+  );
+
 const POST_DESCRIPTION =
   "Post a block into a stream. Default/current/home/root all select your own home root, including children. Ordinary output stays at the location frozen when its turn starts: a user-thread origin uses that discussion, other work uses home. Steering never moves it. " +
   "Use `agentHome: <agentId>` to explicitly select an authorized agent home independently of `to: <agentId>` (recipient/delivery only). Parent-to-child coordination uses agentHome child plus to child; child-to-parent coordination normally stays at child home with to parent. A deliberate parent-home post is allowed when authorized. " +
-  "Use post for structured content: `question`, `form`, `link`, `review`, `tasks`, live task cards (`task`), attachments, a scoped answer, or a message to another agent. " +
+  "Use post for structured content: `question`, `form`, `link`, `review`, `tasks`, live task cards (`task`), attachments, a scoped answer, or a message to another agent. Metrics and charts go through post_visualization. " +
   "`replyTo` selects the original authorized discussion anchor (use the id from a DISPATCH POST envelope or post result). Use taskId for explicit task chat; task_comment remains available. Neither changes subsequent ordinary output. " +
   "agentHome cannot combine with replyTo, taskId, or placement. Questions, forms, and reviews preserve dedicated routing and reject agentHome and placement overrides. Placement also conflicts with replyTo and taskId. Placement alone never delivers; use to when another agent must receive the post. " +
   "A receipt is not proof of pickup or an answer. Returns { id, kind, streamId, threadId, replyTo, createdAt } naming the actual stored location (a review also returns findings' ids); keep original anchors for replies and updates.";
+
+// The data stays an untyped object in the tool schema, so the chart and
+// metric shapes cost their bytes here once instead of in every post call's
+// schema. The stream service validates the data in full (parseVisualization),
+// and its errors name the failing field.
+const POST_VISUALIZATION_DESCRIPTION =
+  "Post a metric card, a chart, or a group of them; read the visualize skill for chart-type rules. Routing works as in post (no placement). " +
+  'kind "metric", data: { version: 1, title, unit, dataKind: "measured"|"estimated"|"synthetic", value: number|null, comparison?: { value, label }, description?, source?, asOf? }. ' +
+  'kind "chart", data: the same version, title, unit, dataKind, description?, source? and asOf?, plus type: bar|line|area|scatter|heatmap|histogram|waterfall|interval|bullet|timeline, xLabel, xUnit? (required for scatter and histogram), ' +
+  "series: 1–6 of { id, label, color: cyan|pink|lime|orange|purple|yellow } with unique ids and colors, points: up to 200 of { label, values: one number|null per series, x? (scatter), from?/to? (histogram bins) }. " +
+  "interval/timeline/waterfall use one series (interval/timeline values are [start, end]); bullet uses [actual, target] series. Missing values are null, never 0. " +
+  'kind "group", data: { version: 1, title?, items: 1–6 of { kind: "metric"|"chart", data } }, all metrics or all charts. ' +
+  "Returns { id, kind, streamId, threadId, replyTo, createdAt }; revise with update({ id, data }) giving the complete data.";
 
 const UPDATE_DESCRIPTION =
   "Revise a block you posted (text, data, attachments, state) or change the state of a block addressed to you " +
@@ -249,6 +292,29 @@ export function registerStreamTools(
   if (!context.streams) return;
   const streams = context.streams;
   const agentId = context.agentId;
+
+  // Store a post and report where it landed (a review adds its findings).
+  const postAndReport = async (input: Parameters<typeof streams.post>[1]) => {
+    const block = await streams.post(agentId, input);
+    const findings = (block.blocks ?? []).flatMap((shown) =>
+      shown.kind === "finding"
+        ? [{ id: shown.id, title: shown.data.title }]
+        : []
+    );
+    const result = {
+      id: block.id,
+      kind: block.kind,
+      streamId: block.streamId,
+      threadId: block.threadId,
+      replyTo: block.replyTo,
+      createdAt: block.createdAt,
+      ...(findings.length > 0 ? { findings } : {}),
+    };
+    return {
+      content: [{ type: "text" as const, text: jsonText(result) }],
+      structuredContent: result,
+    };
+  };
 
   if (allowed.has("share_message"))
     server.registerTool(
@@ -375,54 +441,16 @@ export function registerStreamTools(
       {
         description: POST_DESCRIPTION,
         inputSchema: strictObject({
-          to: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Recipient agent id for delivery only; does not select storage location. Omit to avoid explicit agent delivery."
-            ),
-          agentHome: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Explicit agent home destination: self, direct parent, or direct child only, independent of to. Cannot combine with replyTo, taskId, placement, question, form, or review."
-            ),
+          to: toField,
+          agentHome: agentHomeField,
           text: textSchema.optional(),
-          taskId: z
-            .string()
-            .min(1)
-            .optional()
-            .describe(
-              "Explicit task chat destination. Cannot combine with replyTo, agentHome, or placement. Posting never moves ordinary future turns."
-            ),
-          replyTo: z
-            .uuid()
-            .optional()
-            .describe(
-              "Exact block id from a DISPATCH POST envelope or post result. Use with text for a scoped side answer; ordinary replies use the active turn’s frozen location."
-            ),
+          taskId: taskIdField,
+          replyTo: replyToField,
           placement: z
             .enum(["current", "home", "root"])
             .optional()
             .describe(
               "Destination alias for text, attachments, links, and tasks only. current (default), home, and root all mean your own home root, including children. Cannot combine with replyTo, taskId, agentHome, question, form, or review. Does not move subsequent ordinary replies or deliver to another agent; use to for delivery."
-            ),
-          visualizationGroup: visualizationGroupSchema
-            .optional()
-            .describe(
-              "One authored group of 1–6 related metrics OR charts. Dispatch chooses columns responsively; no column counts or nested/mixed groups."
-            ),
-          metric: metricSchema
-            .optional()
-            .describe(
-              "A version 1 metric card. Explicit unit and measured/estimated/synthetic classification required."
-            ),
-          chart: chartSchema
-            .optional()
-            .describe(
-              "A bounded version 1 chart: up to 6 uniquely colored series and 200 points. Types: bar, line, area, scatter (x + xUnit), heatmap, histogram (from/to bins), waterfall (deltas), interval/timeline (one series; values [start,end]), bullet (actual,target). No code or library options. Missing values are null."
             ),
           question: questionSchema.optional(),
           form: formSchema.optional(),
@@ -433,12 +461,7 @@ export function registerStreamTools(
             .describe("Share a live task card by task ID.")
             .optional(),
           attachments: attachmentsSchema.optional(),
-          delivery: z
-            .enum(["auto", "queue"])
-            .optional()
-            .describe(
-              "auto (default): a busy recipient reads the post during its current turn when its engine supports that (posts with images wait); an idle one starts a turn. queue: always wait for the recipient's current turn to finish. Sending does not cancel a running tool; the receipt is not confirmation of pickup or an answer."
-            ),
+          delivery: deliveryField,
         }),
       },
       async (args) => {
@@ -450,11 +473,6 @@ export function registerStreamTools(
             replyTo: args.replyTo ?? null,
             placement: args.placement,
             agentHome: args.agentHome,
-            ...(args.visualizationGroup
-              ? { visualizationGroup: args.visualizationGroup }
-              : {}),
-            ...(args.metric ? { metric: args.metric } : {}),
-            ...(args.chart ? { chart: args.chart } : {}),
             question: args.question ?? null,
             form: args.form ?? null,
             link: args.link ?? null,
@@ -464,25 +482,55 @@ export function registerStreamTools(
             attachments: args.attachments ?? [],
             delivery: args.delivery,
           };
-          const block = await streams.post(agentId, input);
-          const findings = (block.blocks ?? []).flatMap((shown) =>
-            shown.kind === "finding"
-              ? [{ id: shown.id, title: shown.data.title }]
-              : []
-          );
-          const result = {
-            id: block.id,
-            kind: block.kind,
-            streamId: block.streamId,
-            threadId: block.threadId,
-            replyTo: block.replyTo,
-            createdAt: block.createdAt,
-            ...(findings.length > 0 ? { findings } : {}),
-          };
-          return {
-            content: [{ type: "text", text: jsonText(result) }],
-            structuredContent: result,
-          };
+          return await postAndReport(input);
+        } catch (error) {
+          return toToolError(error);
+        }
+      }
+    );
+  }
+
+  if (allowed.has("post_visualization")) {
+    server.registerTool(
+      "post_visualization",
+      {
+        description: POST_VISUALIZATION_DESCRIPTION,
+        inputSchema: strictObject({
+          kind: z.enum(["metric", "chart", "group"]),
+          data: z
+            .record(z.string(), z.unknown())
+            .describe(
+              "The metric, chart or group payload described above; validated in full on post."
+            ),
+          text: textSchema.optional(),
+          to: toField,
+          agentHome: agentHomeField,
+          taskId: taskIdField,
+          replyTo: replyToField,
+          delivery: deliveryField,
+        }),
+      },
+      async (args) => {
+        try {
+          const data = args.data as never;
+          return await postAndReport({
+            to: args.to ?? null,
+            text: args.text,
+            taskId: args.taskId,
+            replyTo: args.replyTo ?? null,
+            agentHome: args.agentHome,
+            ...(args.kind === "group"
+              ? { visualizationGroup: data }
+              : { [args.kind]: data }),
+            question: null,
+            form: null,
+            link: null,
+            review: null,
+            tasks: null,
+            task: null,
+            attachments: [],
+            delivery: args.delivery,
+          });
         } catch (error) {
           return toToolError(error);
         }
