@@ -21,9 +21,9 @@ import {
 // is over. These caps keep a new tool or a long one-liner from silently
 // pushing `post` and friends out again. Raise them only with a live check
 // that every tool is still visible in an Antigravity session. Measured
-// 2026-12-02: agent 37,913 B (full listing 105,096 B), job 37,134 B.
-const AGENT_LISTING_MAX_BYTES = 40_000;
-const JOB_LISTING_MAX_BYTES = 39_000;
+// 2026-12-02: agent 35,346 B (full listing 101,944 B), job 34,567 B.
+const AGENT_LISTING_MAX_BYTES = 37_000;
+const JOB_LISTING_MAX_BYTES = 36_000;
 const ONE_LINER_MAX_CHARS = 130;
 
 // Every optional callback and service present, so every built-in tool
@@ -113,9 +113,12 @@ describe("Antigravity compact tool listing", () => {
     for (const tool of listed) {
       expect(COMPACT_TOOL_DESCRIPTIONS[tool.name], tool.name).toBeDefined();
       expect(tool.description).toBe(COMPACT_TOOL_DESCRIPTIONS[tool.name]);
-      expect(tool.description!.length, tool.name).toBeLessThanOrEqual(
-        ONE_LINER_MAX_CHARS
-      );
+      // post_visualization's data is untyped, so its line carries the
+      // payload outline and is the one exemption.
+      if (tool.name !== "post_visualization")
+        expect(tool.description!.length, tool.name).toBeLessThanOrEqual(
+          ONE_LINER_MAX_CHARS
+        );
     }
     // No line left behind for a tool that no longer exists.
     for (const name of Object.keys(COMPACT_TOOL_DESCRIPTIONS))
@@ -147,11 +150,27 @@ describe("Antigravity compact tool listing", () => {
     expect(post.properties.placement.description).toBeUndefined();
     // Properties that happen to be called "description" or "title" are data,
     // not documentation, and must survive.
-    expect(post.properties.chart.properties.description).toEqual({
-      type: "string",
-    });
-    expect(post.properties.chart.properties.title).toEqual({ type: "string" });
-    expect(post.properties.chart.required).toContain("title");
+    const file = post.properties.attachments.items.oneOf[0];
+    expect(file.properties.description).toEqual({ type: "string" });
+    expect(post.properties.link.properties.title).toEqual({ type: "string" });
+    expect(post.properties.link.required).toEqual(["url"]);
+  });
+
+  it("outlines the untyped visualization data in its one line", async () => {
+    const tool = byName(await listTools("antigravity"), "post_visualization");
+    for (const word of [
+      "version:1",
+      "dataKind:measured|estimated|synthetic",
+      "type:bar|line",
+      "xLabel",
+      "series:",
+      "color:cyan|pink|lime|orange|purple|yellow",
+      "points:",
+      "deltas",
+      "items:",
+      "update",
+    ])
+      expect(tool.description).toContain(word);
   });
 
   it("keeps a record's value type", () => {

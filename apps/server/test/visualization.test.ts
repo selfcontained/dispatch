@@ -6,7 +6,6 @@ import {
   type ChartData,
 } from "@dispatch/shared";
 import { resolveKindAndData } from "../src/chat/service.js";
-import { chartSchema } from "../src/chat/visualization-schema.js";
 const base: ChartData = {
   version: 1,
   title: "Delivery",
@@ -41,7 +40,6 @@ describe("visualization contract", () => {
       parseVisualization("chart", { ...chart, points: [] }).points
     ).toEqual([]);
     expect(resolveKindAndData({ chart }).kind).toBe("chart");
-    expect(chartSchema.safeParse(chart).success).toBe(true);
   });
   it.each(CHART_TYPES)("validates %s semantics", (type) => {
     const data = {
@@ -221,4 +219,49 @@ it("keeps histogram width/contiguity tolerance relative even for picosecond bins
     ],
   ])
     expect(() => parseVisualization("chart", bins(ranges))).not.toThrow();
+});
+
+describe("visualization errors", () => {
+  it("names the failing field so an agent can fix the payload", () => {
+    const cases: Array<[unknown, RegExp]> = [
+      [{ ...base, colour: "red" }, /Unknown field "colour" in chart data/],
+      [{ ...base, title: "" }, /^title must be text/],
+      [{ ...base, type: "pie" }, /^type must be one of bar, line/],
+      [
+        { ...base, series: [{ ...base.series[0], color: "red" }] },
+        /^series\[0\]\.color must be unique and one of cyan/,
+      ],
+      [
+        { ...base, points: [{ label: "Mon", values: [1, 2] }] },
+        /^points\[0\]\.values must have one entry per series \(1\)/,
+      ],
+      [
+        { ...base, points: [{ label: "Mon", values: ["42"] }] },
+        /^points\[0\]\.values\[0\] must be a finite number/,
+      ],
+      [
+        { ...base, points: [{ label: "Mon", values: [1], x: 3 }] },
+        /^points\[0\]\.x is only supported by scatter/,
+      ],
+      [
+        {
+          ...base,
+          type: "interval",
+          points: [
+            { label: "a", values: [1, 2] },
+            { label: "b", values: [5, 3] },
+          ],
+        },
+        /^points\[1\]\.values: a range needs start <= end/,
+      ],
+    ];
+    for (const [data, message] of cases)
+      expect(() => parseVisualization("chart", data)).toThrow(message);
+    expect(() =>
+      parseVisualizationGroup({
+        version: 1,
+        items: [{ kind: "chart", data: { ...base, unit: 5 } }],
+      })
+    ).toThrow(/^items\[0\]\.data: unit must be text/);
+  });
 });

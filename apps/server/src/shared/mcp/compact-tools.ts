@@ -31,7 +31,16 @@ export function usesCompactToolList(type: string | null | undefined): boolean {
  */
 export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   // Stream and messaging
-  post: "Post to a stream: text, attachments, question, form, review, checklist, chart. Read the communicate skill first.",
+  post: "Post to a stream: text, attachments, question, form, review, checklist. Read the communicate skill first.",
+  // data is untyped in the schema and the plugin skills may be missing, so
+  // this one line carries the whole payload outline. Exempt from the
+  // one-liner length cap in the compact-tools test.
+  post_visualization:
+    "Post a metric, chart or group (attach files after with update). " +
+    "metric data: {version:1,title,unit,dataKind:measured|estimated|synthetic,value:number|null}. " +
+    "chart data: same version/title/unit/dataKind + type:bar|line|area|scatter|heatmap|histogram|waterfall|interval|bullet|timeline,xLabel," +
+    "series:[{id,label,color:cyan|pink|lime|orange|purple|yellow}],points:[{label,values:[one per series]}] (waterfall values are deltas). " +
+    "group data: {version:1,items:[{kind:metric|chart,data}]}. More rules: visualize skill.",
   update:
     "Revise your block, or set state on one sent to you (resolve finding, tick item, close ask). See the communicate skill.",
   react:
