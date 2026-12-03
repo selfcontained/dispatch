@@ -1929,6 +1929,7 @@ export async function initializeApp(options?: {
   }
   await app.ready();
   if (recoveryMaintenance.mode === "probation") {
+    await updateRecoveryRuntime.finishPreservation();
     recoveryMaintenance.markProbationReady();
   }
   return app;
