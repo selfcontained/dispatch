@@ -1,4 +1,3 @@
-import { betaReleaseTag } from "@dispatch/shared";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
@@ -97,13 +96,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
       ) : (
         <>
           <UpdatesPreferences
-            channel={
-              betaReleaseTag.test(`v${versionInfo.version}`)
-                ? "v2"
-                : channel === "v2"
-                  ? "preview"
-                  : channel
-            }
+            channel={channel}
             channelStatus={channelStatus}
             onChannelChange={(ch) => void handleChannelChange(ch)}
             autoUpdateMode={autoUpdateMode}
