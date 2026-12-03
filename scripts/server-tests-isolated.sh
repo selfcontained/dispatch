@@ -44,26 +44,11 @@ else
   exit 1
 fi
 
-# Grab a free port from the OS. There is a small TOCTOU window between closing
-# the probe socket and the actual service binding, but this is acceptable for
-# dev/test tooling — collisions are extremely unlikely in practice.
-find_free_port() {
-  node -e '
-    const net = require("net");
-    const srv = net.createServer();
-    srv.listen(0, "127.0.0.1", () => {
-      console.log(srv.address().port);
-      srv.close();
-    });
-  '
-}
-
 # Include the timestamp for uniqueness across concurrent runs on one machine.
 RUN_ID="servertest-$$-$(date +%s)"
-DB_PORT="$(find_free_port)"
 
 export DISPATCH_DB_NAME="$RUN_ID"
-export DISPATCH_DB_PORT="$DB_PORT"
+export DISPATCH_DB_PORT=0
 # The compose default (`unless-stopped`) is right for the long-lived dev
 # database but wrong here: this container is per-run, and a run killed with
 # SIGKILL skips the trap below, leaving a survivor that Docker would then
@@ -174,8 +159,14 @@ forward_and_wait() {
 trap 'forward_and_wait INT 130' INT
 trap 'forward_and_wait TERM 143' TERM
 
-echo "==> Starting isolated Postgres for the server suite (project: ${PROJECT}, port: ${DB_PORT})"
+echo "==> Starting isolated Postgres for the server suite (project: ${PROJECT}, Docker-assigned port)"
 $COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" up -d --wait
+DB_BINDING="$($COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" port postgres 5432)"
+DB_PORT="${DB_BINDING##*:}"
+if [[ ! "$DB_PORT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "No published PostgreSQL port: $DB_BINDING" >&2
+  exit 1
+fi
 
 # Connect to the always-present `postgres` maintenance database; the suite
 # helpers create and drop their own per-suite databases from there.

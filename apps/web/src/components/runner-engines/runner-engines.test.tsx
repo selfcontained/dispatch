@@ -488,3 +488,29 @@ it.each([
     );
   }
 );
+
+it.each([
+  { kind: "local" } as const,
+  { kind: "runner", runnerId: "ubu" } as const,
+])(
+  "offers sign-in only for installed engines while preserving install actions (%j)",
+  async (scope) => {
+    vi.mocked(api).mockResolvedValue({
+      entries: [
+        {
+          id: "antigravity",
+          label: "Antigravity",
+          installed: false,
+          signedIn: null,
+          version: null,
+          actions: ["install", "login"],
+        },
+      ],
+    });
+    renderWithClient(scope);
+    expect(
+      await screen.findByTestId("runner-engine-antigravity-install")
+    ).toBeTruthy();
+    expect(screen.queryByTestId("engine-sign-in-start")).toBeNull();
+  }
+);

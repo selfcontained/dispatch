@@ -124,7 +124,7 @@ function EngineRow({
     : undefined;
   const canInstall = entry.actions.includes("install");
   const canUpdate = entry.actions.includes("update");
-  const canLogin = entry.actions.includes("login");
+  const canLogin = entry.installed && entry.actions.includes("login");
 
   return (
     <div

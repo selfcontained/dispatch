@@ -43,6 +43,7 @@ afterEach(() => {
 function fixture(
   opts: {
     up?: string;
+    port?: string;
     down?: string;
     playwrightTest?: string;
     webBuild?: "present" | "missing";
@@ -70,10 +71,12 @@ function fixture(
     path.join(tools, "docker"),
     `#!/bin/bash
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+printf 'db-port=%s\\n' "$DISPATCH_DB_PORT" >> ${JSON.stringify(calls)}
 case " $* " in
   *' version '*) exit 0 ;;
   *' up '*) ${opts.up ?? "echo 'generic docker failure' >&2; exit 1"} ;;
   *' down '*|*' down') ${opts.down ?? "exit 0"} ;;
+  *' port '*) echo '${opts.port ?? "127.0.0.1:6543"}'; exit 0 ;;
   *' logs '*) echo 'fake postgres log line'; exit 0 ;;
   *) echo "unexpected docker invocation: $*" >&2; exit 95 ;;
 esac
@@ -332,6 +335,30 @@ describe("e2e-isolated.sh teardown", () => {
 });
 
 describe("e2e-isolated.sh build reuse", () => {
+  it("uses Docker's bound port for Playwright instead of a released probe", () => {
+    const { run, calls } = fixture({
+      up: "exit 0",
+      playwrightTest: 'echo "$DATABASE_URL"',
+    });
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(readCalls(calls)).toContain("db-port=0");
+    expect(result.stdout).toMatch(
+      /postgres:\/\/dispatch:dispatch@127\.0\.0\.1:6543\/dispatch_e2e-/
+    );
+  });
+  it("fails closed and cleans up when Docker returns an invalid port", () => {
+    const { run, calls, pnpmCalls } = fixture({
+      up: "exit 0",
+      port: "invalid",
+    });
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No published PostgreSQL port");
+    expect(readCalls(pnpmCalls)).not.toContain("exec playwright test");
+    expect(readCalls(calls).some((l) => isCall(l, "down"))).toBe(true);
+  });
+
   it("reuses an explicitly requested existing build and still runs Playwright", () => {
     const { run, pnpmCalls } = fixture({
       up: "exit 0",

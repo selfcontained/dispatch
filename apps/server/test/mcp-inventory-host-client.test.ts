@@ -44,6 +44,21 @@ describe("MCP host client request lifecycle", () => {
     });
     expect(send).not.toHaveBeenCalled();
   });
+  it("accepts a reply across a repeated welcome for the same running session", async () => {
+    const { client, send, handle } = fixture();
+    const pending = client.getMcpInventory("a");
+    Reflect.set(client, "lastWelcome", { ...client.welcome });
+    handle({
+      type: "mcp_inventory_result",
+      id: send.mock.calls[0][0].id,
+      result: {
+        agentId: "a",
+        status: "ok",
+        inventory: { version: 1, servers: [] },
+      },
+    });
+    expect((await pending).status).toBe("ok");
+  });
   it("times out and discards late replies", async () => {
     vi.useFakeTimers();
     const { client, send, handle } = fixture();
