@@ -9,10 +9,16 @@ import {
   readdir,
   realpath,
   rename,
+  rm,
+  statfs,
 } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import type { RecoveryManifest } from "./store.js";
+import {
+  RecoveryStore,
+  type RecoveryTransaction,
+  type RecoveryManifest,
+} from "./store.js";
 
 export async function syncDirectory(directory: string): Promise<void> {
   const handle = await open(directory, constants.O_RDONLY);
@@ -286,4 +292,165 @@ export async function restoreState(input: {
       JSON.stringify({ transactionId: input.transactionId })
     );
   }
+}
+
+export const PRE_V2_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const PRE_V2_COPY_TIMEOUT_MS = 30_000;
+
+function crossing(tx: RecoveryTransaction) {
+  return /^v?1\./.test(tx.previous.version) && /^v?2\./.test(tx.target.version);
+}
+
+const archive = (store: RecoveryStore) => path.join(store.root, "pre-v2");
+async function privateDirectory(directory: string) {
+  await mkdir(directory, { mode: 0o700, recursive: true });
+  await RecoveryStore.checkDirectory(directory);
+}
+
+export async function preservePreV2(
+  store: RecoveryStore,
+  id: string,
+  instance: string
+) {
+  const tx = await store.read(id);
+  if (tx.instanceId !== instance || tx.phase !== "probation" || !crossing(tx))
+    return;
+  const root = archive(store);
+  await privateDirectory(root);
+  await preV2History(store, instance, true);
+  const directory = path.join(root, id);
+  await privateDirectory(directory);
+  const point = path.join(directory, "point");
+  if (await completed(directory, tx)) return;
+  await writeAtomic(
+    path.join(directory, "reason"),
+    "The copy was interrupted or exceeded its time budget."
+  );
+  await rm(point, { recursive: true, force: true });
+  await mkdir(point, { mode: 0o700 });
+  let reason = "The copy could not be verified.";
+  try {
+    const manifest = await store.readManifest(id);
+    const size = manifest.files.reduce(
+      (sum, file) => sum + BigInt(file.bytes),
+      0n
+    );
+    const space = await statfs(directory, { bigint: true });
+    if (size + 64n * 1024n * 1024n > space.bavail * space.bsize) {
+      reason = "Insufficient free disk space.";
+      throw new Error(reason);
+    }
+    const source = path.join(store.root, "points", id);
+    for (const file of manifest.files) {
+      const name = String(file.slot);
+      const origin = path.join(source, name);
+      const stat = await lstat(origin);
+      if (!stat.isFile() || stat.size !== file.bytes || stat.mode & 0o077)
+        throw new Error(reason);
+      const destination = path.join(point, name);
+      await copyFile(
+        origin,
+        destination,
+        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE
+      );
+      if ((await hashRegular(destination)) !== file.sha256)
+        throw new Error(reason);
+      const handle = await open(destination, "r");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
+    await writeAtomic(
+      path.join(point, "manifest.json"),
+      JSON.stringify(manifest)
+    );
+    if (
+      (await hashRegular(path.join(point, "manifest.json"))) !==
+      tx.manifestSha256
+    )
+      throw new Error(reason);
+    await syncDirectory(point);
+    await syncDirectory(directory);
+    await syncDirectory(root);
+    await syncDirectory(store.root);
+    await writeAtomic(path.join(directory, "complete"), tx.manifestSha256!);
+  } catch {
+    await writeAtomic(path.join(directory, "reason"), reason);
+    await rm(point, { recursive: true, force: true });
+  }
+}
+
+async function completed(directory: string, tx: RecoveryTransaction) {
+  let marker;
+  try {
+    marker = await readPrivate(path.join(directory, "complete"), {
+      maxBytes: 64,
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  await RecoveryStore.checkDirectory(path.join(directory, "point"));
+  if (
+    marker !== tx.manifestSha256 ||
+    (await hashRegular(path.join(directory, "point", "manifest.json"))) !==
+      marker
+  )
+    throw new Error("Retained recovery manifest identity mismatch");
+  return true;
+}
+
+/** Journal timestamps are authoritative even when the pinned helper has already
+ * pruned its original point or advanced active.json to a later update. */
+export async function preV2History(
+  store: RecoveryStore,
+  instance: string,
+  cleanup = false,
+  now = Date.now()
+) {
+  const history = [];
+  for (const id of await readdir(path.join(store.root, "transactions"))) {
+    if (!z.string().uuid().safeParse(id).success) continue;
+    const tx = await store.read(id).catch(() => null);
+    if (!tx || tx.instanceId !== instance || !crossing(tx)) continue;
+    const directory = path.join(archive(store), id);
+    const expires = Date.parse(tx.updatedAt) + PRE_V2_RETENTION_MS;
+    let kept = false;
+    let reason = "The preservation step did not complete.";
+    try {
+      await RecoveryStore.checkDirectory(archive(store));
+      await RecoveryStore.checkDirectory(directory);
+      kept = await completed(directory, tx);
+      if (cleanup && (tx.phase === "rolled-back" || tx.phase === "aborted")) {
+        await rm(directory, { recursive: true });
+        continue;
+      }
+      if (tx.phase !== "committed") continue;
+      if (now >= expires) {
+        if (cleanup) await rm(directory, { recursive: true });
+        kept = false;
+      } else if (!kept) {
+        if (cleanup)
+          await rm(path.join(directory, "point"), {
+            recursive: true,
+            force: true,
+          });
+        reason = await readPrivate(path.join(directory, "reason")).catch(
+          () => reason
+        );
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (tx.phase === "committed")
+      history.push({
+        transactionId: id,
+        path: kept ? path.join(directory, "point") : null,
+        expiresAt: new Date(expires).toISOString(),
+        reason: kept ? null : now >= expires ? "Retention expired." : reason,
+      });
+  }
+  return history;
 }

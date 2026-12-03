@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import base64
 import functools
 import http.server
@@ -492,10 +493,41 @@ class PublicationTests(unittest.TestCase):
             built = dist / appcast.FEED_PATH.lstrip('/')
             # The deployed bytes are signed before deploy and verified byte-for-byte.
             self.assertEqual(sparkle_extract(built.read_bytes())[0], render(items))
-            verify.assert_called_once_with(built.read_bytes())
+            verify.assert_called_once_with(built.read_bytes(), False)
             self.assertEqual(parse(built.read_bytes()), sorted(items, key=lambda i: build_version(i['build']), reverse=True))
             self.assertEqual({str(path.relative_to(dist)) for path in dist.rglob('*') if path.is_file()},
                              {appcast.FEED_PATH.lstrip('/'), '_headers'})
+
+    @patch.dict(os.environ, KEYS)
+    def test_v2_publish_replaces_only_its_own_signed_feed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            main_file = root / 'apps/update-feeds/dist' / appcast.FEED_PATH.lstrip('/')
+            main_file.parent.mkdir(parents=True)
+            main_file.write_bytes(b'main feed')
+            target = root / 'apps/update-feeds-v2/dist' / appcast.V2_FEED_PATH.lstrip('/')
+            metadata = root / 'macos-item.json'
+            real_run = subprocess.run
+            def run(command, **kwargs):
+                if command[0] == 'node':
+                    return real_run(command, **kwargs)
+                self.assertEqual(command[-1], str(root / 'apps/update-feeds-v2/wrangler.jsonc'))
+            def fetch(path):
+                self.assertEqual(path, appcast.V2_FEED_PATH)
+                return target.read_bytes() if target.exists() else None
+            with patch.object(appcast, 'ROOT', root), patch.object(appcast.subprocess, 'run', side_effect=run), patch.object(appcast, 'fetch_public', side_effect=fetch), patch('sys.argv', ['publisher', 'publish', '--v2', '--item', str(metadata)]):
+                for number in (1, 2, 3):
+                    entry = item(f'{number}.1', '2.0.0')
+                    if number < 3:
+                        entry['tag'] = f'v2.0.0-beta.{number}'
+                    metadata.write_text(json.dumps(entry))
+                    appcast.main()
+                    published = appcast.parse(target.read_bytes(), v2=True)
+                    self.assertEqual(published, [{**entry, 'channel': None}])
+                    self.assertIn('/' + entry.get('tag', 'v2.0.0') + '/', appcast.archive_url(published[0]))
+                    self.assertEqual(main_file.read_bytes(), b'main feed')
+                with self.assertRaisesRegex(ValueError, 'not newer'):
+                    appcast.main()
 
     def test_runner_and_recovery_contract(self):
         subprocess.run(['node', '--test', 'scripts/test-release-workflow.mjs'], cwd=appcast.ROOT, check=True)

@@ -62,6 +62,7 @@ export function createUpdateRecoveryRuntime(deps: {
   );
   const recoveryResumeFile = statePath("update-recovery", "resume-hosts.json");
   // Idle agents an update stopped, started once this process is listening.
+  let preservation: Promise<void> | undefined;
   let pendingUpdateResumes: { id: string; updatedAt: string }[] = [];
 
   /** Agents from the fence's receipt whose rows are exactly as it left them. */
@@ -247,9 +248,12 @@ export function createUpdateRecoveryRuntime(deps: {
 
   return {
     maintenance,
+    finishPreservation: () => preservation,
     routeDeps: {
       maintenance,
       keyFile: recoveryKeyFile,
+      crossingHistory: async () =>
+        (await import("../update-recovery/linux.js")).linuxCrossingHistory(env),
       alternateKey: () => {
         const token = env.DISPATCH_MAC_APP_TOKEN;
         return env.DISPATCH_UPDATE_OWNER === "macos-app" &&
@@ -267,6 +271,13 @@ export function createUpdateRecoveryRuntime(deps: {
       });
       if (probation && maintenance.mode !== "probation") {
         maintenance.enterProbation(probation);
+        preservation = import("../update-recovery/linux.js")
+          .then(({ startCrossingCopy }) =>
+            startCrossingCopy(env, probation.transactionId)
+          )
+          .catch(() => {
+            log.warn("Pre-v2 recovery copy unavailable");
+          });
         log.warn(
           { transactionId: probation.transactionId },
           "Starting in update recovery probation: reconciliation, schedulers and writes are suppressed"

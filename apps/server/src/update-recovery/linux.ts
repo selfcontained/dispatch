@@ -28,6 +28,9 @@ import { runCommand } from "../shared/lib/run-command.js";
 import { recoveryProof, RECOVERY_ROUTE_PREFIX } from "./protocol.js";
 import { RecoveryCoordinator, type RecoveryEffects } from "./coordinator.js";
 import {
+  preV2History,
+  preservePreV2,
+  PRE_V2_COPY_TIMEOUT_MS,
   hashRegular,
   inventoryState,
   readPrivate,
@@ -218,6 +221,71 @@ async function load(config: string): Promise<{
   if (env.DISPATCH_RECOVERY_KEY_PATH !== path.join(store.root, "key"))
     throw new Error("Recovery enrollment key path changed");
   return { installation, env, store };
+}
+
+export async function copyLinuxCrossing(config: string, id: string) {
+  const { installation, store } = await load(config);
+  // A previous probation process can die while its copy child is still exiting.
+  // Serialize attempts independently of the old helper's instance-wide lease.
+  await withLinuxRequestLease(path.join(store.root, "pre-v2-copy.lock"), () =>
+    preservePreV2(store, id, installation.instanceId)
+  );
+}
+
+export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
+  if (
+    process.platform !== "linux" ||
+    !env.DISPATCH_STATE_DIR ||
+    !env.DISPATCH_INSTANCE_ID ||
+    env.DISPATCH_RUNTIME_PATH !== process.execPath
+  )
+    return [];
+  const config = path.join(
+    env.DISPATCH_STATE_DIR + ".recovery",
+    "installation.json"
+  );
+  const { store, installation } = await load(config);
+  if (
+    installation.instanceId !== env.DISPATCH_INSTANCE_ID ||
+    (await realpath(process.execPath)) !==
+      (await realpath(installation.runtime))
+  )
+    return [];
+  return preV2History(store, installation.instanceId);
+}
+
+// Use a disposable process: a slow copy, fsync or hash must never hold readiness
+// hostage. The 30-second copy overlaps startup. The 1.8 helper needs 60
+// stable seconds within 180, leaving 90 seconds for other startup work.
+export async function startCrossingCopy(env: NodeJS.ProcessEnv, id: string) {
+  if (
+    process.platform !== "linux" ||
+    env.DISPATCH_RECOVERY_PROBATION !== "1" ||
+    !env.DISPATCH_STATE_DIR ||
+    env.DISPATCH_RUNTIME_PATH !== process.execPath
+  )
+    return;
+  await new Promise<void>((resolve) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "recovery-preserve-crossing",
+        path.join(env.DISPATCH_STATE_DIR! + ".recovery", "installation.json"),
+        id,
+      ],
+      { stdio: "ignore" }
+    );
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve();
+    }, PRE_V2_COPY_TIMEOUT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    child.once("exit", done);
+    child.once("error", done);
+  });
 }
 
 /** Fresh artifact installer enrollment. Dispatch owns its database, whether
@@ -887,6 +955,7 @@ export async function pruneLinuxRecovery(
       }
     }
   });
+  await preV2History(store, installation.instanceId, true);
 }
 
 async function assertLinuxLease(root: string): Promise<void> {

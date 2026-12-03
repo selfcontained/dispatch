@@ -39,6 +39,29 @@ final class UpdateArtifactRetentionTests: XCTestCase {
             XCTAssertFalse(exists(store, journal), "Saving a terminal receipt must not recreate its backup")
         }
     }
+    func testCrossingSurvivesLaterPruneUntilExpiry() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try transaction(store, phase: .committed)
+        let point = store.transaction(crossing)
+        let old = point.appendingPathComponent("previous.app")
+        try fm.removeItem(at: old)
+        for (app, build, version) in [(old, "1", "1.8.2"), (URL(fileURLWithPath: crossing.appPath), "2", "2.0.0-beta.1")] {
+            let contents = app.appendingPathComponent("Contents")
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleVersion": build, "CFBundleShortVersionString": version]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        try store.markHandoffHandled(crossing)
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        let later = try transaction(store, phase: .committed)
+        try store.markHandoffHandled(later)
+        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertTrue(exists(store, crossing))
+        try NativeRecoveryStore.durableJSON(Date.distantPast, to: point.appendingPathComponent("pre-v2-until.json"))
+        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertFalse(exists(store, crossing))
+    }
     func testRetriesRemoveAbortedAndSuccessfulBackupsAfterHandoff() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
         let success = try transaction(store, phase: .committed)

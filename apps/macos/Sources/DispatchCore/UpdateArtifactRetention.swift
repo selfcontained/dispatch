@@ -1,9 +1,28 @@
 import Foundation
 
 extension NativeRecoveryStore {
-    /// Recovery copies exist only for an unfinished update. Once the service handoff
-    /// is handled, discard terminal transactions, including the current backup. Keep
-    /// the root journal/quarantine receipts; unknown or unfinished data is not pruned.
+    static let preV2Retention: TimeInterval = 30 * 24 * 60 * 60
+    /// The pinned 1.x launcher records Sparkle build IDs. At handoff both actual
+    /// bundles are still present, so read their marketing versions directly.
+    func recordCrossingExpiry(_ journal: NativeRecoveryJournal) throws {
+        guard journal.phase == .committed else { return }
+        let point = transaction(journal)
+        let marker = point.appendingPathComponent("pre-v2-until.json")
+        guard !fm.fileExists(atPath: marker.path) else { return }
+        let target = URL(fileURLWithPath: journal.appPath)
+        func version(_ app: URL) -> String? {
+            NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+        }
+        guard (try? Self.build(of: target)) == journal.targetBuild,
+              version(target)?.hasPrefix("2.") == true,
+              version(point.appendingPathComponent("previous.app"))?.hasPrefix("1.") == true else { return }
+        let attrs = try fm.attributesOfItem(atPath: point.appendingPathComponent("manifest.json").path)
+        guard let committed = attrs[.modificationDate] as? Date else { throw ConfigurationError("Missing recovery commit time.") }
+        try Self.durableJSON(committed.addingTimeInterval(Self.preV2Retention), to: marker)
+    }
+
+    /// After handoff, discard terminal snapshots except unexpired pre-v2 points.
+    /// Keep the root journal, quarantine receipts and unfinished transactions.
     @discardableResult
     public func pruneHistory() throws -> Int {
         try initialize()
@@ -25,6 +44,10 @@ extension NativeRecoveryStore {
                       let journal = try? JSONDecoder().decode(NativeRecoveryJournal.self, from: data),
                       journal.id == url.lastPathComponent, journal.instanceID == current.instanceID,
                       journal.appPath == current.appPath, journal.terminal else { continue }
+                if journal.id == current.id { try recordCrossingExpiry(journal) }
+                let marker = url.appendingPathComponent("pre-v2-until.json")
+                if journal.phase == .committed, fm.fileExists(atPath: marker.path),
+                   try JSONDecoder().decode(Date.self, from: Data(contentsOf: marker)) > Date() { continue }
                 // A completed rollback no longer needs either displaced copy. Remove the
                 // manifest last so an interrupted cleanup can discover and retry the rest.
                 for artifact in [directory.appendingPathComponent("failed-state-" + journal.id),

@@ -16,6 +16,7 @@ on:
           - patch
           - minor
           - major
+          - beta
       recovery_tag:
         description: "Recover an existing unpublished tag (no version bump; ignores version)"
         required: false
@@ -121,20 +122,29 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$RECOVERY_TAG" ]; then
             RELEASE_BRANCH="$GITHUB_REF_NAME"
-            case "$RELEASE_BRANCH" in
-              main) ;;
-              *)
-                echo "error: releases must be dispatched from main" >&2
-                exit 1
-                ;;
+            case "$BUMP:$GITHUB_REF" in
+              beta:refs/heads/"$BETA_BRANCH"|patch:refs/heads/main|minor:refs/heads/main|major:refs/heads/main) ;;
+              *) echo "error: invalid release mode for this branch" >&2; exit 1 ;;
             esac
             git fetch origin "$RELEASE_BRANCH" --tags --prune
             git checkout -B "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"
 
             mkdir -p release-notes
-            PREV_TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found {print; found=1}')
-            NEW_VERSION=$(npm version ${{ inputs.version }} --no-git-tag-version)
-            pnpm -r exec npm version ${{ inputs.version }} --no-git-tag-version
+            reachable=$(git tag --merged HEAD --sort=-version:refname)
+            PREV_TAG=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }' <<< "$reachable")
+            if [ "$BUMP" = beta ]; then
+              current=$(node -p 'require("./package.json").version')
+              if [[ "$current" =~ ^2\.0\.0-beta\.([1-9][0-9]*)$ ]]; then
+                PREV_TAG="v$current"
+                grep -Fxq "$PREV_TAG" <<< "$reachable" || { echo "error: previous beta is not reachable" >&2; exit 1; }
+                BUMP="2.0.0-beta.$((BASH_REMATCH[1] + 1))"
+              else
+                BUMP=2.0.0-beta.1
+              fi
+              [ -n "$PREV_TAG" ] || { echo "error: no reachable baseline for beta notes" >&2; exit 1; }
+            fi
+            NEW_VERSION=$(npm version "$BUMP" --no-git-tag-version)
+            pnpm -r exec npm version "$BUMP" --no-git-tag-version
 
             pnpm --filter @dispatch/browser-extension sync:manifest-version
 
@@ -190,9 +200,16 @@ jobs:
               "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" \
               "refs/tags/${TAG}"
           else
+            TAG="${RECOVERY_TAG:-$GITHUB_REF_NAME}"
+            if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+              RELEASE_BRANCH="$BETA_BRANCH"
+            elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              RELEASE_BRANCH=main
+            else
+              echo "error: invalid release tag" >&2; exit 1
+            fi
             if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-              [ "$GITHUB_REF_NAME" = main ] || { echo "error: recovery must run from main" >&2; exit 1; }
-              [[ "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: invalid recovery tag" >&2; exit 1; }
+              [ "$GITHUB_REF" = "refs/heads/$RELEASE_BRANCH" ] || { echo "error: invalid recovery branch" >&2; exit 1; }
               [[ "$RECOVERY_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "error: recovery requires a full expected commit SHA" >&2; exit 1; }
               [[ "$RECOVERY_TAG_OBJECT" =~ ^[0-9a-f]{40}$ ]] || { echo "error: recovery requires a full expected tag object SHA" >&2; exit 1; }
               TAG="$RECOVERY_TAG"
@@ -205,8 +222,8 @@ jobs:
               git checkout --detach "$GITHUB_SHA"
             fi
             git fetch origin '+refs/heads/*:refs/remotes/origin/*' --tags --prune
-            if ! git merge-base --is-ancestor HEAD origin/main; then
-              echo "error: $TAG must point at a commit on main" >&2
+            if ! git merge-base --is-ancestor HEAD "origin/$RELEASE_BRANCH"; then
+              echo "error: $TAG must point at a commit on $RELEASE_BRANCH" >&2
               exit 1
             fi
             # Binaries are named from package.json; the installer and update
@@ -231,6 +248,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.version }}
+          BETA_BRANCH: agt_6500d94e4ff5/agent-4e4ff5
           RECOVERY_TAG: ${{ inputs.recovery_tag }}
           RECOVERY_COMMIT: ${{ inputs.recovery_commit }}
           RECOVERY_TAG_OBJECT: ${{ inputs.recovery_tag_object }}
@@ -245,7 +264,9 @@ jobs:
         run: |
           set -euo pipefail
           # A recovery run may build a tag that predates native runner assets.
-          grep -q -- --runner-arch bin/pack-release || exit 0
+          if [[ "${{ steps.prepare.outputs.tag }}" != *-beta.* ]]; then
+            grep -q -- --runner-arch bin/pack-release || exit 0
+          fi
           node --experimental-strip-types scripts/check-runner-update-keys.mjs
 
   verify-release:
@@ -488,7 +509,7 @@ jobs:
     env:
       MAC_ARCH: arm64
       DISPATCH_SPARKLE_PUBLIC_KEY: ${{ vars.MACOS_SPARKLE_PUBLIC_KEY }}
-      DISPATCH_SPARKLE_FEED_URL: https://dispatch.berad.dev/updates/macos/appcast-arm64.xml
+      DISPATCH_SPARKLE_FEED_URL: ${{ contains(needs.prepare-release.outputs.tag, '-beta.') && 'https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml' || 'https://dispatch.berad.dev/updates/macos/appcast-arm64.xml' }}
       # The channel a fresh install follows until the person picks one.
       # Stable follows promoted builds only, including before the first promotion.
       DISPATCH_DEFAULT_UPDATE_CHANNEL: ${{ vars.MACOS_DEFAULT_UPDATE_CHANNEL || 'stable' }}
@@ -1021,7 +1042,9 @@ jobs:
           EXPECTED_OBJECT="${{ needs.prepare-release.outputs.tag_object }}"
           ACTUAL_OBJECT="$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" --jq '.object.sha')"
           [ "$ACTUAL_OBJECT" = "$EXPECTED_OBJECT" ] || { echo "error: release tag object changed" >&2; exit 1; }
-          python3 scripts/macos_appcast.py publish --item "$RUNNER_TEMP/macos/macos-item.json"
+          target=()
+          if [[ "$TAG" == *-beta.* ]]; then target=(--v2); fi
+          python3 scripts/macos_appcast.py publish "${target[@]}" --item "$RUNNER_TEMP/macos/macos-item.json"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MACOS_SPARKLE_PRIVATE_KEY: ${{ secrets.MACOS_SPARKLE_PRIVATE_KEY }}

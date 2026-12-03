@@ -159,6 +159,23 @@ export async function registerProjectRoutes(
   }
 ) {
   const store = new ProjectStore(pool);
+  app.get("/api/v1/projects/merge-reports", async () => {
+    const result =
+      await pool.query(`SELECT key AS id, value::jsonb->>'summary' AS summary,
+      value::jsonb ? 'dismissed' AS dismissed FROM settings WHERE key LIKE 'project-merge:%' ORDER BY updated_at, key`);
+    return result.rows;
+  });
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/projects/merge-reports/:id/dismiss",
+    async (request, reply) => {
+      await pool.query(
+        `UPDATE settings SET value = (value::jsonb || '{"dismissed":true}'::jsonb)::text
+      WHERE key = $1 AND key LIKE 'project-merge:%'`,
+        [request.params.id]
+      );
+      return reply.code(204).send();
+    }
+  );
   const snapshotRepositoryIcon = async (project: {
     id: string;
     repoRoot: string | null;

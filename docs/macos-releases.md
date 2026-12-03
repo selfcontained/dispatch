@@ -209,3 +209,35 @@ running/stopped update validation is recorded above.
 
 The hosting change passed 20 focused publisher/domain tests, type checks,
 formatting, 169 E2E tests (8 skipped, one worker), and two source reviews.
+
+## v2 beta releases
+
+1. Merge the bridge PR to main before tagging the first beta so main’s release tooling ignores suffixed tags.
+2. Cut `v2.0.0-beta.1` from the runner branch to create the v2 Worker and publish its first feed.
+3. Release the bridge on main once the feed is live so Macs that select “v2 beta” can fetch it immediately.
+
+From the repository, cut the next beta with:
+
+```sh
+gh workflow run release.yml --ref agt_6500d94e4ff5/agent-4e4ff5 -f version=beta
+```
+
+The runner branch publishes the usual signed assets in a GitHub prerelease tagged
+`v2.0.0-beta.N`. Beta Macs use the untagged newest build in
+`https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml` regardless of their channel preference.
+The `dispatch-update-feeds-v2` Worker serves its own asset directory. Cloudflare's
+[route matching rules](https://developers.cloudflare.com/workers/configuration/routing/routes/#matching-behavior)
+give `dispatch.berad.dev/updates/v2/*` precedence over `dispatch.berad.dev/updates/*`.
+
+After releasing plain `v2.0.0` from main, download that run's macOS artifact and
+run this command from a checkout containing the v2 publisher, in the usual
+authenticated feed-publishing environment, with the artifact extracted to `macos/`:
+
+```sh
+python3 scripts/macos_appcast.py publish --v2 --item macos/macos-item.json
+```
+
+That build embeds the normal feed URL. Keep the v2 Worker and this final item
+available for Macs still running a beta. Remove beta dispatch, tag routing,
+version mapping and v2 publication support when retiring the channel. Remove
+the Worker, route and `apps/update-feeds-v2` after ending migration support.

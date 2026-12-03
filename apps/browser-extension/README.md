@@ -97,6 +97,6 @@ shadow roots are not inspected.
 
 ## Release checks
 
-The manifest and package versions must match; an extension test enforces this.
+The manifest uses the package version with a numeric fourth component for betas (for example, `2.0.0-beta.1` becomes `2.0.0.1`); an extension test enforces this.
 Before packaging a release, run the repository checks and extension tests, then
 run the package command above. The ZIP must contain `manifest.json` at its root.
