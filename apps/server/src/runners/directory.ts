@@ -56,6 +56,8 @@ export type CheckoutCommandRunners = RunnerDirectoryPorts | CheckoutDirectory;
 
 /** What the composition supplies with each runner, by its own rules. */
 export type RunnerComposition = {
+  /** Only a transport that reaches this runner's own browser supplies an endpoint. */
+  screencastEndpoint(port: number): string | undefined;
   settings: RunnerSettings;
   manifestMaxBytes: number | null;
   /**
@@ -222,6 +224,7 @@ export function runnerDirectory(
         return Object.assign(
           createLocalCheckoutRunner(boundAgent, localDescription(), child?.()),
           {
+            screencastEndpoint: (port: number) => `http://127.0.0.1:${port}`,
             settings: localRunnerSettings,
             manifestMaxBytes: null,
             cleanupBudgetMs: boundAgent?.repositorySource ? undefined : 60_000,
@@ -235,21 +238,34 @@ export function runnerDirectory(
           runnerIdToWire(id),
           boundAgent,
           () => {
-            return (
-              remote
-                ?.runnerDescriptions?.()
-                .find((runner) => runner.runnerId === id) ?? {
-                runnerId: id,
-                displayName: runnerIdToWire(id),
-                build: { version: "" },
-                protocol: RUNNER_WIRE_VERSION,
-                engines: [],
-                capabilities: {},
-              }
-            );
+            const description = remote
+              ?.runnerDescriptions?.()
+              .find((runner) => runner.runnerId === id) ?? {
+              runnerId: id,
+              displayName: runnerIdToWire(id),
+              build: { version: "" },
+              protocol: RUNNER_WIRE_VERSION,
+              engines: [],
+              capabilities: {},
+            };
+            // The operation-channel transport cannot forward CDP or launch an IDE.
+            // A peer advertisement cannot grant access to controller-local tools.
+            return {
+              ...description,
+              builtIn: runnerIdentities.current.runners.some(
+                (identity) =>
+                  identity.id === runnerIdToWire(id) && identity.builtIn
+              ),
+              capabilities: {
+                ...description.capabilities,
+                browserScreencast: false,
+                ideOpen: false,
+              },
+            };
           }
         ),
         {
+          screencastEndpoint: () => undefined,
           settings: enrolledRunnerSettings(runnerIdToWire(id)),
           manifestMaxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
         }

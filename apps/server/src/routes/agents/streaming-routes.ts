@@ -34,7 +34,7 @@ export async function registerAgentStreamingRoutes(
           .capabilities.browserScreencast
       ) {
         return reply.code(409).send({
-          error: "Playwright screencasts are unavailable for runner sessions.",
+          error: "This runner transport cannot forward browser screencasts.",
         });
       }
       if (

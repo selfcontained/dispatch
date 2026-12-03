@@ -1500,7 +1500,8 @@ export class RemoteRunnerService {
       return {
         runnerId: runnerIdFromWire(id),
         displayName: name,
-        builtIn: seen?.description.builtIn,
+        // Certificate peers come from registrations selected with NOT built_in.
+        builtIn: false,
         build: {
           version: build?.version ?? "",
           ...(build?.revision && { revision: build.revision }),
@@ -1511,6 +1512,9 @@ export class RemoteRunnerService {
           .map(({ id }) => id),
         capabilities: {
           ...seen?.description.capabilities,
+          // This transport has no browser/IDE forwarding operations.
+          browserScreencast: false,
+          ideOpen: false,
           ...(advert && { selfUpdate: advert }),
           sources: seen?.description.capabilities.sources ?? {
             directory: false,

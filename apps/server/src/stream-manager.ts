@@ -23,7 +23,14 @@ export class StreamManager {
   private framesSent = 0;
   private bytesSent = 0;
 
-  constructor(onStateChange: OnStateChange, onStreamEnd?: OnStreamEnd) {
+  constructor(
+    onStateChange: OnStateChange,
+    onStreamEnd: OnStreamEnd | undefined,
+    private readonly endpointForAgent: (
+      agentId: string,
+      port: number
+    ) => Promise<string | undefined>
+  ) {
     this.onStateChange = onStateChange;
     this.onStreamEnd = onStreamEnd;
   }
@@ -33,8 +40,14 @@ export class StreamManager {
       throw new Error("Stream already active for this agent.");
     }
 
-    // Discover CDP target URL
-    const response = await fetch(`http://127.0.0.1:${port}/json`);
+    // Resolve through the owning runner's transport. Never infer loopback from
+    // a port advertised by an agent or by an unsupported peer.
+    const endpoint = await this.endpointForAgent(agentId, port);
+    if (!endpoint)
+      throw new Error(
+        "This runner transport cannot forward browser screencasts."
+      );
+    const response = await fetch(new URL("json", `${endpoint}/`).href);
     if (!response.ok) {
       throw new Error(
         `Failed to discover CDP targets on port ${port}: ${response.status}`

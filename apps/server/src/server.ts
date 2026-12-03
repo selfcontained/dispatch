@@ -577,6 +577,11 @@ const streamManager = new StreamManager(
     );
 
     uiEventBroker.publish({ type: "files.changed", agentId });
+  },
+  async (agentId, port) => {
+    const agent = await agentManager.getAgent(agentId);
+    if (!agent) return undefined;
+    return appRunners.bind(agent).for(agent.placement).screencastEndpoint(port);
   }
 );
 const AGENT_STATUS_RECONCILE_INTERVAL_MS = 30_000;
