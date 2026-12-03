@@ -105,6 +105,12 @@ function resolvedLabel(review: { findingCount?: number }): string {
 }
 
 const ROW_GRID = "grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-3";
+/**
+ * A sub agent row's chip stops short of its ⋯ menu (24px button + 4px pad).
+ * The Reviews totals line has no menu, so its chips keep the same gutter and
+ * end in that column, whichever of them are showing.
+ */
+const MENU_GUTTER = "pr-7";
 
 export function SubAgentRows({
   parentId,
@@ -154,7 +160,7 @@ export function SubAgentRows({
     <>
       <ClipboardCheck aria-hidden="true" className="size-icon-md text-faint" />
       <span className="text-foreground">Reviews</span>
-      <span className="flex items-center gap-1.5">
+      <span className={cn("flex items-center gap-1.5", MENU_GUTTER)}>
         {review.running ? (
           <ReviewChip
             tone="running"
@@ -300,16 +306,20 @@ export function SubAgentRows({
 /**
  * Review state as one icon + colour + count: clipboard-list (red) with the
  * open-finding count, clipboard-check (green) when resolved, a plain
- * clipboard with the light chaser while the review is still running.
+ * clipboard while the review is still running. Only the Reviews totals line
+ * animates a running review with the chaser; a reviewer's own row stays
+ * `still`, since its activity line already shows it working.
  */
 function ReviewChip({
   tone,
   count,
   label,
+  still = false,
 }: {
   tone: "open" | "done" | "running";
   count?: number;
   label: string;
+  still?: boolean;
 }) {
   const Icon =
     tone === "open"
@@ -326,8 +336,8 @@ function ReviewChip({
         "relative inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-label-xs tabular-nums",
         tone === "open" && "bg-danger/tint text-danger",
         tone === "done" && "bg-success/tint text-success",
-        tone === "running" &&
-          "review-chase-ring bg-surface-subtle text-muted-foreground"
+        tone === "running" && "bg-surface-subtle text-muted-foreground",
+        tone === "running" && !still && "review-chase-ring"
       )}
     >
       <Icon aria-hidden="true" className="size-3" />
@@ -428,7 +438,7 @@ function SubAgentRow({
               <ReviewChip tone="done" label={resolvedLabel(review)} />
             )
           ) : reviewing ? (
-            <ReviewChip tone="running" label="Reviewing" />
+            <ReviewChip tone="running" label="Reviewing" still />
           ) : isStopped && !archiving ? (
             <span className="text-faint">{agent.status}</span>
           ) : (
