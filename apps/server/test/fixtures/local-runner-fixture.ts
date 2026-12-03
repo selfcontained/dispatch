@@ -39,6 +39,7 @@ if (process.env.RUNNER_FIXTURE_NATIVE_PAUSE) {
   checkoutWorkload.run = async (op, input, options) => {
     if (
       op === "checkout.access" ||
+      op === "git.roots" ||
       ((op === "checkout.list" || op === "checkout.read") &&
         (input.request as { mode?: string }).mode === "native")
     ) {

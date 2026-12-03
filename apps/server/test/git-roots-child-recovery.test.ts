@@ -2,9 +2,7 @@ import {
   recoveryRepository,
   recoveryChild,
   readyRecoveryChild,
-  blockingGit,
   killRecoveryProcess,
-  stopBlockedGit,
 } from "./helpers/child-recovery.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 
@@ -17,7 +15,7 @@ import { controllerPlacement } from "../src/runners/placement.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 it.each([false, true])(
-  "git.roots checkoutOnly=%s reads identically when a real child dies during its Git command",
+  "git.roots checkoutOnly=%s reads identically when a real child dies after accepting the read",
   async (checkoutOnly) => {
     const op = "git.roots" as const;
     const { root, repo } = await recoveryRepository();
@@ -38,11 +36,9 @@ it.each([false, true])(
         repositoryRoot: checkoutOnly ? null : repo,
         checkoutRoot: repo,
       });
-      interrupted = await recoveryChild(
-        root,
-        "interrupted",
-        await blockingGit(root, marker)
-      );
+      interrupted = await recoveryChild(root, "interrupted", {
+        RUNNER_FIXTURE_NATIVE_PAUSE: marker,
+      });
       await readyRecoveryChild(interrupted);
       const childPid = interrupted.current()!.pid;
       const child = interrupted;
@@ -50,7 +46,7 @@ it.each([false, true])(
         .for(controllerPlacement())
         .call(op, request, { signal: AbortSignal.timeout(5_000) });
       await vi.waitFor(
-        async () => expect(await readFile(marker, "utf8")).toMatch(/^\d+$/),
+        async () => expect(await readFile(marker, "utf8")).toBe("git.roots\n"),
         { timeout: 5_000 }
       );
       kill(childPid);
@@ -74,7 +70,6 @@ it.each([false, true])(
           .call(op, request as never)
       ).toEqual(expected);
     } finally {
-      await stopBlockedGit(marker);
       await interrupted?.stop();
       await healthy.stop();
       await rm(root, { recursive: true, force: true });
