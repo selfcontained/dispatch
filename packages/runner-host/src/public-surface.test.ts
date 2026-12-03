@@ -1,3 +1,4 @@
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { mkdtempSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -67,6 +68,8 @@ function lifecycleContract(host: ReturnType<typeof hostFactory>) {
   runner.close();
   // @ts-expect-error The concrete carrier's endpoint is private.
   runner.endpoint;
+  // @ts-expect-error Native transfer methods stay inside directory composition.
+  runner.getFile;
 }
 import { createRunnerDirectory as hostFactory } from "./index.js";
 void lifecycleContract;
@@ -80,6 +83,7 @@ it("returns a lifecycle protocol facade without carrier ownership methods", asyn
     call: vi.fn().mockResolvedValue({ sessions: 0 }),
     open: vi.fn(),
     openStream: vi.fn(),
+    getFile: vi.fn().mockResolvedValue(Buffer.from("native file bytes")),
     setEndpoint: vi.fn(),
     close: vi.fn(),
   };
@@ -95,7 +99,7 @@ it("returns a lifecycle protocol facade without carrier ownership methods", asyn
     stop,
   } as unknown as import("./runners/local.js").LocalRunnerProcess);
   try {
-    const lifecycle = hostFactory({
+    const composed = hostFactory({
       privateState: {
         readPrivate: async () => "",
         writeAtomic: async () => {},
@@ -115,7 +119,8 @@ it("returns a lifecycle protocol facade without carrier ownership methods", asyn
         log: { info() {}, warn() {} },
         databaseReady: async () => {},
       },
-    }).lifecycle!;
+    });
+    const lifecycle = composed.lifecycle!;
     lifecycle.start({ frozen: false, onReady() {} });
     const runner = lifecycle.connection()!;
     expect(runner).not.toBe(carrier);
@@ -131,6 +136,28 @@ it("returns a lifecycle protocol facade without carrier ownership methods", asyn
     });
     expect(carrier.call).toHaveBeenCalledWith("runner.health", {});
     expect(carrier.call.mock.contexts[0]).toBe(carrier);
+    const placement = composed.placementForRunner("opaque");
+    const directory = composed.runnerDirectory(
+      { child: () => runner },
+      {
+        id: "agt_boundary",
+        cwd: "/tmp/unused-runner-host-test",
+        worktreePath: null,
+        workspacePath: null,
+        placement,
+      }
+    );
+    const downloaded = await directory.for(placement).call("files.get", {
+      session: sessionFromWire("agt_boundary"),
+      path: "artifact.txt",
+    });
+    expect(composed.takeSessionFileBytes(downloaded.blob)?.toString()).toBe(
+      "native file bytes"
+    );
+    expect(carrier.getFile).toHaveBeenCalledOnce();
+    expect(runner).not.toHaveProperty("getFile");
+    expect(runner).not.toHaveProperty("setEndpoint");
+    expect(runner).not.toHaveProperty("close");
     await lifecycle.stop();
     expect(stop).toHaveBeenCalledOnce();
     expect(lifecycle.connection()).toBeUndefined();

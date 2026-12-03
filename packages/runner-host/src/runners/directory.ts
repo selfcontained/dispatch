@@ -1,3 +1,4 @@
+import { lifecycleCarrier } from "./lifecycle.js";
 import { createHostSessionClient } from "./session-client.js";
 import { runnerIdentities } from "./identity.js";
 import { localEngineCalls, scopedEngineCalls } from "./local.js";
@@ -136,7 +137,8 @@ export function runnerDirectory(
   agent?: CheckoutSession
 ): CheckoutDirectory {
   if ("for" in input) return agent ? input.bind(agent) : input;
-  const { remote, child, snapshots, controllerMcpUrl } = input;
+  const { remote, child: suppliedChild, snapshots, controllerMcpUrl } = input;
+  const child = suppliedChild && (() => lifecycleCarrier(suppliedChild()));
   const healthCache = new Map<
     string,
     {

@@ -1,3 +1,4 @@
+import type { Runner } from "@dispatch/runner-protocol/contract";
 import type { RunnerSessionConnection } from "./session.js";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,6 +18,13 @@ export type RunnerWriterFence = {
   thaw(): Promise<void>;
   frozenSessions(): Promise<number>;
 };
+
+// File-transfer optimizations are private carrier operations. Directory composition
+// can recover them without placing endpoint ownership on the application facade.
+const carriers = new WeakMap<Runner, LocalRunnerProcess["runner"]>();
+export function lifecycleCarrier<T extends Runner | undefined>(runner: T): T {
+  return (runner && (carriers.get(runner) ?? runner)) as T;
+}
 
 /** The application can supervise writers, but never own or retarget their carrier. */
 export interface RunnerLifecycle {
@@ -112,6 +120,7 @@ export function createRunnerLifecycle(options: {
           },
         };
       }
+      carriers.set(publicConnection.runner, carrier);
       return publicConnection.runner;
     },
     start(input: { command?: string[]; frozen: boolean; onReady(): void }) {
@@ -132,6 +141,7 @@ export function createRunnerLifecycle(options: {
     async stop() {
       await process?.stop();
       process = undefined;
+      if (publicConnection) carriers.delete(publicConnection.runner);
       publicConnection = undefined;
     },
   };
