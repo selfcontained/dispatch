@@ -498,6 +498,7 @@
         "apps/server/src/release*.ts",
         "apps/server/src/server/release-*.ts",
         "apps/server/src/routes/release.ts",
+        "packages/shared/src/release-version.ts",
         "apps/server/src/db/migrations/**",
         "release-notes/**",
         "docs/macos-releases.md",
