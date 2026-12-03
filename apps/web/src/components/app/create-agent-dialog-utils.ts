@@ -248,3 +248,27 @@ export function useCreateAgentPrefs(cwd: string, agentType: AgentType) {
     setEffort,
   };
 }
+
+/**
+ * Names the context a close would throw away, or null when there is none:
+ * "Your instructions, 2 files and 1 link".
+ */
+export function describeDraft(
+  instructions: string,
+  files: number,
+  links: number
+): string | null {
+  const count = (n: number, noun: string) =>
+    `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const parts = [
+    instructions.trim() ? "your instructions" : null,
+    files ? count(files, "file") : null,
+    links ? count(links, "link") : null,
+  ].filter((part): part is string => part !== null);
+  if (parts.length === 0) return null;
+  const list =
+    parts.length === 1
+      ? parts[0]!
+      : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return list.charAt(0).toUpperCase() + list.slice(1);
+}

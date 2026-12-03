@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { taskAgentName } from "@dispatch/shared";
 import { panelFrame } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -10,12 +11,16 @@ import { ChevronLeft } from "lucide-react";
 import { AgentPersonaSelect } from "@/components/app/agent-persona-select";
 import { AgentEngineFields } from "@/components/app/agent-engine-fields";
 import { ContextPicker } from "@/components/app/context-picker";
-import { CONTEXT_PROMPT_ID } from "@/components/app/create-agent-dialog-utils";
+import {
+  CONTEXT_PROMPT_ID,
+  describeDraft,
+} from "@/components/app/create-agent-dialog-utils";
 import { WorktreeSection } from "@/components/app/create-agent-worktree-section";
 import { PathInput } from "@/components/app/path-input";
 import { useCreateAgentForm } from "@/components/app/use-create-agent-form";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogBody,
@@ -56,10 +61,19 @@ export function CreateAgentDialog({
   onCreated,
   task = null,
 }: CreateAgentDialogProps): JSX.Element {
+  // The content says whether a close may go ahead: typed context asks first.
+  const mayClose = useRef<() => boolean>(() => true);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next || mayClose.current()) setOpen(next);
+      }}
+    >
       {open ? (
         <CreateAgentDialogContent
+          mayClose={mayClose}
+          onDiscard={() => setOpen(false)}
           enabledAgentTypes={enabledAgentTypes}
           initialAgentType={initialAgentType}
           resolveDefaultCwd={resolveDefaultCwd}
@@ -77,7 +91,12 @@ function CreateAgentDialogContent({
   resolveDefaultCwd,
   onCreated,
   task = null,
-}: Omit<CreateAgentDialogProps, "open" | "setOpen">): JSX.Element {
+  mayClose,
+  onDiscard,
+}: Omit<CreateAgentDialogProps, "open" | "setOpen"> & {
+  mayClose: MutableRefObject<() => boolean>;
+  onDiscard: () => void;
+}): JSX.Element {
   const { project, projectId } = useProjectScope();
   const form = useCreateAgentForm({
     enabledAgentTypes,
@@ -86,6 +105,20 @@ function CreateAgentDialogContent({
     initialProjectId: projectId,
     task,
     onCreated,
+  });
+
+  const draft = describeDraft(
+    form.initialPrompt,
+    form.startupFiles.length,
+    form.startupLinks.length
+  );
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  useEffect(() => {
+    mayClose.current = () => {
+      if (!draft || form.creating) return true;
+      setConfirmDiscard(true);
+      return false;
+    };
   });
 
   const accessCard = form.createType !== "opencode" && (
@@ -106,6 +139,10 @@ function CreateAgentDialogContent({
         form.step === "config" ? undefined : "create-agent-context-description"
       }
       busy={form.creating}
+      onInteractOutside={(e) => {
+        // A stray click outside is the easy way to lose typed context.
+        if (draft) e.preventDefault();
+      }}
       onEscapeKeyDown={(e) => {
         if (form.step === "context" && !form.creating) {
           e.preventDefault();
@@ -319,6 +356,19 @@ function CreateAgentDialogContent({
           </DialogForm>
         </>
       )}
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title="Discard this draft?"
+        description={draft ? `${draft} will be lost.` : undefined}
+        tone="danger"
+        cancelLabel="Keep editing"
+        confirmLabel="Discard draft"
+        errorTitle="Couldn’t close the dialog."
+        onConfirm={onDiscard}
+        cancelTestId="create-agent-discard-cancel"
+        confirmTestId="create-agent-discard-confirm"
+      />
     </DialogContent>
   );
 }
