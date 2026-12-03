@@ -295,7 +295,7 @@ export async function restoreState(input: {
 }
 
 export const PRE_V2_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-export const PRE_V2_COPY_TIMEOUT_MS = 10_000;
+export const PRE_V2_COPY_TIMEOUT_MS = 30_000;
 
 function crossing(tx: RecoveryTransaction) {
   return /^v?1\./.test(tx.previous.version) && /^v?2\./.test(tx.target.version);

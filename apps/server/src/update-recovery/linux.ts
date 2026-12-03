@@ -255,7 +255,8 @@ export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
 }
 
 // Use a disposable process: a slow copy, fsync or hash must never hold readiness
-// hostage. The 1.8 helper needs 60 seconds of stable readiness within 180.
+// hostage. The 30-second copy overlaps startup. The 1.8 helper needs 60
+// stable seconds within 180, leaving 90 seconds for other startup work.
 export async function startCrossingCopy(env: NodeJS.ProcessEnv, id: string) {
   if (
     process.platform !== "linux" ||
