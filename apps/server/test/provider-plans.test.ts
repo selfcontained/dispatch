@@ -1116,12 +1116,74 @@ describe("loadProviderPlans", () => {
         const report = await pendingReport;
         expect(report.providers[0]?.windows[0]?.usedPercent).toBe(42);
         expect(report.providers[1]?.windows[0]?.usedPercent).toBe(35);
-        expect(report.providers[2]?.unavailableReason).toMatch(
-          /Could not refresh/
-        );
+        expect(report.providers[2]?.checking).toBe(true);
+        expect(report.providers[2]?.unavailableReason).toMatch(/Checking/);
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("returns a neutral checking state on first open while agy exceeds budget, then swaps in live data on settle", async () => {
+      let resolveProbe:
+        | ((value: {
+            email: string;
+            planTier: string;
+            agentState: string;
+            quota: Record<
+              string,
+              { remainingFraction: number; resetsAt: string | null }
+            >;
+          }) => void)
+        | null = null;
+      const updates: number[] = [];
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        antigravityBudgetMs: 20,
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: () =>
+          new Promise((resolve) => {
+            resolveProbe = resolve;
+          }),
+        onBackgroundReport: (report) => {
+          const pct = report.providers.find((p) => p.engine === "antigravity")
+            ?.windows[0]?.usedPercent;
+          if (typeof pct === "number") updates.push(pct);
+        },
+      });
+
+      const initial = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(initial?.checking).toBe(true);
+      expect(initial?.unavailableReason).toMatch(/Checking/);
+      expect(reporter.antigravityStatus()).toBeNull();
+
+      resolveProbe!({
+        email: "person@example.com",
+        planTier: "Google AI Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.72,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      });
+      await vi.waitFor(() => expect(updates).toEqual([28]));
+
+      const settled = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(settled?.checking).toBeUndefined();
+      expect(settled?.unavailableReason).toBeUndefined();
+      expect(settled?.windows[0]?.usedPercent).toBe(28);
+      expect(reporter.antigravityStatus()?.email).toBe("person@example.com");
     });
 
     it("preserves Claude's last good windows when Claude is not signed in", async () => {

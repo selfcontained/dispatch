@@ -139,6 +139,14 @@ export type EngineLoginDeps = {
   linkTimeoutMs?: number;
   /** Test seam: probe Antigravity's status-line payload for account email. */
   probeAntigravity?: (bin: string) => Promise<AntigravityStatusLine | null>;
+  /** Whether an engine is enabled in Settings; defaults to true when omitted. */
+  isEnabled?: (engine: EngineLoginEngine) => boolean | Promise<boolean>;
+  /** Reuse a cached Antigravity status-line payload (e.g. from providerPlans) before spawning `agy`. */
+  cachedAntigravityStatus?: () => AntigravityStatusLine | null;
+  /** Called when an Antigravity login completes so external caches can drop stale auth state. */
+  onAntigravitySignedIn?: () => void;
+  /** Cache TTL for Antigravity sign-in status checks (default 15 minutes). */
+  statusCacheMs?: number;
 };
 
 export type LoginScriptOptions = {
@@ -230,6 +238,8 @@ function killGroup(pid: number): void {
   }
 }
 
+const DEFAULT_STATUS_CACHE_MS = 15 * 60_000;
+
 export class EngineLogins {
   private readonly entries = new Map<string, Entry>();
   private readonly starting = new Map<EngineLoginEngine, Promise<unknown>>();
@@ -237,6 +247,12 @@ export class EngineLogins {
   private readonly env: NodeJS.ProcessEnv;
   private readonly now: () => number;
   private readonly linkTimeoutMs: number;
+  private readonly statusCacheMs: number;
+  private agyStatusCache: {
+    checkedAt: number;
+    status: EngineAuthStatus;
+  } | null = null;
+  private agyStatusPending: Promise<EngineAuthStatus> | null = null;
 
   constructor(private readonly deps: EngineLoginDeps) {
     this.command = deps.command ?? shellCommand;
@@ -249,6 +265,7 @@ export class EngineLogins {
     };
     this.now = deps.now ?? Date.now;
     this.linkTimeoutMs = deps.linkTimeoutMs ?? LINK_TIMEOUT_MS;
+    this.statusCacheMs = deps.statusCacheMs ?? DEFAULT_STATUS_CACHE_MS;
   }
 
   get(id: string): EngineLogin | null {
@@ -410,41 +427,122 @@ export class EngineLogins {
   }
 
   /** Whether each engine's CLI says it is signed in, and as whom. */
-  async status(engine: EngineLoginEngine): Promise<EngineAuthStatus> {
+  async status(
+    engine: EngineLoginEngine,
+    opts: { force?: boolean } = {}
+  ): Promise<EngineAuthStatus> {
     const bin = await this.deps.resolveBin(engine);
-    if (!bin) return { engine, installed: false, signedIn: false };
+    if (!bin) {
+      if (engine === "antigravity") {
+        this.agyStatusCache = null;
+      }
+      return { engine, installed: false, signedIn: false };
+    }
     if (engine === "antigravity") {
-      // The account model listing requires sign-in and consumes no model turn.
-      const { code, output } = await this.run(bin, ["models"], engine);
-      const signedIn =
-        code === 0
-          ? true
-          : /please sign in to view available models/i.test(output)
-            ? false
-            : null;
-      if (signedIn !== true) return { engine, installed: true, signedIn };
-      const statusLine = await (
-        this.deps.probeAntigravity
-          ? this.deps.probeAntigravity(bin)
-          : probeAntigravityStatusLine({
-              bin,
-              env: this.env,
-              authSettleMs: 8_000,
-              timeoutMs: 8_000,
-              ...(this.deps.command
-                ? {
-                    command: (b, a) =>
-                      this.deps.command!(b, a, { engine: "antigravity" }),
-                  }
-                : {}),
-            })
-      ).catch(() => null);
-      return {
-        engine,
-        installed: true,
-        signedIn: true,
-        ...(statusLine?.email ? { detail: statusLine.email } : {}),
-      };
+      if (this.deps.isEnabled && !(await this.deps.isEnabled("antigravity"))) {
+        this.agyStatusCache = null;
+        return {
+          engine,
+          installed: true,
+          disabled: true,
+          signedIn: null,
+        };
+      }
+      if (!opts.force) {
+        const shared = this.deps.cachedAntigravityStatus?.();
+        if (shared?.email) {
+          const fromPlans: EngineAuthStatus = {
+            engine,
+            installed: true,
+            signedIn: true,
+            detail: shared.email,
+          };
+          this.agyStatusCache = {
+            checkedAt: this.now(),
+            status: fromPlans,
+          };
+          return fromPlans;
+        }
+        if (
+          shared &&
+          shared.agentState === "authenticating" &&
+          !shared.email &&
+          Object.keys(shared.quota).length === 0
+        ) {
+          const fromPlansSignedOut: EngineAuthStatus = {
+            engine,
+            installed: true,
+            signedIn: false,
+          };
+          this.agyStatusCache = {
+            checkedAt: this.now(),
+            status: fromPlansSignedOut,
+          };
+          return fromPlansSignedOut;
+        }
+        if (
+          this.agyStatusCache &&
+          this.now() - this.agyStatusCache.checkedAt < this.statusCacheMs
+        ) {
+          return this.agyStatusCache.status;
+        }
+        if (this.agyStatusPending) return this.agyStatusPending;
+      }
+      const probe = (async (): Promise<EngineAuthStatus> => {
+        // The account model listing requires sign-in and consumes no model turn.
+        const { code, output } = await this.run(bin, ["models"], engine);
+        const signedIn =
+          code === 0
+            ? true
+            : /please sign in to view available models/i.test(output)
+              ? false
+              : null;
+        if (signedIn !== true) {
+          const result: EngineAuthStatus = {
+            engine,
+            installed: true,
+            signedIn,
+          };
+          if (signedIn === false) {
+            this.agyStatusCache = {
+              checkedAt: this.now(),
+              status: result,
+            };
+          }
+          return result;
+        }
+        const statusLine = await (
+          this.deps.probeAntigravity
+            ? this.deps.probeAntigravity(bin)
+            : probeAntigravityStatusLine({
+                bin,
+                env: this.env,
+                authSettleMs: 8_000,
+                timeoutMs: 8_000,
+                ...(this.deps.command
+                  ? {
+                      command: (b, a) =>
+                        this.deps.command!(b, a, { engine: "antigravity" }),
+                    }
+                  : {}),
+              })
+        ).catch(() => null);
+        const result: EngineAuthStatus = {
+          engine,
+          installed: true,
+          signedIn: true,
+          ...(statusLine?.email ? { detail: statusLine.email } : {}),
+        };
+        this.agyStatusCache = {
+          checkedAt: this.now(),
+          status: result,
+        };
+        return result;
+      })().finally(() => {
+        if (this.agyStatusPending === probe) this.agyStatusPending = null;
+      });
+      this.agyStatusPending = probe;
+      return probe;
     }
     const args =
       engine === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
@@ -514,10 +612,14 @@ export class EngineLogins {
         VERIFY_TIMEOUT_MS,
         "Could not verify Antigravity sign-in in time."
       );
-      const status = await this.status("antigravity").catch(() => null);
+      this.agyStatusCache = null;
+      const status = await this.status("antigravity", { force: true }).catch(
+        () => null
+      );
       const signedIn =
         entry.view.status === "verifying" || status?.signedIn === true;
       if (!this.active(entry.view)) return;
+      if (signedIn) this.deps.onAntigravitySignedIn?.();
       this.finish(
         entry,
         signedIn

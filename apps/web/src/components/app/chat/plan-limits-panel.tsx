@@ -1,5 +1,5 @@
 import type { PlanWindow, ProviderPlan } from "@dispatch/shared";
-import { AlertTriangle, ChevronRight } from "lucide-react";
+import { AlertTriangle, ChevronRight, Loader2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
@@ -192,6 +192,19 @@ function PlanStatusDot({
           role="img"
           aria-label="Limit reached"
         />
+      </Hint>
+    );
+  }
+  if (plan.checking) {
+    return (
+      <Hint label={plan.unavailableReason ?? "Checking plan usage…"}>
+        <span
+          className="inline-flex shrink-0 items-center text-muted-foreground"
+          role="status"
+          aria-label={plan.unavailableReason ?? "Checking plan usage…"}
+        >
+          <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+        </span>
       </Hint>
     );
   }
@@ -711,7 +724,15 @@ export function PlanLimitsPanel({
                 )}
               </div>
 
-              {plan.unavailableReason ? (
+              {plan.checking ? (
+                <p
+                  className="mt-1 break-words pl-[22px] text-label-sm text-muted-foreground"
+                  role="status"
+                  data-testid={`usage-plan-checking-${plan.engine}`}
+                >
+                  Checking…
+                </p>
+              ) : plan.unavailableReason ? (
                 <p
                   className={cn(
                     "mt-1 break-words pl-[22px] text-label-sm",

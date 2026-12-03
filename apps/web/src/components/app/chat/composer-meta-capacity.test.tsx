@@ -391,4 +391,60 @@ describe("capacity presentation", () => {
     expect(skeleton.getAttribute("aria-busy")).toBe("true");
     expect(skeleton.className).not.toContain("lg:grid-cols-3");
   });
+
+  it("renders a neutral Checking state while an initial probe is still in flight", async () => {
+    const providers: ProviderPlan[] = [
+      {
+        engine: "codex",
+        plan: "Pro",
+        observedAt: new Date().toISOString(),
+        source: "live",
+        windows: [
+          { id: "w", label: "Weekly", usedPercent: 10, resetsAt: null },
+        ],
+      },
+      {
+        engine: "antigravity",
+        plan: null,
+        observedAt: null,
+        windows: [],
+        checking: true,
+        unavailableReason: "Checking Antigravity plan usage…",
+      },
+    ];
+    apiMock.mockImplementation(async (url) => {
+      if (url === "/api/v1/usage/plans")
+        return { checkedAt: new Date().toISOString(), providers };
+      return { models: {} };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["usage-plans"], {
+      checkedAt: new Date().toISOString(),
+      providers,
+    });
+    render(
+      <JotaiProvider>
+        <QueryClientProvider client={client}>
+          <ComposerMeta
+            agentId={null}
+            agent={null}
+            active
+            liveUsage={null}
+            turnKey="idle"
+          />
+        </QueryClientProvider>
+      </JotaiProvider>
+    );
+    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
+
+    const agyRow = await screen.findByTestId("usage-plan-antigravity");
+    expect(
+      within(agyRow).getByTestId("usage-plan-checking-antigravity").textContent
+    ).toBe("Checking…");
+    expect(
+      within(agyRow).queryByTestId("usage-plan-unavailable-antigravity")
+    ).toBeNull();
+  });
 });

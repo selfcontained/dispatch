@@ -172,6 +172,7 @@ const ANTIGRAVITY_NOT_INSTALLED =
   "Antigravity is not installed on this machine.";
 const ANTIGRAVITY_NOT_SIGNED_IN =
   "Antigravity is not signed in on this machine.";
+const ANTIGRAVITY_CHECKING = "Checking Antigravity plan usage…";
 const ANTIGRAVITY_REFRESH_FAILED = "Could not refresh Antigravity plan usage.";
 
 const DEFAULT_ANTIGRAVITY_CACHE_MS = 15 * 60_000;
@@ -181,6 +182,7 @@ const DEFAULT_ANTIGRAVITY_FORCE_BUDGET_MS = 4_000;
 
 type AntigravityLoadOutcome = {
   plan: ProviderPlan;
+  status?: AntigravityStatusLine | null;
   /** True only when disabled/missing/signed-out so prior cached windows clear. */
   clearPrevious: boolean;
   /** True when fresh quota windows were read cleanly. */
@@ -292,6 +294,7 @@ async function loadAntigravityOutcome(
       Object.keys(status!.quota).length === 0;
     return {
       plan,
+      status,
       clearPrevious,
       ok: !plan.unavailableReason && plan.windows.length > 0,
     };
@@ -1161,6 +1164,10 @@ export type ProviderPlansReporter = ((
   onReport: (
     listener: (report: ProviderPlansResponse) => unknown
   ) => () => void;
+  /** Cached Antigravity statusline within TTL, if available, for auth-status callers. */
+  antigravityStatus: () => AntigravityStatusLine | null;
+  /** Clear Antigravity's cached report/status (e.g. after completing sign-in). */
+  invalidateAntigravity: () => void;
 };
 
 type AntigravityCacheEntry = {
@@ -1194,6 +1201,10 @@ export function createProviderPlansReporter(
   let generation = 0;
 
   let agyCache: AntigravityCacheEntry | null = null;
+  let agyLastStatus: {
+    status: AntigravityStatusLine;
+    observedAt: number;
+  } | null = null;
   let agyPending: Promise<ProviderPlan> | null = null;
   let agyPendingTimedOut = false;
   let agyNotifyOnSettle = false;
@@ -1219,6 +1230,12 @@ export function createProviderPlansReporter(
     const homeDir = options.homeDir ?? os.homedir();
     const probe = loadAntigravityOutcome(options, env, homeDir, new Date())
       .then((outcome) => {
+        const finishedAt = Date.now();
+        if (outcome.status) {
+          agyLastStatus = { status: outcome.status, observedAt: finishedAt };
+        } else if (outcome.clearPrevious) {
+          agyLastStatus = null;
+        }
         const resolved = mergePreviousPlan(
           agyCache?.lastGood ?? agyCache?.plan,
           outcome.plan,
@@ -1230,7 +1247,7 @@ export function createProviderPlansReporter(
             ? outcome.plan
             : (agyCache?.lastGood ?? null);
         agyCache = {
-          attemptedAt: Date.now(),
+          attemptedAt: finishedAt,
           plan: resolved,
           lastGood: nextLastGood,
         };
@@ -1280,6 +1297,7 @@ export function createProviderPlansReporter(
     try {
       if (!(await isAntigravityEnabled(options))) {
         agyCache = null;
+        agyLastStatus = null;
         return antigravityUnavailable(ANTIGRAVITY_NOT_ENABLED);
       }
     } catch (error) {
@@ -1296,6 +1314,7 @@ export function createProviderPlansReporter(
 
     if (options.antigravityBin === null) {
       agyCache = null;
+      agyLastStatus = null;
       return antigravityUnavailable(ANTIGRAVITY_NOT_INSTALLED);
     }
 
@@ -1320,20 +1339,34 @@ export function createProviderPlansReporter(
       return agyCache.plan;
     }
 
-    const fallbackPlan = () =>
-      mergePreviousPlan(
-        agyCache?.lastGood ?? agyCache?.plan,
+    const fallbackPlan = (stillChecking: boolean): ProviderPlan => {
+      const prior = agyCache?.lastGood ?? agyCache?.plan;
+      if (!prior && stillChecking) {
+        return {
+          engine: "antigravity",
+          plan: null,
+          observedAt: null,
+          windows: [],
+          checking: true,
+          unavailableReason: ANTIGRAVITY_CHECKING,
+        };
+      }
+      return mergePreviousPlan(
+        prior,
         antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
         false
       );
+    };
 
     if (!explicitForce && agyPending && agyPendingTimedOut) {
-      return fallbackPlan();
+      return fallbackPlan(true);
     }
 
     const probe = startAgyProbe(agyCacheMs > 0 || explicitForce);
     const budgetMs = explicitForce ? agyForceBudgetMs : agyBudgetMs;
-    const raced = await raceWithBudget(probe, budgetMs, fallbackPlan);
+    const raced = await raceWithBudget(probe, budgetMs, () =>
+      fallbackPlan(true)
+    );
     if (raced.timedOut) {
       agyPendingTimedOut = true;
       agyNotifyOnSettle = true;
@@ -1391,6 +1424,17 @@ export function createProviderPlansReporter(
     onReport: (listener: (report: ProviderPlansResponse) => unknown) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    antigravityStatus: () => {
+      if (!agyLastStatus) return null;
+      if (agyCacheMs > 0 && Date.now() - agyLastStatus.observedAt >= agyCacheMs)
+        return null;
+      return agyLastStatus.status;
+    },
+    invalidateAntigravity: () => {
+      agyCache = null;
+      agyLastStatus = null;
+      cached = null;
     },
   });
 }

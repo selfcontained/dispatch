@@ -1120,6 +1120,10 @@ async function registerRoutes() {
   await registerEngineLoginRoutes(
     app,
     new EngineLogins({
+      isEnabled: async (engine) =>
+        (await getEnabledAgentTypes(pool)).includes(engine),
+      cachedAntigravityStatus: () => providerPlans.antigravityStatus(),
+      onAntigravitySignedIn: () => providerPlans.invalidateAntigravity(),
       resolveBin: async (engine) =>
         (
           await engineStatuses({

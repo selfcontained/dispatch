@@ -184,7 +184,9 @@ export function SettingsContent({
               enabledAgentTypes={enabledAgentTypes}
               onChange={onEnabledAgentTypesChange}
             />
-            <EngineSignInSettings />
+            <EngineSignInSettings
+              antigravityEnabled={enabledAgentTypes.includes("antigravity")}
+            />
             <RoutingSettings />
             <PersonalitySettings />
           </SettingsPage>
