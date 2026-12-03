@@ -56,7 +56,7 @@ function runtimeImports(source: string, file: string): string[] {
   return imports;
 }
 
-function protocolPaths(
+function runnerPaths(
   entries: string[],
   read: (file: string) => string,
   follow: (file: string, specifier: string) => string | undefined
@@ -67,7 +67,11 @@ function protocolPaths(
     if (seen.has(file)) return;
     seen.add(file);
     for (const specifier of runtimeImports(read(file), file)) {
-      if (/^@dispatch\/runner-protocol(?:\/|$)/.test(specifier)) {
+      if (
+        /^@dispatch\/runner(?:-(?:protocol|host|client))?(?:\/|$)/.test(
+          specifier
+        )
+      ) {
         leaks.push([...chain, file, specifier].join(" → "));
       } else {
         const next = follow(file, specifier);
@@ -79,7 +83,7 @@ function protocolPaths(
   return leaks;
 }
 
-it("detects protocol imports through server re-exports and dynamic imports", () => {
+it("detects runner package imports through server re-exports and dynamic imports", () => {
   const files: Record<string, string> = {
     "/web/entry.ts": 'export { value } from "../server/barrel.js";',
     "/server/barrel.ts": 'export * from "./leaf.js";',
@@ -90,25 +94,42 @@ it("detects protocol imports through server re-exports and dynamic imports", () 
     specifier.startsWith(".")
       ? resolve(dirname(file), specifier).replace(/\.js$/, ".ts")
       : undefined;
-  expect(
-    protocolPaths(["/web/entry.ts"], (file) => files[file], follow)
-  ).toEqual([
-    "/web/entry.ts → /server/barrel.ts → /server/leaf.ts → @dispatch/runner-protocol/plugin-engines",
-  ]);
+  for (const specifier of [
+    "@dispatch/runner-protocol/plugin-engines",
+    "@dispatch/runner-host",
+    "@dispatch/runner-host/cli",
+    "@dispatch/runner-client/host-client",
+    "@dispatch/runner/cli",
+  ]) {
+    files["/server/leaf.ts"] =
+      `const value = import(${JSON.stringify(specifier)});`;
+    expect(
+      runnerPaths(["/web/entry.ts"], (file) => files[file], follow)
+    ).toEqual([
+      `/web/entry.ts → /server/barrel.ts → /server/leaf.ts → ${specifier}`,
+    ]);
+  }
   // Erased type edges do not place server implementation modules in the web
   // runtime graph; public contracts still come through @dispatch/shared.
   files["/web/entry.ts"] =
     'import type { Value } from "../server/barrel.js"; export { type Value } from "../server/barrel.js";';
-  expect(
-    protocolPaths(["/web/entry.ts"], (file) => files[file], follow)
-  ).toEqual([]);
+  expect(runnerPaths(["/web/entry.ts"], (file) => files[file], follow)).toEqual(
+    []
+  );
 });
 
 it("exposes opaque runner destinations without implementation constants", () => {
   const manifest = JSON.parse(
     readFileSync(new URL("../../package.json", import.meta.url), "utf8")
   );
-  expect(manifest.dependencies).not.toHaveProperty("@dispatch/runner-protocol");
+  for (const name of [
+    "runner-protocol",
+    "runner-host",
+    "runner-client",
+    "runner",
+    "runner-utils",
+  ])
+    expect(manifest.dependencies).not.toHaveProperty(`@dispatch/${name}`);
   expect(shared).not.toHaveProperty("LOCAL_RUNNER_ID");
   expect(shared).not.toHaveProperty("LOCAL_ENGINE_SCOPE");
   expect(shared.engineScopeKey({ runnerId: "arbitrary-id" })).toBe(
@@ -126,7 +147,9 @@ it("exposes opaque runner destinations without implementation constants", () => 
       ) {
         const source = readFileSync(file, "utf8");
         entries.push(file);
-        expect(source, file).not.toMatch(/@dispatch\/runner-protocol/);
+        expect(source, file).not.toMatch(
+          /@dispatch\/runner(?:-(?:protocol|host|client))?(?:\/|["'])/
+        );
         // Nor through a server file: release tag shapes and ordering come
         // from @dispatch/shared, never from a server module that wraps the
         // runner protocol's comparator.
@@ -139,9 +162,9 @@ it("exposes opaque runner destinations without implementation constants", () => 
   }
   inspect(root);
   // Follow runtime imports/re-exports across the workspace boundary. Checking
-  // only web text misses a server barrel that imports the runner protocol.
+  // only web text misses a server barrel that imports a runner package.
   expect(
-    protocolPaths(
+    runnerPaths(
       entries,
       (file) => readFileSync(file, "utf8"),
       (file, specifier) => {
