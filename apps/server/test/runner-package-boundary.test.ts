@@ -37,7 +37,6 @@ it("application modules cannot select runner implementations or legacy identity 
     ...(await sources(path.resolve("../web/src"))),
   ]) {
     if (/\.(?:test|spec)\.tsx?$/.test(file)) continue;
-    if (file.startsWith(path.join(root, "runners") + path.sep)) continue;
     const source = await readFile(file, "utf8");
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     function visit(node: ts.Node) {
