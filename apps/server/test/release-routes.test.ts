@@ -371,6 +371,22 @@ describe("release metadata route handling", () => {
       payload: { channel: "latest" },
     });
     expect(bad.statusCode).toBe(400);
+
+    // This checkout is a plain build, where v2 would only behave as preview.
+    const v2 = await ctx.app.inject({
+      method: "POST",
+      url: "/api/v1/release/channel",
+      headers: { cookie: sessionCookie, "content-type": "application/json" },
+      payload: { channel: "v2" },
+    });
+    expect(v2.statusCode).toBe(400);
+    expect(v2.json().error).toContain("v2 beta build");
+    const kept = await ctx.app.inject({
+      method: "GET",
+      url: "/api/v1/release/channel",
+      headers: { cookie: sessionCookie },
+    });
+    expect(kept.json()).toEqual({ channel: "preview" });
   });
 
   describe("release-creation / update independence", () => {

@@ -1,4 +1,4 @@
-import { betaReleaseTag } from "../../../../server/src/release-version";
+import { betaReleaseTag } from "@dispatch/shared";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";

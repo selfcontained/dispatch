@@ -30,6 +30,10 @@ it("exposes opaque runner destinations without implementation constants", () => 
       ) {
         const source = readFileSync(file, "utf8");
         expect(source, file).not.toMatch(/@dispatch\/runner-protocol/);
+        // Nor through a server file: release tag shapes and ordering come
+        // from @dispatch/shared, never from a server module that wraps the
+        // runner protocol's comparator.
+        expect(source, file).not.toMatch(/server\/src\/release-version/);
         expect(source, file).not.toMatch(
           /(?:runnerId|runner|scope)\s*:\s*["']local["']|(?:\.id|\.runnerId|\brunnerId)\s*[!=]==?\s*["']local["']|scope=local|LOCAL_ENGINE_SCOPE|LOCAL_RUNNER_ID/
         );

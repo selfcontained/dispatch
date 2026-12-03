@@ -1,4 +1,4 @@
-import { plainReleaseTag } from "../release-version.js";
+import { plainReleaseTag } from "@dispatch/shared";
 import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { isMacAppManaged, MAC_APP_UPDATE_MESSAGE } from "../update-owner.js";

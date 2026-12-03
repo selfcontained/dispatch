@@ -2,7 +2,7 @@ import {
   plainReleaseTag,
   betaReleaseTag,
   compareReleaseTags,
-} from "./release-version.js";
+} from "@dispatch/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import type { GitHubReleaseListItem } from "./server/release-helpers.js";

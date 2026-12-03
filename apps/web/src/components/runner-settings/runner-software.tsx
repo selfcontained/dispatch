@@ -34,7 +34,7 @@ import {
   compareReleaseTags,
   plainReleaseTag,
   betaReleaseTag,
-} from "../../../../server/src/release-version";
+} from "@dispatch/shared";
 import { Group, Row, RowList, StepBar, type Tone } from "./parts";
 import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 

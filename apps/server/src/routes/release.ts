@@ -1,4 +1,4 @@
-import { plainReleaseTag, betaReleaseTag } from "../release-version.js";
+import { plainReleaseTag, betaReleaseTag } from "@dispatch/shared";
 import type {
   FastifyBaseLogger,
   FastifyInstance,
@@ -354,6 +354,15 @@ async function handleChannelSet(
   ) {
     return reply.code(400).send({
       error: `channel must be one of: ${RELEASE_CHANNELS.join(", ")}`,
+    });
+  }
+  // A plain build treats v2 as preview, so saving it there would only mislead.
+  if (
+    body.channel === "v2" &&
+    !betaReleaseTag.test(`v${(await deps.getAppVersionInfo()).version}`)
+  ) {
+    return reply.code(400).send({
+      error: "the v2 channel is only available on a v2 beta build",
     });
   }
   await setSetting(deps.pool, RELEASE_CHANNEL_KEY, body.channel as string);
