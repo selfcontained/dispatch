@@ -1,4 +1,3 @@
-import type { Effort } from "@dispatch/shared";
 import { useAtom } from "jotai";
 import { useProjects } from "@/hooks/use-projects";
 import { createAgentLocationPrefAtom } from "@/lib/store";
@@ -26,7 +25,10 @@ import {
 } from "@/components/app/create-agent-dialog-utils";
 import { type Agent } from "@/components/app/types";
 import { useStartupAttachments } from "@/components/app/use-startup-attachments";
-import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
+import {
+  useAgentEffortChoices,
+  useAgentModelCatalog,
+} from "@/hooks/use-agent-model-catalog";
 import { useEngines } from "@/hooks/use-engines";
 import { useSystemDefaults } from "@/hooks/use-system-defaults";
 import { type AgentType } from "@/lib/agent-types";
@@ -89,7 +91,6 @@ export function useCreateAgentForm({
   };
   const [step, setStep] = useState<"config" | "context">("config");
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const [createEffort, setCreateEffort] = useState<Effort | null>(null);
   const [createName, setCreateName] = useState("");
   const [createType, setCreateType] = useState<AgentType>(() => {
     const preferred = initialAgentType ?? readLastUsedAgentType();
@@ -147,6 +148,8 @@ export function useCreateAgentForm({
     setCreateNewBranch,
     model: createModel,
     setModel: setCreateModel,
+    effort: createEffort,
+    setEffort: setCreateEffort,
   } = useCreateAgentPrefs(createCwd, createType);
   const createFullAccess = createType === "opencode" || savedCreateFullAccess;
   const { engines } = useEngines();
@@ -160,6 +163,10 @@ export function useCreateAgentForm({
     loading: modelCatalogLoading,
     loaded: modelCatalogLoaded,
   } = useAgentModelCatalog(createType);
+  const effortChoices = useAgentEffortChoices(createType, createModel);
+  const effortAvailable =
+    createEffort !== null &&
+    (effortChoices?.some((choice) => choice.value === createEffort) ?? false);
 
   useEffect(() => {
     if (!modelCatalogLoaded || modelOptions.length === 0) return;
@@ -172,6 +179,12 @@ export function useCreateAgentForm({
       setCreateModel(null);
     }
   }, [createModel, modelCatalogLoaded, modelOptions, setCreateModel]);
+
+  useEffect(() => {
+    // A remembered effort the model no longer offers resets to Default.
+    if (!modelCatalogLoaded || createEffort === null || effortAvailable) return;
+    setCreateEffort(null);
+  }, [createEffort, effortAvailable, modelCatalogLoaded, setCreateEffort]);
 
   useEffect(() => {
     setCreateWorktreeBranch("");
@@ -300,7 +313,7 @@ export function useCreateAgentForm({
           model: modelOptions.some((option) => option.id === createModel)
             ? createModel
             : undefined,
-          effort: createEffort ?? undefined,
+          effort: effortAvailable ? createEffort : undefined,
           fullAccess: createFullAccess,
           useWorktree: submitUseWorktree,
           createNewBranch: submitUseWorktree
@@ -365,6 +378,7 @@ export function useCreateAgentForm({
       createName,
       createModel,
       createEffort,
+      effortAvailable,
       createPersona,
       createNewBranch,
       createType,
@@ -395,10 +409,7 @@ export function useCreateAgentForm({
     createName,
     setCreateName,
     createType,
-    setCreateType: (type: AgentType) => {
-      setCreateType(type);
-      setCreateEffort(null);
-    },
+    setCreateType,
     createCwd,
     setCreateCwd,
     createUseWorktree,
@@ -422,10 +433,7 @@ export function useCreateAgentForm({
     createModel,
     createEffort,
     setCreateEffort,
-    setCreateModel: (model: string | null) => {
-      setCreateModel(model);
-      setCreateEffort(null);
-    },
+    setCreateModel,
     modelOptions,
     defaultModel,
     modelCatalogLoading,
