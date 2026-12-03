@@ -1425,3 +1425,48 @@ describe("loadProviderPlans", () => {
     });
   });
 });
+
+it("discards a late pre-sign-in Antigravity probe and keeps the new account", async () => {
+  let finishOld!: (value: any) => void;
+  const old = new Promise<any>((resolve) => {
+    finishOld = resolve;
+  });
+  const status = {
+    email: "new@example.test",
+    planTier: "Pro",
+    agentState: "initializing",
+    quota: { weekly: { remainingFraction: 0.8, resetsAt: null } },
+  };
+  const probe = vi
+    .fn()
+    .mockImplementationOnce(() => old)
+    .mockResolvedValue(status);
+  const reporter = createProviderPlansReporter({
+    env: {},
+    homeDir: "/missing",
+    platform: "linux",
+    antigravityBin: "fixture",
+    read: async () => {
+      throw new Error("missing");
+    },
+    codexFiles: async () => [],
+    probeAntigravity: probe,
+    antigravityBudgetMs: 1000,
+  });
+  const listener = vi.fn();
+  reporter.onReport(listener);
+  const oldReport = reporter();
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+  reporter.invalidateAntigravity();
+  await reporter();
+  expect(probe).toHaveBeenCalledTimes(2);
+  finishOld({ agentState: "authenticating", quota: {} });
+  const notified = listener.mock.calls.length;
+  await oldReport;
+  expect(listener).toHaveBeenCalledTimes(notified);
+  expect(reporter.antigravityStatus()?.email).toBe("new@example.test");
+  expect(
+    (await reporter()).providers.find((p) => p.engine === "antigravity")
+      ?.windows[0]?.usedPercent
+  ).toBe(20);
+});

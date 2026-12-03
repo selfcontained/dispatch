@@ -112,3 +112,64 @@ describe("useProviderPlans", () => {
     });
   });
 });
+
+it.each(["claude", "codex", "antigravity"] as const)(
+  "keeps %s snapshot during Checking and clears it on sign-out",
+  async (engine) => {
+    const runnerId = `snapshot-${engine}`;
+    const good = { ...stored, providers: [{ ...stored.providers[0], engine }] };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["usage-plans", `runnerId=${runnerId}`], good);
+    const checking = {
+      ...good,
+      providers: [
+        { engine, plan: null, observedAt: null, windows: [], checking: true },
+      ],
+    };
+    apiMock.mockResolvedValue({
+      ack: {
+        ok: true,
+        capability: { type: "provider_usage", usage: checking },
+      },
+    });
+    const { result } = renderHook(() => useProviderPlans(true, { runnerId }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await result.current.refresh.mutateAsync();
+    await waitFor(() =>
+      expect(result.current.data?.providers[0]).toEqual(good.providers[0])
+    );
+    apiMock.mockResolvedValue({
+      ack: {
+        ok: true,
+        capability: {
+          type: "provider_usage",
+          usage: {
+            ...good,
+            providers: [
+              {
+                engine,
+                plan: null,
+                observedAt: null,
+                windows: [],
+                unavailableReason: "Signed out",
+              },
+            ],
+          },
+        },
+      },
+    });
+    await result.current.refresh.mutateAsync();
+    await waitFor(() =>
+      expect(result.current.data?.providers[0]).toMatchObject({
+        plan: null,
+        windows: [],
+        unavailableReason: "Signed out",
+      })
+    );
+  }
+);

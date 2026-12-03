@@ -35,7 +35,7 @@ it("publishes a runner's settled initial usage without forcing another provider 
   });
   await vi.advanceTimersByTimeAsync(12_000);
   expect(load).toHaveBeenCalledTimes(2);
-  expect(load).toHaveBeenLastCalledWith({});
+  expect(load).toHaveBeenLastCalledWith({ force: true });
   expect(changed.mock.lastCall?.[0].providers[0].checking).toBe(false);
   reporter.invalidate();
 });
@@ -59,4 +59,43 @@ it("cancels a pending settled read when the runner report is invalidated", async
   reporter.invalidate();
   await vi.advanceTimersByTimeAsync(12_000);
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("retains a reported runner snapshot during Checking but accepts explicit sign-out", async () => {
+  const good = {
+    engine: "antigravity" as const,
+    plan: "Pro",
+    observedAt: new Date().toISOString(),
+    windows: [
+      { id: "weekly", label: "Weekly", usedPercent: 20, resetsAt: null },
+    ],
+  };
+  const load = vi
+    .fn()
+    .mockResolvedValueOnce({ checkedAt: good.observedAt, providers: [good] })
+    .mockResolvedValueOnce({
+      checkedAt: good.observedAt,
+      providers: [{ ...good, observedAt: null, windows: [], checking: true }],
+    })
+    .mockResolvedValueOnce({
+      checkedAt: good.observedAt,
+      providers: [
+        {
+          ...good,
+          plan: null,
+          observedAt: null,
+          windows: [],
+          unavailableReason: "Signed out",
+        },
+      ],
+    });
+  const reporter = createProviderPlansReporter({ load }, 0);
+  await reporter();
+  expect((await reporter()).providers[0]).toEqual(good);
+  expect((await reporter()).providers[0]).toMatchObject({
+    plan: null,
+    windows: [],
+    unavailableReason: "Signed out",
+  });
+  reporter.invalidate();
 });

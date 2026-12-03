@@ -1274,6 +1274,7 @@ export function createProviderPlansReporter(
   // sees the windows as they were before it.
   let generation = 0;
 
+  let agyGeneration = 0;
   let agyCache: AntigravityCacheEntry | null = null;
   let agyLastStatus: {
     status: AntigravityStatusLine;
@@ -1302,8 +1303,10 @@ export function createProviderPlansReporter(
     agyPendingTimedOut = false;
     const env = options.env ?? process.env;
     const homeDir = options.homeDir ?? os.homedir();
+    const startedAgy = agyGeneration;
     const probe = loadAntigravityOutcome(options, env, homeDir, new Date())
       .then((outcome) => {
+        if (startedAgy !== agyGeneration) return outcome.plan;
         const finishedAt = Date.now();
         if (outcome.status) {
           agyLastStatus = { status: outcome.status, observedAt: finishedAt };
@@ -1368,6 +1371,7 @@ export function createProviderPlansReporter(
   const resolveAntigravityForReporter = async (
     request: ProviderPlansRequest
   ): Promise<ProviderPlan> => {
+    const startedAgy = agyGeneration;
     try {
       if (!(await isAntigravityEnabled(options))) {
         agyCache = null;
@@ -1441,7 +1445,7 @@ export function createProviderPlansReporter(
     const raced = await raceWithBudget(probe, budgetMs, () =>
       fallbackPlan(true)
     );
-    if (raced.timedOut) {
+    if (raced.timedOut && startedAgy === agyGeneration) {
       agyPendingTimedOut = true;
       agyNotifyOnSettle = true;
     }
@@ -1508,6 +1512,12 @@ export function createProviderPlansReporter(
       return agyLastStatus.status;
     },
     invalidateAntigravity: () => {
+      agyGeneration += 1;
+      generation += 1;
+      pending = null;
+      agyPending = null;
+      agyPendingTimedOut = false;
+      agyNotifyOnSettle = false;
       agyCache = null;
       agyLastStatus = null;
       cached = null;

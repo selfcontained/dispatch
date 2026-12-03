@@ -64,10 +64,15 @@ export function createProviderPlansReporter(
     const load = read(request)
       .then((report) => {
         if (started !== generation) return report;
+        const checking = report.providers.some((plan) => plan.checking);
         report.providers = report.providers.map((plan) => {
           const previous = cached?.report.providers.find(
             (candidate) => candidate.engine === plan.engine
           );
+          if (plan.checking && previous?.observedAt && previous.windows.length)
+            return previous;
+          // The workload owns Antigravity last-good and sign-out semantics.
+          if (plan.engine === "antigravity") return plan;
           return previous &&
             plan.unavailableReason &&
             observationTime(previous.observedAt) >
@@ -78,21 +83,15 @@ export function createProviderPlansReporter(
         cached = { loadedAt: Date.now(), report };
         // A runner can finish its bounded initial probe after answering. Read
         // that settled cache once more so a screen does not stay on Checking.
-        if (
-          report.providers.some((plan) => plan.checking) &&
-          !settleTimer &&
-          settleAttempts < 2
-        ) {
+        if (checking && !settleTimer && settleAttempts < 2) {
           settleTimer = setTimeout(() => {
             settleTimer = undefined;
             if (started !== generation) return;
             settleAttempts += 1;
-            cached = null;
             void reportSettled().catch(() => undefined);
           }, 12_000);
           settleTimer.unref?.();
-        } else if (!report.providers.some((plan) => plan.checking))
-          settleAttempts = 0;
+        } else if (!checking) settleAttempts = 0;
         for (const listener of listeners) {
           try {
             void Promise.resolve(listener(report)).catch((err: unknown) =>
@@ -110,7 +109,7 @@ export function createProviderPlansReporter(
     pending = load;
     return load;
   };
-  const reportSettled = () => report();
+  const reportSettled = () => report({ force: true });
   return Object.assign(report, {
     invalidate: () => {
       generation += 1;

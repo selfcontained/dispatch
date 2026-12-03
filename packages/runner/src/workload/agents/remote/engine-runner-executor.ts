@@ -159,11 +159,15 @@ export class EngineWorkload {
     request: Req<"engine.quota.reset">
   ): Promise<Res<"engine.quota.reset">> {
     try {
-      return await consumeCodexLimitReset({
+      const outcome = await consumeCodexLimitReset({
         ...this.platform.providerOptions,
         requestId: request.requestId,
       });
+      this.providerPlans.invalidate();
+      return outcome;
     } catch (error) {
+      // A failed spend may have reached the provider too.
+      this.providerPlans.invalidate();
       if (error instanceof CodexResetError)
         return {
           code: "",
