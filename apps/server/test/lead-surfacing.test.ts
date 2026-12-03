@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatTurnEntry } from "@dispatch/shared";
-import type { StreamEventRow } from "../src/agents/acp/stream-store.js";
 import {
   classifyLead,
+  DECISION_TIMEOUT_MS,
   LEAD_QUESTION,
   LeadSurfacer,
 } from "../src/chat/lead-surfacing.js";
@@ -98,10 +98,6 @@ describe("classifyLead", () => {
 });
 
 describe("LeadSurfacer", () => {
-  const row = {
-    id: 7,
-    payload: { blockId: "b1" },
-  } as unknown as StreamEventRow;
   const ok = (probability: number): DecisionsResponse => ({
     status: "ok",
     answers: {
@@ -121,7 +117,7 @@ describe("LeadSurfacer", () => {
   ) {
     const decide = vi.fn(async () => {
       if (opts.decide instanceof Error) throw opts.decide;
-      return opts.decide ?? ok(0.9);
+      return opts.decide ?? ok(0.95);
     });
     const deps = {
       loadEntry: vi.fn(async () => turn),
@@ -130,77 +126,67 @@ describe("LeadSurfacer", () => {
         apiKey: opts.ai === false ? "" : "sk-test",
         progressTextEnabled: opts.ai !== false,
       })),
-      patchTurn: vi.fn(async () => row),
-      republish: vi.fn(async () => undefined),
       decide,
       warn: vi.fn(),
     };
     return { surfacer: new LeadSurfacer(deps), deps, decide };
   }
 
-  it("shows structured progress text without calling the API", async () => {
-    const { surfacer, deps, decide } = setup(entry(table(20), "Done."));
-    expect(await surfacer.evaluate({ agentId: "agt_1", turnRow: row })).toEqual(
-      { show: true, by: "structure" }
+  it("judges the turn as it will read once settled", async () => {
+    const { surfacer, decide } = setup(
+      entry(table(20), "Done.", { settled: false })
     );
-    expect(decide).not.toHaveBeenCalled();
-    expect(deps.patchTurn).toHaveBeenCalledWith(7, {
-      leadVerdict: { show: true, by: "structure" },
+    expect(await surfacer.verdict("agt_1", 7)).toEqual({
+      show: true,
+      by: "structure",
     });
-    expect(deps.republish).toHaveBeenCalledWith("agt_1", row);
+    expect(decide).not.toHaveBeenCalled();
   });
 
-  it("asks the Decisions API and shows above the threshold", async () => {
-    const { surfacer, deps, decide } = setup(entry(prose(25), "Sent."));
-    const verdict = await surfacer.evaluate({ agentId: "agt_1", turnRow: row });
-    expect(verdict).toEqual({ show: true, by: "decision", probability: 0.9 });
+  it("asks the Decisions API, bounded, and shows above the threshold", async () => {
+    const { surfacer, decide } = setup(entry(prose(25), "Sent."));
+    expect(await surfacer.verdict("agt_1", 7)).toEqual({
+      show: true,
+      by: "decision",
+      probability: 0.95,
+    });
     expect(decide).toHaveBeenCalledWith(
       "sk-test",
       expect.objectContaining({ final_reply: "Sent." }),
-      [LEAD_QUESTION]
+      [LEAD_QUESTION],
+      { timeoutMs: DECISION_TIMEOUT_MS }
     );
-    expect(deps.republish).toHaveBeenCalled();
   });
 
-  it("records a low score without republishing", async () => {
-    const { surfacer, deps } = setup(entry(prose(25), "Sent."), {
-      decide: ok(0.2),
+  it("records a score below the threshold as hidden", async () => {
+    const { surfacer } = setup(entry(prose(25), "Sent."), { decide: ok(0.6) });
+    expect(await surfacer.verdict("agt_1", 7)).toEqual({
+      show: false,
+      by: "decision",
+      probability: 0.6,
     });
-    expect(
-      await surfacer.evaluate({ agentId: "agt_1", turnRow: row })
-    ).toMatchObject({ show: false, probability: 0.2 });
-    expect(deps.patchTurn).toHaveBeenCalled();
-    expect(deps.republish).not.toHaveBeenCalled();
   });
 
   it("skips the API when the setting is off", async () => {
-    const { surfacer, deps, decide } = setup(entry(prose(25), "Sent."), {
+    const { surfacer, decide } = setup(entry(prose(25), "Sent."), {
       ai: false,
     });
-    expect(await surfacer.evaluate({ agentId: "agt_1", turnRow: row })).toBe(
-      null
-    );
+    expect(await surfacer.verdict("agt_1", 7)).toBeNull();
     expect(decide).not.toHaveBeenCalled();
-    expect(deps.patchTurn).not.toHaveBeenCalled();
   });
 
-  it("leaves the turn alone when the API fails", async () => {
-    const { surfacer, deps } = setup(entry(prose(25), "Sent."), {
-      decide: { status: "timeout", answers: {}, usage: {}, latencyMs: 20_000 },
+  it("keeps the text hidden when the API times out", async () => {
+    const { surfacer } = setup(entry(prose(25), "Sent."), {
+      decide: { status: "timeout", answers: {}, usage: {}, latencyMs: 3_000 },
     });
-    expect(await surfacer.evaluate({ agentId: "agt_1", turnRow: row })).toBe(
-      null
-    );
-    expect(deps.patchTurn).not.toHaveBeenCalled();
+    expect(await surfacer.verdict("agt_1", 7)).toBeNull();
   });
 
   it("never throws", async () => {
     const { surfacer, deps } = setup(entry(prose(25), "Sent."), {
       decide: new Error("network"),
     });
-    expect(await surfacer.evaluate({ agentId: "agt_1", turnRow: row })).toBe(
-      null
-    );
+    expect(await surfacer.verdict("agt_1", 7)).toBeNull();
     expect(deps.warn).toHaveBeenCalled();
   });
 });

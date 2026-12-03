@@ -24,13 +24,35 @@ async function sendChat(page: Page, text: string): Promise<void> {
   await expect(input).toHaveText("");
 }
 
-test("hidden progress text that holds the answer opens after the turn", async ({
+test("hidden progress text that holds the answer lands open with the reply", async ({
   page,
   request,
 }, testInfo) => {
-  await page.addInitScript(() =>
-    localStorage.setItem("dispatch:chatShowProgressText", "false")
-  );
+  await page.addInitScript(() => {
+    localStorage.setItem("dispatch:chatShowProgressText", "false");
+    // Record the reply's first frame: it must land with its progress text
+    // already open, never grow afterwards.
+    const w = window as unknown as { replyLanded?: { leadShown: boolean } };
+    new MutationObserver(() => {
+      if (w.replyLanded) return;
+      const results = document.querySelectorAll(
+        '[data-testid="harness-result"]'
+      );
+      for (const result of results) {
+        if (!result.textContent?.includes("The question is posted above."))
+          continue;
+        w.replyLanded = {
+          leadShown: !!result.querySelector(
+            '[data-testid="harness-result-lead"]'
+          ),
+        };
+      }
+    }).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
   const agent = await createAgentViaAPI(request, {
     name: `e2e-lead-${testInfo.testId}`,
   });
@@ -43,7 +65,15 @@ test("hidden progress text that holds the answer opens after the turn", async ({
     { timeout: TURN_TIMEOUT }
   );
   const lead = turn.getByTestId("harness-result-lead");
-  await expect(lead).toContainText("I recommend A.", { timeout: TURN_TIMEOUT });
+  await expect(lead).toContainText("I recommend A.");
+  // The reply's first frame already showed the progress text: no late jump.
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { replyLanded?: { leadShown: boolean } })
+          .replyLanded
+    )
+  ).toEqual({ leadShown: true });
   const toggle = turn.getByRole("button", { name: /earlier updates/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await testInfo.attach("progress text shown", {

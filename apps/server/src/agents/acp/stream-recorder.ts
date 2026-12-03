@@ -304,6 +304,15 @@ export type TurnBlocks = {
     turnRow: StreamEventRow;
     prompt: PromptSource;
   }): Promise<string | null>;
+  /**
+   * A turn finished cleanly and is about to be marked settled: extra payload
+   * to settle with. It lands in the same write as `state: "settled"`, so no
+   * reader ever sees the settled turn without it.
+   */
+  beforeSettled?(input: {
+    agentId: string;
+    turnRow: StreamEventRow;
+  }): Promise<Partial<TurnPayload> | null>;
   /** A turn settled (or was cut): the block takes the answer as its text. */
   settled(input: { agentId: string; turnRow: StreamEventRow }): Promise<void>;
 };
@@ -382,6 +391,19 @@ export class StreamRecorder {
     row.payload = updated.payload;
     if (row.payload.state === "settled") {
       await this.settleTurnBlock(agentId, updated);
+    }
+  }
+
+  private async beforeSettled(
+    agentId: string,
+    row: StreamEventRow
+  ): Promise<Partial<TurnPayload> | null> {
+    if (!this.turnBlocks?.beforeSettled) return null;
+    try {
+      return await this.turnBlocks.beforeSettled({ agentId, turnRow: row });
+    } catch {
+      // Extra settle data is optional; the turn must settle regardless.
+      return null;
     }
   }
 
@@ -535,7 +557,11 @@ export class StreamRecorder {
             !cut &&
             !!event.error &&
             RETRYABLE_ERROR_KINDS.has(event.errorKind ?? "");
+          const extra = error
+            ? null
+            : await this.beforeSettled(event.agentId, open);
           const updated = await this.store.patchTurnPayload(open.id, {
+            ...extra,
             state: "settled",
             ...(event.stopReason ? { stopReason: event.stopReason } : {}),
             ...(error ? { error } : {}),

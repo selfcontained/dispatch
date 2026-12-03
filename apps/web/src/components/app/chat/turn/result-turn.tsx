@@ -177,12 +177,8 @@ function ResultBody({
         <ResultText content={turn.lead} muted renderText={renderText} />
       ) : (
         // A lead holding what the reply leaves out opens by default. The
-        // verdict lands after the turn settles, so remount when it arrives.
-        <Collapsible
-          key={turn.showLead ? "show" : "hide"}
-          className="mb-2"
-          defaultOpen={!!turn.showLead}
-        >
+        // verdict settles with the turn, so this is right on first render.
+        <Collapsible className="mb-2" defaultOpen={!!turn.showLead}>
           <CollapsibleTrigger asChild>
             <Button variant="ghost" size="xs" className="group -ml-2">
               <ChevronRight className="group-data-[state=open]:rotate-90" />

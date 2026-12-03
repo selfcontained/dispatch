@@ -1,5 +1,4 @@
 import type { ChatTurnEntry } from "@dispatch/shared";
-import type { StreamEventRow } from "../agents/acp/stream-store.js";
 import {
   requestDecisions,
   type DecisionQuestion,
@@ -11,7 +10,9 @@ import type { ShadowConfig } from "./routing-shadow.js";
  * Readers who hide progress text see only a turn's final reply. Sometimes
  * the agent answered mid-turn and closed with a one-liner ("the question is
  * posted above"), so the answer sits in the hidden part. This decides, once
- * a turn settles, whether its progress text should be shown anyway.
+ * a turn settles, whether its progress text should be shown anyway. The
+ * verdict is decided before the turn is marked settled and saved with it, so
+ * the reply lands once, already in its final shape.
  *
  * The gates were fitted on labelled production turns: briefs from another
  * agent never needed it; structured progress text far longer than the reply
@@ -79,14 +80,12 @@ export function leadEvidence(entry: ChatTurnEntry) {
   };
 }
 
+/** Long enough for a typical call (~200 ms); short enough not to stall a settle. */
+export const DECISION_TIMEOUT_MS = 3_000;
+
 type Deps = {
   loadEntry(agentId: string, turnId: number): Promise<ChatTurnEntry | null>;
   configuration(): Promise<ShadowConfig>;
-  patchTurn(
-    turnId: number,
-    patch: { leadVerdict: LeadVerdict }
-  ): Promise<unknown>;
-  republish(agentId: string, turnRow: StreamEventRow): Promise<void>;
   decide?: typeof requestDecisions;
   warn(err: unknown, msg: string): void;
 };
@@ -94,40 +93,33 @@ type Deps = {
 export class LeadSurfacer {
   constructor(private readonly deps: Deps) {}
 
-  /** Judge a settled turn; never throws. */
-  async evaluate(input: {
-    agentId: string;
-    turnRow: StreamEventRow;
-  }): Promise<LeadVerdict | null> {
+  /**
+   * The verdict for a turn that finished cleanly and is about to settle, or
+   * null when its progress text stays hidden. Never throws.
+   */
+  async verdict(agentId: string, turnId: number): Promise<LeadVerdict | null> {
     try {
-      const entry = await this.deps.loadEntry(input.agentId, input.turnRow.id);
-      if (!entry) return null;
+      const loaded = await this.deps.loadEntry(agentId, turnId);
+      if (!loaded) return null;
+      // Judged as it will read once settled.
+      const entry = { ...loaded, settled: true };
       const gate = classifyLead(entry);
       if (gate === "hide") return null;
-      let verdict: LeadVerdict;
-      if (gate === "show") {
-        verdict = { show: true, by: "structure" };
-      } else {
-        const config = await this.deps.configuration();
-        if (!config.progressTextEnabled || !config.apiKey) return null;
-        const response: DecisionsResponse = await (
-          this.deps.decide ?? requestDecisions
-        )(config.apiKey, leadEvidence(entry), [LEAD_QUESTION]);
-        const answer = response.answers[LEAD_QUESTION.name];
-        if (response.status !== "ok" || answer?.type !== "predicate")
-          return null;
-        verdict = {
-          show: answer.probability >= SHOW_THRESHOLD,
-          by: "decision",
-          probability: answer.probability,
-        };
-      }
-      const row = await this.deps.patchTurn(input.turnRow.id, {
-        leadVerdict: verdict,
+      if (gate === "show") return { show: true, by: "structure" };
+      const config = await this.deps.configuration();
+      if (!config.progressTextEnabled || !config.apiKey) return null;
+      const response: DecisionsResponse = await (
+        this.deps.decide ?? requestDecisions
+      )(config.apiKey, leadEvidence(entry), [LEAD_QUESTION], {
+        timeoutMs: DECISION_TIMEOUT_MS,
       });
-      if (verdict.show)
-        await this.deps.republish(input.agentId, row as StreamEventRow);
-      return verdict;
+      const answer = response.answers[LEAD_QUESTION.name];
+      if (response.status !== "ok" || answer?.type !== "predicate") return null;
+      return {
+        show: answer.probability >= SHOW_THRESHOLD,
+        by: "decision",
+        probability: answer.probability,
+      };
     } catch (err) {
       this.deps.warn(err, "progress text surfacing failed");
       return null;
