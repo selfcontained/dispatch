@@ -204,7 +204,9 @@ formatting, 169 E2E tests (8 skipped, one worker), and two source reviews.
 
 ## v2 beta releases
 
-Merge **and release** the bridge on main before tagging the first beta. Its release tooling filters out suffixed tags while main continues shipping 1.8.x.
+1. Merge the bridge PR to main before tagging the first beta so main’s release tooling ignores suffixed tags.
+2. Cut `v2.0.0-beta.1` from the runner branch to create the v2 Worker and publish its first feed.
+3. Release the bridge on main once the feed is live so Macs that select “v2 beta” can fetch it immediately.
 
 From the repository, cut the next beta with:
 
