@@ -1,3 +1,4 @@
+import { betaReleaseTag } from "@dispatch/shared";
 import type {
   ReleaseJob,
   ReleaseProgress,
@@ -159,3 +160,11 @@ export function progressPercent(
 
 export const v2UpdateWarning =
   "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.";
+
+// Beta builds always follow v2, regardless of the saved preference.
+export function effectiveReleaseChannel(
+  version: string | null | undefined,
+  channel: "stable" | "preview" | "v2"
+): "stable" | "preview" | "v2" {
+  return betaReleaseTag.test(`v${version}`) ? "v2" : channel;
+}

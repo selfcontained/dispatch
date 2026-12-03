@@ -11,14 +11,22 @@ vi.mock("@/components/ui/toast", () => ({
   toast: { info: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+const cached = vi.hoisted(() => ({ channel: "stable" }));
 vi.mock("@/hooks/use-cached-release-info", () => ({
   useCachedReleaseInfo: () => ({
-    data: { snapshot: { updateAvailable: true, latestTag: "v99.0.0" } },
+    data: {
+      snapshot: {
+        channel: cached.channel,
+        updateAvailable: true,
+        latestTag: "v99.0.0",
+      },
+    },
   }),
 }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  cached.channel = "stable";
 });
 
 function mount(version?: object) {
@@ -61,4 +69,15 @@ describe("release toast ownership", () => {
       body: JSON.stringify({ tag: "v99.0.0" }),
     });
   });
+});
+
+it("accepts the effective v2 background channel on beta builds", async () => {
+  cached.channel = "v2";
+  mount({ version: "2.0.0-beta.3" });
+  await waitFor(() => expect(toast.info).toHaveBeenCalled());
+});
+
+it("rejects an obsolete stable snapshot on beta builds", () => {
+  mount({ version: "2.0.0-beta.3" });
+  expect(toast.info).not.toHaveBeenCalled();
 });

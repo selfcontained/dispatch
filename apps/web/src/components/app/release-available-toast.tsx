@@ -1,7 +1,7 @@
 import { v2UpdateWarning } from "./release-utils";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { AppVersionInfo } from "./release-utils";
+import { effectiveReleaseChannel, type AppVersionInfo } from "./release-utils";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { ArrowDownToLine } from "lucide-react";
@@ -64,6 +64,8 @@ export function ReleaseAvailableToast(): null {
       versionInfo.updateOwner !== "macos-app" &&
       snapshot !== null &&
       snapshot.updateAvailable &&
+      snapshot.channel ===
+        effectiveReleaseChannel(versionInfo.version, snapshot.channel) &&
       tag !== null &&
       !dismissed &&
       !reloadPending;
