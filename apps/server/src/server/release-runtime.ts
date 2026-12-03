@@ -1,3 +1,4 @@
+import { plainReleaseTag } from "../release-version.js";
 import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { isMacAppManaged, MAC_APP_UPDATE_MESSAGE } from "../update-owner.js";
@@ -606,7 +607,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
         "--sort=-version:refname",
       ]);
       const tag =
-        tagsResult.stdout.split("\n").find((t) => t.startsWith("v")) ?? "";
+        tagsResult.stdout.split("\n").find((t) => plainReleaseTag.test(t)) ??
+        "";
       if (!tag) {
         throw new Error(
           "Could not determine release tag after workflow completed"

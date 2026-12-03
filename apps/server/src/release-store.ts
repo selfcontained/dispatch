@@ -1,3 +1,4 @@
+import { plainReleaseTag, betaReleaseTag } from "./release-version.js";
 import os from "node:os";
 import path from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -19,13 +20,13 @@ export type ReleaseRecord = {
 
 /**
  * The release tag a packaged build's own version stands for ("1.2.4" ->
- * "v1.2.4"), or null for anything that isn't a plain release version.
+ * "v1.2.4"), or null for anything that isn't a supported release version.
  * Installs that never write the release store (the Mac app updates itself)
  * still know what they are from this.
  */
 export function packageVersionTag(version: string | null): string | null {
-  const trimmed = version?.trim() ?? "";
-  return /^\d+\.\d+\.\d+$/.test(trimmed) ? `v${trimmed}` : null;
+  const tag = `v${version?.trim() ?? ""}`;
+  return plainReleaseTag.test(tag) || betaReleaseTag.test(tag) ? tag : null;
 }
 
 export async function readReleaseStore(): Promise<ReleaseRecord | null> {

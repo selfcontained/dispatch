@@ -1,3 +1,8 @@
+import {
+  plainReleaseTag,
+  betaReleaseTag,
+  compareReleaseTags,
+} from "./release-version.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import type { GitHubReleaseListItem } from "./server/release-helpers.js";
@@ -8,7 +13,7 @@ import { errorMessage } from "./shared/lib/error-message.js";
 import type { ReleaseProgress } from "./server/release-wire.js";
 
 export const RELEASE_CHANNEL_KEY = "release_channel";
-export const RELEASE_CHANNELS = ["stable", "preview"] as const;
+export const RELEASE_CHANNELS = ["stable", "preview", "v2"] as const;
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
 /**
@@ -22,7 +27,7 @@ export function resolveReleaseChannel(
   envDefault: string | undefined = process.env.DISPATCH_UPDATE_CHANNEL
 ): ReleaseChannel {
   for (const value of [saved, envDefault?.trim()]) {
-    if (value === "stable") return "stable";
+    if (value === "stable" || value === "v2") return value;
     if (value === "preview" || value === "latest") return "preview";
   }
   return "stable";
@@ -102,8 +107,14 @@ export async function computeReleaseInfo(
   };
 
   try {
-    const currentTag = await deriveCurrentTag(deps);
-    const channel = await readReleaseChannel(deps.pool);
+    const packaged = packageVersionTag(
+      (await deps.getAppVersionInfo()).version
+    );
+    const beta = betaReleaseTag.test(packaged ?? "");
+    const currentTag = beta
+      ? packaged
+      : ((await readReleaseStore())?.tag ?? packaged);
+    const channel = beta ? "v2" : await readReleaseChannel(deps.pool);
 
     let latestTag: string | null = null;
     let absoluteLatestTag: string | null = null;
@@ -116,8 +127,12 @@ export async function computeReleaseInfo(
       const allReleases = await deps.fetchGitHubReleases();
       const artifactReleases = allReleases.filter(
         (release) =>
-          release.hasDispatchArtifact && /^v\d+\.\d+\.\d+$/.test(release.tag)
+          release.hasDispatchArtifact &&
+          (plainReleaseTag.test(release.tag) ||
+            (beta && betaReleaseTag.test(release.tag)))
       );
+      if (beta)
+        artifactReleases.sort((a, b) => compareReleaseTags(b.tag, a.tag));
       absoluteLatestTag = artifactReleases[0]?.tag ?? null;
       latestTag =
         channel === "stable"
@@ -130,7 +145,8 @@ export async function computeReleaseInfo(
     const updateAvailable = !!(
       currentTag &&
       latestTag &&
-      deps.compareSemver(latestTag, currentTag) > 0
+      (beta ? compareReleaseTags : deps.compareSemver)(latestTag, currentTag) >
+        0
     );
 
     let latestRelease: {
@@ -174,12 +190,4 @@ export async function computeReleaseInfo(
   } finally {
     emit(null);
   }
-}
-
-async function deriveCurrentTag(
-  deps: Pick<ComputeReleaseInfoDeps, "getAppVersionInfo">
-): Promise<string | null> {
-  const record = await readReleaseStore();
-  if (record?.tag) return record.tag;
-  return packageVersionTag((await deps.getAppVersionInfo()).version);
 }

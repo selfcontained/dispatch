@@ -1,3 +1,4 @@
+import { plainReleaseTag, betaReleaseTag } from "../release-version.js";
 import type {
   FastifyBaseLogger,
   FastifyInstance,
@@ -383,7 +384,7 @@ async function handlePromote(
   if (
     !body?.tag ||
     typeof body.tag !== "string" ||
-    !/^v\d+\.\d+\.\d+$/.test(body.tag)
+    !plainReleaseTag.test(body.tag)
   ) {
     return reply.code(400).send({
       error: "tag is required and must be a semver tag (e.g. v1.0.0)",
@@ -425,12 +426,14 @@ async function handleListReleases(
   try {
     const releases = await deps.fetchGitHubReleases();
     return {
-      releases: releases.map((r) => ({
-        tag: r.tag,
-        publishedAt: r.publishedAt,
-        isPrerelease: r.prerelease,
-        url: r.url,
-      })),
+      releases: releases
+        .filter((r) => plainReleaseTag.test(r.tag))
+        .map((r) => ({
+          tag: r.tag,
+          publishedAt: r.publishedAt,
+          isPrerelease: r.prerelease,
+          url: r.url,
+        })),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
@@ -510,7 +513,11 @@ async function handleUpdate(
   if (
     !body?.tag ||
     typeof body.tag !== "string" ||
-    !/^v\d+\.\d+\.\d+$/.test(body.tag)
+    !(
+      plainReleaseTag.test(body.tag) ||
+      (betaReleaseTag.test(body.tag) &&
+        betaReleaseTag.test(`v${(await deps.getAppVersionInfo()).version}`))
+    )
   ) {
     return reply.code(400).send({
       error: "tag is required and must be a semver tag (e.g. v1.0.0)",
