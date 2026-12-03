@@ -438,7 +438,7 @@ export function RoutingSettings(): JSX.Element {
             label="Answers in progress text"
             description={
               data.configured
-                ? "Send progress text to OpenAI to find answers the final reply leaves out. Shown when progress text is hidden."
+                ? "Surface answers hidden in progress text."
                 : "Add an OpenAI API key to find answers in progress text."
             }
             disabled={!data.configured}
