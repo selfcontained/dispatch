@@ -30,7 +30,6 @@ import { observeGitCheckout } from "../../../../packages/runner/src/workload/age
 import { createRemoteWorkspacePreparation } from "../../../../packages/runner/src/platform/linux-privsep/index.js";
 import { bindingFileName } from "../../../../packages/runner/src/local/bindings.js";
 import { startTestLocalRunner } from "./local-runner-child.js";
-import { streamHelper } from "./stream-helper.js";
 import { createInertRuntime } from "../../src/agents/runtime.js";
 import {
   controllerPlacement,
@@ -118,7 +117,7 @@ export async function archiveParityHarness() {
   const supervisor = await createSessionSupervisor(
     {
       state,
-      streamHelper,
+
       build: { version: "1.7.39", revision: "a".repeat(40) },
       uid: process.getuid!(),
       gid: process.getgid!(),

@@ -1,9 +1,4 @@
-/**
- * The launch route's `agent.upsert` publish must carry the `hasStream` flag,
- * like every other `agent.upsert` publish site. `applyAgentUpsert` on the web
- * side replaces the cached agent wholesale, so an unflagged payload drops the
- * field from the cached row.
- */
+/** The launch route publishes the client agent payload. */
 import {
   afterAll,
   beforeAll,
@@ -42,9 +37,8 @@ beforeAll(async () => {
   await registerTemplateRoutes(app, {
     templateService: { launchTemplate } as never,
     publishUiEvent,
-    withStreamFlag: ((agent: object) => ({
+    projectAgentForClient: ((agent: object) => ({
       ...agent,
-      hasStream: true,
     })) as never,
   });
   await app.ready();
@@ -70,7 +64,7 @@ describe("POST /api/v1/templates/:id/launch", () => {
     expect(res.statusCode).toBe(200);
     expect(publishUiEvent).toHaveBeenCalledWith({
       type: "agent.upsert",
-      agent: { ...LAUNCHED_AGENT, hasStream: true },
+      agent: { ...LAUNCHED_AGENT },
     });
   });
 
@@ -83,7 +77,7 @@ describe("POST /api/v1/templates/:id/launch", () => {
     });
 
     expect(res.json()).toEqual({
-      agent: { ...LAUNCHED_AGENT, hasStream: true },
+      agent: { ...LAUNCHED_AGENT },
     });
   });
 });

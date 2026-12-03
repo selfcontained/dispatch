@@ -120,8 +120,6 @@ function renderDrawer(
           animatingFileKeys={new Set()}
           drawerViewportRef={{ current: null }}
           openLightbox={vi.fn()}
-          hasStream={false}
-          streamUrl={null}
           unseenFileCount={0}
           activeTab="inbox"
           setActiveTab={vi.fn()}

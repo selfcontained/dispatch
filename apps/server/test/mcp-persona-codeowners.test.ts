@@ -156,7 +156,7 @@ function setup(parentChanges: Record<string, unknown> = {}) {
     pool: {} as any,
     agentManager: agentManager as any,
     publishUiEvent: vi.fn(),
-    withStreamFlag: (agent: any) => ({ ...agent, hasStream: false }),
+    projectAgentForClient: (agent: any) => ({ ...agent }),
   });
   return { parent, agentManager, handlers, checkout };
 }

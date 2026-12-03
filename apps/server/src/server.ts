@@ -105,7 +105,6 @@ import {
   pruneCacheExcept,
   unlinkCachedTarball,
 } from "./release-tarball-cache.js";
-import { StreamManager } from "./stream-manager.js";
 import { SlackNotifier } from "./notifications/slack.js";
 import { randomUUID } from "node:crypto";
 import { JobNotifier } from "./notifications/job-notifier.js";
@@ -541,49 +540,6 @@ const loginLinkStore = new LoginLinkStore();
 const jobService = new JobService(pool, agentManager, app.log, config);
 const templateService = new TemplateService(pool, agentManager, app.log);
 const jobNotifier = new JobNotifier(slackNotifier.app, app.log);
-const streamManager = new StreamManager(
-  (agentId, event) => {
-    uiEventBroker.publish(
-      event === "started"
-        ? { type: "stream.started", agentId }
-        : { type: "stream.stopped", agentId }
-    );
-  },
-  async (agentId, lastFrame, description) => {
-    const agent = await agentManager.getAgent(agentId);
-    if (!agent) return;
-
-    const filesDir = resolveFilesDir(agentId, agent.filesDir, config.filesRoot);
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const fileName = `stream-capture-${timestamp}.jpg`;
-    const type = detectFileType(lastFrame, fileName);
-    if (!type.ok) return;
-
-    await mkdir(filesDir, { recursive: true });
-    await writeFile(path.join(filesDir, fileName), lastFrame);
-
-    await pool.query(
-      `INSERT INTO files (agent_id, file_name, source, size_bytes, description,
-                          metadata, mime_type)
-       VALUES ($1, $2, 'stream', $3, $4, $5, $6)`,
-      [
-        agentId,
-        fileName,
-        lastFrame.length,
-        description,
-        fileMetadataFromBuffer(lastFrame),
-        type.mimeType,
-      ]
-    );
-
-    uiEventBroker.publish({ type: "files.changed", agentId });
-  },
-  async (agentId, port) => {
-    const agent = await agentManager.getAgent(agentId);
-    if (!agent) return undefined;
-    return appRunners.bind(agent).for(agent.placement).screencastEndpoint(port);
-  }
-);
 const AGENT_STATUS_RECONCILE_INTERVAL_MS = 30_000;
 let stopRetentionSweep: (() => void) | null = null;
 let stopSecretExpiry: (() => void) | null = null;
@@ -591,12 +547,9 @@ let stopSecretExpiry: (() => void) | null = null;
 const ICON_COLOR_KEY = "icon_color";
 const staticTheme = createStaticThemeRuntime(embeddedStaticFiles);
 
-function withStreamFlag<T extends AgentRecord>(
-  agent: T
-): T & { hasStream: boolean } {
+function projectAgentForClient<T extends AgentRecord>(agent: T): T {
   return agentForClient(
     agent,
-    streamManager.hasStream(agent.id),
     appRunners.for(agent.placement).describe().capabilities.ideOpen ?? false
   );
 }
@@ -647,10 +600,9 @@ const autoCheckRuntime = createAutoCheckRuntime({
 
 const agentLifecycleRuntime = createAgentLifecycleRuntime({
   agentManager,
-  streamManager,
   appLog: app.log,
   reconcileIntervalMs: AGENT_STATUS_RECONCILE_INTERVAL_MS,
-  withStreamFlag,
+  projectAgentForClient,
   publishUiEvent: (event) => uiEventBroker.publish(event),
   reconciliationTracker,
   onAgentsArchived: async (agentIds) => {
@@ -676,15 +628,12 @@ const serviceResources = new ServiceResources({
   artifactRoots: [config.filesRoot, config.agentStateRoot],
   sampleAgentSessions: () => agentManager.sampleAgentSessions(),
   getWorkloads: () => {
-    const streamMetrics = streamManager.getMetrics();
     const jobMetrics = jobService.getRuntimeMetrics();
     const gitMetrics = diffStatsRefresher.getMetrics();
     const uiMetrics = uiEventBroker.getMetrics();
     return {
       runningAgents: 0,
       sseClients: uiMetrics.clients,
-      streams: streamMetrics.streams,
-      streamViewers: streamMetrics.viewers,
       scheduledJobs: jobMetrics.scheduledJobs,
       jobMonitors: jobMetrics.activeMonitors,
       gitRefreshesInFlight: gitMetrics.inFlight,
@@ -718,7 +667,10 @@ const { injectAgentPrompt, enqueueAgentPrompt } = createPromptInjector(
 // coming up, an engine exiting, a restore at boot) reach the sidebar and the
 // Chat presence line through the same upsert the routes publish.
 agentManager.onAgentUpdated((agent) => {
-  uiEventBroker.publish({ type: "agent.upsert", agent: withStreamFlag(agent) });
+  uiEventBroker.publish({
+    type: "agent.upsert",
+    agent: projectAgentForClient(agent),
+  });
 });
 // A launched engine taught the server a new model list; open pickers refetch.
 agentManager.onModelsLearned((agentType) => {
@@ -727,7 +679,7 @@ agentManager.onModelsLearned((agentType) => {
 agentManager.onAgentCreated((agent) => {
   uiEventBroker.publish({
     type: "agent.upsert",
-    agent: withStreamFlag(agent),
+    agent: projectAgentForClient(agent),
   });
 });
 const authRuntime = createAuthRuntime({
@@ -933,7 +885,7 @@ const mcpHandlers = createMcpHandlers({
   templateService,
   slackNotifier,
   publishUiEvent: (event) => uiEventBroker.publish(event),
-  withStreamFlag,
+  projectAgentForClient,
   sendAgentPrompt: injectAgentPrompt,
   enqueueAgentPrompt,
   appLog: app.log,
@@ -998,7 +950,6 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
     autoCheckRuntime.stopScheduler();
     await pullRequests.stop();
     scheduledMessages.stop();
-    streamManager.stopAll();
     await Promise.race([
       jobService.shutdown(),
       new Promise((resolve) => setTimeout(resolve, 10_000)),
@@ -1207,7 +1158,7 @@ async function registerRoutes() {
   await registerTemplateRoutes(app, {
     templateService,
     publishUiEvent: (event) => uiEventBroker.publish(event),
-    withStreamFlag,
+    projectAgentForClient,
   });
 
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
@@ -1628,7 +1579,7 @@ async function registerRoutes() {
     brainStore,
   });
 
-  await registerTaskRoutes(app, { taskService, withStreamFlag });
+  await registerTaskRoutes(app, { taskService, projectAgentForClient });
 
   await registerActivityRoutes(app, {
     pool,
@@ -1727,14 +1678,8 @@ async function registerRoutes() {
     setFocusedAgent: (agentId) => focusTracker.setFocused(agentId),
     reportPresence: (sessionId, beat) =>
       presenceTracker.heartbeat(sessionId, beat),
-    withStreamFlag,
+    projectAgentForClient,
     handleAgentError,
-    startStream: (agentId, port) => streamManager.startStream(agentId, port),
-    stopStream: (agentId, description) =>
-      streamManager.stopStream(agentId, description),
-    hasStream: (agentId) => streamManager.hasStream(agentId),
-    addStreamViewer: (agentId, stream) =>
-      streamManager.addViewer(agentId, stream),
     diffStatsRefresher,
     observeCheckout: (agent) => checkoutObservers.observe(agent),
     pullRequests,
@@ -2085,7 +2030,6 @@ async function cleanupAppResources(): Promise<void> {
 
   await stage("additional-listeners", async () => closeAdditionalListeners?.());
   closeAdditionalListeners = undefined;
-  streamManager.stopAll();
   agentLifecycleRuntime.stopReconcileLoop();
   stopRetentionSweep?.();
   stopRetentionSweep = null;

@@ -5,9 +5,8 @@ import { runnerIdForPlacement } from "../runners/placement.js";
 /** API responses and SSE share this projection; launch metadata stays server-side. */
 export function agentForClient<T extends AgentRecord>(
   agent: T,
-  hasStream: boolean,
   ideOpen = false
-): T & { hasStream: boolean; ideOpen: boolean } {
+): T & { ideOpen: boolean } {
   const agentArgs: string[] = [];
   for (let index = 0; index < agent.agentArgs.length; index++) {
     if (agent.agentArgs[index] === PERSONA_CONTEXT_ARG) {
@@ -19,7 +18,6 @@ export function agentForClient<T extends AgentRecord>(
   return {
     ...agent,
     agentArgs,
-    hasStream,
     engineScope: { runnerId: runnerIdForPlacement(agent.placement) },
     runnerId: runnerIdForPlacement(agent.placement),
     ideOpen,

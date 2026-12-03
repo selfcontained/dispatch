@@ -6,7 +6,6 @@ export type RunnerAssets = {
   build: BuildIdentity;
   packageVersion: string;
   gitSha: string | null;
-  streamHelper: string;
 };
 export async function dispatchRunnerMode(
   argv: string[],
@@ -86,7 +85,7 @@ export async function dispatchRunnerMode(
     const { packageVersion } = assets;
     await runRunnerUpdateStage(argv.slice(1), { packageVersion });
   } else if (argv[0] === "remote-runner") {
-    const { streamHelper, packageVersion, gitSha } = assets;
+    const { packageVersion, gitSha } = assets;
     const embeddedBuild = assets.build;
     const { runRemoteRunner } = await workers.loadRunner();
     const { createRemoteWorkspacePreparation, createSessionCore } =
@@ -94,7 +93,7 @@ export async function dispatchRunnerMode(
     await runRemoteRunner(argv[1]!, {
       build: embeddedBuild,
       healthBuild: { version: packageVersion, revision: gitSha },
-      streamHelper,
+
       createWorkspacePreparation: createRemoteWorkspacePreparation,
       createSessions: createSessionCore,
     });

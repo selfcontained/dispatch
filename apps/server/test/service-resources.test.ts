@@ -38,8 +38,6 @@ function workloads(): WorkloadSnapshot {
   return {
     runningAgents: 0,
     sseClients: 0,
-    streams: 0,
-    streamViewers: 0,
     scheduledJobs: 0,
     jobMonitors: 0,
     gitRefreshesInFlight: 0,

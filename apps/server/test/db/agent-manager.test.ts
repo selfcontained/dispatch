@@ -1416,7 +1416,7 @@ describe("AgentManager", () => {
         pool,
         agentManager: manager,
         publishUiEvent: vi.fn(),
-        withStreamFlag: (agent) => ({ ...agent, hasStream: false }),
+        projectAgentForClient: (agent) => agent,
       } as Parameters<typeof createMcpHandlers>[0]);
       const input = {
         name: "existing",

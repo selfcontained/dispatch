@@ -55,7 +55,7 @@ export async function registerAgentCrudRoutes(
         return reply.code(400).send({ error: "Invalid project." });
       try {
         return {
-          agent: deps.withStreamFlag(
+          agent: deps.projectAgentForClient(
             await deps.agentManager.setProject(
               request.params.id,
               id as string | null
@@ -69,7 +69,7 @@ export async function registerAgentCrudRoutes(
   );
   app.get("/api/v1/agents", async () => {
     const agents = await deps.agentManager.listAgents();
-    return { agents: agents.map(deps.withStreamFlag) };
+    return { agents: agents.map(deps.projectAgentForClient) };
   });
 
   // One historical identity. Compute the seat against archived lineage too,
@@ -142,7 +142,7 @@ export async function registerAgentCrudRoutes(
     if (!agent) {
       return reply.code(404).send({ error: "Agent not found." });
     }
-    return { agent: deps.withStreamFlag(agent) };
+    return { agent: deps.projectAgentForClient(agent) };
   });
 
   app.get("/api/v1/agents/:id/repo-icon", async (request, reply) => {
@@ -518,9 +518,11 @@ export async function registerAgentCrudRoutes(
         );
         deps.publishUiEvent({
           type: "agent.upsert",
-          agent: deps.withStreamFlag(agent),
+          agent: deps.projectAgentForClient(agent),
         });
-        return reply.code(201).send({ agent: deps.withStreamFlag(agent) });
+        return reply
+          .code(201)
+          .send({ agent: deps.projectAgentForClient(agent) });
       } finally {
         releaseTask?.();
       }
@@ -565,7 +567,7 @@ export async function registerAgentCrudRoutes(
       );
       deps.publishUiEvent({
         type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
+        agent: deps.projectAgentForClient(agent),
       });
 
       const agentId = params.id;
@@ -573,7 +575,7 @@ export async function registerAgentCrudRoutes(
         onPhaseChange: (updated) => {
           deps.publishUiEvent({
             type: "agent.upsert",
-            agent: deps.withStreamFlag(updated),
+            agent: deps.projectAgentForClient(updated),
           });
         },
         onComplete: (deletedIds) => {

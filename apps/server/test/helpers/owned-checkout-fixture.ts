@@ -28,7 +28,6 @@ import {
   runnerStorageKey,
 } from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
 import type { SessionProcesses } from "../../../../packages/runner/src/workload/agents/remote/session-processes.js";
-import { streamHelper } from "./stream-helper.js";
 
 export function ownerEvidence(owners: CodeownersConfig | null) {
   return buildMergeRiskEvidence({
@@ -165,7 +164,7 @@ export async function ownedCheckoutFixture(
     createSessionSupervisor(
       {
         state,
-        streamHelper,
+
         sessions: createSessionCore,
         build: { version: "test", revision: "a".repeat(40) },
         uid: process.getuid!(),

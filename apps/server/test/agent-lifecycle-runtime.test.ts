@@ -10,10 +10,6 @@ function makeDeps(overrides: Record<string, unknown> = {}) {
       reconcileAgentStatuses: vi.fn().mockResolvedValue([]),
       ...((overrides.agentManager as Record<string, unknown>) ?? {}),
     },
-    streamManager: {
-      stopStream: vi.fn(),
-      ...((overrides.streamManager as Record<string, unknown>) ?? {}),
-    },
     appLog: {
       warn: vi.fn(),
       error: vi.fn(),
@@ -21,9 +17,8 @@ function makeDeps(overrides: Record<string, unknown> = {}) {
     },
     reconcileIntervalMs: 60_000,
     onAgentsArchived: (overrides.onAgentsArchived as never) ?? undefined,
-    withStreamFlag: vi.fn(
-      (agent: Record<string, unknown>) =>
-        ({ ...agent, hasStream: false }) as never
+    projectAgentForClient: vi.fn(
+      (agent: Record<string, unknown>) => ({ ...agent }) as never
     ),
     publishUiEvent: vi.fn(),
   };
@@ -85,7 +80,7 @@ describe("createAgentLifecycleRuntime", () => {
       expect(agent).toMatchObject({ id: "agt_1" });
       expect(deps.publishUiEvent).toHaveBeenCalledWith({
         type: "agent.upsert",
-        agent: expect.objectContaining({ id: "agt_1", hasStream: false }),
+        agent: expect.objectContaining({ id: "agt_1" }),
       });
       expect(deps.agentManager.executeArchive).toHaveBeenCalled();
     });
@@ -180,7 +175,7 @@ describe("createAgentLifecycleRuntime", () => {
 
       expect(deps.publishUiEvent).toHaveBeenCalledWith({
         type: "agent.upsert",
-        agent: expect.objectContaining({ id: "agt_1", hasStream: false }),
+        agent: expect.objectContaining({ id: "agt_1" }),
       });
     });
 
@@ -461,8 +456,6 @@ describe("createAgentLifecycleRuntime", () => {
 
       capturedOnComplete(["agt_5", "agt_5_child"]);
 
-      expect(deps.streamManager.stopStream).toHaveBeenCalledWith("agt_5");
-      expect(deps.streamManager.stopStream).toHaveBeenCalledWith("agt_5_child");
       expect(deps.publishUiEvent).toHaveBeenCalledWith({
         type: "agent.deleted",
         agentId: "agt_5",
@@ -556,8 +549,6 @@ describe("createAgentLifecycleRuntime", () => {
       const rt = createAgentLifecycleRuntime(deps as never);
       rt.onArchivedAgentsDeleted(["agt_a", "agt_b"]);
 
-      expect(deps.streamManager.stopStream).toHaveBeenCalledWith("agt_a");
-      expect(deps.streamManager.stopStream).toHaveBeenCalledWith("agt_b");
       expect(deps.publishUiEvent).toHaveBeenCalledWith({
         type: "agent.deleted",
         agentId: "agt_a",

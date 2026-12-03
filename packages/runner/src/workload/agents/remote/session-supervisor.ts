@@ -123,7 +123,7 @@ type SupervisorOptions = {
   /** The session core, injected by the runner entry. */
   sessions: SessionCoreFactory;
   state: string;
-  streamHelper: string;
+
   uid: number;
   gid: number;
   ca: string;
@@ -233,14 +233,12 @@ export async function createSessionSupervisor(
   const logs = path.join(bindings, "logs");
   const sessions = path.join(storage, "sessions");
   const cache = path.join(storage, "repositories");
-  const helperBin = path.join(storage, "bin");
   try {
     for (const [root, mode] of [
       [logs, 0o700],
       [hostRoot, 0o711],
       [sessions, checkoutAncestorMode],
       [cache, 0o711],
-      [helperBin, 0o755],
     ] as const) {
       await mkdir(root, { mode, recursive: true });
       await ownedDirectory(
@@ -249,8 +247,15 @@ export async function createSessionSupervisor(
         root === sessions ? config.gid : undefined
       );
     }
-    const streamHelper = path.join(helperBin, "dispatch-stream");
-    await writePrivateState(streamHelper, config.streamHelper, 0o755);
+    // Remove the retired browser-stream helper from pre-upgrade state. Never
+    // traverse a replaced helper directory while cleaning up an old install.
+    const retiredHelperDir = path.join(storage, "bin");
+    try {
+      await ownedDirectory(retiredHelperDir, 0o755);
+      await rm(path.join(retiredHelperDir, "dispatch-stream"), { force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     // Idle hosts can survive an upgrade. Repair existing protected parents
     // before those hosts resume work, leaving workload-owned scratch alone.
     for (const key of await readdir(sessions)) {
@@ -904,7 +909,7 @@ export async function createSessionSupervisor(
       },
       {
         filesDir: files,
-        helperBin,
+        helperBin: "",
         home: env.HOME,
         mcpOrigin: mcpUrl?.origin,
         mcpCaFile: mcpCaPath,

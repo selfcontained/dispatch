@@ -90,9 +90,6 @@
           "ideOpen": {
             "optional": "boolean"
           },
-          "browserScreencast": {
-            "optional": "boolean"
-          },
           "updateMode": {
             "optional": "string"
           },
@@ -177,9 +174,6 @@
                 "optional": "boolean"
               },
               "ideOpen": {
-                "optional": "boolean"
-              },
-              "browserScreencast": {
                 "optional": "boolean"
               },
               "updateMode": {

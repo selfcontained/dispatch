@@ -107,9 +107,7 @@ function classifyErrorCode(message: string): number {
 type TemplateRouteDeps = {
   templateService: TemplateService;
   publishUiEvent: PublishUiEvent;
-  withStreamFlag: <T extends AgentRecord>(
-    agent: T
-  ) => T & { hasStream: boolean };
+  projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
 };
 
 export async function registerTemplateRoutes(
@@ -306,9 +304,9 @@ export async function registerTemplateRoutes(
         });
         deps.publishUiEvent({
           type: "agent.upsert",
-          agent: deps.withStreamFlag(result.agent),
+          agent: deps.projectAgentForClient(result.agent),
         });
-        return { agent: deps.withStreamFlag(result.agent) };
+        return { agent: deps.projectAgentForClient(result.agent) };
       } catch (error) {
         const message = errorMessage(error);
         return reply.code(classifyErrorCode(message)).send({ error: message });

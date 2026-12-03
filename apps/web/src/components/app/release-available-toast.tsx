@@ -1,3 +1,4 @@
+import { v2UpdateWarning } from "./release-utils";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AppVersionInfo } from "./release-utils";
@@ -92,6 +93,7 @@ export function ReleaseAvailableToast(): null {
     // one, so re-renders don't flicker.
     toast.info(`Dispatch ${tag} is available.`, {
       id: toastId,
+      description: tag?.includes("-beta.") ? v2UpdateWarning : undefined,
       duration: Infinity,
       icon: ArrowDownToLine,
       action: {

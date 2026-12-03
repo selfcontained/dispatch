@@ -94,9 +94,12 @@ export function useReleaseAdminData(
         const res = await fetch("/api/v1/releases");
         if (res.ok) {
           const data = (await res.json()) as { releases: GitHubRelease[] };
-          setReleases(data.releases);
+          const plainReleases = data.releases.filter(({ tag }) =>
+            /^v\d+\.\d+\.\d+$/.test(tag)
+          );
+          setReleases(plainReleases);
           setReleasesError(undefined);
-          return data.releases;
+          return plainReleases;
         }
         if (!quiet)
           setReleasesError(

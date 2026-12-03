@@ -174,6 +174,28 @@ describe("deriveCurrentTag chain", () => {
 });
 
 describe("channel and latest-tag selection", () => {
+  it.each([
+    ["stable", "v1.8.2"],
+    ["preview", "v1.8.3"],
+    ["v2", "v1.8.3"],
+  ])("selects an eligible release for %s", async (channel, latestTag) => {
+    getSettingMock.mockResolvedValue(channel);
+    stubCommands({
+      ghReleases: [
+        { tagName: "v1.8.3", isPrerelease: true },
+        { tagName: "v2.0.0-beta.2", isPrerelease: true },
+        { tagName: "v1.8.2", isPrerelease: false },
+        { tagName: "v2.0.0-beta.10", isPrerelease: true },
+      ],
+    });
+    const result = await computeReleaseInfo(makeDeps());
+    expectOk(result);
+    expect(result.snapshot).toMatchObject({
+      latestTag,
+      absoluteLatestTag: "v1.8.3",
+      channel,
+    });
+  });
   const releases: GhRelease[] = [
     { tagName: "v2.0.0-beta.4", isPrerelease: true },
     { tagName: "v0.19.0", isPrerelease: true },

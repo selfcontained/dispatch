@@ -135,18 +135,6 @@ type UiEvent =
   | StreamReadEvent
   | SharedUiEvent;
 
-function patchAgentHasStream(
-  queryClient: ReturnType<typeof useQueryClient>,
-  agentId: string,
-  hasStream: boolean
-): void {
-  queryClient.setQueryData<Agent[]>(["agents"], (old) =>
-    old?.map((a) =>
-      a.id === agentId && a.hasStream !== hasStream ? { ...a, hasStream } : a
-    )
-  );
-}
-
 export function applyDiffStateChanged(
   queryClient: QueryClient,
   agentId: string,
@@ -825,16 +813,6 @@ export function useSSE(authState: AuthState): void {
             queryKey: FILE_ITEM_QUERY_PREFIX,
           });
           invalidateStreamFeed(queryClient, payload.agentId);
-          return;
-        }
-
-        if (payload.type === "stream.started") {
-          patchAgentHasStream(queryClient, payload.agentId, true);
-          return;
-        }
-
-        if (payload.type === "stream.stopped") {
-          patchAgentHasStream(queryClient, payload.agentId, false);
           return;
         }
 

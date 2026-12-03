@@ -389,6 +389,27 @@ describe("release metadata route handling", () => {
     expect(kept.json()).toEqual({ channel: "preview" });
   });
 
+  it.each(["stable", "preview", "v2"])(
+    "rejects beta targets on a plain build regardless of the saved channel (%s)",
+    async (channel) => {
+      const headers = { cookie: sessionCookie };
+      const saved = await ctx.app.inject({
+        method: "POST",
+        url: "/api/v1/release/channel",
+        headers,
+        payload: { channel },
+      });
+      expect(saved.statusCode).toBe(channel === "v2" ? 400 : 200);
+      const result = await ctx.app.inject({
+        method: "POST",
+        url: "/api/v1/release/update",
+        headers,
+        payload: { tag: "v2.0.0-beta.12" },
+      });
+      expect(result.statusCode).toBe(400);
+    }
+  );
+
   describe("release-creation / update independence", () => {
     afterEach(() => {
       vi.unstubAllEnvs();

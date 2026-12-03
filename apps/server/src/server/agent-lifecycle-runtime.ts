@@ -1,19 +1,15 @@
 import type { FastifyBaseLogger } from "fastify";
 
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
-import type { StreamManager } from "../stream-manager.js";
 import type { SubsystemTracker } from "../observability/subsystem-tracker.js";
 import type { JobService } from "../jobs/service.js";
 import type { PublishUiEvent } from "./ui-events.js";
 
 type CreateAgentLifecycleRuntimeDeps = {
   agentManager: AgentManager;
-  streamManager: StreamManager;
   appLog: FastifyBaseLogger;
   reconcileIntervalMs: number;
-  withStreamFlag: <T extends AgentRecord>(
-    agent: T
-  ) => T & { hasStream: boolean };
+  projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
   publishUiEvent: PublishUiEvent;
   reconciliationTracker?: SubsystemTracker;
   onAgentsArchived?: (agentIds: string[]) => Promise<void>;
@@ -24,10 +20,9 @@ export function createAgentLifecycleRuntime(
 ) {
   const {
     agentManager,
-    streamManager,
     appLog,
     reconcileIntervalMs,
-    withStreamFlag,
+    projectAgentForClient,
     publishUiEvent,
   } = deps;
 
@@ -75,7 +70,10 @@ export function createAgentLifecycleRuntime(
       opts: { startAfter?: () => Promise<void> } = {}
     ): Promise<AgentRecord> {
       const agent = await agentManager.beginArchive(agentId, cleanupWorktree);
-      publishUiEvent({ type: "agent.upsert", agent: withStreamFlag(agent) });
+      publishUiEvent({
+        type: "agent.upsert",
+        agent: projectAgentForClient(agent),
+      });
       trackArchive(
         agentId,
         (async () => {
@@ -84,7 +82,7 @@ export function createAgentLifecycleRuntime(
             onPhaseChange: (updated) => {
               publishUiEvent({
                 type: "agent.upsert",
-                agent: withStreamFlag(updated),
+                agent: projectAgentForClient(updated),
               });
             },
             onComplete: (deletedIds) =>
@@ -102,13 +100,13 @@ export function createAgentLifecycleRuntime(
         const agent = await agentManager.beginArchive(agentId, "auto");
         publishUiEvent({
           type: "agent.upsert",
-          agent: withStreamFlag(agent),
+          agent: projectAgentForClient(agent),
         });
         const archivePromise = agentManager.executeArchive(agentId, {
           onPhaseChange: (updated) => {
             publishUiEvent({
               type: "agent.upsert",
-              agent: withStreamFlag(updated),
+              agent: projectAgentForClient(updated),
             });
           },
           onComplete: (deletedIds) => {
@@ -185,18 +183,17 @@ export function createAgentLifecycleRuntime(
             );
             publishUiEvent({
               type: "agent.upsert",
-              agent: withStreamFlag(agent),
+              agent: projectAgentForClient(agent),
             });
             const archivePromise = agentManager.executeArchive(agent.id, {
               onPhaseChange: (updated) => {
                 publishUiEvent({
                   type: "agent.upsert",
-                  agent: withStreamFlag(updated),
+                  agent: projectAgentForClient(updated),
                 });
               },
               onComplete: (deletedIds) => {
                 for (const deletedId of deletedIds) {
-                  streamManager.stopStream(deletedId);
                   publishUiEvent({
                     type: "agent.deleted",
                     agentId: deletedId,
@@ -219,7 +216,7 @@ export function createAgentLifecycleRuntime(
             );
             publishUiEvent({
               type: "agent.upsert",
-              agent: withStreamFlag(agent),
+              agent: projectAgentForClient(agent),
             });
           }
         }
@@ -232,7 +229,6 @@ export function createAgentLifecycleRuntime(
 
     onArchivedAgentsDeleted(deletedIds: string[]): void {
       for (const deletedId of deletedIds) {
-        streamManager.stopStream(deletedId);
         publishUiEvent({
           type: "agent.deleted",
           agentId: deletedId,
@@ -285,7 +281,7 @@ export function createAgentLifecycleRuntime(
               onPhaseChange: (updated) =>
                 publishUiEvent({
                   type: "agent.upsert",
-                  agent: withStreamFlag(updated),
+                  agent: projectAgentForClient(updated),
                 }),
               onComplete: (deletedIds) =>
                 this.onArchivedAgentsDeleted(deletedIds),

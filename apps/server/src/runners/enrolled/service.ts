@@ -1512,8 +1512,7 @@ export class RemoteRunnerService {
           .map(({ id }) => id),
         capabilities: {
           ...seen?.description.capabilities,
-          // This transport has no browser/IDE forwarding operations.
-          browserScreencast: false,
+          // This transport has no IDE forwarding operation.
           ideOpen: false,
           ...(advert && { selfUpdate: advert }),
           sources: seen?.description.capabilities.sources ?? {

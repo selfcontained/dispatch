@@ -55,8 +55,6 @@ export type CheckoutCommandRunners = RunnerDirectoryPorts | CheckoutDirectory;
 
 /** What the composition supplies with each runner, by its own rules. */
 export type RunnerComposition = {
-  /** Only a transport that reaches this runner's own browser supplies an endpoint. */
-  screencastEndpoint(port: number): string | undefined;
   settings: RunnerSettings;
 };
 
@@ -111,7 +109,6 @@ function localDescription(): RunnerDescription {
       revoke: false,
       rename: false,
       ideOpen: true,
-      browserScreencast: true,
       updateMode: "with-dispatch",
     },
   };
@@ -213,7 +210,6 @@ export function runnerDirectory(
         return Object.assign(
           createLocalCheckoutRunner(boundAgent, localDescription(), child?.()),
           {
-            screencastEndpoint: (port: number) => `http://127.0.0.1:${port}`,
             settings: localRunnerSettings,
           }
         );
@@ -235,7 +231,7 @@ export function runnerDirectory(
               engines: [],
               capabilities: {},
             };
-            // The operation-channel transport cannot forward CDP or launch an IDE.
+            // The operation-channel transport cannot launch an IDE.
             // A peer advertisement cannot grant access to controller-local tools.
             return {
               ...description,
@@ -245,14 +241,12 @@ export function runnerDirectory(
               ),
               capabilities: {
                 ...description.capabilities,
-                browserScreencast: false,
                 ideOpen: false,
               },
             };
           }
         ),
         {
-          screencastEndpoint: () => undefined,
           settings: enrolledRunnerSettings(runnerIdToWire(id)),
         }
       );

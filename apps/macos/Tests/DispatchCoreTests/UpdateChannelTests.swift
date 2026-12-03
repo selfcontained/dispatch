@@ -22,6 +22,10 @@ final class UpdateChannelTests: XCTestCase {
     }
 
     func testOnlyPreviewAllowsTheTaggedChannel() {
+        XCTAssertEqual(UpdateChannel.v2.sparkleChannels, [])
+        XCTAssertEqual(UpdateChannel.v2.feedURLString(v2Feed: "beta-feed"), "beta-feed")
+        XCTAssertNil(UpdateChannel.preview.feedURLString(v2Feed: "beta-feed"))
+        XCTAssertNil(UpdateChannel.stable.feedURLString(v2Feed: "beta-feed"))
         XCTAssertEqual(UpdateChannel.preview.sparkleChannels, ["preview"])
         XCTAssertEqual(UpdateChannel.stable.sparkleChannels, [])
     }

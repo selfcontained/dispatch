@@ -1,6 +1,5 @@
 import { enrolledWorkspace } from "../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
 import { enrolledSessions } from "../../../packages/runner/src/workload/agents/remote/session-operations.js";
-import { streamHelper } from "./helpers/stream-helper.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -264,7 +263,7 @@ describe("runner session supervision", () => {
     supervisor = await createSessionSupervisor(
       {
         state,
-        streamHelper,
+
         build,
         uid: process.getuid!(),
         gid: process.getgid!(),
@@ -374,13 +373,13 @@ describe("runner session supervision", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("installs the repository stream helper byte for byte with executable mode", async () => {
+  it("removes the retired browser helper from existing private state", async () => {
+    const bin = path.join(state, "bin");
+    const retired = path.join(bin, "dispatch-stream");
+    await mkdir(bin, { recursive: true });
+    await writeFile(retired, "retired helper", { mode: 0o755 });
     await start();
-    const installed = path.join(state, "bin", "dispatch-stream");
-    expect(await readFile(installed)).toEqual(
-      await readFile(new URL("../../../bin/dispatch-stream", import.meta.url))
-    );
-    expect((await stat(installed)).mode & 0o777).toBe(0o755);
+    await expect(stat(retired)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("finishes terminal readiness before the worker exits using only standard pipes", async () => {
@@ -960,7 +959,7 @@ describe("runner session supervision", () => {
     await expect(startHost(recovered, launch())).rejects.toThrow("archived");
   });
 
-  it("delivers 1 MiB of first text and exposes Dispatch helpers on PATH", async () => {
+  it("delivers 1 MiB of first text through the private context file", async () => {
     const command = launch();
     const context = "🙂".repeat((1024 * 1024) / 4);
     const runner = await start();
@@ -977,18 +976,6 @@ describe("runner session supervision", () => {
     expect(payload.personaContext).toContain(JSON.stringify(file));
     expect(await readFile(file, "utf8")).toBe(context);
     expect((await stat(file)).mode & 0o777).toBe(0o600);
-    const env = buildHostEnv(payload, dir, hostSearchPath, {
-      HOME: root,
-      PATH: "/usr/bin:/bin",
-    });
-    const helper = path.join(payload.pathPrefix[0]!, "dispatch-stream");
-    expect((await stat(helper)).mode & 0o777).toBe(0o755);
-    const { stdout } = await promisify(execFile)(
-      "dispatch-stream",
-      ["--help"],
-      { env }
-    );
-    expect(stdout).toContain("dispatch-stream start --playwright");
   });
 
   it("keeps shared files through stop/start, restart, update resume and reconciliation until discard", async () => {

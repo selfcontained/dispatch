@@ -88,7 +88,7 @@ it.each(cases)(
             executeArchive: (id: string, callbacks: typeof f.callbacks) =>
               executeArchive(f.deps, id, callbacks),
           },
-          withStreamFlag: (agent: unknown) => agent,
+          projectAgentForClient: (agent: unknown) => agent,
           publishUiEvent: () => {},
           onArchivedAgentsDeleted: () => {},
           onArchiveError: (_id: string, error: unknown) => f.errors.push(error),

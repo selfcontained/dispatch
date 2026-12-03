@@ -23,7 +23,7 @@ function createRouteHarness(listAgents: () => Promise<any[]>) {
     appLog: { warn: vi.fn() },
     subscribeUiEvents: (stream) => broker.subscribe(stream),
     sendUiSnapshot,
-    withStreamFlag: (agent) => agentForClient(agent, false),
+    projectAgentForClient: (agent) => agentForClient(agent),
   } as any).then(() => ({
     broker,
     sendUiSnapshot,
@@ -83,7 +83,7 @@ describe("GET /api/v1/events", () => {
       await harness.handler(request, reply);
       harness.broker.publish({
         type: "agent.upsert",
-        agent: agentForClient(agent, true),
+        agent: agentForClient(agent),
       });
       const wire = reply.raw.write.mock.calls
         .map(([chunk]) => String(chunk))

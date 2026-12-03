@@ -605,32 +605,6 @@ describe("AgentsView file navigation", () => {
 });
 
 describe("AgentsView drawer", () => {
-  it("opens the sidebar when the focused agent starts streaming", () => {
-    Object.assign(H.state, {
-      agents: [makeAgent({ id: "a1", hasStream: false })],
-      validatedSelectedAgentId: "a1",
-    });
-    const { rerender, props } = mount();
-    expect(H.state.setDrawerOpen).not.toHaveBeenCalled();
-
-    H.state.agents = [makeAgent({ id: "a1", hasStream: true })];
-    rerender(tree("/agents/a1", props));
-
-    expect(H.state.setDrawerOpen).toHaveBeenCalledWith(true);
-  });
-
-  it("does not re-open the sidebar for a stream that was already running", () => {
-    Object.assign(H.state, {
-      agents: [makeAgent({ id: "a1", hasStream: true })],
-      validatedSelectedAgentId: "a1",
-    });
-    mount();
-
-    expect(H.state.setDrawerOpen).not.toHaveBeenCalled();
-    expect(propsOf("Drawer").hasStream).toBe(true);
-    expect(propsOf("Drawer").streamUrl).toBe("/api/v1/agents/a1/stream");
-  });
-
   it("keeps the sidebar shut when no agent is selected", () => {
     Object.assign(H.state, {
       agents: [],
@@ -640,7 +614,6 @@ describe("AgentsView drawer", () => {
     mount({ path: "/agents" });
 
     expect(propsOf("Drawer").drawerOpen).toBe(false);
-    expect(propsOf("Drawer").streamUrl).toBeNull();
   });
 });
 

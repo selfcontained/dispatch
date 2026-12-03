@@ -43,16 +43,9 @@ type LenientAgentField =
   | "templateId"
   | "cliSessionId";
 
-/**
- * An agent as it arrives over the wire. Both the `snapshot` and
- * `agent.upsert` payloads are `AgentRecord` enriched with `hasStream` by
- * `withStreamFlag` (apps/server/src/server.ts), which is why that field is
- * declared here rather than on the shared `AgentRecord` itself.
- */
+/** Agent wire payload with optional client fields. */
 export type Agent = Omit<AgentRecord, LenientAgentField> &
-  Partial<Pick<AgentRecord, LenientAgentField>> & {
-    hasStream?: boolean;
-  };
+  Partial<Pick<AgentRecord, LenientAgentField>> & {};
 
 export type FileItem = {
   id: number;

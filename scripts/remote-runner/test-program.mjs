@@ -1,7 +1,7 @@
 // Exercise both entry points with an empty home and no enrolled service.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,34 +66,6 @@ try {
     [["runner-terminal", dir], "", /"ready"/],
     [["runner-terminal", dir, "80", "24"], "", /"cwd"/],
   ];
-  const assetFixture = fileURLToPath(
-    new URL(
-      "../../packages/runner/test/fixtures/program-assets.ts",
-      import.meta.url
-    )
-  );
-  const helper = readFileSync(
-    new URL("../../bin/dispatch-stream", import.meta.url)
-  );
-  const assetBinary = path.join(dir, "assets");
-  assert.equal(
-    spawnSync(bun, [
-      "build",
-      "--compile",
-      assetFixture,
-      "--outfile",
-      assetBinary,
-    ]).status,
-    0
-  );
-  for (const [command, args] of [
-    [bun, [assetFixture]],
-    [assetBinary, []],
-  ]) {
-    const result = spawnSync(command, args, { cwd: dir, env });
-    assert.equal(result.status, 0);
-    assert.deepEqual(result.stdout, helper);
-  }
   const launcher = fileURLToPath(
     new URL(
       "../../packages/runner/test/fixtures/program-local.ts",

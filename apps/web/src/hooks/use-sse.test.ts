@@ -1485,37 +1485,6 @@ describe("useSSE message handling", () => {
     );
   });
 
-  it("flips hasStream on the streaming agent only", () => {
-    const { queryClient, emit } = renderMessages();
-    queryClient.setQueryData<Agent[]>(
-      ["agents"],
-      [
-        { ...agent("a1"), hasStream: false } as Agent,
-        { ...agent("a2"), hasStream: false } as Agent,
-      ]
-    );
-
-    emit({ type: "stream.started", agentId: "a1" });
-    expect(
-      queryClient
-        .getQueryData<Agent[]>(["agents"])
-        ?.map((a) => [a.id, a.hasStream])
-    ).toEqual([
-      ["a1", true],
-      ["a2", false],
-    ]);
-
-    emit({ type: "stream.stopped", agentId: "a1" });
-    expect(
-      queryClient
-        .getQueryData<Agent[]>(["agents"])
-        ?.map((a) => [a.id, a.hasStream])
-    ).toEqual([
-      ["a1", false],
-      ["a2", false],
-    ]);
-  });
-
   it("marks seen only the files named in the event", () => {
     const { queryClient, emit } = renderMessages();
     const file = (name: string, updatedAt: string): FileItem => ({

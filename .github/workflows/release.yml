@@ -132,7 +132,7 @@ jobs:
             git checkout -B "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"
 
             mkdir -p release-notes
-            PREV_TAG=$(git tag --sort=-version:refname | head -n 1)
+            PREV_TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found {print; found=1}')
             NEW_VERSION=$(npm version ${{ inputs.version }} --no-git-tag-version)
             pnpm -r exec npm version ${{ inputs.version }} --no-git-tag-version
 

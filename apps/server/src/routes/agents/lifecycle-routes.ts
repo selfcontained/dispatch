@@ -64,9 +64,9 @@ export async function registerAgentLifecycleRoutes(
       }
       deps.publishUiEvent({
         type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
+        agent: deps.projectAgentForClient(agent),
       });
-      return { agent: deps.withStreamFlag(agent) };
+      return { agent: deps.projectAgentForClient(agent) };
     } catch (error) {
       return deps.handleAgentError(reply, error);
     }
@@ -96,7 +96,7 @@ export async function registerAgentLifecycleRoutes(
         path,
         baseBranch,
       });
-      return { agent: deps.withStreamFlag(agent) };
+      return { agent: deps.projectAgentForClient(agent) };
     } catch (error) {
       return deps.handleAgentError(reply, error);
     }
@@ -123,7 +123,7 @@ export async function registerAgentLifecycleRoutes(
       if (agent) {
         deps.publishUiEvent({
           type: "agent.upsert",
-          agent: deps.withStreamFlag(agent),
+          agent: deps.projectAgentForClient(agent),
         });
       }
       return { ok: true };
@@ -153,9 +153,9 @@ export async function registerAgentLifecycleRoutes(
       const agent = await deps.agentManager.startAgent(id);
       deps.publishUiEvent({
         type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
+        agent: deps.projectAgentForClient(agent),
       });
-      return { agent: deps.withStreamFlag(agent) };
+      return { agent: deps.projectAgentForClient(agent) };
     } catch (error) {
       return deps.handleAgentError(reply, error);
     }
@@ -183,9 +183,9 @@ export async function registerAgentLifecycleRoutes(
       });
       deps.publishUiEvent({
         type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
+        agent: deps.projectAgentForClient(agent),
       });
-      return { agent: deps.withStreamFlag(agent) };
+      return { agent: deps.projectAgentForClient(agent) };
     } catch (error) {
       return deps.handleAgentError(reply, error);
     }
@@ -211,9 +211,9 @@ export async function registerAgentLifecycleRoutes(
       const agent = await deps.agentManager.renameAgent(id, body.name);
       deps.publishUiEvent({
         type: "agent.upsert",
-        agent: deps.withStreamFlag(agent),
+        agent: deps.projectAgentForClient(agent),
       });
-      return { agent: deps.withStreamFlag(agent) };
+      return { agent: deps.projectAgentForClient(agent) };
     } catch (error) {
       return deps.handleAgentError(reply, error);
     }

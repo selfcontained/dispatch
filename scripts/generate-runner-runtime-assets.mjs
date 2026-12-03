@@ -4,10 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const rootPackageJson = path.join(repoRoot, "package.json");
-const streamHelper = readFileSync(
-  path.join(repoRoot, "bin", "dispatch-stream"),
-  "utf8"
-);
 const packageVersion = (() => {
   const parsed = JSON.parse(readFileSync(rootPackageJson, "utf8"));
   if (typeof parsed.version !== "string" || !parsed.version.trim()) {
@@ -49,7 +45,6 @@ export const runnerAssets = {
   packageVersion,
   gitSha,
   buildRevision,
-  streamHelper,
 };
 const dir = path.join(repoRoot, "packages/runner/src/generated");
 mkdirSync(dir, { recursive: true });

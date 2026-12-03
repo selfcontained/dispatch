@@ -33,6 +33,21 @@ function renderList(active: boolean) {
 }
 
 describe("FileCardList", () => {
+  it("renders historical stream captures as ordinary shared images", () => {
+    render(
+      <FileCardList
+        files={[{ ...image("capture.png"), source: "stream" }]}
+        animatingFileKeys={new Set()}
+        openLightbox={() => {}}
+        active
+      />
+    );
+    expect(screen.getByAltText("capture.png").getAttribute("src")).toContain(
+      "capture.png"
+    );
+    expect(screen.queryByText("Stream recording")).toBeNull();
+  });
+
   it("renders no image src while the Files tab is inactive", () => {
     renderList(false);
     const images = screen.getAllByRole("img");

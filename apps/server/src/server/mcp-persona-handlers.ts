@@ -43,7 +43,7 @@ export type CreatePersonaHandlersDeps = {
   pool: Pool;
   agentManager: AgentManager;
   publishUiEvent: PublishUiEvent;
-  withStreamFlag: (agent: AgentRecord) => AgentRecord & { hasStream: boolean };
+  projectAgentForClient: (agent: AgentRecord) => AgentRecord;
 };
 
 export async function readSessionOwnerRules(
@@ -86,7 +86,7 @@ export type PreparedPersonaLaunch = {
  * briefing. Task personas use the ordinary agent launch path.
  */
 export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
-  const { pool, agentManager, publishUiEvent, withStreamFlag } = deps;
+  const { pool, agentManager, publishUiEvent, projectAgentForClient } = deps;
 
   async function preparePersonaLaunch(
     parent: AgentRecord,
@@ -218,7 +218,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     const fresh = await agentManager.getAgent(agent.id);
     publishUiEvent({
       type: "agent.upsert",
-      agent: withStreamFlag(fresh ?? agent),
+      agent: projectAgentForClient(fresh ?? agent),
     });
     return {
       agentId: agent.id,
