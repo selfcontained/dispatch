@@ -131,9 +131,11 @@ export async function computeReleaseInfo(
           (plainReleaseTag.test(release.tag) ||
             (beta && betaReleaseTag.test(release.tag)))
       );
+      absoluteLatestTag =
+        artifactReleases.find((release) => plainReleaseTag.test(release.tag))
+          ?.tag ?? null;
       if (beta)
         artifactReleases.sort((a, b) => compareReleaseTags(b.tag, a.tag));
-      absoluteLatestTag = artifactReleases[0]?.tag ?? null;
       latestTag =
         channel === "stable"
           ? (artifactReleases.find((r) => !r.prerelease)?.tag ?? null)

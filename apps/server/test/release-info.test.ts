@@ -372,6 +372,24 @@ describe("resolveReleaseChannel", () => {
 });
 
 describe("beta release selection", () => {
+  it("keeps the newest plain release as the admin comparison base", async () => {
+    stubCommands({
+      ghReleases: [
+        { tagName: "v2.0.0-beta.4", isPrerelease: true },
+        { tagName: "v1.8.9", isPrerelease: true },
+        { tagName: "v1.8.8", isPrerelease: false },
+      ],
+    });
+    const result = await computeReleaseInfo(
+      makeDeps({ getAppVersionInfo: async () => ({ version: "2.0.0-beta.3" }) })
+    );
+    expectOk(result);
+    expect(result.snapshot).toMatchObject({
+      latestTag: "v2.0.0-beta.4",
+      absoluteLatestTag: "v1.8.9",
+    });
+  });
+
   it.each([
     [
       "stable",
