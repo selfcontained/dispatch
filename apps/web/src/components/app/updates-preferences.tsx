@@ -41,7 +41,7 @@ export function UpdatesPreferences({
         status={channelStatus}
       >
         {channel === "v2" ? (
-          <span className="text-sm font-medium">v2 beta</span>
+          <span className="text-body-sm font-medium">v2 beta</span>
         ) : (
           <SegmentedControl
             aria-label="Release channel"

@@ -15,6 +15,7 @@ const FORCE_REFRESH_FLOOR_MS = 5_000;
  */
 export type ProviderPlansReporter = ((request?: {
   force?: boolean;
+  refreshAntigravity?: boolean;
 }) => Promise<ProviderPlansResponse>) & {
   /** Forget the cached report, so the next ask reads the providers again. */
   invalidate: () => void;
@@ -31,7 +32,10 @@ export type ProviderPlansReporter = ((request?: {
 export function createProviderPlansReporter(
   options: {
     log?: { warn: (fields: Record<string, unknown>, message: string) => void };
-    load: () => Promise<ProviderPlansResponse>;
+    load: (request?: {
+      force?: boolean;
+      refreshAntigravity?: boolean;
+    }) => Promise<ProviderPlansResponse>;
   },
   cacheMs = 60_000
 ): ProviderPlansReporter {
@@ -42,8 +46,12 @@ export function createProviderPlansReporter(
   // may neither be joined nor fill the cache, so a read after a reset never
   // sees the windows as they were before it.
   let generation = 0;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let settleAttempts = 0;
   const listeners = new Set<(report: ProviderPlansResponse) => unknown>();
-  const report = async (request: { force?: boolean } = {}) => {
+  const report = async (
+    request: { force?: boolean; refreshAntigravity?: boolean } = {}
+  ) => {
     const now = Date.now();
     if (
       cached &&
@@ -53,7 +61,7 @@ export function createProviderPlansReporter(
     }
     if (pending) return pending;
     const started = generation;
-    const load = read()
+    const load = read(request)
       .then((report) => {
         if (started !== generation) return report;
         report.providers = report.providers.map((plan) => {
@@ -68,6 +76,23 @@ export function createProviderPlansReporter(
             : plan;
         });
         cached = { loadedAt: Date.now(), report };
+        // A runner can finish its bounded initial probe after answering. Read
+        // that settled cache once more so a screen does not stay on Checking.
+        if (
+          report.providers.some((plan) => plan.checking) &&
+          !settleTimer &&
+          settleAttempts < 2
+        ) {
+          settleTimer = setTimeout(() => {
+            settleTimer = undefined;
+            if (started !== generation) return;
+            settleAttempts += 1;
+            cached = null;
+            void reportSettled().catch(() => undefined);
+          }, 12_000);
+          settleTimer.unref?.();
+        } else if (!report.providers.some((plan) => plan.checking))
+          settleAttempts = 0;
         for (const listener of listeners) {
           try {
             void Promise.resolve(listener(report)).catch((err: unknown) =>
@@ -85,9 +110,13 @@ export function createProviderPlansReporter(
     pending = load;
     return load;
   };
+  const reportSettled = () => report();
   return Object.assign(report, {
     invalidate: () => {
       generation += 1;
+      clearTimeout(settleTimer);
+      settleTimer = undefined;
+      settleAttempts = 0;
       cached = null;
       pending = null;
     },

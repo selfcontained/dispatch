@@ -1222,6 +1222,7 @@ async function registerRoutes() {
       stopUsageReports.push(
         usage.providerPlans.onReport((report) => {
           usageWatches.evaluate();
+          uiEventBroker.publish({ type: "usage_plans.changed" });
           if (
             calls.settings.runnerId ===
             defaultEngineScope(agentManager.checkoutReadRunners()).runnerId
@@ -1246,7 +1247,8 @@ async function registerRoutes() {
     );
   const providerPlans: ReturnType<typeof createRunnerUsage>["providerPlans"] =
     Object.assign(
-      (request?: { force?: boolean }) => defaultUsage().providerPlans(request),
+      (request?: { force?: boolean; refreshAntigravity?: boolean }) =>
+        defaultUsage().providerPlans(request),
       {
         invalidate: () => defaultUsage().providerPlans.invalidate(),
         onReport: (

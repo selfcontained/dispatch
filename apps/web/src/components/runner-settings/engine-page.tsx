@@ -124,7 +124,9 @@ function EngineSections({
     runner.engineCapabilities &&
     engine.installed &&
     engine.signedIn !== false &&
-    (engine.id === "claude" || engine.id === "codex");
+    (engine.id === "claude" ||
+      engine.id === "codex" ||
+      engine.id === "antigravity");
   return (
     <>
       <VersionGroup runner={runner} engine={engine} live={live} />

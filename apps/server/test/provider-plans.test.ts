@@ -201,6 +201,7 @@ describe("loadProviderPlans", () => {
     homeDir: "/home",
     env: {},
     platform: "linux" as const,
+    antigravityBin: null,
     read: async (file: string) =>
       file === "/home/.codex/auth.json" && auth !== undefined
         ? auth
@@ -377,6 +378,7 @@ describe("loadProviderPlans", () => {
         homeDir: "/home",
         env: { CODEX_HOME: root },
         platform: "linux",
+        antigravityBin: null,
         read,
         fetchUsage: vi.fn(
           async () => new Response(JSON.stringify(claudeUtilization))
@@ -397,6 +399,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/home",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       fetchUsage: fetchUsage as unknown as typeof fetch,
       codexFiles: async () => ["/new", "/old"],
@@ -425,6 +428,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/nobody",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       fetchUsage: fetchUsage as unknown as typeof fetch,
       codexFiles: async () => [],
@@ -458,6 +462,7 @@ describe("loadProviderPlans", () => {
     expect(report.providers.map(({ engine }) => engine)).toEqual([
       "claude",
       "codex",
+      "antigravity",
     ]);
     expect(report.providers[0]).toEqual({
       ...parseClaudeUtilization(
@@ -481,6 +486,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/nobody",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       codexFiles: async () => {
         calls += 1;
@@ -865,6 +871,557 @@ describe("loadProviderPlans", () => {
       expect(fetchUsage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(warn.mock.calls)).not.toContain("codex-token");
       expect((error as Error).message).not.toContain("codex-token");
+    });
+  });
+
+  describe("Antigravity status-line plans", () => {
+    it("populates Antigravity plan tier and quota windows without leaking email", async () => {
+      const report = await loadProviderPlans({
+        now: NOW,
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: async () => ({
+          email: "person@example.com",
+          planTier: "Antigravity Starter Quota",
+          agentState: "initializing",
+          quota: {
+            "3p-weekly": {
+              remainingFraction: 1,
+              resetsAt: null,
+            },
+            "gemini-weekly": {
+              remainingFraction: 0.7315,
+              resetsAt: "2026-12-08T20:14:19Z",
+            },
+            "gemini-5h": {
+              remainingFraction: 0.95,
+              resetsAt: "2026-12-02T17:00:00Z",
+            },
+          },
+        }),
+      });
+      const agy = report.providers.find((p) => p.engine === "antigravity");
+      expect(agy).toEqual({
+        engine: "antigravity",
+        plan: "Antigravity Starter Quota",
+        observedAt: NOW.toISOString(),
+        source: "live",
+        windows: [
+          {
+            id: "gemini-5h",
+            label: "Gemini 5-hour",
+            usedPercent: 5,
+            resetsAt: "2026-12-02T17:00:00Z",
+          },
+          {
+            id: "gemini-weekly",
+            label: "Gemini weekly",
+            usedPercent: 26.8,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+          {
+            id: "3p-weekly",
+            label: "3rd-party weekly",
+            usedPercent: 0,
+            resetsAt: null,
+          },
+        ],
+      });
+      expect(JSON.stringify(agy)).not.toContain("person@example.com");
+    });
+
+    it("clears previous account windows on sign-out and updates on account change", async () => {
+      let state: "accountA" | "signedOut" | "accountB" = "accountA";
+      const reporterNoCache = createProviderPlansReporter(
+        {
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          probeAntigravity: async () => {
+            if (state === "signedOut") {
+              return {
+                email: null,
+                planTier: null,
+                agentState: "authenticating",
+                quota: {},
+              };
+            }
+            return {
+              email: state === "accountA" ? "a@example.com" : "b@example.com",
+              planTier: state === "accountA" ? "Starter" : "Pro",
+              agentState: "initializing",
+              quota: {
+                "gemini-weekly": {
+                  remainingFraction: state === "accountA" ? 0.8 : 0.4,
+                  resetsAt: "2026-12-08T20:14:19Z",
+                },
+              },
+            };
+          },
+        },
+        0
+      );
+      state = "accountA";
+      expect(
+        (await reporterNoCache()).providers.find(
+          (p) => p.engine === "antigravity"
+        )?.windows[0]?.usedPercent
+      ).toBe(20);
+
+      state = "signedOut";
+      const afterSignOut = (await reporterNoCache()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(afterSignOut?.windows).toEqual([]);
+      expect(afterSignOut?.unavailableReason).toMatch(/not signed in/i);
+
+      state = "accountB";
+      const afterSwitch = (await reporterNoCache()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(afterSwitch?.plan).toBe("Pro");
+      expect(afterSwitch?.windows[0]?.usedPercent).toBe(60);
+    });
+
+    it("preserves cached Antigravity windows when a probe times out or fails", async () => {
+      let fail = false;
+      const probe = vi.fn(async () =>
+        fail
+          ? null
+          : {
+              email: "a@example.com",
+              planTier: "Pro",
+              agentState: "initializing",
+              quota: {
+                "gemini-weekly": {
+                  remainingFraction: 0.75,
+                  resetsAt: "2026-12-08T20:14:19Z",
+                },
+              },
+            }
+      );
+      const reporter = createProviderPlansReporter(
+        {
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          probeAntigravity: probe,
+        },
+        0
+      );
+      const first = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(first?.windows[0]?.usedPercent).toBe(25);
+
+      fail = true;
+      const second = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(second?.windows[0]?.usedPercent).toBe(25);
+      expect(second?.unavailableReason).toMatch(/Could not refresh/);
+    });
+
+    it("never spawns agy when Antigravity is disabled or binary is missing", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(NOW);
+        let enabled = false;
+        const probe = vi.fn(async () => ({
+          email: "a@example.com",
+          planTier: "Pro",
+          agentState: "initializing",
+          quota: {
+            "gemini-weekly": {
+              remainingFraction: 0.7,
+              resetsAt: "2026-12-08T20:14:19Z",
+            },
+          },
+        }));
+        const reporter = createProviderPlansReporter({
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          antigravityEnabled: () => enabled,
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          probeAntigravity: probe,
+        });
+
+        const disabled = (
+          await reporter({ force: true, refreshAntigravity: true })
+        ).providers.find((p) => p.engine === "antigravity");
+        expect(probe).not.toHaveBeenCalled();
+        expect(disabled?.windows).toEqual([]);
+        expect(disabled?.unavailableReason).toMatch(/not enabled/i);
+
+        enabled = true;
+        vi.setSystemTime(new Date(NOW.valueOf() + 6_000));
+        const enabledReport = (
+          await reporter({ force: true, refreshAntigravity: true })
+        ).providers.find((p) => p.engine === "antigravity");
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(enabledReport?.windows[0]?.usedPercent).toBe(30);
+
+        // Disabling later clears cached windows and never spawns agy again.
+        enabled = false;
+        vi.setSystemTime(new Date(NOW.valueOf() + 12_000));
+        const reDisabled = (
+          await reporter({ force: true, refreshAntigravity: true })
+        ).providers.find((p) => p.engine === "antigravity");
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(reDisabled?.windows).toEqual([]);
+        expect(reDisabled?.unavailableReason).toMatch(/not enabled/i);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("caches Antigravity separately for 15 minutes across repeated force/tick calls and refreshes in background when stale", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(NOW);
+        let usedPct = 0.8;
+        let resolveBackground: (() => void) | null = null;
+        let call = 0;
+        const probe = vi.fn(async () => {
+          call += 1;
+          if (call === 2) {
+            await new Promise<void>((r) => {
+              resolveBackground = r;
+            });
+          }
+          return {
+            email: "a@example.com",
+            planTier: "Pro",
+            agentState: "initializing",
+            quota: {
+              "gemini-weekly": {
+                remainingFraction: usedPct,
+                resetsAt: "2026-12-08T20:14:19Z",
+              },
+            },
+          };
+        });
+        const backgroundEvents: number[] = [];
+        const reporter = createProviderPlansReporter({
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          probeAntigravity: probe,
+          onBackgroundReport: (report) => {
+            const pct = report.providers.find((p) => p.engine === "antigravity")
+              ?.windows[0]?.usedPercent;
+            if (typeof pct === "number") backgroundEvents.push(pct);
+          },
+        });
+
+        // Initial load probes once.
+        const first = (await reporter()).providers.find(
+          (p) => p.engine === "antigravity"
+        );
+        expect(first?.windows[0]?.usedPercent).toBe(20);
+        expect(probe).toHaveBeenCalledTimes(1);
+
+        // Repeated calls (including get_usage force=true after 60s cacheMs) inside 15m do not spawn agy.
+        vi.setSystemTime(new Date(NOW.valueOf() + 2 * 60_000));
+        await reporter({ force: true });
+        vi.setSystemTime(new Date(NOW.valueOf() + 5 * 60_000));
+        await reporter();
+        vi.setSystemTime(new Date(NOW.valueOf() + 10 * 60_000));
+        await reporter({ force: true });
+        expect(probe).toHaveBeenCalledTimes(1);
+
+        // Explicit UI refresh is rate-limited for 60s when a recent probe ran; once past 60s from attempt...
+        // Advance past 15m TTL: immediately returns last good value with its original observedAt, refreshes in background.
+        usedPct = 0.5;
+        vi.setSystemTime(new Date(NOW.valueOf() + 16 * 60_000));
+        const staleServed = (await reporter()).providers.find(
+          (p) => p.engine === "antigravity"
+        );
+        expect(staleServed?.windows[0]?.usedPercent).toBe(20);
+        expect(staleServed?.observedAt).toBe(NOW.toISOString());
+        expect(probe).toHaveBeenCalledTimes(2);
+        expect(backgroundEvents).toEqual([]);
+
+        // Background probe completes and updates cache & listeners.
+        resolveBackground!();
+        await vi.waitFor(() => expect(backgroundEvents).toEqual([50]));
+
+        // Explicit UI refresh works once past 60s floor and rejects within 60s floor.
+        usedPct = 0.35;
+        vi.setSystemTime(new Date(NOW.valueOf() + 16 * 60_000 + 20_000));
+        const rateLimited = (
+          await reporter({ force: true, refreshAntigravity: true })
+        ).providers.find((p) => p.engine === "antigravity");
+        expect(rateLimited?.windows[0]?.usedPercent).toBe(50);
+        expect(probe).toHaveBeenCalledTimes(2);
+
+        vi.setSystemTime(new Date(NOW.valueOf() + 17 * 60_000 + 5_000));
+        const explicitRefreshed = (
+          await reporter({ force: true, refreshAntigravity: true })
+        ).providers.find((p) => p.engine === "antigravity");
+        expect(explicitRefreshed?.windows[0]?.usedPercent).toBe(65);
+        expect(probe).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not delay Claude and Codex results when agy hangs", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(NOW);
+        const fetchUsage = vi.fn(
+          async () => new Response(JSON.stringify(claudeUtilization))
+        );
+        const filesMap: Record<string, string> = {
+          "/home/.claude/.credentials.json": JSON.stringify({
+            claudeAiOauth: {
+              accessToken: "tok",
+              expiresAt: NOW.valueOf() + 60_000,
+            },
+          }),
+        };
+        const reporter = createProviderPlansReporter({
+          homeDir: "/home",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          antigravityBudgetMs: 1_000,
+          read: async (file) => {
+            if (file in filesMap) return filesMap[file]!;
+            throw new Error("ENOENT");
+          },
+          fetchUsage: fetchUsage as unknown as typeof fetch,
+          codexFiles: async () => ["/r"],
+          readTail: async () => codexLine("2026-09-24T11:00:00Z", 35, 10),
+          probeAntigravity: () => new Promise(() => {}),
+        });
+
+        let resolved = false;
+        const pendingReport = reporter().then((r) => {
+          resolved = true;
+          return r;
+        });
+        await vi.advanceTimersByTimeAsync(999);
+        expect(resolved).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const report = await pendingReport;
+        expect(report.providers[0]?.windows[0]?.usedPercent).toBe(42);
+        expect(report.providers[1]?.windows[0]?.usedPercent).toBe(35);
+        expect(report.providers[2]?.checking).toBe(true);
+        expect(report.providers[2]?.unavailableReason).toMatch(/Checking/);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("returns a neutral checking state on first open while agy exceeds budget, then swaps in live data on settle", async () => {
+      let resolveProbe:
+        | ((value: {
+            email: string;
+            planTier: string;
+            agentState: string;
+            quota: Record<
+              string,
+              { remainingFraction: number; resetsAt: string | null }
+            >;
+          }) => void)
+        | null = null;
+      const updates: number[] = [];
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        antigravityBudgetMs: 20,
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: () =>
+          new Promise((resolve) => {
+            resolveProbe = resolve;
+          }),
+        onBackgroundReport: (report) => {
+          const pct = report.providers.find((p) => p.engine === "antigravity")
+            ?.windows[0]?.usedPercent;
+          if (typeof pct === "number") updates.push(pct);
+        },
+      });
+
+      const initial = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(initial?.checking).toBe(true);
+      expect(initial?.unavailableReason).toMatch(/Checking/);
+      expect(reporter.antigravityStatus()).toBeNull();
+
+      resolveProbe!({
+        email: "person@example.com",
+        planTier: "Google AI Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.72,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      });
+      await vi.waitFor(() => expect(updates).toEqual([28]));
+
+      const settled = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(settled?.checking).toBeUndefined();
+      expect(settled?.unavailableReason).toBeUndefined();
+      expect(settled?.windows[0]?.usedPercent).toBe(28);
+      expect(reporter.antigravityStatus()?.email).toBe("person@example.com");
+    });
+
+    it("substitutes settled Antigravity data if agy finishes while Claude/Codex are still loading", async () => {
+      let releaseClaude: (() => void) | null = null;
+      let releaseAgy:
+        | ((value: {
+            email: string;
+            planTier: string;
+            agentState: string;
+            quota: Record<
+              string,
+              { remainingFraction: number; resetsAt: string | null }
+            >;
+          }) => void)
+        | null = null;
+      const reporter = createProviderPlansReporter({
+        homeDir: "/home",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        antigravityBudgetMs: 15,
+        read: async (file) => {
+          if (file.endsWith(".credentials.json")) {
+            return JSON.stringify({
+              claudeAiOauth: {
+                accessToken: "tok",
+                expiresAt: Date.now() + 60_000,
+              },
+            });
+          }
+          throw new Error("ENOENT");
+        },
+        fetchUsage: (async () => {
+          await new Promise<void>((resolve) => {
+            releaseClaude = resolve;
+          });
+          return new Response(JSON.stringify(claudeUtilization));
+        }) as unknown as typeof fetch,
+        codexFiles: async () => [],
+        probeAntigravity: () =>
+          new Promise((resolve) => {
+            releaseAgy = resolve;
+          }),
+      });
+
+      const pending = reporter();
+      await vi.waitFor(() => {
+        expect(releaseClaude).not.toBeNull();
+        expect(releaseAgy).not.toBeNull();
+      });
+      // Let Antigravity's short budget expire first, then settle Antigravity before Claude finishes.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      releaseAgy!({
+        email: "person@example.com",
+        planTier: "Google AI Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.65,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      });
+      await vi.waitFor(() =>
+        expect(reporter.antigravityStatus()?.email).toBe("person@example.com")
+      );
+      releaseClaude!();
+
+      const report = await pending;
+      const agy = report.providers.find((p) => p.engine === "antigravity");
+      expect(agy?.checking).toBeUndefined();
+      expect(agy?.unavailableReason).toBeUndefined();
+      expect(agy?.windows[0]?.usedPercent).toBe(35);
+    });
+
+    it("preserves Claude's last good windows when Claude is not signed in", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(NOW);
+        let claudeSignedIn = true;
+        const fetchUsage = vi.fn(
+          async () => new Response(JSON.stringify(claudeUtilization))
+        );
+        const reporter = createProviderPlansReporter({
+          homeDir: "/home",
+          env: {},
+          platform: "linux",
+          antigravityBin: null,
+          read: async (file) => {
+            if (claudeSignedIn && file.endsWith(".credentials.json")) {
+              return JSON.stringify({
+                claudeAiOauth: {
+                  accessToken: "tok",
+                  expiresAt: NOW.valueOf() + 60_000,
+                },
+              });
+            }
+            throw new Error("ENOENT");
+          },
+          fetchUsage: fetchUsage as unknown as typeof fetch,
+          codexFiles: async () => [],
+        });
+
+        const first = await reporter();
+        expect(first.providers[0]?.windows.map((w) => w.usedPercent)).toEqual([
+          42, 7,
+        ]);
+
+        claudeSignedIn = false;
+        vi.setSystemTime(new Date(NOW.valueOf() + 61_000));
+        const second = await reporter({ force: true });
+        expect(second.providers[0]?.windows.map((w) => w.usedPercent)).toEqual([
+          42, 7,
+        ]);
+        expect(second.providers[0]?.observedAt).toBe(NOW.toISOString());
+        expect(second.providers[0]?.unavailableReason).toMatch(
+          /not signed in with a subscription/
+        );
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

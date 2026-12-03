@@ -194,6 +194,18 @@ export const drawerWidthAtom = atomWithLocalStorage<number | null>(
   }
 );
 
+// The left navigation sidebar's width, dragged by its right edge. null until
+// someone resizes it, so the default in drawer-constants stays the default.
+// Clamped where it is read, so a changed cap applies to a saved width too.
+export const navSidebarWidthAtom = atomWithLocalStorage<number | null>(
+  "dispatch:navSidebarWidth",
+  null,
+  {
+    validate: (value): value is number | null =>
+      value === null || (typeof value === "number" && Number.isFinite(value)),
+  }
+);
+
 export const soundCuesEnabledAtom = atomWithLocalStorage(
   "dispatch:soundCuesEnabled",
   true

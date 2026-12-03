@@ -540,7 +540,10 @@ it("agent and runner usage routes share scoped reports, reset envelopes and UUID
       expect(result.json()).toEqual(outcome);
     }
     expect(localPlans).not.toHaveBeenCalled();
-    expect(scopedPlans).toHaveBeenCalledWith({ force: true });
+    expect(scopedPlans).toHaveBeenCalledWith({
+      force: true,
+      refreshAntigravity: true,
+    });
     expect(
       (
         await app.inject({

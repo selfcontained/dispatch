@@ -6,12 +6,19 @@ import {
 export { UseResetButton } from "@/components/runner-engines/provider-usage";
 import { AgentRunnerLink } from "../agent-runner-link";
 import { useDefaultEngineScope } from "@/hooks/use-default-engine-scope";
-import type { AgentConfigOption, AgentUsageResponse } from "@dispatch/shared";
-import { ChevronDown, Gauge, Sparkles } from "lucide-react";
+import type {
+  AgentConfigOption,
+  AgentUsageResponse,
+  ProviderPlan,
+  EngineScope,
+} from "@dispatch/shared";
+import { ChevronDown, Gauge, Layers, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { useDashboardContext } from "@/components/app/dashboard-context";
 import { EffortPicker } from "@/components/app/effort-picker";
 import { type Agent } from "@/components/app/types";
+import type { AgentType } from "@/lib/agent-types";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/tooltip";
 import {
@@ -82,6 +89,7 @@ export function ComposerMeta({
   active,
   liveUsage,
   turnKey,
+  enabledAgentTypes,
 }: {
   agentId: string | null;
   agent: Agent | null;
@@ -90,7 +98,20 @@ export function ComposerMeta({
   liveUsage: LiveUsage | null;
   /** Changes when a turn starts or settles; the usage is read again then. */
   turnKey: string;
+  enabledAgentTypes?: AgentType[];
 }): JSX.Element | null {
+  const dashboard = useDashboardContext();
+  const effectiveEnabled = enabledAgentTypes ?? dashboard?.enabledAgentTypes;
+  const visibleEngines = useMemo(
+    () =>
+      effectiveEnabled
+        ? ENGINES.filter(
+            (engine) =>
+              effectiveEnabled.includes(engine) || agent?.type === engine
+          )
+        : ENGINES,
+    [effectiveEnabled, agent?.type]
+  );
   const query = useAgentUsage(agentId, active);
   const { refresh } = query;
   useEffect(() => {
@@ -113,10 +134,18 @@ export function ComposerMeta({
           <span className="flex h-7 w-28 items-center justify-end">
             <AgentRunnerLink agent={agent} chip />
           </span>
-          <UsageChip agent={agent} usage={usage} />
+          <div className="flex shrink-0 items-center gap-1">
+            <SessionUsageChip agent={agent} usage={usage} />
+            <PlansChip
+              visibleEngines={visibleEngines}
+              requestedScope={agent.engineScope}
+            />
+          </div>
         </>
       ) : (
-        <UsageChip agent={null} usage={undefined} />
+        <div className="col-start-2 flex shrink-0 items-center gap-1">
+          <PlansChip visibleEngines={visibleEngines} />
+        </div>
       )}
     </div>
   );
@@ -297,18 +326,73 @@ function ConfigSelect({
   );
 }
 
-/** With no agent, only the plans' limits: there is no session to report. */
-function UsageChip({
+const PANEL_CLASSES = cn(
+  "z-drawer-panel max-h-[75vh] w-[22rem] max-w-[calc(100vw-1rem)] space-y-4 overflow-y-auto p-3 text-body-sm",
+  "data-[state=open]:animate-usage-panel-in-up data-[state=open]:data-[side=bottom]:animate-usage-panel-in-down",
+  "data-[state=closed]:animate-usage-panel-out-up data-[state=closed]:data-[side=bottom]:animate-usage-panel-out-down",
+  "motion-reduce:!animate-none"
+);
+
+/** Current session details: context window, token breakdown, and session cost. */
+function SessionUsageChip({
   agent,
   usage,
 }: {
-  agent: Agent | null;
+  agent: Agent;
   usage: AgentUsageResponse | undefined;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const percent = contextRemainingPercent(usage);
+  const usageLabel =
+    percent === null ? "Session usage" : `Context: ${percent}% left`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Hint label={usageLabel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 tabular-nums"
+            aria-label={usageLabel}
+            data-testid="composer-usage-chip"
+          >
+            <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="composer-usage-full">
+              {percent === null ? "Session" : `${percent}% left · context`}
+            </span>
+            <span className="composer-usage-short hidden">
+              {percent === null ? "Session" : `${percent}% left`}
+            </span>
+          </Button>
+        </Hint>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        side="top"
+        className={PANEL_CLASSES}
+        data-testid="composer-usage-panel"
+      >
+        <UsageDetails usage={usage} agentType={agent.type ?? null} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+const ENGINES: ProviderPlan["engine"][] = ["codex", "claude", "antigravity"];
+
+/** Subscription plan limits across enabled agent providers. */
+function PlansChip({
+  visibleEngines,
+  requestedScope,
+}: {
+  visibleEngines: ProviderPlan["engine"][];
+  requestedScope?: EngineScope;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   // Read once on mount (including a closed chip), then use the shared cache.
   // No network polling: the local clock alone keeps expiry reminders current.
-  const scope = useDefaultEngineScope(agent?.engineScope);
+  const scope = useDefaultEngineScope(requestedScope);
   const plans = useScopedProviderUsage(scope, true, open);
   const { isStale, refetch } = plans;
   const now = useNow(true);
@@ -318,8 +402,9 @@ function UsageChip({
       (plan) =>
         plan.engine === "codex" && hasExpiringResets(plan.limitResets, now)
     );
-  const percent = contextRemainingPercent(usage);
-  const usageLabel = percent === null ? "Usage" : `Context: ${percent}% left`;
+  const chipLabel = expiring
+    ? "Plans · Codex reset credit expires within seven days"
+    : "Plan limits";
   return (
     <Popover
       open={open}
@@ -330,18 +415,14 @@ function UsageChip({
       }}
     >
       <PopoverTrigger asChild>
-        <Hint label={usageLabel}>
+        <Hint label={chipLabel}>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            className={cn("shrink-0 tabular-nums", !agent && "col-start-2")}
-            aria-label={
-              expiring
-                ? `${usageLabel} · Codex reset credit expires within seven days`
-                : usageLabel
-            }
-            data-testid="composer-usage-chip"
+            className="shrink-0 tabular-nums"
+            aria-label={chipLabel}
+            data-testid="composer-plans-chip"
           >
             <span className="relative inline-flex shrink-0">
               <Gauge className="h-3 w-3" aria-hidden="true" />
@@ -353,38 +434,26 @@ function UsageChip({
                 />
               ) : null}
             </span>
-            <span className="composer-usage-full">
-              {percent === null ? "Usage" : `${percent}% left · context`}
-            </span>
-            <span className="composer-usage-short hidden">
-              {percent === null ? "Usage" : `${percent}% left`}
-            </span>
+            <span>Plans</span>
           </Button>
         </Hint>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         side="top"
-        // The shared popover's enter/exit classes need a plugin this app does
-        // not load, so this panel brings its own: it opens like a drawer from
-        // its chip, and Radix waits for the exit animation before unmounting.
         className={cn(
-          "z-drawer-panel max-h-[70vh] w-[22rem] max-w-[calc(100vw-1rem)] space-y-4 overflow-y-auto p-3 text-body-sm",
-          "data-[state=open]:animate-usage-panel-in-up data-[state=open]:data-[side=bottom]:animate-usage-panel-in-down",
-          "data-[state=closed]:animate-usage-panel-out-up data-[state=closed]:data-[side=bottom]:animate-usage-panel-out-down",
-          "motion-reduce:!animate-none"
+          PANEL_CLASSES,
+          "w-[calc(100vw-0.5rem)] p-2.5 space-y-3 sm:w-[29.5rem] sm:p-3"
         )}
-        data-testid="composer-usage-panel"
+        data-testid="composer-plans-panel"
       >
-        {agent ? (
-          <UsageDetails usage={usage} agentType={agent.type ?? null} />
-        ) : null}
         <PlanLimits
           enabled={open}
           plans={plans}
           now={now}
           scope={scope}
           configured={plans.configured}
+          visibleEngines={visibleEngines}
         />
       </PopoverContent>
     </Popover>

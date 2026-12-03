@@ -1,3 +1,7 @@
+import {
+  PlanLimitsPanel,
+  PlanLimitsTableSkeleton,
+} from "@/components/app/chat/plan-limits-panel";
 import { Spinner } from "@/components/ui/spinner";
 import type {
   AgentUsageResponse,
@@ -5,7 +9,7 @@ import type {
   PlanWindow,
   ProviderPlan,
 } from "@dispatch/shared";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -39,13 +43,10 @@ import {
   remainingPercent,
   formatCost,
   formatCredits,
-  formatExtraUsage,
-  formatLimitResets,
   formatResetExpiry,
   formatResetExpiryDate,
   hasExpiringResets,
   resetExpiresSoon,
-  reportAge,
   resetsIn,
 } from "@/components/app/chat/composer-meta-format";
 import { Alert } from "@/components/ui/alert";
@@ -278,13 +279,8 @@ function SplitRow({
   );
 }
 
-const ENGINE_NAME: Record<ProviderPlan["engine"], string> = {
-  claude: "Claude",
-  codex: "Codex",
-};
-
 /** The cards' order, the same every time: Codex above Claude. */
-const ENGINES: ProviderPlan["engine"][] = ["codex", "claude"];
+const ENGINES: ProviderPlan["engine"][] = ["codex", "claude", "antigravity"];
 
 /**
  * Each engine's tint. Every card's icon badge wears it; only the agent's
@@ -333,20 +329,6 @@ function CardHeader({
  * usage past its windows, Codex spends prepaid credits. Either shows "—"
  * until the provider reports it.
  */
-const ENGINE_ROWS: Record<
-  ProviderPlan["engine"],
-  { spend: boolean; credits: boolean; resets: boolean }
-> = {
-  claude: { spend: true, credits: false, resets: false },
-  codex: { spend: false, credits: true, resets: true },
-};
-
-/** Windows a card shows before any report has ever been read here. */
-const SKELETON_WINDOWS: Record<ProviderPlan["engine"], number> = {
-  claude: 3,
-  codex: 2,
-};
-
 const CARD_CLASS = "rounded-md border bg-surface-subtle p-2";
 /** A card's rows, under its header and set in a little from it. */
 const CARD_BODY_CLASS = "mt-3 space-y-1.5 px-1";
@@ -373,51 +355,6 @@ export function useNow(enabled: boolean): number {
 }
 
 /** Only before anything was ever read here: a card per provider, values loading. */
-function PlanLimitsSkeleton(): JSX.Element {
-  return (
-    <>
-      {ENGINES.map((id) => (
-        <div key={id} className={CARD_CLASS} aria-busy="true">
-          <CardHeader
-            engine={id}
-            title={ENGINE_NAME[id]}
-            right={<Line className="w-14" />}
-          />
-          <div className={CARD_BODY_CLASS}>
-            {Array.from({ length: SKELETON_WINDOWS[id] }, (_, i) => (
-              <div key={i} className="space-y-1">
-                <div className="flex justify-between gap-2">
-                  <Line className="w-12" />
-                  <Line className="w-32" />
-                </div>
-                <div className={BAR_TRACK_CLASS} />
-              </div>
-            ))}
-            {ENGINE_ROWS[id].spend ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Extra usage</span>
-                <Line className="w-24" />
-              </div>
-            ) : null}
-            {ENGINE_ROWS[id].credits ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Credits</span>
-                <Line className="w-12" />
-              </div>
-            ) : null}
-            {ENGINE_ROWS[id].resets ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Limit resets</span>
-                <Line className="w-16" />
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ))}
-    </>
-  );
-}
-
 export function PlanLimits({
   enabled,
   plans,
@@ -426,7 +363,9 @@ export function PlanLimits({
   allowReset = true,
   configured,
   engine,
+  visibleEngines,
 }: {
+  visibleEngines?: ProviderPlan["engine"][];
   allowReset?: boolean;
   /** Only this engine's plan. */
   engine?: string;
@@ -438,7 +377,9 @@ export function PlanLimits({
 }): JSX.Element {
   const scope = useDefaultEngineScope(requestedScope);
   const providers = inEngineOrder(plans.data?.providers ?? []).filter(
-    (plan) => engine === undefined || plan.engine === engine
+    (plan) =>
+      (engine === undefined || plan.engine === engine) &&
+      (!visibleEngines || visibleEngines.includes(plan.engine))
   );
   const busy = plans.isFetching || plans.refresh.isPending;
   const failure = plans.refresh.error ?? plans.error;
@@ -486,12 +427,7 @@ export function PlanLimits({
           </Button>
         )}
       </div>
-      <div
-        ref={cardsRef}
-        className="space-y-3"
-        style={{ minHeight: floor }}
-        data-testid="usage-plan-cards"
-      >
+      <div ref={cardsRef} className="space-y-3" style={{ minHeight: floor }}>
         {configured === false ? (
           <p className="text-muted-foreground">
             <Link
@@ -506,118 +442,80 @@ export function PlanLimits({
             to see usage here.
           </p>
         ) : plans.data ? (
-          providers.map((plan) => (
-            <ProviderLimits
-              key={plan.engine}
-              plan={plan}
-              now={now}
-              scope={scope}
-              allowReset={allowReset}
-            />
-          ))
+          <PlanLimitsPanel
+            providers={providers}
+            now={now}
+            renderResetButton={(plan) =>
+              allowReset ? (
+                <UseResetButton plan={plan} now={now} scope={scope} />
+              ) : (
+                <></>
+              )
+            }
+          />
         ) : plans.error ? (
           <p className="text-danger">{plans.error.message}</p>
         ) : (
-          <PlanLimitsSkeleton />
+          <PlanLimitsTableSkeleton
+            visibleEngines={
+              visibleEngines ??
+              (engine ? ENGINES.filter((id) => id === engine) : ENGINES)
+            }
+          />
         )}
       </div>
     </section>
   );
 }
 
-function ProviderLimits({
-  plan,
-  now,
-  scope: requestedScope,
-  allowReset,
-}: {
-  allowReset: boolean;
-  plan: ProviderPlan;
-  now: number;
-  scope?: EngineScope;
-}): JSX.Element {
-  const scope = useDefaultEngineScope(requestedScope);
-  const age = reportAge(plan.observedAt, plan.source, now);
-  const rows = ENGINE_ROWS[plan.engine] ?? {
-    spend: false,
-    credits: false,
-    resets: false,
-  };
-  return (
-    <div
-      className={CARD_CLASS}
-      data-engine={plan.engine}
-      data-testid={`usage-plan-${plan.engine}`}
-    >
-      <CardHeader
-        engine={plan.engine}
-        title={ENGINE_NAME[plan.engine] ?? plan.engine}
-        detail={plan.plan}
-        right={<PlanState plan={plan} age={age} />}
-      />
-      <div className={CARD_BODY_CLASS}>
-        {plan.windows.map((w) => (
-          <PlanWindowRow key={w.id} window={w} now={now} />
-        ))}
-        {rows.spend || plan.spend ? (
-          <div className="flex justify-between text-muted-foreground">
-            <span>Extra usage</span>
-            <span
-              className="tabular-nums"
-              data-testid={`usage-plan-spend-${plan.engine}`}
-            >
-              {formatExtraUsage(plan.spend)}
-            </span>
-          </div>
-        ) : null}
-        {rows.credits || plan.credits ? (
-          <div className="flex justify-between text-muted-foreground">
-            <span>Credits</span>
-            <span className="tabular-nums">{formatCredits(plan.credits)}</span>
-          </div>
-        ) : null}
-        {rows.resets || plan.limitResets ? (
-          <div className="space-y-1">
-            <div
-              className="flex justify-between text-muted-foreground"
-              title="Credits that reset the account's rate-limit windows at once"
-            >
-              <span>Limit resets</span>
-              <span className="tabular-nums">
-                {formatLimitResets(plan.limitResets)}
-              </span>
-            </div>
-            {allowReset && (
-              <UseResetButton plan={plan} now={now} scope={scope} />
-            )}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Spend one of the account's Codex limit resets. Always offered, since a
- * reset can be used before a window is spent; nothing is sent until the
- * dialog is confirmed, and the answer shows in its place until closed.
- */
 export function UseResetButton({
   plan,
   now,
   scope: requestedScope,
 }: {
+  scope?: EngineScope;
   plan: ProviderPlan;
   now: number;
-  scope?: EngineScope;
 }): JSX.Element {
-  const scope = useDefaultEngineScope(requestedScope);
   const [open, setOpen] = useState(false);
+  const scope = useDefaultEngineScope(requestedScope);
   const consume = useConsumeCodexReset(scope);
   const resets: PlanLimitResets | undefined = plan.limitResets;
   const available = resets?.available ?? 0;
   const expiry = formatResetExpiry(resets);
   const expiring = plan.engine === "codex" && hasExpiringResets(resets, now);
+  const hasItemDates = (resets?.items ?? []).some(
+    (item) => item.expiresAt && Number.isFinite(Date.parse(item.expiresAt))
+  );
+  const soonDates = new Set(
+    (resets?.items ?? [])
+      .filter(
+        (item) =>
+          plan.engine === "codex" &&
+          available > 0 &&
+          resetExpiresSoon(item.expiresAt, now)
+      )
+      .map((item) => formatResetExpiryDate(item.expiresAt))
+      .filter((d): d is string => d !== null)
+  );
+  const expiryEntries = expiry
+    ? expiry.split("\n").map((date, index) => {
+        const soon = hasItemDates
+          ? soonDates.has(date)
+          : expiring && index === 0;
+        return {
+          key: `${index}-${date}`,
+          label: date,
+          soon,
+          tag:
+            index === 0
+              ? soon
+                ? "Next · Expiring soon"
+                : "Next reset"
+              : `Reset #${index + 1}`,
+        };
+      })
+    : [];
   // Every way out (button, Escape, overlay) forgets the last answer, so the
   // next open asks for confirmation again rather than showing an old result.
   const close = () => {
@@ -636,35 +534,85 @@ export function UseResetButton({
       open={open}
       onOpenChange={(next) => (next ? setOpen(true) : close())}
     >
-      {/* Each expiry gets its own row, with the action below the list. */}
-      <div className="flex flex-col gap-2">
-        <div
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-label-sm font-medium text-foreground">
+              Limit resets
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-label-xs font-medium tabular-nums",
+                expiring
+                  ? "bg-primary/tint-strong text-primary"
+                  : available > 0
+                    ? "bg-surface-hover text-foreground"
+                    : "bg-surface-hover text-muted-foreground"
+              )}
+            >
+              {expiring ? (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-primary"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {available} available
+            </span>
+          </div>
+          <DialogTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              className="shrink-0"
+              disabled={available === 0}
+              data-testid="usage-codex-reset"
+            >
+              Use a reset…
+            </Button>
+          </DialogTrigger>
+        </div>
+        <ul
           className={cn(
-            "min-w-0 text-label-sm",
-            expiring ? "text-primary" : "text-faint"
+            "divide-y divide-border-subtle border-t border-border-subtle pt-1 text-label-sm",
+            expiring ? "text-primary" : "text-faint",
+            expiryEntries.length === 0 && "hidden"
           )}
           data-testid="usage-codex-reset-expiry"
           title={expiry ? `Resets expire: ${expiry}` : undefined}
         >
-          {expiry ? (
-            <ul className="space-y-1">
-              {expiry.split("\n").map((date, index) => (
-                <li key={index}>{date}</li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <DialogTrigger asChild>
-          <Button
-            type="button"
-            size="xs"
-            className="shrink-0 self-end"
-            disabled={available === 0}
-            data-testid="usage-codex-reset"
-          >
-            Use a reset…
-          </Button>
-        </DialogTrigger>
+          {expiryEntries.map((entry) => (
+            <li
+              key={entry.key}
+              className="flex items-center justify-between gap-2 py-1"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    entry.soon ? "bg-primary" : "bg-border"
+                  )}
+                  aria-hidden="true"
+                />
+                <span
+                  className={cn(
+                    "truncate tabular-nums",
+                    entry.soon ? "font-medium text-primary" : "text-foreground"
+                  )}
+                >
+                  {entry.label}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  "shrink-0 whitespace-nowrap text-label-xs",
+                  entry.soon ? "text-primary/soft" : "text-faint"
+                )}
+              >
+                {entry.tag}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
       <DialogContent busy={consume.isPending}>
         <DialogHeader>
@@ -758,62 +706,6 @@ export function UseResetButton({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * The card's state in its header corner, so no card keeps a line for it:
- * the limit reached, or the report's age — with a warning sign when the
- * last refresh failed, and the reason and timestamp on hover.
- */
-function PlanState({
-  plan,
-  age,
-}: {
-  plan: ProviderPlan;
-  age: string | null;
-}): JSX.Element {
-  const reported = plan.observedAt
-    ? `Reported ${new Date(plan.observedAt).toLocaleString()}${
-        plan.source === "local"
-          ? " — read from the engine's files on this machine"
-          : ""
-      }`
-    : undefined;
-  if (plan.limitReached) {
-    return (
-      <span
-        className="shrink-0 text-label-sm text-danger"
-        role="status"
-        title={[
-          "Limit reached — requests are refused until a window resets",
-          reported,
-        ]
-          .filter(Boolean)
-          .join("\n")}
-        data-testid={`usage-plan-limit-${plan.engine}`}
-      >
-        Limit reached
-      </span>
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center gap-1 text-label-sm tabular-nums",
-        age === "live" ? "text-success" : "text-muted-foreground"
-      )}
-      title={[plan.unavailableReason, reported].filter(Boolean).join("\n")}
-      data-testid={`usage-plan-age-${plan.engine}`}
-    >
-      {plan.unavailableReason ? (
-        <AlertTriangle
-          className="h-3 w-3 text-warning"
-          aria-label="Could not refresh"
-        />
-      ) : null}
-      {age ?? ""}
-    </span>
   );
 }
 

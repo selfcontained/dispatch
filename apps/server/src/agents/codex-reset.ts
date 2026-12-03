@@ -134,9 +134,12 @@ export function createRunnerUsage(calls: {
   ): Promise<import("@dispatch/runner-protocol/contract").Res<K>>;
 }) {
   const providerPlans = createProviderPlansReporter({
-    load: async () => {
+    load: async (request) => {
       try {
-        return (await calls.call("engine.usage", {})) as ProviderPlansResponse;
+        return (await calls.call(
+          "engine.usage",
+          request ?? {}
+        )) as ProviderPlansResponse;
       } catch (failure) {
         return {
           checkedAt: new Date().toISOString(),

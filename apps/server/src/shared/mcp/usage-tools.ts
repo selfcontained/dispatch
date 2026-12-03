@@ -292,11 +292,9 @@ export function registerUsageTools(
                       plan: null,
                       observedAt: null,
                       unavailableReason:
-                        engine === "antigravity"
-                          ? "Antigravity does not report subscription limits."
-                          : engine === "opencode"
-                            ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
-                            : "No usage report available.",
+                        engine === "opencode"
+                          ? "OpenCode ACP reports session usage, but does not expose provider subscription limits."
+                          : "No usage report available.",
                     }),
                 type: engine,
                 enabled: enabled.includes(engine),
@@ -386,7 +384,7 @@ function registerUsageWatchTools(
           type: z
             .enum(USAGE_WATCH_TYPES)
             .describe(
-              "Provider/agent type to watch: claude or codex (opencode and antigravity do not report subscription limits)."
+              "Provider/agent type to watch: claude, codex, or antigravity (opencode does not report subscription limits)."
             ),
           comparison: z
             .enum(USAGE_WATCH_COMPARISONS)

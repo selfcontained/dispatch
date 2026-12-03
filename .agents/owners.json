@@ -171,6 +171,7 @@
         "apps/server/test/pull-request*",
         "packages/shared/src/pull-requests.ts",
         "apps/server/test/codex-reset.test.ts",
+        "apps/server/test/antigravity-*.test.ts",
         "apps/server/test/provider-plans.test.ts",
         "apps/server/src/routes/plugin.ts",
         "apps/server/test/plugin-routes.test.ts",

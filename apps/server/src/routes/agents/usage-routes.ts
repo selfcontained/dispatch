@@ -8,6 +8,7 @@ import type {
 } from "@dispatch/shared";
 import type { FastifyInstance } from "fastify";
 
+import { getEnabledAgentTypes } from "../../agent-type-settings.js";
 import {
   loadAgentUsage,
   toAgentConfigOptions,
@@ -100,7 +101,7 @@ export async function registerAgentUsageRoutes(
 
   app.get("/api/v1/usage/plans", async (request) => {
     const force = (request.query as { force?: string }).force === "1";
-    return providerPlans({ force });
+    return providerPlans({ force, refreshAntigravity: force });
   });
 
   const redeem =
@@ -147,6 +148,7 @@ export async function registerAgentUsageRoutes(
     const usage = await deps.usageForAgent?.(id);
     return (usage?.providerPlans ?? providerPlans)({
       force: (request.query as { force?: string }).force === "1",
+      refreshAntigravity: (request.query as { force?: string }).force === "1",
     });
   });
   app.post(
@@ -163,6 +165,7 @@ export async function registerAgentUsageRoutes(
     const usage = deps.usageForRunner!((request.params as { id: string }).id);
     return usage.providerPlans({
       force: (request.query as { force?: string }).force === "1",
+      refreshAntigravity: (request.query as { force?: string }).force === "1",
     });
   });
   app.post(

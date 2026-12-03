@@ -309,6 +309,7 @@ it("the host port retains snapshot details and full reset outcomes with fixture 
     {
       providerOptions: {
         now,
+        antigravityBin: null,
         env: {},
         homeDir: "/fixture",
         platform: "linux",
@@ -349,6 +350,7 @@ it("the host port retains snapshot details and full reset outcomes with fixture 
     expect(usage.providers.map(({ engine }) => engine)).toEqual([
       "claude",
       "codex",
+      "antigravity",
     ]);
     expect(usage.providers[0]?.windows[0]).toMatchObject({
       id: "session",

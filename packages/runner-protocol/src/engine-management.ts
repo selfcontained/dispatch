@@ -148,7 +148,7 @@ export type EngineModelCatalog = {
 export type EngineProviderUsage = {
   checkedAt: string;
   providers: Array<{
-    engine: "claude" | "codex";
+    engine: "claude" | "codex" | "antigravity";
     plan: string | null;
     observedAt: string | null;
     source?: "live" | "local";
@@ -167,6 +167,7 @@ export type EngineProviderUsage = {
     };
     credits?: { balance: number | null; unlimited: boolean };
     limitResets?: { available: number; applicable: number };
+    checking?: boolean;
     unavailableReason?: string;
   }>;
   /** Opaque precondition for redeeming against the reported Codex login. */

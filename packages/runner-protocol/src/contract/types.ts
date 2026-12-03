@@ -337,6 +337,7 @@ export const engineUsage = object({
           resetsAt: nullable(string),
         })
       ),
+      checking: optional(boolean),
       limitReached: optional(boolean),
       spend: optional(
         object({

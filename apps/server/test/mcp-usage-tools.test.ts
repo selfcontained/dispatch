@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ProviderPlansResponse } from "@dispatch/shared";
+import { createProviderPlansReporter } from "./helpers/provider-plans-reporter.js";
 import { createDispatchMcpServer } from "../src/shared/mcp/server.js";
 import { summarizeUsage } from "../src/shared/mcp/usage-tools.js";
 import {
@@ -120,8 +121,7 @@ describe("get_usage", () => {
               {
                 type: "antigravity",
                 status: "unknown",
-                unavailableReason:
-                  "Antigravity does not report subscription limits.",
+                unavailableReason: "No usage report available.",
               },
             ],
           });
@@ -148,6 +148,110 @@ describe("get_usage", () => {
       expect(invalid.isError).toBe(true);
       expect(providerPlans).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("reports Antigravity subscription windows and headroom in get_usage", async () => {
+    const withAgy: ProviderPlansResponse = {
+      checkedAt: "2026-12-02T22:00:00Z",
+      providers: [
+        {
+          engine: "antigravity",
+          plan: "Google AI Pro",
+          observedAt: "2026-12-02T22:00:00Z",
+          source: "live",
+          windows: [
+            {
+              id: "gemini-5h",
+              label: "Gemini 5-hour",
+              usedPercent: 5,
+              resetsAt: "2026-12-03T03:00:00Z",
+            },
+            {
+              id: "gemini-weekly",
+              label: "Gemini weekly",
+              usedPercent: 2,
+              resetsAt: "2026-12-09T22:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    const providerPlans = vi.fn(async () => withAgy);
+    await withClient({ ...base, providerPlans }, async (client) => {
+      const result = await client.callTool({
+        name: "get_usage",
+        arguments: { type: "antigravity" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        suggestedType: null,
+        summary:
+          "Every reported type has headroom; any is fine. antigravity: 95% headroom (ok).",
+        providers: [
+          {
+            type: "antigravity",
+            plan: "Google AI Pro",
+            status: "ok",
+            headroomPercent: 95,
+            source: "live",
+            windows: [
+              { id: "gemini-5h", remainingPercent: 95 },
+              { id: "gemini-weekly", remainingPercent: 98 },
+            ],
+          },
+        ],
+      });
+    });
+
+    const fractionalAgy: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "antigravity",
+          plan: "Google AI Pro",
+          observedAt: report.providers[0]!.observedAt,
+          source: "live",
+          windows: [
+            {
+              id: "gemini-5h",
+              label: "Gemini 5-hour",
+              usedPercent: 80.1,
+              resetsAt: "2026-12-03T05:00:00Z",
+            },
+            {
+              id: "gemini-weekly",
+              label: "Gemini weekly",
+              usedPercent: 89.9,
+              resetsAt: "2026-12-09T22:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => fractionalAgy) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity" },
+        });
+        expect(result.isError).not.toBe(true);
+        expect(result.structuredContent).toMatchObject({
+          summary:
+            "Every reported type is low or exhausted. Tell the user before launching. antigravity: 10.1% headroom (low).",
+          providers: [
+            {
+              type: "antigravity",
+              headroomPercent: 10.1,
+              windows: [
+                { id: "gemini-5h", remainingPercent: 19.9 },
+                { id: "gemini-weekly", remainingPercent: 10.1 },
+              ],
+            },
+          ],
+        });
+      }
+    );
   });
 
   it("returns provider failures as tool errors", async () => {
@@ -353,6 +457,57 @@ describe("get_usage", () => {
     );
   });
 
+  it("does not re-probe Antigravity across repeated get_usage force calls within its 15m TTL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-02T22:00:00Z"));
+      const probe = vi.fn(async () => ({
+        email: "person@example.com",
+        planTier: "Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.75,
+            resetsAt: "2026-12-09T22:00:00Z",
+          },
+        },
+      }));
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: probe,
+      });
+
+      await withClient({ ...base, providerPlans: reporter }, async (client) => {
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity" },
+        });
+        expect(probe).toHaveBeenCalledTimes(1);
+
+        vi.setSystemTime(new Date("2026-12-02T22:03:00Z"));
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity", force: true },
+        });
+        vi.setSystemTime(new Date("2026-12-02T22:08:00Z"));
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity", force: true },
+        });
+        expect(probe).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not expose usage on the unscoped endpoint", async () => {
     await withClient(
       { ...base, agent: null, providerPlans: async () => report },
@@ -408,7 +563,7 @@ describe("usage watch tools", () => {
         expect(
           listed.find((t) => t.name === "usage_watch")?.inputSchema.properties
             ?.type
-        ).toMatchObject({ enum: ["claude", "codex"] });
+        ).toMatchObject({ enum: ["claude", "codex", "antigravity"] });
         const names = listed.map((t) => t.name);
         expect(names).toEqual(
           expect.arrayContaining([

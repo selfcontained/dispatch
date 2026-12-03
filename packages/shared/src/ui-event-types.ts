@@ -67,6 +67,8 @@ export type SharedUiEvent =
   | { type: "task.changed"; projectId: string; taskId?: string }
   /** An engine published a model list that changed the catalog for its type. */
   | { type: "agent_models.changed"; agentType: string }
+  /** Subscription plan usage updated asynchronously (e.g. background Antigravity probe). */
+  | { type: "usage_plans.changed" }
   /** The macOS menu app connected, disconnected, or reported update progress. */
   | { type: "mac_app.update_changed"; update: MacAppUpdateSnapshot }
   /**

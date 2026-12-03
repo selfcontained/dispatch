@@ -1,8 +1,9 @@
+import { probeAntigravityStatusLine } from "../antigravity-statusline.js";
 import { engineCompatibilityError } from "../../../host/engine-compatibility.js";
 import { ANTIGRAVITY_PROCESS_ENV } from "../../../host/engine-spec.js";
 import type { EngineBins } from "@dispatch/runner-protocol/host";
 import {
-  loadProviderPlans,
+  createProviderPlansReporter,
   consumeCodexLimitReset,
   CodexResetError,
   type ProviderPlanOptions,
@@ -121,9 +122,20 @@ const notFound = () =>
 export class EngineWorkload {
   private readonly updateHost = new EngineUpdateHost();
   private readonly logins: EngineLogins;
+  private readonly providerPlans: ReturnType<
+    typeof createProviderPlansReporter
+  >;
 
   constructor(private readonly platform: EngineWorkloadPlatform) {
-    this.logins = new EngineLogins(platform.logins);
+    this.providerPlans = createProviderPlansReporter(platform.providerOptions);
+    this.logins = new EngineLogins({
+      ...platform.logins,
+      cachedAntigravityStatus: () => this.providerPlans.antigravityStatus(),
+      onAntigravitySignedIn: () => {
+        this.providerPlans.invalidateAntigravity();
+        platform.logins.onAntigravitySignedIn?.();
+      },
+    });
   }
 
   async models(request: Req<"engine.models">): Promise<Res<"engine.models">> {
@@ -138,8 +150,10 @@ export class EngineWorkload {
     return this.platform.models(request);
   }
 
-  usage(_request: Req<"engine.usage">) {
-    return loadProviderPlans(this.platform.providerOptions);
+  usage(request: Req<"engine.usage">) {
+    if (request.invalidateAntigravity)
+      this.providerPlans.invalidateAntigravity();
+    return this.providerPlans(request);
   }
   async quotaReset(
     request: Req<"engine.quota.reset">
@@ -372,7 +386,11 @@ export function localEngineWorkload(
         request.model
       );
     },
-    providerOptions: seams.providerOptions,
+    providerOptions: {
+      env: seams.env,
+      antigravityBin: bins.antigravity,
+      ...seams.providerOptions,
+    },
     inspectUpdate: async (engine, action, presentation) => {
       const status = (await statuses()).find((row) => row.id === engine);
       if (!status)
@@ -579,6 +597,24 @@ export class EngineRunnerExecutor {
           RUNNER_ENGINES.map((engine) => this.installation(engine, parts))
         ),
       logins: {
+        onAntigravitySignedIn: () => {
+          void this.callHost("engine.usage", {
+            invalidateAntigravity: true,
+          }).catch(() => undefined);
+        },
+        probeAntigravity: (bin) =>
+          probeAntigravityStatusLine({
+            bin,
+            env: config.env,
+            command: (bin, args) => this.wrap(bin, args),
+            createStageDir: async () => {
+              const dir = await mkdtemp(
+                path.join(os.tmpdir(), "dispatch-agy-status-")
+              );
+              await chown(dir, config.uid, config.gid);
+              return dir;
+            },
+          }),
         resolveBin: async (engine) => (await this.resolveEngine(engine)).bin,
         // loginScript's own argv already starts with "/bin/sh"; wrap that
         // whole command behind the same privilege drop every runner exec uses.

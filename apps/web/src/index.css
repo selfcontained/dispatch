@@ -53,6 +53,7 @@
      a Codex card from a Claude card at a glance without saying "status". */
   --engine-codex: 212 88% 64%; /* blue */
   --engine-claude: 19 72% 62%; /* terracotta */
+  --engine-antigravity: 162 64% 48%; /* emerald/teal */
 
   /* Chart colors */
   --chart-1: 158 64% 52%; /* teal — input tokens */
@@ -1868,7 +1869,7 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   }
 }
 
-@container composer-footer (max-width: 22rem) {
+@container composer-footer (max-width: 27rem) {
   .composer-usage-full {
     display: none;
   }

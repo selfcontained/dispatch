@@ -4751,7 +4751,17 @@
       "scope": "runner",
       "kind": "call",
       "request": {
-        "object": {}
+        "object": {
+          "force": {
+            "optional": "boolean"
+          },
+          "refreshAntigravity": {
+            "optional": "boolean"
+          },
+          "invalidateAntigravity": {
+            "optional": "boolean"
+          }
+        }
       },
       "response": {
         "object": {
@@ -4785,6 +4795,9 @@
                       }
                     }
                   }
+                },
+                "checking": {
+                  "optional": "boolean"
                 },
                 "limitReached": {
                   "optional": "boolean"

@@ -29,6 +29,10 @@ type GlassSidebarProps = {
   label?: string;
   /** Additional className for the glass panel */
   className?: string;
+  /** Rendered over the panel's inner edge, e.g. a resize handle (desktop only) */
+  edge?: ReactNode;
+  /** True mid-resize: the width follows the pointer instead of animating */
+  resizing?: boolean;
   children: ReactNode;
 };
 
@@ -38,10 +42,12 @@ function DesktopSidebar({
   side,
   width = 320,
   className,
+  edge,
+  resizing = false,
   children,
 }: Pick<
   GlassSidebarProps,
-  "open" | "side" | "width" | "className" | "children"
+  "open" | "side" | "width" | "className" | "edge" | "resizing" | "children"
 >) {
   const borderSide = side === "left" ? "border-r" : "border-l";
   const innerRadius = side === "left" ? "rounded-r-lg" : "rounded-l-lg";
@@ -50,22 +56,31 @@ function DesktopSidebar({
   // container, so scrolling a clipped control into view (focus, automation)
   // mid-animation shifts the panel sideways, and the shift unwinds under the
   // pointer as the width grows. Clip can't be scrolled.
+  //
+  // The edge (a resize handle) sits in an unclipped wrapper the frame's size,
+  // so it can straddle the panel's border.
   return (
-    <div
-      data-testid="glass-sidebar-frame"
-      className="h-full min-w-0 flex-none overflow-clip transition-[width] duration-300 ease-out"
-      style={{ width: open ? width : 0 }}
-    >
+    <div className="relative h-full min-w-0 flex-none">
       <div
+        data-testid="glass-sidebar-frame"
         className={cn(
-          `flex h-full min-h-0 flex-col ${borderSide} ${innerRadius} text-foreground`,
-          glassPanel,
-          className
+          "h-full min-w-0 overflow-clip",
+          !resizing && "transition-[width] duration-300 ease-out"
         )}
-        style={{ width }}
+        style={{ width: open ? width : 0 }}
       >
-        {children}
+        <div
+          className={cn(
+            `flex h-full min-h-0 flex-col ${borderSide} ${innerRadius} text-foreground`,
+            glassPanel,
+            className
+          )}
+          style={{ width }}
+        >
+          {children}
+        </div>
       </div>
+      {open ? edge : null}
     </div>
   );
 }

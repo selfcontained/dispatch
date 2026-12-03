@@ -54,6 +54,7 @@ export type AgentRouteDeps = {
   /** Subscription plan usage; tests inject one so nothing reads a real login. */
   providerPlans?: ((request?: {
     force?: boolean;
+    refreshAntigravity?: boolean;
   }) => Promise<ProviderPlansResponse>) & { invalidate?: () => void };
   /** Spends a Codex limit reset; tests inject one so nothing reaches ChatGPT. */
   usageForRunner?: (id: string) => {

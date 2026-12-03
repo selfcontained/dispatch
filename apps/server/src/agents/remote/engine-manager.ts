@@ -251,7 +251,11 @@ export class EngineManager {
           type: "provider_usage",
           usage: await this.deps.engineActions
             .usage(scope)
-            .providerPlans(operation.force ? { force: true } : undefined),
+            .providerPlans(
+              operation.force
+                ? { force: true, refreshAntigravity: true }
+                : undefined
+            ),
         },
       };
     }

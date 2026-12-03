@@ -104,9 +104,17 @@ describe("UseResetButton", () => {
     });
     const timestamp = formatResetExpiryDate(dated)!;
     const summary = screen.getByTestId("usage-codex-reset-expiry");
-    expect(
-      Array.from(summary.querySelectorAll("li"), (row) => row.textContent)
-    ).toEqual([timestamp, formatResetExpiryDate("2026-10-29T19:12:54Z")]);
+    const summaryRows = Array.from(
+      summary.querySelectorAll("li"),
+      (row) => row.textContent ?? ""
+    );
+    expect(summaryRows).toHaveLength(2);
+    expect(summaryRows[0]).toContain(timestamp);
+    expect(summaryRows[0]).toContain("Next · Expiring soon");
+    expect(summaryRows[1]).toContain(
+      formatResetExpiryDate("2026-10-29T19:12:54Z")
+    );
+    expect(summaryRows[1]).toContain("Reset #2");
     expect(summary.textContent).not.toContain("2026");
     fireEvent.click(screen.getByTestId("usage-codex-reset"));
     expect(screen.getByText("Reset expirations · oldest first")).toBeTruthy();
@@ -156,13 +164,14 @@ describe("UseResetButton", () => {
       },
     });
     const summary = screen.getByTestId("usage-codex-reset-expiry");
-    expect(
-      Array.from(summary.querySelectorAll("li"), (row) => row.textContent)
-    ).toEqual([
-      formatResetExpiryDate(earlier),
-      formatResetExpiryDate(earlier),
-      formatResetExpiryDate(later),
-    ]);
+    const sortedRows = Array.from(
+      summary.querySelectorAll("li"),
+      (row) => row.textContent ?? ""
+    );
+    expect(sortedRows).toHaveLength(3);
+    expect(sortedRows[0]).toContain(formatResetExpiryDate(earlier));
+    expect(sortedRows[1]).toContain(formatResetExpiryDate(earlier));
+    expect(sortedRows[2]).toContain(formatResetExpiryDate(later));
     fireEvent.click(screen.getByTestId("usage-codex-reset"));
     const entries = screen
       .getByTestId("usage-codex-reset-list")
@@ -185,7 +194,9 @@ describe("UseResetButton", () => {
         oldestExpiresAt: "2026-10-22T21:00:57Z",
       },
     });
-    expect(screen.getByTestId("usage-codex-reset-expiry").textContent).toBe(
+    expect(
+      screen.getByTestId("usage-codex-reset-expiry").textContent
+    ).toContain(
       `oldest expires ${formatResetExpiryDate("2026-10-22T21:00:57Z")}`
     );
     unmount();
@@ -200,6 +211,31 @@ describe("UseResetButton", () => {
     fireEvent.click(screen.getByTestId("usage-codex-reset"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it("does not mark an elapsed first reset item as expiring soon when only a later item is within seven days", () => {
+    const elapsed = "2026-10-15T20:00:00Z";
+    const soon = "2026-10-20T12:00:00Z";
+    renderButton({
+      ...plan,
+      limitResets: {
+        available: 2,
+        applicable: 0,
+        oldestExpiresAt: soon,
+        items: [
+          { id: "a", title: "Elapsed", grantedAt: null, expiresAt: elapsed },
+          { id: "b", title: "Soon", grantedAt: null, expiresAt: soon },
+        ],
+      },
+    });
+    const rows = Array.from(
+      screen.getByTestId("usage-codex-reset-expiry").querySelectorAll("li"),
+      (row) => row.textContent ?? ""
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain("Next reset");
+    expect(rows[0]).not.toContain("Expiring soon");
+    expect(rows[1]).toContain(formatResetExpiryDate(soon));
   });
 
   it("asks for confirmation again after a result is closed with the button", async () => {
@@ -319,7 +355,7 @@ describe("Codex expiry reminder", () => {
       </QueryClientProvider>
     );
     await screen.findByTestId("composer-usage-expiry-dot");
-    expect(screen.queryByTestId("composer-usage-panel")).toBeNull();
+    expect(screen.queryByTestId("composer-plans-panel")).toBeNull();
     const closedCalls = apiMock.mock.calls.length;
     expect(
       apiMock.mock.calls.every(
@@ -334,13 +370,17 @@ describe("Codex expiry reminder", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(apiMock.mock.calls.length).toBe(closedCalls);
-    fireEvent.click(screen.getByTestId("composer-usage-chip"));
+    fireEvent.click(screen.getByTestId("composer-plans-chip"));
     await waitFor(() =>
       expect(
         apiMock.mock.calls.filter(
           ([url]) => url === "/api/v1/engine-management/operations"
         ).length
       ).toBe(closedCalls + 1)
+    );
+    expect(screen.getByTestId("usage-codex-row-expiring")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Codex Credits & resets" })
     );
     expect(screen.getByTestId("usage-codex-reset-expiry").className).toContain(
       "text-primary"
@@ -352,7 +392,7 @@ describe("Codex expiry reminder", () => {
     expect(entries[0]!.className).toContain("text-primary");
     expect(entries[1]!.className).toContain("text-muted-foreground");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByTestId("composer-usage-chip"));
+    fireEvent.click(screen.getByTestId("composer-plans-chip"));
     expect(screen.getByTestId("composer-usage-expiry-dot")).toBeTruthy();
     expect(
       apiMock.mock.calls.every(
@@ -418,11 +458,14 @@ describe("the usage chip on a runner agent", () => {
         </MemoryRouter>
       </QueryClientProvider>
     );
-    fireEvent.click(screen.getByTestId("composer-usage-chip"));
+    fireEvent.click(screen.getByTestId("composer-plans-chip"));
   }
 
   it("offers the runner's Codex reset as Settings does, without spending it", async () => {
     await openRunnerChip([{ id: "codex", installed: true, signedIn: true }]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Codex Credits & resets" })
+    );
     expect(
       await screen.findByRole("button", { name: "Use a reset…" })
     ).toBeTruthy();

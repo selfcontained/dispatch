@@ -42,6 +42,7 @@ export type EngineLogin = {
 export type EngineAuthStatus = {
   engine: EngineLoginEngine;
   installed: boolean;
+  disabled?: boolean;
   signedIn: boolean | null;
   /** The account (Claude's email) or how it signed in (Codex). */
   detail?: string;

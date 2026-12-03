@@ -161,7 +161,9 @@ export function useScopedProviderUsage(
   const inventory = useRunnerEngineInventory(scope, inventoryEnabled);
   const configured = inventory.data?.entries?.some(
     (entry) =>
-      (entry.id === "claude" || entry.id === "codex") &&
+      (entry.id === "claude" ||
+        entry.id === "codex" ||
+        entry.id === "antigravity") &&
       entry.installed &&
       entry.signedIn !== false
   );

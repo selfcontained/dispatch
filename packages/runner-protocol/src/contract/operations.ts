@@ -992,7 +992,11 @@ export const operations = {
   "engine.usage": op({
     scope: "runner",
     kind: "call",
-    request: empty,
+    request: object({
+      force: optional(boolean),
+      refreshAntigravity: optional(boolean),
+      invalidateAntigravity: optional(boolean),
+    }),
     response: engineUsage,
     errors: [],
     retry: read,

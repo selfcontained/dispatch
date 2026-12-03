@@ -15,6 +15,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import Fastify from "fastify";
@@ -221,6 +222,121 @@ if (mode === "fail") {
       });
     }
   );
+
+  it("includes the signed-in Antigravity email from the status-line probe", async () => {
+    const fake = make("fake");
+    const withProbe = new EngineLogins({
+      resolveBin: (
+        fake as unknown as {
+          deps: { resolveBin: () => Promise<string | null> };
+        }
+      ).deps.resolveBin,
+      command: (
+        fake as unknown as {
+          deps: {
+            command: (
+              b: string,
+              a: string[]
+            ) => { bin: string; args: string[] };
+          };
+        }
+      ).deps.command,
+      probeAntigravity: async () => ({
+        email: "person@example.com",
+        planTier: "Antigravity Starter Quota",
+        agentState: "initializing",
+        quota: {},
+      }),
+    });
+    expect(await withProbe.status("antigravity")).toEqual({
+      engine: "antigravity",
+      installed: true,
+      signedIn: true,
+      detail: "person@example.com",
+    });
+  });
+
+  it("skips probing when Antigravity is disabled, reuses cached plan status, and caches repeated status checks", async () => {
+    let clock = 1_000_000;
+    let enabled = false;
+    let sharedStatus: {
+      email: string | null;
+      planTier: string | null;
+      agentState: string | null;
+      quota: Record<
+        string,
+        { remainingFraction: number; resetsAt: string | null }
+      >;
+    } | null = null;
+    const probe = vi.fn(async () => ({
+      email: "probed@example.com",
+      planTier: "Pro",
+      agentState: "initializing",
+      quota: {},
+    }));
+    const command = vi.fn((bin: string, args: string[]) => ({
+      bin: process.execPath,
+      args: [fake, ...args],
+    }));
+
+    const cachedLogins = new EngineLogins({
+      resolveBin: async () => "fake",
+      command,
+      env: { ...process.env, FAKE_LOGIN_MODE: "" },
+      now: () => clock,
+      isEnabled: () => enabled,
+      cachedAntigravityStatus: () => sharedStatus,
+      probeAntigravity: probe,
+      statusCacheMs: 15 * 60_000,
+    });
+
+    // Disabled in Settings: never spawns agy or calls probe.
+    expect(await cachedLogins.status("antigravity")).toEqual({
+      engine: "antigravity",
+      installed: true,
+      disabled: true,
+      signedIn: null,
+    });
+    expect(command).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+
+    // Enabled with cached statusline from providerPlans: reuses email without spawning.
+    enabled = true;
+    sharedStatus = {
+      email: "shared@example.com",
+      planTier: "Pro",
+      agentState: "initializing",
+      quota: {},
+    };
+    expect(await cachedLogins.status("antigravity")).toEqual({
+      engine: "antigravity",
+      installed: true,
+      signedIn: true,
+      detail: "shared@example.com",
+    });
+    expect(command).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+
+    // Without shared status, probes once and caches for 15 minutes across repeated loads.
+    sharedStatus = null;
+    expect(await cachedLogins.status("antigravity", { force: true })).toEqual({
+      engine: "antigravity",
+      installed: true,
+      signedIn: true,
+      detail: "probed@example.com",
+    });
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    clock += 10 * 60_000;
+    await cachedLogins.status("antigravity");
+    await cachedLogins.status("antigravity");
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    // Past 15m TTL, probes again once.
+    clock += 6 * 60_000;
+    await cachedLogins.status("antigravity");
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
 
   it("suppresses background updates after the login shell loads runner overrides", async () => {
     const runnerHome = mkdtempSync(path.join(dir, "runner-"));
