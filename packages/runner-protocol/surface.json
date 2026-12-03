@@ -90,6 +90,12 @@
           "ideOpen": {
             "optional": "boolean"
           },
+          "browserScreencast": {
+            "optional": "boolean"
+          },
+          "queuedOperations": {
+            "optional": "boolean"
+          },
           "updateMode": {
             "optional": "string"
           },
@@ -174,6 +180,12 @@
                 "optional": "boolean"
               },
               "ideOpen": {
+                "optional": "boolean"
+              },
+              "browserScreencast": {
+                "optional": "boolean"
+              },
+              "queuedOperations": {
                 "optional": "boolean"
               },
               "updateMode": {
@@ -556,6 +568,7 @@
                       "version": {
                         "literal": [1]
                       },
+                      "durableProjectionRequired": "boolean",
                       "journalPrompts": "boolean",
                       "contiguousJournal": "boolean",
                       "replayBeforeInput": "boolean",

@@ -108,6 +108,7 @@ const backgroundWork = object({
 
 export const hostSessionPolicy = object({
   version: literal(1),
+  durableProjectionRequired: boolean,
   journalPrompts: boolean,
   contiguousJournal: boolean,
   replayBeforeInput: boolean,

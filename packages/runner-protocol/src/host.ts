@@ -177,6 +177,7 @@ import type { RemoteLaunch } from "./execution.js";
 /** Versioned requirements of a host's session protocol, independent of its address. */
 export type HostSessionPolicy = {
   version: 1;
+  durableProjectionRequired: boolean;
   journalPrompts: boolean;
   contiguousJournal: boolean;
   replayBeforeInput: boolean;
@@ -187,6 +188,7 @@ export type HostSessionPolicy = {
 /** Hosts without a policy handshake retain main-release session semantics. */
 export const LEGACY_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
   version: 1,
+  durableProjectionRequired: false,
   journalPrompts: false,
   contiguousJournal: false,
   replayBeforeInput: false,
@@ -197,6 +199,7 @@ export const LEGACY_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
 /** The supervised, journaled session contract; all requirements are explicit. */
 export const JOURNALED_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
   version: 1,
+  durableProjectionRequired: true,
   journalPrompts: true,
   contiguousJournal: true,
   replayBeforeInput: true,
