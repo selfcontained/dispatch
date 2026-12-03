@@ -29,7 +29,13 @@ function createMockServer() {
 }
 
 const AGENT_ID = "agt_stream_tools";
-const ALL = new Set(["post", "update", "react", "get_review"]);
+const ALL = new Set([
+  "post",
+  "post_visualization",
+  "update",
+  "react",
+  "get_review",
+]);
 const BLOCK = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5";
 const OTHER = "0f9e8d7c-6b5a-4433-8211-000011112222";
 
@@ -161,6 +167,7 @@ describe("registerStreamTools", () => {
     expect(server.tools.map((t) => t.name)).toEqual([
       "get_review",
       "post",
+      "post_visualization",
       "update",
       "react",
     ]);
@@ -232,9 +239,6 @@ describe("registerStreamTools", () => {
       "taskId",
       "replyTo",
       "placement",
-      "visualizationGroup",
-      "metric",
-      "chart",
       "question",
       "form",
       "link",
@@ -256,6 +260,62 @@ describe("registerStreamTools", () => {
       "emoji",
       "remove",
     ]);
+  });
+
+  it("posts metrics, charts and groups through post_visualization", async () => {
+    expect(Object.keys(shape("post_visualization"))).toEqual([
+      "kind",
+      "data",
+      "text",
+      "to",
+      "agentHome",
+      "taskId",
+      "replyTo",
+      "delivery",
+    ]);
+    const description = tool("post_visualization").config.description;
+    for (const word of ["metric", "chart", "group", "visualize skill"])
+      expect(description).toContain(word);
+    // The data stays untyped in the schema; the stream service validates it.
+    expect(shape("post_visualization").data.safeParse({ any: 1 }).success).toBe(
+      true
+    );
+    expect(shape("post_visualization").kind.safeParse("table").success).toBe(
+      false
+    );
+
+    const data = { version: 1, title: "Latency" };
+    for (const [kind, field] of [
+      ["metric", "metric"],
+      ["chart", "chart"],
+      ["group", "visualizationGroup"],
+    ] as const) {
+      post.mockClear();
+      const result = await tool("post_visualization").handler({
+        kind,
+        data,
+        to: "agt_parent",
+        replyTo: OTHER,
+      });
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({ id: BLOCK });
+      const input = post.mock.calls[0]![1] as Record<string, unknown>;
+      expect(input[field]).toBe(data);
+      expect(input).toMatchObject({
+        to: "agt_parent",
+        replyTo: OTHER,
+        question: null,
+        attachments: [],
+      });
+      for (const other of ["metric", "chart", "visualizationGroup"])
+        if (other !== field) expect(input).not.toHaveProperty(other);
+    }
+  });
+
+  it("no longer takes visualization fields on post", () => {
+    const schema = tool("post").config.inputSchema as unknown as Schema;
+    expect(schema.safeParse({ chart: {} }).success).toBe(false);
+    expect(tool("post").config.description).toContain("post_visualization");
   });
 
   it("posts plain text with every optional field normalized to null or empty", async () => {

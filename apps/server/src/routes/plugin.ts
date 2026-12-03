@@ -96,7 +96,7 @@ export function runnerPluginChecker(
   plugin = PLUGIN_ID
 ): PluginStatusChecker {
   function status(
-    engine: "claude" | "codex",
+    engine: "claude" | "codex" | "antigravity",
     result: Res<"engine.plugin.status">
   ) {
     return {
@@ -106,13 +106,14 @@ export function runnerPluginChecker(
       currentVersion: result.currentVersion,
       latestVersion: result.latestVersion,
       updateAvailable: result.updateAvailable,
+      ...(result.skillCount !== undefined && { skillCount: result.skillCount }),
       ...(result.detectionError !== undefined && {
         detectionError: result.detectionError,
       }),
     };
   }
   const apply = async (
-    engine: "claude" | "codex",
+    engine: "claude" | "codex" | "antigravity",
     action: "install" | "update"
   ) => {
     const result = await engines.call("engine.plugin.apply", {

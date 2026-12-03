@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   findEngineBin: vi.fn(),
   checkerDeps: null as null | {
-    binFor: (agentType: "claude" | "codex") => string | Promise<string>;
+    binFor: (
+      agentType: "claude" | "codex" | "antigravity"
+    ) => string | Promise<string>;
   },
 }));
 vi.mock(
@@ -46,13 +48,13 @@ vi.mock(
 afterEach(() => vi.resetAllMocks());
 // The route pins depend on the checker interface, not the removed local side channel.
 function pluginsForTest(options: {
-  bins?: { claude: string; codex: string };
+  bins?: { claude: string; codex: string; antigravity?: string };
   logger?: PluginStatusLogger;
 }) {
   const bins = options.bins ?? { claude: "claude", codex: "codex" };
   return createPluginStatusChecker({
     binFor: async (engine) =>
-      (await findEngineBin(bins[engine])) ?? bins[engine],
+      (await findEngineBin(bins[engine] ?? "agy")) ?? bins[engine] ?? "agy",
     logger: options.logger,
   });
 }
@@ -90,6 +92,23 @@ describe("plugin install route", () => {
     expect(mocks.install).toHaveBeenCalledWith("claude");
     expect(mocks.update).not.toHaveBeenCalled();
   });
+  it("installs for an enabled Antigravity", async () => {
+    mocks.enabled.mockResolvedValue(["claude", "antigravity"]);
+    const status = {
+      agentType: "antigravity",
+      installed: true,
+      enabled: true,
+      currentVersion: "0.9.0",
+      latestVersion: "0.9.0",
+      updateAvailable: false,
+      skillCount: 13,
+    };
+    mocks.install.mockResolvedValue({ status, error: null });
+    const response = await request({ agentType: "antigravity" });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status });
+    expect(mocks.install).toHaveBeenCalledWith("antigravity");
+  });
   it.each([{ agentType: "opencode" }, {}])(
     "rejects invalid install targets %j",
     async (body) => {
@@ -122,7 +141,11 @@ describe("plugin CLI resolution", () => {
     await registerPluginRoutes(app, {
       pool: {} as Pool,
       plugins: pluginsForTest({
-        bins: { claude: "claude", codex: "codex" },
+        bins: {
+          claude: "claude",
+          codex: "codex",
+          antigravity: "/opt/agy/bin/agy",
+        },
         logger: app.log,
       }),
     });
@@ -136,6 +159,11 @@ describe("plugin CLI resolution", () => {
     );
     // Not found anywhere: the configured name, so the probe reports it.
     await expect(mocks.checkerDeps!.binFor("codex")).resolves.toBe("codex");
+    // Antigravity runs the configured agy, as agent launches do.
+    await expect(mocks.checkerDeps!.binFor("antigravity")).resolves.toBe(
+      "/opt/agy/bin/agy"
+    );
+    expect(mocks.findEngineBin).toHaveBeenCalledWith("/opt/agy/bin/agy");
   });
 });
 

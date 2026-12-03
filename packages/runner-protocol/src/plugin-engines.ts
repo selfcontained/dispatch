@@ -1,4 +1,4 @@
-export const PLUGIN_ENGINES = ["claude", "codex"] as const;
+export const PLUGIN_ENGINES = ["claude", "codex", "antigravity"] as const;
 export type PluginEngine = (typeof PLUGIN_ENGINES)[number];
 
 export function isPluginEngine(value: unknown): value is PluginEngine {
@@ -16,6 +16,7 @@ export type PluginStatus = {
   currentVersion: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
+  skillCount?: number;
   /** Present when the installed-plugin probe could not be trusted. */
   detectionError?: string;
 };

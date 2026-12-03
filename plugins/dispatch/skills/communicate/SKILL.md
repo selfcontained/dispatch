@@ -1,6 +1,6 @@
 ---
 name: communicate
-description: Pick the shape for something you are about to tell the user — a plain or threaded reply, a question they answer in one click, a form, a file, a link, a checklist, or a data visualization. Use when you need a decision from them, have progress or a result to report, or produced something they should look at.
+description: Pick the shape for what you tell the user — a reply or thread, a one-click question, a form, a file, a link, a checklist, or a data visualization. Use when you need a decision from them, have progress or a result to report, or produced something they should look at.
 ---
 
 # Reaching the user
@@ -45,8 +45,8 @@ length: anything longer than a screen goes in a file, however plain it is.
 
 ## Numeric results and comparisons
 
-Use `post({ metric: ... })` for a headline number, `post({ chart: ... })` for a
-comparison, distribution or trend, and `post({ visualizationGroup: ... })` for
+Use `post_visualization` with `kind: "metric"` for a headline number,
+`kind: "chart"` for a comparison, distribution or trend, and `kind: "group"` for
 related metrics or charts that should appear together. Dispatch handles responsive
 columns. Read [the visualize skill](../visualize/SKILL.md) for chart selection,
 versioned payloads, units, missing data and replacement updates. Keep ordinary
@@ -71,18 +71,16 @@ needed for an answer. Do not repeat the answer in your ordinary reply.
 Continue the main task there, surfacing any consequence of the side exchange
 that changes its scope, approach, or outcome.
 
-For an ordinary post, `placement: "current"` is the default: the active turn's
-location, falling back to home outside a turn. `placement: "home"` selects your
-own stream root, or your launch-card thread if you are a child. `placement:
-"root"` selects the top level of your own shared stream even for a child. These
-always refer to your own shared stream, not the origin of newly received advice.
-Use `replyTo` instead for a specific discussion; do not combine it with placement.
+An explicit `post` with no `replyTo`, `taskId` or `agentHome` lands at the top
+level of your own home stream, even while the turn is in a thread. `placement`
+(`current`, `home` or `root`) names that same home root. Only ordinary streamed
+replies follow the turn's location. Use `replyTo` to post in a specific
+discussion; do not combine it with placement.
 
 When working in a review or other side thread, surface primary-task progress or
 an overall result with a brief `post({ placement: "home", text: "…" })` and the
-relevant attachments. Children normally report at home; use root deliberately
-for a broader blocker, important result, or user-requested update. Placement
-does not deliver to another agent: also use `to` when that agent must act.
+relevant attachments. A child's home is its own stream. Placement does not
+deliver to another agent: also use `to` when that agent must act.
 A task contained entirely in a thread can finish there. Do not promote every
 turn ending or finding resolution as overall completion. State the actual
 milestone and its evidence; “finding fixed” is different from “merged”.
@@ -92,6 +90,52 @@ Keep the returned id and use `update` for corrections. The receipt names the
 post's actual stream and thread. Posting elsewhere does not move subsequent
 ordinary replies. Placement supports text, attachments, links, and checklists;
 questions, forms, and reviews keep their existing routing and reject placement.
+
+### `post` routing reference
+
+Location and delivery are separate. These fields choose where the block is
+stored:
+
+- **Nothing**: the top level of your own home, even mid-thread. Use `replyTo`
+  to post in a discussion.
+- **`replyTo: <block id>`**: that block's discussion.
+- **`taskId: <task id>`**: that task's chat. `task_comment` also works.
+- **`placement`**: `current`, `home` and `root` all name that same home root.
+- **`agentHome: <agent id>`**: a home stream, either yours, your direct
+  parent's, or a direct child's. It is chosen independently of `to`.
+
+**`to: <agent id>`** only delivers the block to that agent as a prompt. It
+never changes where the block is stored. To talk to a child, use
+`agentHome: <child>` plus `to: <child>`. To talk to your parent, stay at your
+own home and set `to: <parent>`.
+
+Combinations the server rejects:
+
+- `agentHome` with `replyTo`, `taskId` or `placement`.
+- `placement` with `replyTo` or `taskId`.
+- Questions, forms and reviews with `agentHome` or `placement`.
+
+**`delivery`**: `auto` (the default) lets a busy recipient read the block during
+its current turn when its engine supports that; posts with images wait. `queue`
+waits until that turn ends.
+
+The result `{ id, kind, streamId, threadId, replyTo, createdAt }` names where
+the block was actually stored. Keep `id` for `update` and for replies.
+
+### Revising a block: `update`
+
+`update` revises a block you posted (text, data, attachments) or changes its
+`state`. `state` has no schema, so use these shapes exactly:
+
+| To                                           | `state`                                                    |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Tick a checklist item                        | `{ items: { "<item id>": "done" } }`                       |
+| Close your own question with what settled it | `{ answer: "<what settled it>" }`                          |
+| Withdraw your own unanswered question/form   | `{ cancellation: true }` or `{ cancellation: "<reason>" }` |
+| Resolve a review finding (reviewers only)    | see the `review-workflow` skill                            |
+
+Pass only the fields you change. `attachments`, when given, replace the whole
+list. Re-send the ones you want to keep.
 
 If the user already wrote in a thread, ordinary replies land there
 automatically. Stay in that thread without an extra `post` just to thread the

@@ -128,7 +128,7 @@ export type EngineCapabilityOperation =
   | { type: "codex_reset"; account: string; requestId: string }
   | {
       type: "plugin_status" | "plugin_install" | "plugin_update";
-      engine: "claude" | "codex";
+      engine: "claude" | "codex" | "antigravity";
       /** An operator-provisioned plugin identifier. */
       plugin: string;
     };
@@ -173,7 +173,8 @@ export type EngineProviderUsage = {
 };
 
 export type EnginePluginStatus = {
-  agentType?: "claude" | "codex";
+  skillCount?: number;
+  agentType?: "claude" | "codex" | "antigravity";
   detectionError?: string;
   installed: boolean;
   enabled: boolean;

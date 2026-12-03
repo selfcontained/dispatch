@@ -247,6 +247,27 @@ describe("read-only per-agent MCP inventory", () => {
     open();
     expect(await screen.findByText(message)).toBeTruthy();
   });
+  it.each([
+    ["antigravity", "Antigravity"],
+    ["opencode", "OpenCode"],
+  ] as const)(
+    "explains why %s cannot report inventory",
+    async (engine, name) => {
+      vi.mocked(api).mockResolvedValue({
+        agentId: "child",
+        status: "unsupported",
+        unsupportedEngine: engine,
+        inventory: null,
+      });
+      mount();
+      open();
+      expect(
+        await screen.findByText(
+          `${name} does not report its MCP servers and tools to Dispatch.`
+        )
+      ).toBeTruthy();
+    }
+  );
   it("removes cached counts and tools when a live refresh fails", async () => {
     vi.mocked(api)
       .mockResolvedValueOnce(data)

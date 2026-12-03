@@ -431,7 +431,8 @@
         "apps/server/test/git-roots-child-recovery.test.ts",
         "apps/server/test/tasks-service.test.ts",
         "packages/shared/src/mcp-inventory-types.ts",
-        "packages/runner/src/host/mcp-inventory.ts"
+        "packages/runner/src/host/mcp-inventory.ts",
+        "apps/server/test/plugin-manifest.test.ts"
       ],
       "personas": ["mcp-contract-owner"]
     },
@@ -585,7 +586,13 @@
         "packages/runner/src/workload/agents/remote/update-probe.ts",
         "packages/runner/src/workload/agents/remote/update-stage-cli.ts",
         "packages/runner/src/workload/agents/remote/update-trial.ts",
-        "packages/runner/src/workload/agents/remote/update-verify.ts"
+        "packages/runner/src/workload/agents/remote/update-verify.ts",
+        "packages/runner/src/workload/shared/plugin-status.ts",
+        "apps/server/src/routes/plugin.ts",
+        "apps/server/test/plugin-status*.test.ts",
+        "apps/server/test/plugin-routes.test.ts",
+        "apps/web/src/components/app/plugin-update-settings*",
+        "apps/web/src/hooks/use-plugin-status.ts"
       ],
       "personas": ["release-update-owner"]
     },

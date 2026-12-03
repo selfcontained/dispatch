@@ -1,3 +1,7 @@
+import {
+  PLUGIN_ENGINES,
+  PLUGIN_ID,
+} from "@dispatch/runner-protocol/plugin-engines";
 import { afterEach, expect, it, vi } from "vitest";
 import { ACP_ENGINE_IDS } from "@dispatch/runner-protocol/host";
 import {
@@ -66,6 +70,34 @@ vi.mock(
     }),
   })
 );
+vi.mock(
+  "../../../packages/runner/src/workload/shared/plugin-status.js",
+  async (original) => ({
+    ...(await original<object>()),
+    createPluginStatusChecker: () => {
+      const status = (agentType: string) => ({
+        agentType,
+        installed: true,
+        enabled: true,
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        updateAvailable: false,
+        skillCount: 3,
+      });
+      const apply = async (engine: string) => ({
+        status: status(engine),
+        error: null,
+        ranCommands: ["fixture"],
+        probeFailed: false,
+      });
+      return {
+        getStatus: async (engine: string) => status(engine),
+        install: apply,
+        update: apply,
+      };
+    },
+  })
+);
 afterEach(() => vi.restoreAllMocks());
 it("accounts for every protocol engine/action through both production handler assemblies", async () => {
   expect(RUNNER_ENGINES).toEqual(expect.arrayContaining([...ACP_ENGINE_IDS]));
@@ -122,6 +154,30 @@ it("accounts for every protocol engine/action through both production handler as
     ]) {
       for (const op of ENGINE_HOST_CALLS)
         expect(handlers[op], op).toBeTypeOf("function");
+      for (const engine of PLUGIN_ENGINES) {
+        const status = await handlers["engine.plugin.status"]!(
+          { engine, plugin: PLUGIN_ID },
+          {} as never
+        );
+        expect(status).toMatchObject({
+          agentType: engine,
+          installed: true,
+          skillCount: 3,
+        });
+        for (const action of ["install", "update"] as const) {
+          expect(
+            await handlers["engine.plugin.apply"]!(
+              {
+                engine,
+                plugin: PLUGIN_ID,
+                action,
+                requestId: `plugin-${engine}-${action}`,
+              },
+              {} as never
+            )
+          ).toMatchObject({ agentType: engine, error: null, skillCount: 3 });
+        }
+      }
       state.installed = false;
       const missing = await handlers["engine.list"]!(
         { refresh: true },

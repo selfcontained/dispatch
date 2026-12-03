@@ -419,10 +419,11 @@ export function localEngineWorkload(
       [
         PLUGIN_ID,
         createPluginStatusChecker({
-          binFor: async (engine) =>
-            (await findEngineBin(bins[engine] ?? engine)) ??
-            bins[engine] ??
-            engine,
+          binFor: async (engine) => {
+            const configured =
+              bins[engine] ?? (engine === "antigravity" ? "agy" : engine);
+            return (await findEngineBin(configured)) ?? configured;
+          },
         }),
       ],
     ]),

@@ -374,7 +374,8 @@ export const engineUsage = object({
   codexResetAccount: optional(string),
 });
 export const enginePluginStatus = object({
-  agentType: optional(literal("claude", "codex")),
+  skillCount: optional(integer),
+  agentType: optional(literal("claude", "codex", "antigravity")),
   detectionError: optional(string),
   ranCommands: optional(array(string)),
   error: optional(nullable(string)),

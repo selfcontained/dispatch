@@ -75,6 +75,7 @@ export const clientMessage = union(
 );
 
 const mcpInventory = object({
+  unsupportedEngine: optional(literal("antigravity", "opencode")),
   status: literal("ok", "offline", "unsupported", "timeout", "unavailable"),
   inventory: nullable(
     object({

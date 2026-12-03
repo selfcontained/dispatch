@@ -8,7 +8,7 @@ export function RunnerPlugin({
   engine,
 }: {
   scope: EngineScope;
-  engine: "codex" | "claude";
+  engine: "codex" | "claude" | "antigravity";
 }) {
   const status = usePluginStatus(scope);
   const current = status.data?.statuses.find(
@@ -36,6 +36,9 @@ export function RunnerPlugin({
               ? [
                   current.currentVersion ?? "installed",
                   current.enabled ? null : "disabled",
+                  current.skillCount === undefined
+                    ? null
+                    : `${current.skillCount} skills`,
                 ]
                   .filter(Boolean)
                   .join(" · ")

@@ -1,7 +1,9 @@
 # Metric and chart communication blocks
 
-Agents post independent metric/chart blocks through the existing `post` tool and
-replace their payload through `update({ id, data })`. No review badges, palette
+Agents post independent metric/chart blocks through the `post_visualization` tool
+(`kind` plus an untyped `data` object the stream service validates; it was split
+from `post` to keep that tool's schema small) and replace their payload through
+`update({ id, data })`. No review badges, palette
 picker, gallery wrapper, dashboard collection, or provider calls ship with them.
 
 ## Metric

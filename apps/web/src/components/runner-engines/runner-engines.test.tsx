@@ -42,11 +42,14 @@ const baseEntries: EngineInventoryEntry[] = [
   },
 ];
 
-function renderWithClient(scope: Parameters<typeof RunnerEngines>[0]["scope"]) {
+function renderWithClient(
+  scope: Parameters<typeof RunnerEngines>[0]["scope"],
+  capabilities = false
+) {
   const client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
-      <RunnerEngines scope={scope} />
+      <RunnerEngines scope={scope} capabilities={capabilities} />
     </QueryClientProvider>
   );
 }
@@ -416,5 +419,72 @@ it.each([
         ).toContain("v1.5.0")
       );
     else expect(screen.getByRole("alert").textContent).toContain("failed");
+  }
+);
+
+it.each([
+  { kind: "local" } as const,
+  { kind: "runner", runnerId: "ubu" } as const,
+])(
+  "updates the Antigravity plugin through the selected runner (%j)",
+  async (scope) => {
+    const status = {
+      agentType: "antigravity",
+      installed: true,
+      enabled: true,
+      currentVersion: "1.0.0",
+      latestVersion: "1.1.0",
+      updateAvailable: true,
+      skillCount: 3,
+    };
+    vi.mocked(api).mockImplementation(async (url, init) => {
+      if (url.includes("/plugins?")) return { statuses: [status] };
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({
+          scope,
+          operation: {
+            type: "plugin_update",
+            engine: "antigravity",
+            plugin: "dispatch@dispatch",
+          },
+        });
+        return {
+          ack: {
+            ok: true,
+            capability: {
+              type: "plugin_status",
+              status: {
+                ...status,
+                currentVersion: "1.1.0",
+                updateAvailable: false,
+              },
+            },
+          },
+        };
+      }
+      return {
+        entries: [
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            installed: true,
+            signedIn: true,
+            version: "1.5.21",
+            actions: ["update"],
+          },
+        ],
+      };
+    });
+    renderWithClient(scope, true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update plugin" })
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/Dispatch plugin/).textContent).toContain("1.1.0")
+    );
+    expect(screen.getByText(/Dispatch plugin/).textContent).toContain(
+      "3 skills"
+    );
   }
 );

@@ -16,6 +16,7 @@ export type { PluginAgentType, PluginStatus };
 export const AGENT_TYPE_LABELS: Record<PluginAgentType, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  antigravity: "Antigravity",
 };
 
 export const pluginStatusKey = (scope: EngineScope) =>

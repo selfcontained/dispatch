@@ -943,6 +943,11 @@
                 "id": "string",
                 "result": {
                   "object": {
+                    "unsupportedEngine": {
+                      "optional": {
+                        "literal": ["antigravity", "opencode"]
+                      }
+                    },
                     "status": {
                       "literal": [
                         "ok",
@@ -4874,9 +4879,12 @@
       },
       "response": {
         "object": {
+          "skillCount": {
+            "optional": "integer"
+          },
           "agentType": {
             "optional": {
-              "literal": ["claude", "codex"]
+              "literal": ["claude", "codex", "antigravity"]
             }
           },
           "detectionError": {
@@ -4933,9 +4941,12 @@
       },
       "response": {
         "object": {
+          "skillCount": {
+            "optional": "integer"
+          },
           "agentType": {
             "optional": {
-              "literal": ["claude", "codex"]
+              "literal": ["claude", "codex", "antigravity"]
             }
           },
           "detectionError": {

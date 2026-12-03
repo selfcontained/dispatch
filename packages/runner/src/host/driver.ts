@@ -1147,7 +1147,13 @@ export class AcpDriver {
       inventory: AgentMcpInventoryResponse["inventory"] = null
     ): AgentMcpInventoryResponse => ({ agentId, status, inventory });
     if (!entry || entry.stopping) return result("offline");
-    if (!entry.mcpInventorySupported) return result("unsupported");
+    if (!entry.mcpInventorySupported) {
+      const response = result("unsupported");
+      const engine = entry.engine;
+      return engine === "antigravity" || engine === "opencode"
+        ? { ...response, unsupportedEngine: engine }
+        : response;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!entry.inventoryRead) {

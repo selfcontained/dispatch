@@ -190,7 +190,9 @@ function EngineRow({
 
       {capabilities &&
         entry.installed &&
-        (entry.id === "claude" || entry.id === "codex") && (
+        (entry.id === "claude" ||
+          entry.id === "codex" ||
+          entry.id === "antigravity") && (
           <RunnerPlugin scope={scope} engine={entry.id} />
         )}
 

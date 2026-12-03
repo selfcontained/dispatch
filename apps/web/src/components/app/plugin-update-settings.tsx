@@ -25,6 +25,13 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/ui/async-boundary";
 import { LoadingSkeleton } from "@/components/ui/skeleton";
 
+// One chained command so it re-runs cleanly for an update: a fresh temp
+// checkout every time, and a failed clone never installs stale files. agy
+// copies the plugin into its own config, so the checkout can be discarded.
+const ANTIGRAVITY_COMMANDS = [
+  'dir="$(mktemp -d)" && git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" && agy plugin install "$dir/plugins/dispatch"',
+] as const;
+
 const MANUAL_COMMANDS = {
   claude: {
     install: [
@@ -47,6 +54,12 @@ const MANUAL_COMMANDS = {
       "codex plugin marketplace upgrade dispatch",
       "codex plugin add dispatch@dispatch",
     ],
+  },
+  // agy has no marketplace: it installs a plugin folder, and installing
+  // again replaces it, so install and update are the same command.
+  antigravity: {
+    install: ANTIGRAVITY_COMMANDS,
+    update: ANTIGRAVITY_COMMANDS,
   },
 } as const;
 
@@ -108,6 +121,9 @@ function PluginRow({
                 ? `Installed v${status.currentVersion}`
                 : "Installed version unknown"}
               {status.updateAvailable ? ` → v${status.latestVersion}` : ""}
+              {status.skillCount !== undefined
+                ? ` · ${status.skillCount} ${status.skillCount === 1 ? "skill" : "skills"}`
+                : ""}
             </p>
           ) : (
             <p className="mt-1 text-body-sm text-muted-foreground">
@@ -174,7 +190,7 @@ function PluginRow({
               <ManualCommand key={command} command={command} />
             ))}
           </ol>
-          {action === "install" ? (
+          {action === "install" && status.agentType !== "antigravity" ? (
             <p className="text-body-sm text-muted-foreground">
               Skip step 1 if the dispatch marketplace is already added.
             </p>
@@ -199,7 +215,7 @@ export function PluginUpdateSettings({
     <SettingsGroup
       aria-label="Dispatch plugins"
       title="Dispatch plugins"
-      description="Skills for your enabled Claude Code and Codex CLIs. Install or update on this Dispatch server, then start a fresh agent session to load them."
+      description="Skills for your enabled Claude Code, Codex and Antigravity CLIs. Install or update on this Dispatch server, then start a fresh agent session to load them."
       actions={
         <Button
           variant="ghost"
@@ -215,7 +231,7 @@ export function PluginUpdateSettings({
       {isPending ? (
         <LoadingSkeleton
           label="Checking plugin versions…"
-          rows={2}
+          rows={3}
           rowClassName="h-20"
         />
       ) : null}
@@ -232,8 +248,8 @@ export function PluginUpdateSettings({
       ))}
       {data?.statuses.length === 0 ? (
         <p className="text-body-md text-muted-foreground">
-          Enable Claude Code or Codex in Settings → Agents to manage its
-          Dispatch plugin.
+          Enable Claude Code, Codex or Antigravity in Settings → Agents to
+          manage its Dispatch plugin.
         </p>
       ) : null}
     </SettingsGroup>

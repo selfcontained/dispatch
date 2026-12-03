@@ -75,6 +75,9 @@ describe("selected installation", () => {
       `#!/bin/sh\n[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 1\necho ${version}\n`;
     const bin = await f.file("bin/agy", versionScript("1.5.21"));
     const status = { ...f.status, id: "antigravity" as const, path: bin };
+    // Mirror the native installer's umask 0002 before exercising the updater.
+    for (const file of [f.home, f.prefix, path.dirname(bin), bin])
+      await chmod(file, 0o775);
     expect(await inspectInstallation(status, f.home)).toMatchObject({
       source: "native",
       canUpdate: true,
@@ -148,7 +151,54 @@ describe("selected installation", () => {
     const elsewhere = await f.file("package/agy", "package-managed");
     await rm(bin);
     await symlink(elsewhere, bin);
-    expect((await inspectInstallation(status, f.home)).canUpdate).toBe(false);
+    expect(await inspectInstallation(status, f.home)).toMatchObject({
+      canUpdate: false,
+      reason: `Automatic Antigravity updates require a native binary at ${bin}; the selected path ${bin} resolves to ${elsewhere}.`,
+    });
+  });
+  it.each(["home", "local", "bin directory", "executable"])(
+    "rejects unsafe permissions on the native Antigravity %s",
+    async (target) => {
+      const f = await fixture(".local");
+      const bin = await f.file("bin/agy", "native");
+      const status = { ...f.status, id: "antigravity" as const, path: bin };
+      const paths = {
+        home: f.home,
+        local: f.prefix,
+        "bin directory": path.dirname(bin),
+        executable: bin,
+      };
+      for (const file of Object.values(paths)) await chmod(file, 0o755);
+      const file = paths[target as keyof typeof paths];
+      await chmod(file, 0o775);
+      const gid = (await stat(file)).gid;
+      const group = vi.spyOn(process, "getgid").mockReturnValue(gid + 1);
+      expect(await inspectInstallation(status, f.home)).toMatchObject({
+        canUpdate: false,
+        reason: `Antigravity update unavailable: ${file} is writable by group ${gid}; expected workload primary group ${gid + 1}.`,
+      });
+      group.mockRestore();
+      await chmod(file, 0o777);
+      expect(await inspectInstallation(status, f.home)).toMatchObject({
+        canUpdate: false,
+        reason: `Antigravity update unavailable: ${file} is writable by everyone.`,
+      });
+    }
+  );
+  it("refuses to run the native Antigravity updater as root", async () => {
+    const f = await fixture(".local");
+    const bin = await f.file("bin/agy", "native");
+    vi.spyOn(process, "getuid").mockReturnValue(0);
+    expect(
+      await inspectInstallation(
+        { ...f.status, id: "antigravity", path: bin },
+        f.home
+      )
+    ).toMatchObject({
+      canUpdate: false,
+      reason:
+        "Antigravity update unavailable: The updater must run as the non-root workload user.",
+    });
   });
   it.each(["@opencode/cli", "opencode-ai"])(
     "reports and updates only the selected npm channel %s",

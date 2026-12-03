@@ -105,10 +105,9 @@ own thread.
 
 When the broader primary task reaches a milestone, such as a verified merge,
 surface a brief summary with `post({ placement: "home", text: "…" })` and the PR
-attachment if the ongoing turn is still in a finding thread. A child's home is
-its launch-card thread; `placement: "root"` deliberately posts to the shared
-stream's top level when the user needs a broader update there. Use `to` as well
-if the parent must receive it. Do not repeat the full finding discussion or
+attachment if the ongoing turn is still in a finding thread. That lands at the
+top level of your own home stream; a child's home is its own stream. Use `to` as
+well if the parent must receive it. Do not repeat the full finding discussion or
 claim completion just because a finding resolved. Placement does not move
 subsequent ordinary replies and cannot be used on review blocks themselves.
 
@@ -126,6 +125,15 @@ behavior, measure the real system to settle it.
 Verify each fix the same way you verified the original work. Collapsing two
 constraints that merely looked alike, or hoisting an invariant into a shared
 helper, is exactly how a review fix introduces a regression of its own.
+
+### When you are the reviewer
+
+Resolve each finding you raised with `update` on the finding's id, after
+checking the author's answer under it:
+
+- `{ state: { status: "fixed" } }` when the fix is verified.
+- `{ state: { status: "dismissed", note: "<why>" } }` when the rebuttal holds.
+- `{ state: { status: "open", note: "<what is still missing>" } }` to reopen.
 
 ## Autonomous Review
 

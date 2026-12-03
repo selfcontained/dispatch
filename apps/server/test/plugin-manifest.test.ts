@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseVisualization, parseVisualizationGroup } from "@dispatch/shared";
 import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 
@@ -20,6 +21,9 @@ const PLUGIN_NAME = "dispatch";
 const MARKETPLACE_NAME = "dispatch";
 const PLUGIN_DIR = path.join(repoRoot, "plugins", PLUGIN_NAME);
 const SKILLS_DIR = path.join(PLUGIN_DIR, "skills");
+// Per-skill ceiling for the always-loaded description. The longest description
+// today is under 270 characters; raising this needs a reason, not a rewording.
+const MAX_DESCRIPTION_CHARS = 300;
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(readFileSync(path.join(repoRoot, relativePath), "utf8"));
@@ -113,11 +117,24 @@ describe("plugin skills", () => {
     expect((frontmatter.description as string).trim().length).toBeGreaterThan(
       0
     );
+
+    // Frontmatter is the part every CLI loads up front, before any skill
+    // fires. Antigravity charges it against a fixed tools-and-skills budget
+    // shared with Dispatch's MCP tools, so it holds only what selects the
+    // skill. How-to detail belongs in the body or references/, which load
+    // only when the skill is used.
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "name"]);
+    expect(
+      (frontmatter.description as string).length,
+      `${slug} description: say when to use the skill, not how`
+    ).toBeLessThanOrEqual(MAX_DESCRIPTION_CHARS);
   });
 
   it("keeps the always-on description budget in check", () => {
     // Skill names and descriptions are injected into every session whether or
     // not any skill fires, so this total is the plugin's unconditional cost.
+    // Antigravity also counts it toward its 20k-token tools-and-skills limit,
+    // alongside every Dispatch MCP tool definition.
     // The ceiling is the 2,891 chars Dispatch's own launch guidance already
     // injects — the plugin should not cost more than the guidance it augments.
     const total = skillSlugs.reduce((sum, slug) => {
@@ -133,4 +150,43 @@ describe("plugin skills", () => {
 
     expect(total).toBeLessThan(2891);
   });
+});
+
+describe("visualization payload reference", () => {
+  // The visualize skill's payloads.md is the only typed spec of `data` the
+  // model sees: post_visualization's schema leaves it an untyped object. So
+  // every documented example must pass the validator the server runs.
+  const reference = readFileSync(
+    path.join(SKILLS_DIR, "visualize", "references", "payloads.md"),
+    "utf8"
+  );
+  const examples = [...reference.matchAll(/```js\n([\s\S]*?)```/g)]
+    .map((match) => match[1]!)
+    .filter((code) => code.trimStart().startsWith("post_visualization({"));
+
+  it("documents an example of each kind", () => {
+    const kinds = examples.map(
+      (code) => /kind: "(metric|chart|group)"/.exec(code)?.[1]
+    );
+    expect(kinds.sort()).toEqual(["chart", "group", "metric"]);
+  });
+
+  it.each(examples.map((code) => [code.split("\n")[1]!.trim(), code]))(
+    "accepts the documented example (%s)",
+    (_kind, code) => {
+      const calls: Array<{ kind: string; data: unknown }> = [];
+      // Examples are plain object literals; evaluate them against a stub.
+      new Function("post_visualization", code)(
+        (args: { kind: string; data: unknown }) => calls.push(args)
+      );
+      expect(calls).toHaveLength(1);
+      const { kind, data } = calls[0]!;
+      if (kind === "group")
+        expect(() => parseVisualizationGroup(data)).not.toThrow();
+      else
+        expect(() =>
+          parseVisualization(kind as "metric" | "chart", data)
+        ).not.toThrow();
+    }
+  );
 });

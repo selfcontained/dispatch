@@ -717,7 +717,15 @@ export class HostClient {
     const welcome = this.lastWelcome;
     const empty = (
       status: AgentMcpInventoryResponse["status"]
-    ): AgentMcpInventoryResponse => ({ agentId, status, inventory: null });
+    ): AgentMcpInventoryResponse => ({
+      agentId,
+      status,
+      inventory: null,
+      ...(status === "unsupported" &&
+      (welcome?.engine === "antigravity" || welcome?.engine === "opencode")
+        ? { unsupportedEngine: welcome.engine }
+        : {}),
+    });
     if (!this.isConnected() || !welcome?.running) return empty("offline");
     if (!welcome.mcpInventorySupported) return empty("unsupported");
     const id = crypto.randomUUID();
