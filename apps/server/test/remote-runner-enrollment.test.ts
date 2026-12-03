@@ -24,7 +24,7 @@ import {
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
 import { wireFrames } from "@dispatch/runner-client/v1/node";
-import { RunnerRegistry } from "../src/agents/remote/registry.js";
+import { RunnerRegistry } from "../src/runners/registrations.js";
 import {
   advertisedHost,
   RemoteRunnerService,

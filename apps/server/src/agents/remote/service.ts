@@ -68,7 +68,7 @@ import {
   RunnerNameTaken,
   RunnerRegistry,
   type Registration,
-} from "./registry.js";
+} from "../../runners/registrations.js";
 import { resolveRunnerUpdatePath } from "@dispatch/runner-protocol/update-format";
 import { publicKeyPin } from "./certificate-authority.js";
 export {

@@ -9,7 +9,7 @@ import {
   issueServer,
   runnerPublicKey,
   type Issued,
-} from "./certificate-authority.js";
+} from "../agents/remote/certificate-authority.js";
 
 export type Authority = {
   ca: Required<Issued>;
@@ -215,7 +215,7 @@ export class RunnerRegistry {
   private async pruneExpired() {
     await this.pool.query(
       `DELETE FROM runner_registrations AS registration
-        WHERE enrolled_at IS NULL AND code_expires_at <= now()
+        WHERE NOT built_in AND enrolled_at IS NULL AND code_expires_at <= now()
           AND (revoked_at IS NULL OR (
             cleared_at IS NOT NULL AND NOT EXISTS (
               SELECT 1 FROM agents
@@ -229,7 +229,7 @@ export class RunnerRegistry {
     await this.pruneExpired();
     const { rows } = await this.pool.query<Row>(
       `SELECT * FROM runner_registrations
-        WHERE ($1 OR cleared_at IS NULL)
+        WHERE NOT built_in AND ($1 OR cleared_at IS NULL)
         ORDER BY created_at, id`,
       [includeCleared]
     );
@@ -239,7 +239,7 @@ export class RunnerRegistry {
   async clearRevoked(ids: string[]): Promise<number> {
     const { rowCount } = await this.pool.query(
       `UPDATE runner_registrations SET cleared_at = now()
-        WHERE id = ANY($1::text[]) AND revoked_at IS NOT NULL AND cleared_at IS NULL`,
+        WHERE NOT built_in AND id = ANY($1::text[]) AND revoked_at IS NOT NULL AND cleared_at IS NULL`,
       [ids]
     );
     return rowCount ?? 0;
@@ -249,7 +249,7 @@ export class RunnerRegistry {
     const result = await this.pool.query(
       `UPDATE runner_registrations
           SET settings = jsonb_set(settings, '{automaticUpdates}', to_jsonb($2::boolean))
-        WHERE id = $1 AND revoked_at IS NULL`,
+        WHERE NOT built_in AND id = $1 AND revoked_at IS NULL`,
       [id, automatic]
     );
     return result.rowCount === 1;
@@ -260,7 +260,7 @@ export class RunnerRegistry {
     try {
       const result = await this.pool.query(
         `UPDATE runner_registrations SET name = $2
-          WHERE id = $1 AND revoked_at IS NULL`,
+          WHERE NOT built_in AND id = $1 AND revoked_at IS NULL`,
         [id, name]
       );
       return result.rowCount === 1;
@@ -274,14 +274,14 @@ export class RunnerRegistry {
   async active(): Promise<Registration[]> {
     const { rows } = await this.pool.query<Row>(
       `SELECT * FROM runner_registrations
-        WHERE revoked_at IS NULL AND cert_fingerprint IS NOT NULL`
+        WHERE NOT built_in AND revoked_at IS NULL AND cert_fingerprint IS NOT NULL`
     );
     return rows.map(registration);
   }
 
   async isRevoked(id: string): Promise<boolean> {
     const result = await this.pool.query(
-      "SELECT 1 FROM runner_registrations WHERE id = $1 AND revoked_at IS NOT NULL",
+      "SELECT 1 FROM runner_registrations WHERE NOT built_in AND id = $1 AND revoked_at IS NOT NULL",
       [id]
     );
     return result.rows.length > 0;
@@ -290,7 +290,7 @@ export class RunnerRegistry {
   async hasActive() {
     await this.pruneExpired();
     const { rows } = await this.pool.query(
-      `SELECT 1 FROM runner_registrations WHERE revoked_at IS NULL LIMIT 1`
+      `SELECT 1 FROM runner_registrations WHERE NOT built_in AND revoked_at IS NULL LIMIT 1`
     );
     return rows.length > 0;
   }
@@ -333,7 +333,7 @@ export class RunnerRegistry {
       // A code may enroll a pending registration or re-key an enrolled one.
       const { rows } = await client.query<Row>(
         `SELECT * FROM runner_registrations
-          WHERE code_hash = $1 AND revoked_at IS NULL
+          WHERE NOT built_in AND code_hash = $1 AND revoked_at IS NULL
             AND code_expires_at > now()
           FOR UPDATE`,
         [hashCode(code)]
@@ -354,7 +354,7 @@ export class RunnerRegistry {
             SET code_hash = NULL, code_expires_at = NULL,
                 enrolled_at = COALESCE(enrolled_at, now()),
                 cert_fingerprint = $2, cert_expires_at = $3
-          WHERE id = $1`,
+          WHERE NOT built_in AND id = $1`,
         [row.id, parsed.fingerprint256, new Date(parsed.validTo)]
       );
       await client.query("COMMIT");
@@ -387,7 +387,7 @@ export class RunnerRegistry {
     const { rowCount } = await this.pool.query(
       `UPDATE runner_registrations
           SET code_hash = $2, code_expires_at = $3, endpoint_host = $4
-        WHERE id = $1 AND revoked_at IS NULL`,
+        WHERE NOT built_in AND id = $1 AND revoked_at IS NULL`,
       [id, hashCode(code), expiresAt, endpointHost]
     );
     return rowCount ? { id, code, expiresAt } : undefined;
@@ -396,14 +396,14 @@ export class RunnerRegistry {
   async recordHealth(id: string, sample: RunnerHealth, receivedAt: Date) {
     await this.pool.query(
       `UPDATE runner_registrations SET health = $2::jsonb, health_received_at = $3, last_seen_at = now()
-       WHERE id = $1 AND revoked_at IS NULL AND (health_received_at IS NULL OR health_received_at <= $3)`,
+       WHERE NOT built_in AND id = $1 AND revoked_at IS NULL AND (health_received_at IS NULL OR health_received_at <= $3)`,
       [id, JSON.stringify(sample), receivedAt]
     );
   }
 
   async seen(id: string) {
     await this.pool.query(
-      `UPDATE runner_registrations SET last_seen_at = now() WHERE id = $1`,
+      `UPDATE runner_registrations SET last_seen_at = now() WHERE NOT built_in AND id = $1`,
       [id]
     );
   }
@@ -413,7 +413,7 @@ export class RunnerRegistry {
     const { rows } = await this.pool.query<Row>(
       `UPDATE runner_registrations
           SET revoked_at = COALESCE(revoked_at, now()), code_hash = NULL
-        WHERE id = $1
+        WHERE NOT built_in AND id = $1
         RETURNING *`,
       [id]
     );
