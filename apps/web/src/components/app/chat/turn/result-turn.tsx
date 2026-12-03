@@ -176,15 +176,31 @@ function ResultBody({
       {showProgressText ? (
         <ResultText content={turn.lead} muted renderText={renderText} />
       ) : (
-        <Collapsible className="mb-2">
+        // A lead holding what the reply leaves out opens by default. The
+        // verdict lands after the turn settles, so remount when it arrives.
+        <Collapsible
+          key={turn.showLead ? "show" : "hide"}
+          className="mb-2"
+          defaultOpen={!!turn.showLead}
+        >
           <CollapsibleTrigger asChild>
             <Button variant="ghost" size="xs" className="group -ml-2">
               <ChevronRight className="group-data-[state=open]:rotate-90" />
-              Show earlier updates
+              <span className="group-data-[state=open]:hidden">
+                Show earlier updates
+              </span>
+              <span className="hidden group-data-[state=open]:inline">
+                Hide earlier updates
+              </span>
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-1">
-            <ResultText content={turn.lead} muted renderText={renderText} />
+            <ResultText
+              content={turn.lead}
+              muted={!turn.showLead}
+              lead
+              renderText={renderText}
+            />
           </CollapsibleContent>
         </Collapsible>
       )}
@@ -196,18 +212,21 @@ function ResultBody({
 export function ResultText({
   content,
   muted,
+  lead,
   renderText,
   streaming,
 }: {
   content: string;
   muted?: boolean;
+  /** Progress text, whether or not it reads muted. */
+  lead?: boolean;
   renderText?: (text: string) => ReactNode;
   streaming?: boolean;
 }): JSX.Element {
   return (
     <div
       className="min-w-0"
-      data-testid={muted ? "harness-result-lead" : undefined}
+      data-testid={muted || lead ? "harness-result-lead" : undefined}
     >
       <Markdown
         className={muted ? MUTED_MARKDOWN : undefined}

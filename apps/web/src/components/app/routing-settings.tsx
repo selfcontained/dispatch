@@ -30,6 +30,8 @@ type Status = {
   mergeRiskPreference?: "off" | "active";
   sessionNamingPreference?: "off" | "active";
   sessionNamingMode?: "off" | "active";
+  progressTextPreference?: "off" | "active";
+  progressTextMode?: "off" | "active";
   steeringMode: "off" | "active";
   mergeRiskMode?: "off" | "active";
   modeSource: string;
@@ -44,6 +46,7 @@ type Toggle =
   | "mode"
   | "steeringMode"
   | "sessionNamingMode"
+  | "progressTextMode"
   | "mergeRiskMode";
 
 export function RoutingSettings(): JSX.Element {
@@ -428,6 +431,32 @@ export function RoutingSettings(): JSX.Element {
               disabled={save.isPending || check.isPending || !data.configured}
               onCheckedChange={(on) =>
                 void autoSave.save("sessionNamingMode", on)
+              }
+            />
+          </SettingRow>
+          <SettingRow
+            label="Answers in progress text"
+            description={
+              data.configured
+                ? "Send progress text to OpenAI to find answers the final reply leaves out. Shown when progress text is hidden."
+                : "Add an OpenAI API key to find answers in progress text."
+            }
+            disabled={!data.configured}
+            status={autoSave.status("progressTextMode")}
+          >
+            <Switch
+              aria-label="Answers in progress text"
+              checked={
+                data.configured &&
+                autoSave.value(
+                  "progressTextMode",
+                  (data.progressTextPreference ?? data.progressTextMode) ===
+                    "active"
+                )
+              }
+              disabled={save.isPending || check.isPending || !data.configured}
+              onCheckedChange={(on) =>
+                void autoSave.save("progressTextMode", on)
               }
             />
           </SettingRow>

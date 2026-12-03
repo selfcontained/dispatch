@@ -15,7 +15,7 @@ export class RoutingSettings {
   private async stored() {
     const read = async () => {
       const rows = await this.pool.query<{ key: string; value: string }>(
-        "SELECT key,value FROM settings WHERE key IN ('routing_mode','routing_api_key','steering_mode','merge_risk_mode','session_naming_mode','dispatch_ai_enabled','dispatch_ai_initialized')"
+        "SELECT key,value FROM settings WHERE key IN ('routing_mode','routing_api_key','steering_mode','merge_risk_mode','session_naming_mode','progress_text_mode','dispatch_ai_enabled','dispatch_ai_initialized')"
       );
       return Object.fromEntries(rows.rows.map((r) => [r.key, r.value]));
     };
@@ -48,6 +48,7 @@ export class RoutingSettings {
       apiKey: saved.routing_api_key || "",
       steeringEnabled: enabled && saved.steering_mode === "active",
       mergeRiskEnabled: enabled && saved.merge_risk_mode === "active",
+      progressTextEnabled: enabled && saved.progress_text_mode === "active",
     });
   }
   isCurrent(config: ShadowConfig) {
@@ -81,6 +82,16 @@ export class RoutingSettings {
         saved.dispatch_ai_enabled !== "false" &&
         !!saved.routing_api_key &&
         saved.session_naming_mode === "active"
+          ? ("active" as const)
+          : ("off" as const),
+      progressTextPreference:
+        saved.progress_text_mode === "active"
+          ? ("active" as const)
+          : ("off" as const),
+      progressTextMode:
+        saved.dispatch_ai_enabled !== "false" &&
+        !!saved.routing_api_key &&
+        saved.progress_text_mode === "active"
           ? ("active" as const)
           : ("off" as const),
       mergeRiskPreference:
@@ -162,6 +173,7 @@ export class RoutingSettings {
     steeringMode?: RoutingMode;
     mergeRiskMode?: RoutingMode;
     sessionNamingMode?: RoutingMode;
+    progressTextMode?: RoutingMode;
     apiKey?: string;
     removeKey?: boolean;
   }) {
@@ -206,6 +218,10 @@ export class RoutingSettings {
         [
           "session_naming_mode",
           input.sessionNamingMode ?? (firstSetup ? "active" : undefined),
+        ],
+        [
+          "progress_text_mode",
+          input.progressTextMode ?? (firstSetup ? "active" : undefined),
         ],
         [
           "steering_mode",

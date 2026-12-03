@@ -239,6 +239,52 @@ describe("TurnEntryView", () => {
     expect(muted(final)).toBe(false);
   });
 
+  it("collapses progress text when it is hidden", () => {
+    const text = "Reading the readme.\n\nIt documents the CLI.";
+    renderTurn(
+      turn(
+        {
+          settled: true,
+          result: { text, streaming: false, lead: "Reading the readme." },
+        },
+        text
+      ),
+      undefined,
+      { progressText: false }
+    );
+    expect(screen.queryByTestId("harness-result-lead")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: /earlier updates/ })
+        .getAttribute("aria-expanded")
+    ).toBe("false");
+  });
+
+  it("opens flagged progress text at full weight when progress text is hidden", () => {
+    const lead = "Two options: A keeps the pane, B scrolls.";
+    const text = `${lead}\n\nThe form above asks which.`;
+    renderTurn(
+      turn(
+        {
+          settled: true,
+          result: { text, streaming: false, lead, showLead: true },
+        },
+        text
+      ),
+      undefined,
+      { progressText: false }
+    );
+    const shown = screen.getByTestId("harness-result-lead");
+    expect(shown.textContent).toBe(lead);
+    expect(
+      shown.firstElementChild!.classList.contains("text-muted-foreground")
+    ).toBe(false);
+    const toggle = screen.getByRole("button", { name: /earlier updates/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("harness-result-lead")).toBeNull();
+  });
+
   it("mutes a lead's table headers and dims its links and code blocks", () => {
     const lead = "See [the docs](https://x.test).\n\n| a |\n| - |\n| 1 |";
     const text = `${lead}\n\nDone.`;

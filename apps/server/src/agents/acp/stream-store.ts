@@ -1,5 +1,6 @@
 import type { Queryable } from "../../chat/store.js";
 import type { PromptSource } from "./prompt-source.js";
+import type { LeadVerdict } from "../../chat/lead-surfacing.js";
 
 export type StreamEventKind =
   | "attention"
@@ -92,6 +93,8 @@ export type TurnPayload = {
   /** Set on a failed turn a later attempt could clear. */
   retry?: TurnRetryState;
   endedAt?: string;
+  /** Whether readers hiding progress text should still see it; see lead-surfacing.ts. */
+  leadVerdict?: LeadVerdict;
   /** The engine's last usage_update in this turn: context used and, when reported, cost so far. */
   usage?: {
     used: number;

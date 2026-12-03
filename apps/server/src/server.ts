@@ -5,6 +5,8 @@ import { SlackAnswers } from "./notifications/slack-answers.js";
 import { SlackThreadReplies } from "./notifications/slack-thread-replies.js";
 import { SteeringDecisions } from "./chat/steering-decisions.js";
 import { RoutingSettings } from "./chat/routing-settings.js";
+import { LeadSurfacer } from "./chat/lead-surfacing.js";
+import { StreamStore } from "./agents/acp/stream-store.js";
 import { RoutingShadow, RoutingShadowStore } from "./chat/routing-shadow.js";
 import { registerRoutingShadowRoutes } from "./routes/routing-shadow.js";
 import { PullRequestRefresher } from "./agents/pull-request-refresher.js";
@@ -687,6 +689,14 @@ agentManager.attachScheduleCancellation((id) =>
 );
 agentManager.attachSecretCleanup((id) => streamService.deleteAgentSecrets(id));
 agentManager.attachLaunchContextRecorder(streamService);
+const turnRows = new StreamStore(pool);
+const leadSurfacer = new LeadSurfacer({
+  loadEntry: (agentId, turnId) => streamService.loadTurnEntry(agentId, turnId),
+  configuration: () => routingSettings.configuration(),
+  patchTurn: (turnId, patch) => turnRows.patchTurnPayload(turnId, patch),
+  republish: (agentId, row) => streamService.republishTurn(agentId, row),
+  warn: (err, msg) => app.log.warn({ err }, msg),
+});
 agentManager.attachTurnBlocks({
   responseStarted: (input) => streamService.recordResponseStarted(input),
   responseSplit: (input) => streamService.recordResponseSplit(input),
@@ -696,7 +706,11 @@ agentManager.attachTurnBlocks({
       await scheduledMessages.receipt(event);
   },
   started: (input) => streamService.recordTurnStarted(input),
-  settled: (input) => streamService.recordTurnSettled(input),
+  settled: async (input) => {
+    await streamService.recordTurnSettled(input);
+    // Off the settle path: it may wait on the Decisions API.
+    void leadSurfacer.evaluate(input);
+  },
 });
 // Every stream write re-publishes the agent's newest turn as one feed row.
 agentManager.onStreamWrite((agentId) => {
