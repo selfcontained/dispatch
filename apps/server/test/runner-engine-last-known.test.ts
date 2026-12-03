@@ -1,3 +1,4 @@
+import { localRunnerSettings } from "../src/runners/settings-namespace.js";
 import { scopedEngineCalls } from "../src/runners/local.js";
 import { Duplex } from "node:stream";
 import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";
@@ -7,7 +8,7 @@ import { EngineManager } from "../src/agents/remote/engine-manager.js";
 
 import { RemoteRunnerService } from "../src/agents/remote/service.js";
 
-const scope = { kind: "runner", runnerId: "rnr_one" } as const;
+const scope = { runnerId: "rnr_one" } as const;
 const claude: EngineInventoryEntry = {
   id: "claude",
   label: "Claude Code",
@@ -112,7 +113,12 @@ function world() {
       usage: () => {
         throw new Error("Unexpected fixture usage request");
       },
-      calls: (target) => scopedEngineCalls({} as never, service, target),
+      calls: (target) =>
+        scopedEngineCalls(
+          { settings: localRunnerSettings } as never,
+          service,
+          target
+        ),
       updates: () => ({}) as never,
     },
     local: { engines: {} as never, updates: {} as never },

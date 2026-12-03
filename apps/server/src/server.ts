@@ -14,7 +14,11 @@ import {
   placementForEnrolledId,
   runnerIdForPlacement,
 } from "./runners/placement.js";
-import { refreshRunnerHealth, runnerDirectory } from "./runners/directory.js";
+import {
+  refreshRunnerHealth,
+  runnerDirectory,
+  defaultEngineScope,
+} from "./runners/directory.js";
 import {
   engineScopeForRunner,
   localRunnerOf,
@@ -1368,7 +1372,7 @@ async function registerRoutes() {
     }
   );
   const updateCoordinators = new Map<string, EngineUpdateOperations>([
-    ["local", engineUpdates],
+    [engineScopeKey(engineScopeForRunner("local")), engineUpdates],
   ]);
   const updatesFor = (scope: EngineScope) => {
     const key = engineScopeKey(scope);
@@ -1461,15 +1465,11 @@ async function registerRoutes() {
       updates: updatesFor,
       usage: (scope) => usageForCalls(engineCalls(scope)),
     },
-    local: {
-      engines: engineCalls(engineScopeForRunner("local")),
-      updates: engineUpdates,
-      overrides: {
-        claude: config.claudeBin,
-        codex: config.codexBin,
-        opencode: config.opencodeBin,
-        antigravity: config.antigravityBin,
-      },
+    engineOverrides: {
+      claude: config.claudeBin,
+      codex: config.codexBin,
+      opencode: config.opencodeBin,
+      antigravity: config.antigravityBin,
     },
   });
   // Runner details are refreshed by the server, never by a screen opening:
@@ -1529,7 +1529,9 @@ async function registerRoutes() {
     clearInterval(healthInterval);
     await runnerSnapshots.flush();
   });
-  await registerEngineLoginRoutes(app, engineManager);
+  await registerEngineLoginRoutes(app, engineManager, () =>
+    defaultEngineScope(agentManager.checkoutReadRunners())
+  );
   await registerEngineManagementRoutes(app, engineManager, {
     canManageEngineUpdates,
     enabledAgentTypes: () => getEnabledAgentTypes(pool),

@@ -373,3 +373,10 @@ export function terminalBackendFor(
       })
   );
 }
+
+/** Default selection is directory policy; routes receive only an ordinary engine address. */
+export function defaultEngineScope(runners: CheckoutCommandRunners) {
+  return engineScopeForRunner(
+    runnerIdToWire(placementRunner(runnerDirectory(runners).defaultPlacement()))
+  );
+}

@@ -48,13 +48,6 @@ import {
 
 export type { EngineScope };
 
-export type LocalEngineDeps = {
-  /** The local runner's engine inventory and sign-in. */
-  engines: EngineCalls;
-  updates: EngineUpdateOperations;
-  overrides?: Partial<Record<AcpEngineId, string>>;
-};
-
 const LABELS: Record<RunnerEngine, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -149,7 +142,7 @@ export class EngineManager {
       /** Durable last-known runner details; reads answer from it when set. */
       snapshots?: RunnerSnapshots;
       onSignedIn?: (scope: EngineScope, engine: RunnerEngine) => void;
-      local: LocalEngineDeps;
+      engineOverrides?: Partial<Record<AcpEngineId, string>>;
       engineActions: {
         calls(scope: EngineScope, liveInventory?: boolean): EngineCalls;
         inventoryRevision?(scope: EngineScope): string;
@@ -288,7 +281,7 @@ export class EngineManager {
             ? await updates.start(operation.engine, {}, "install")
             : await updates.start(
                 operation.engine,
-                this.deps.local.overrides ?? {}
+                this.deps.engineOverrides ?? {}
               );
         return { ok: true, operationId: started.id };
       } catch (error) {
@@ -352,19 +345,17 @@ export class EngineManager {
     }
     if (operation.type === "status") {
       this.invalidateInventory(scope);
-      if (scope.kind === "runner") {
-        try {
-          await this.deps.engineActions
-            .calls(scope, true)
-            .call("engine.list", { refresh: true });
-        } catch (error) {
-          if (!(error instanceof RunnerCallError)) throw error;
-          return {
-            ok: false,
-            error: error.message,
-            ...(error.code === "unsupported" && { unsupported: true }),
-          };
-        }
+      try {
+        await this.deps.engineActions
+          .calls(scope, true)
+          .call("engine.list", { refresh: true });
+      } catch (error) {
+        if (!(error instanceof RunnerCallError)) throw error;
+        return {
+          ok: false,
+          error: error.message,
+          ...(error.code === "unsupported" && { unsupported: true }),
+        };
       }
       // A manual check is an explicit action: re-read what the snapshot holds.
       await this.refresh(scope);
@@ -372,7 +363,7 @@ export class EngineManager {
     }
     const ack = await this.sessionLogin(scope, operation);
     await this.observeSignIn(scope, ack);
-    if (scope.kind === "runner" && operation.type === "login_start")
+    if (operation.type === "login_start")
       this.track(scope, ack.ok ? ack.login : undefined);
     // Refresh before returning, so a caller that awaits `rpc` sees the
     // change notification fire no later than its own result. A runner's
@@ -383,10 +374,17 @@ export class EngineManager {
       !isEngineCapabilityOperation(operation) &&
       operation.type !== "login_status"
     ) {
-      const entries = await this.readInventory(scope, true, true).catch(
-        () => null
-      );
-      if (entries) this.emitChanged(scope, entries);
+      try {
+        const entries = await this.readInventory(scope, true, true);
+        if (entries) this.emitChanged(scope, entries);
+      } catch (error) {
+        if (!(error instanceof RunnerCallError)) throw error;
+        return {
+          ok: false,
+          error: error.message,
+          ...(error.code === "unsupported" && { unsupported: true }),
+        };
+      }
     }
     return ack;
   }

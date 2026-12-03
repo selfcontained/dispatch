@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { exchangeCode } from "../../../packages/runner/src/workload/agents/remote/enrollment.js";
 import type { SocketRequest } from "@dispatch/runner-client/transport/local-socket";
 import { wireFrames } from "@dispatch/runner-client/v1/node";
-import { RunnerRegistry } from "../src/agents/remote/registry.js";
+import { RunnerRegistry } from "../src/runners/registrations.js";
 import { RemoteRunnerService } from "../src/agents/remote/service.js";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";

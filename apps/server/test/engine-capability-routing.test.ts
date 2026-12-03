@@ -22,7 +22,7 @@ const operations = {
   EngineCapabilityOperation
 >;
 
-it.each([{ kind: "local" }, { kind: "runner", runnerId: "fixture" }] as const)(
+it.each([{ runnerId: "local" }, { runnerId: "fixture" }] as const)(
   "routes all legacy aliases through the engine actions of $kind",
   async (scope) => {
     const handle = vi.fn();
@@ -132,8 +132,8 @@ it.each(["Engine unavailable.", "The provider could not be reached."])(
       },
     } as never);
     for (const scope of [
-      { kind: "local" },
-      { kind: "runner", runnerId: "fixture" },
+      { runnerId: "local" },
+      { runnerId: "fixture" },
     ] as const) {
       for (const op of Object.values(operations)) {
         const reply = manager.rpc(scope, op);

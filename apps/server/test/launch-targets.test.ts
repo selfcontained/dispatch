@@ -95,9 +95,7 @@ async function setup(
   ].map((runner) => ({
     ...runner,
     engineScope:
-      runner.id === "local"
-        ? { kind: "local" }
-        : { kind: "runner", runnerId: runner.id },
+      runner.id === "local" ? { runnerId: "local" } : { runnerId: runner.id },
     launchFields: runner.id === "local" ? {} : { runner: runner.id },
   }));
   app.get("/api/runners", async () => ({ runners: runnerRows }));

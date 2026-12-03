@@ -397,7 +397,7 @@ export function scopedEngineCalls(
   scope: EngineScope,
   liveInventory = false
 ): RunnerEngineCalls {
-  if (scope.kind === "local") return local;
+  if (scope.runnerId === local.settings.runnerId) return local;
   const runnerId = scope.runnerId;
   return {
     settings: enrolledRunnerSettings(runnerId),

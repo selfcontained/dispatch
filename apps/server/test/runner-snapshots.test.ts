@@ -14,8 +14,8 @@ import { RunnerSnapshots, runnerReports } from "../src/runners/snapshots.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const SCOPES: Array<[string, EngineScope, string]> = [
-  ["Local", { kind: "local" }, "local"],
-  ["a remote runner", { kind: "runner", runnerId: "rnr_ubu" }, "rnr_ubu"],
+  ["Local", { runnerId: "local" }, "local"],
+  ["a remote runner", { runnerId: "rnr_ubu" }, "rnr_ubu"],
 ];
 
 const ENTRY = {

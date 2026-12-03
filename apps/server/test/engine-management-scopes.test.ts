@@ -6,10 +6,7 @@ import { registerEngineManagementRoutes } from "../src/routes/engine-management.
 import type { EngineCalls } from "../src/runners/local.js";
 import type { EngineUpdateOperations } from "../src/agents/engine-update-operations.js";
 
-const scopes: EngineScope[] = [
-  { kind: "local" },
-  { kind: "runner", runnerId: "r1" },
-];
+const scopes: EngineScope[] = [{ runnerId: "local" }, { runnerId: "r1" }];
 describe.each(scopes)("scoped engine API: $kind", (scope) => {
   it("uses the selected host for status, auth, plugins, updates and usage", async () => {
     const list = [
@@ -97,7 +94,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
     });
     try {
       const query = new URLSearchParams({
-        runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+        runnerId: scope.runnerId,
       });
       for (const route of ["status", "auth", "plugins"]) {
         expect(
@@ -151,7 +148,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
           url: "/api/v1/engine-management/operations",
           payload: {
             scope: {
-              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+              runnerId: scope.runnerId,
             },
             operation,
           },

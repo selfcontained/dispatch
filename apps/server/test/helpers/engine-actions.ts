@@ -42,7 +42,14 @@ export interface RunnerEngineTransport {
 export type FixtureEngineDeps = Omit<
   ConstructorParameters<typeof EngineManager>[0],
   "engineActions"
-> & { remote: RunnerEngineTransport };
+> & {
+  remote: RunnerEngineTransport;
+  local: {
+    engines: EngineCalls;
+    updates: import("../../src/agents/engine-update-operations.js").EngineUpdateOperations;
+    overrides?: Record<string, string>;
+  };
+};
 
 export function fixtureEngineActions(
   deps: FixtureEngineDeps
@@ -52,11 +59,7 @@ export function fixtureEngineActions(
     typeof EngineManager
   >[0]["engineActions"] = {
     models: (scope, engine, model) =>
-      readStoredModelCatalog(
-        scope.kind === "local" ? "local" : scope.runnerId,
-        engine,
-        model
-      ),
+      readStoredModelCatalog(scope.runnerId, engine, model),
     usage(scope) {
       const key = engineScopeKey(scope);
       let usage = coordinators.get(key);
@@ -68,7 +71,7 @@ export function fixtureEngineActions(
     },
     updates: () => deps.local.updates,
     calls: (scope, liveInventory) => {
-      if (scope.kind === "local") return deps.local.engines;
+      if (scope.runnerId === "local") return deps.local.engines;
       return {
         call: async (op, request) => {
           if (op.startsWith("engine.login.")) {

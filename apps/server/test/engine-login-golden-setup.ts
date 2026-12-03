@@ -100,7 +100,7 @@ export async function buildEngineLoginApp(
     },
     remote: { send: async () => ({ ok: false, error: "No runners." }) },
   });
-  await registerEngineLoginRoutes(app, manager);
+  await registerEngineLoginRoutes(app, manager, () => ({ runnerId: "local" }));
   await registerEngineManagementRoutes(app, manager);
   return async () => {
     await close();

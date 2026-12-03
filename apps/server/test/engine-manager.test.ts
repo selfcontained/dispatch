@@ -174,7 +174,7 @@ describe("EngineManager local scope", () => {
       },
       remote: fakeTransport(),
     });
-    const inventory = (await manager.inventory({ kind: "local" }))!;
+    const inventory = (await manager.inventory({ runnerId: "local" }))!;
     const claude = inventory.find((e) => e.id === "claude")!;
     expect(claude).toEqual({
       id: "claude",
@@ -200,7 +200,7 @@ describe("EngineManager local scope", () => {
       remote: fakeTransport(),
     });
     const ack = await manager.rpc(
-      { kind: "local" },
+      { runnerId: "local" },
       { type: "install", engine: "claude" }
     );
     expect(ack).toMatchObject({ ok: false, unsupported: true });
@@ -213,7 +213,7 @@ describe("EngineManager local scope", () => {
       remote: fakeTransport(),
     });
     const ack = await manager.rpc(
-      { kind: "local" },
+      { runnerId: "local" },
       { type: "update", engine: "claude" }
     );
     expect(ack).toMatchObject({ ok: true, operationId: "op-1" });
@@ -227,7 +227,7 @@ describe("EngineManager local scope", () => {
       remote: fakeTransport(),
     });
     const ack = await manager.rpc(
-      { kind: "local" },
+      { runnerId: "local" },
       { type: "login_start", engine: "claude" }
     );
     expect(ack).toEqual({ ok: true, login: waiting });
@@ -255,7 +255,7 @@ describe("EngineManager local scope", () => {
       },
       remote: fakeTransport(),
     });
-    const local = { kind: "local" } as const;
+    const local = { runnerId: "local" } as const;
     expect(
       await manager.login(local, { type: "login_start", engine: "opencode" })
     ).toEqual({ ok: false, error: "OpenCode has no sign-in flow." });
@@ -287,7 +287,7 @@ describe("EngineManager local scope", () => {
       local: { engines, updates: fakeUpdates() },
       remote: fakeTransport(),
     });
-    const local = { kind: "local" } as const;
+    const local = { runnerId: "local" } as const;
     expect(await manager.currentLogin(local, "claude")).toEqual({ ok: true });
     const started = manager.login(local, {
       type: "login_start",
@@ -341,7 +341,7 @@ describe("EngineManager local scope", () => {
       },
       remote: fakeTransport(),
     });
-    expect(await manager.signInStatus({ kind: "local" })).toEqual([
+    expect(await manager.signInStatus({ runnerId: "local" })).toEqual([
       {
         engine: "claude",
         installed: true,
@@ -362,7 +362,7 @@ describe("EngineManager runner scope", () => {
       remote: transport,
     });
     await manager.rpc(
-      { kind: "runner", runnerId: "r1" },
+      { runnerId: "r1" },
       { type: "login_start", engine: "claude" }
     );
     expect(transport.send).toHaveBeenCalledWith(
@@ -396,7 +396,6 @@ describe("EngineManager runner scope", () => {
       remote: transport,
     });
     const inventory = await manager.inventory({
-      kind: "runner",
       runnerId: "r1",
     });
     expect(inventory).toEqual([
@@ -423,9 +422,9 @@ describe("EngineManager runner scope", () => {
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
-    await expect(
-      manager.inventory({ kind: "runner", runnerId: "r1" })
-    ).rejects.toMatchObject({ code: "unsupported" });
+    await expect(manager.inventory({ runnerId: "r1" })).rejects.toMatchObject({
+      code: "unsupported",
+    });
   });
 
   it("announces nothing while a runner's engines are unknown", async () => {
@@ -435,7 +434,7 @@ describe("EngineManager runner scope", () => {
         send: vi.fn(async () => ({ ok: false, error: "fenced" })),
       }),
     });
-    const scope = { kind: "runner" as const, runnerId: "r1" };
+    const scope = { runnerId: "r1" };
     const listener = vi.fn();
     manager.onChanged(scope, listener);
     expect(await manager.inventory(scope)).toBeNull();
@@ -455,7 +454,7 @@ describe("EngineManager runner scope", () => {
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
-    const scope = { kind: "runner" as const, runnerId: "r1" };
+    const scope = { runnerId: "r1" };
     const listener = vi.fn();
     const unsubscribe = manager.onChanged(scope, listener);
     await manager.rpc(scope, { type: "login_start", engine: "claude" });
@@ -489,8 +488,8 @@ it("usage and reset RPC aliases share Dispatch's runner coordinator without lega
     engineActions: { usage, calls },
   } as never);
   for (const scope of [
-    { kind: "local" },
-    { kind: "runner", runnerId: "fixture-runner" },
+    { runnerId: "local" },
+    { runnerId: "fixture-runner" },
   ] as const) {
     expect(await manager.rpc(scope, { type: "provider_usage" })).toEqual({
       ok: true,
@@ -534,8 +533,8 @@ describe("model catalogs and sign-in refresh triggers", () => {
         setLearnedAgentModels("codex", [{ id, label: id, effort }], id, id);
         const scope =
           id === "local"
-            ? ({ kind: "local" } as const)
-            : ({ kind: "runner", runnerId: id } as const);
+            ? ({ runnerId: "local" } as const)
+            : ({ runnerId: id } as const);
         expect(
           await manager.rpc(scope, {
             type: "model_catalog",
@@ -570,8 +569,8 @@ describe("model catalogs and sign-in refresh triggers", () => {
       }),
     });
     for (const scope of [
-      { kind: "local" },
-      { kind: "runner", runnerId: "fixture" },
+      { runnerId: "local" },
+      { runnerId: "fixture" },
     ] as const) {
       status = "waiting";
       await manager.login(scope, { type: "login_start", engine: "claude" });
@@ -590,10 +589,10 @@ describe("model catalogs and sign-in refresh triggers", () => {
 
 describe("inventory read cache", () => {
   for (const scope of [
-    { kind: "local" },
-    { kind: "runner", runnerId: "fixture" },
+    { runnerId: "local" },
+    { runnerId: "fixture" },
   ] as const) {
-    it(`coalesces and refreshes ${scope.kind} inventory without blocking warm reads`, async () => {
+    it(`coalesces and refreshes ${scope.runnerId} inventory without blocking warm reads`, async () => {
       const entries = [{ id: "claude", installed: true }];
       const call = vi.fn().mockResolvedValue({ entries });
       const calls = { call } as unknown as EngineCalls;

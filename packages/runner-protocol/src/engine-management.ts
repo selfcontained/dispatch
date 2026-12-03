@@ -312,13 +312,11 @@ export const RUNNER_ENGINES: readonly RunnerEngine[] = [
  * not per-workspace — a runner's `bins` (and its install/update commands)
  * are one configuration for the whole runner, not one per workspace.
  */
-export type EngineScope =
-  | { kind: "local" }
-  | { kind: "runner"; runnerId: string };
+export type EngineScope = { runnerId: string };
 
-/** A stable string key for a scope, for query params, cache keys and event names. */
+/** A stable key for the addressed runner, independent of its implementation. */
 export function engineScopeKey(scope: EngineScope): string {
-  return scope.kind === "local" ? "local" : `runner:${scope.runnerId}`;
+  return `runner:${scope.runnerId}`;
 }
 
 export function isRunnerEngine(value: unknown): value is RunnerEngine {

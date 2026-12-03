@@ -403,7 +403,8 @@ describe("engine login routes", () => {
           updates: {} as never,
         },
         remote: { send: async () => ({ ok: false, error: "none" }) },
-      })
+      }),
+      () => ({ runnerId: "local" })
     );
     await app.ready();
   });

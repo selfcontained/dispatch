@@ -28,7 +28,7 @@ export type RunnerSnapshotView = {
 
 /** The snapshot key for an engine scope: Local's wire ID, else the runner's. */
 export function snapshotRunnerId(scope: EngineScope): string {
-  return scope.kind === "local" ? "local" : scope.runnerId;
+  return scope.runnerId;
 }
 
 export class RunnerSnapshots {

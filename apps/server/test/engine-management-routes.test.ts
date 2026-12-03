@@ -224,7 +224,7 @@ describe("engine-management routes", () => {
 
     await test.close();
   });
-  it.each([{ kind: "local" }, { kind: "runner", runnerId: "fixture" }])(
+  it.each([{ runnerId: "local" }, { runnerId: "fixture" }])(
     "applies main's enabled plugin types to %j",
     async (scope) => {
       const app = Fastify();
@@ -240,7 +240,7 @@ describe("engine-management routes", () => {
           url: "/api/v1/engine-management/operations",
           payload: {
             scope: {
-              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+              runnerId: scope.runnerId,
             },
             operation: {
               type: "plugin_install",
@@ -261,10 +261,7 @@ describe("engine-management routes", () => {
   );
 });
 
-it.each([
-  { kind: "local" } as const,
-  { kind: "runner", runnerId: "ubu" } as const,
-])(
+it.each([{ runnerId: "local" } as const, { runnerId: "ubu" } as const])(
   "admits Antigravity plugin operations through the HTTP gate (%j)",
   async (scope) => {
     const app = Fastify();
@@ -286,7 +283,7 @@ it.each([
           url: "/api/v1/engine-management/operations",
           payload: {
             scope: {
-              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+              runnerId: scope.runnerId,
             },
             operation,
           },

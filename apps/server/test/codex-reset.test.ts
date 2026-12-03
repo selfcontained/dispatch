@@ -384,7 +384,6 @@ it("the enrolled adapter sends an ambiguous reset only once", async () => {
   const local = { call: vi.fn() };
   const usage = createRunnerUsage(
     scopedEngineCalls(local as never, { callEngine } as never, {
-      kind: "runner",
       runnerId: "fixture-runner",
     })
   );

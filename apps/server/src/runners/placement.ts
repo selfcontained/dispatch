@@ -50,7 +50,5 @@ export function sessionLocation(placement: Placement) {
 
 /** The legacy local identity is an alias of the controller runner. */
 export function engineScopeForRunner(runnerId: string): EngineScope {
-  return runnerId === runnerIdToWire(LOCAL_RUNNER_ID)
-    ? { kind: "local" }
-    : { kind: "runner", runnerId };
+  return { runnerId };
 }
