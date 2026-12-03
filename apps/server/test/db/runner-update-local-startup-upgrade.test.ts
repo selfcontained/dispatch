@@ -103,6 +103,9 @@ it("imports main-era live rows only after the opaque runner identity has migrate
     `${createHash("sha256").update("legacy-live").digest("hex")}.json`
   );
   await expect.poll(() => existsSync(stored), { timeout: 2000 }).toBe(true);
+  // Binding import and the describe/health self-check are independent. The
+  // file proves import completed, not that the reconnect callback ran yet.
+  await healthy.promise;
   expect(readTimes).toEqual([true]);
   expect(stopTimes).toEqual([true]);
 });
