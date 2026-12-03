@@ -31,7 +31,7 @@ import {
   engineStatusPresentation,
   type EngineUpdateOperations,
 } from "../engine-update-operations.js";
-import type { EngineCalls } from "../../runners/local.js";
+import type { EngineCalls } from "../../runners/engine-calls.js";
 import {
   snapshotRunnerId,
   type RunnerSnapshots,

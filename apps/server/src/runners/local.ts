@@ -98,33 +98,12 @@ export type LocalRunnerFence = {
   frozenSessions(): Promise<number>;
 };
 
-export type EngineCallName =
-  | "engine.models"
-  | "engine.usage"
-  | "engine.quota.reset"
-  | "engine.update.inspect"
-  | "engine.update.spawn"
-  | "engine.update.release"
-  | "engine.update.probe"
-  | "engine.operation"
-  | "engine.plugin.status"
-  | "engine.plugin.apply"
-  | "engine.list"
-  | "engine.login.start"
-  | "engine.login.submit"
-  | "engine.login.status"
-  | "engine.login.cancel";
-
-/** Engine inventory and sign-in on one runner, by protocol operation. */
-export type RunnerEngineCalls = EngineCalls & { settings: RunnerSettings };
-
-export type EngineCalls = {
-  call<K extends EngineCallName>(
-    op: K,
-    input: Req<K>,
-    options?: CallOptions<K>
-  ): Promise<Res<K>>;
-};
+import type { EngineCalls, RunnerEngineCalls } from "./engine-calls.js";
+export type {
+  EngineCallName,
+  EngineCalls,
+  RunnerEngineCalls,
+} from "./engine-calls.js";
 
 /** Engines execute on the same child connection as every other runner operation. */
 export function localEngineCalls(

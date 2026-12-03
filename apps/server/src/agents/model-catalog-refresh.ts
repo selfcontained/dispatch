@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import type { AgentType } from "../shared/agent-types.js";
-import type { EngineCalls } from "../runners/local.js";
+import type { EngineCalls } from "../runners/engine-calls.js";
 import {
   namespaced,
   type RunnerSettings,
