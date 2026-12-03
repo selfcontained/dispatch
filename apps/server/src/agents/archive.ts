@@ -252,6 +252,11 @@ async function cleanupAgentWorktree(
   }
 }
 
+// Archive execution is asynchronous; retain the status from the atomic claim,
+// before the public record changes to archiving. Pool scoping keeps managers
+// (and isolated databases) independent without changing the persisted model.
+const stoppedArchiveClaims = new WeakMap<Pool, Set<string>>();
+
 export async function beginArchive(
   deps: ArchiveDeps,
   id: string,
@@ -260,10 +265,15 @@ export async function beginArchive(
   const { pool } = deps;
 
   const result = await pool.query(
-    `UPDATE agents
+    `WITH prior AS MATERIALIZED (
+       SELECT id, status FROM agents
+       WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
+       FOR UPDATE
+     )
+     UPDATE agents
      SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, updated_at = NOW()
-     WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
-     RETURNING id`,
+     FROM prior WHERE agents.id = prior.id
+     RETURNING agents.id, prior.status AS previous_status`,
     [id, cleanupWorktree]
   );
 
@@ -273,6 +283,12 @@ export async function beginArchive(
       throw new AgentError("Agent not found.", 404);
     }
     throw new AgentError("Agent is already being archived.", 409);
+  }
+
+  if (result.rows[0].previous_status === "stopped") {
+    let claims = stoppedArchiveClaims.get(pool);
+    if (!claims) stoppedArchiveClaims.set(pool, (claims = new Set()));
+    claims.add(id);
   }
 
   return await deps.getRequiredAgent(id);
@@ -298,12 +314,14 @@ export async function executeArchive(
     // Phase: stopping — tear down session without changing agent status
     const t = Date.now();
     try {
-      await runLifecycleHook("stop", agent, logger).catch((err) =>
-        logger.warn(
-          { err, agentId: id },
-          "Stop hook failed during archive; continuing"
-        )
-      );
+      if (!stoppedArchiveClaims.get(pool)?.has(id)) {
+        await runLifecycleHook("stop", agent, logger).catch((err) =>
+          logger.warn(
+            { err, agentId: id },
+            "Stop hook failed during archive; continuing"
+          )
+        );
+      }
       deps.beginStopStream(id);
       await runtime.stop(id, true);
       await deps.settleStream(id);
@@ -397,6 +415,8 @@ export async function executeArchive(
       /* best effort */
     }
     callbacks.onError(error);
+  } finally {
+    stoppedArchiveClaims.get(pool)?.delete(id);
   }
 }
 

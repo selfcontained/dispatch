@@ -236,6 +236,37 @@ describe("executeArchive", () => {
     });
   });
 
+  it("still tears down a surviving host and cleans the worktree after an already completed stop", async () => {
+    const agent = makeAgent("a1", {
+      status: "archiving",
+      worktreePath: "/tmp/wt",
+      archiveCleanupMode: "force",
+    });
+    const pool = makePool(async (sql: unknown) =>
+      typeof sql === "string" && sql.includes("previous_status")
+        ? { rows: [{ id: agent.id, previous_status: "stopped" }], rowCount: 1 }
+        : defaultQueryImpl(sql)
+    );
+    const deps = makeDeps({
+      pool: pool as never,
+      getRequiredAgent: vi.fn().mockResolvedValue(agent),
+    });
+    await beginArchive(deps, agent.id, "force");
+    const callbacks = makeCallbacks();
+    await executeArchive(deps, agent.id, callbacks);
+    expect(runLifecycleHook).toHaveBeenCalledExactlyOnceWith(
+      "archive",
+      agent,
+      expect.anything()
+    );
+    expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
+    expect(deps.settleStream).toHaveBeenCalledWith(agent.id);
+    expect(deps.runtime.discard).toHaveBeenCalledWith(agent.id);
+    expect(cleanupGitWorktree).toHaveBeenCalled();
+    expect(callbacks.onError).not.toHaveBeenCalled();
+    expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
+  });
+
   describe("phase transitions", () => {
     it("progresses through all phases for an agent with a clean worktree", async () => {
       const agent = makeAgent("a1", {
