@@ -39,7 +39,9 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-function fixture(opts: { up?: string; down?: string; bun?: string } = {}) {
+function fixture(
+  opts: { up?: string; port?: string; down?: string; bun?: string } = {}
+) {
   const dir = mkdtempSync("/tmp/dispatch-servertest-regression-");
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -52,10 +54,12 @@ function fixture(opts: { up?: string; down?: string; bun?: string } = {}) {
     path.join(tools, "docker"),
     `#!/bin/bash
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+printf 'db-port=%s\\n' "$DISPATCH_DB_PORT" >> ${JSON.stringify(calls)}
 case " $* " in
   *' ls '*) exit 0 ;;
   *' up '*) ${opts.up ?? "exit 0"} ;;
   *' down '*|*' down') ${opts.down ?? "exit 0"} ;;
+  *' port '*) echo '${opts.port ?? "127.0.0.1:6543"}'; exit 0 ;;
   *' logs '*) echo 'fake postgres log line'; exit 0 ;;
   *' ps '*) echo "SWEEP STILL PRESENT: $*" >&2; exit 77 ;;
   *) echo "unexpected docker invocation: $*" >&2; exit 95 ;;
@@ -93,6 +97,24 @@ function readCalls(file: string): string[] {
 }
 
 describe("server-tests-isolated.sh", () => {
+  it("lets Docker bind the database port and passes its actual mapping to Vitest", () => {
+    const { run, calls } = fixture({ bun: 'echo "$TEST_DATABASE_URL"' });
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(readCalls(calls)).toContain("db-port=0");
+    expect(result.stdout).toContain(
+      "postgres://dispatch:dispatch@127.0.0.1:6543/postgres"
+    );
+  });
+  it("fails closed and tears down if Docker supplies no usable published port", () => {
+    const { run, calls } = fixture({ port: "", bun: "echo TESTS_STARTED" });
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No published PostgreSQL port");
+    expect(result.stdout).not.toContain("TESTS_STARTED");
+    expect(readCalls(calls).some((l) => isCall(l, "down"))).toBe(true);
+  });
+
   it("never runs a host-wide age-based docker ps sweep", () => {
     const { run, calls } = fixture();
     const result = run();

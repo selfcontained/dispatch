@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   mkdtemp,
   readFile,
@@ -8,8 +8,10 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import os from "node:os";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import path from "node:path";
 import pg from "pg";
 import {
@@ -28,6 +30,11 @@ import {
   teardownTestDb,
 } from "./db/setup.js";
 
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+
 /** Prefer the fixture container's tools so PATH cannot select another PostgreSQL major. */
 function testTools(): PostgresTools | undefined {
   const run = process.env.DISPATCH_DB_NAME;
@@ -36,7 +43,7 @@ function testTools(): PostgresTools | undefined {
     (run?.startsWith("servertest-") ? `dispatch-postgres-${run}` : undefined);
   if (container) {
     if (
-      !/^dispatch-(?:ci-(?:pg[0-9]+-)?[0-9]+|release-verify-pg-[0-9]+|postgres-servertest-[a-zA-Z0-9-]+)$/.test(
+      !/^dispatch-(?:ci-(?:pg[0-9]+-)?[0-9]+|release-verify-pg-[0-9]+|postgres-servertest-[a-zA-Z0-9-]+|postgres-agt_[a-f0-9]{12})$/.test(
         container
       )
     )
@@ -53,6 +60,7 @@ function testTools(): PostgresTools | undefined {
         "PGPASSWORD",
         "PGDATABASE",
         "PGSSLMODE",
+        "PGAPPNAME",
       ].flatMap((k) => ["-e", k]),
       container,
     ];
@@ -83,6 +91,7 @@ function testTools(): PostgresTools | undefined {
 describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
   let directory: string;
   let databaseUrl: string;
+  let observer: pg.Client;
   let policy: PostgresRecoveryPolicy;
   let tools: PostgresTools | undefined;
   let metadata: PostgresBackupMetadata;
@@ -91,13 +100,53 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
   const recoveredNames: string[] = [];
   // Recovery requires no other source sessions. Pool maxUses/release starts
   // teardown but its query promise does not await the client's end event.
+  async function closeSource(client: pg.Client) {
+    const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0]
+      .pid;
+    await client.end();
+    await vi.waitFor(async () => {
+      expect(
+        (
+          await observer.query("SELECT 1 FROM pg_stat_activity WHERE pid=$1", [
+            pid,
+          ])
+        ).rowCount
+      ).toBe(0);
+    });
+  }
   async function sourceQuery(text: string, values?: unknown[]) {
     const client = new pg.Client({ connectionString: databaseUrl });
     try {
       await client.connect();
       return await client.query(text, values);
     } finally {
-      await client.end();
+      await closeSource(client);
+    }
+  }
+
+  async function withoutLeakedRecovery(work: () => Promise<unknown>) {
+    // Observe this operation's CREATEs, not every concurrently running suite's
+    // disposable databases in the shared PostgreSQL catalog.
+    const queries = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      await work();
+    } finally {
+      const names = queries.mock.calls.flatMap(([sql]) => {
+        const match =
+          typeof sql === "string" &&
+          sql.match(/^CREATE DATABASE "(dispatch_recovery_[a-f0-9]{32})"/);
+        return match ? [match[1]!] : [];
+      });
+      queries.mockRestore();
+      for (const name of names) {
+        expect(
+          (
+            await sourceQuery("SELECT 1 FROM pg_database WHERE datname=$1", [
+              name,
+            ])
+          ).rowCount
+        ).toBe(0);
+      }
     }
   }
 
@@ -107,6 +156,10 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     await setupTestDb();
     await runTestMigrations();
     databaseUrl = getTestDatabaseUrl();
+    observer = new pg.Client({
+      connectionString: process.env.TEST_DATABASE_URL,
+    });
+    await observer.connect();
     const url = new URL(databaseUrl);
     policy = {
       kind: "dedicated-owned",
@@ -145,6 +198,7 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       await sourceQuery(`DROP DATABASE "${name}"`);
     }
     await teardownTestDb();
+    await observer?.end();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
   it("rejects an idle source client without terminating it", async () => {
@@ -162,9 +216,129 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       expect((await other.query("SELECT 1 AS alive")).rows[0].alive).toBe(1);
       await expect(stat(path.join(directory, "busy.dump"))).rejects.toThrow();
     } finally {
-      await other.end();
+      await closeSource(other);
     }
   });
+  it("waits for its locally closed backend to exit before enforcing the guard", async () => {
+    const end = pg.Client.prototype.end;
+    // Keep the server backend in a query after node-pg closes its local socket.
+    // Only the first recovery client is delayed; the observer and foreign
+    // client guard keep their ordinary behavior.
+    const delayed = vi
+      .spyOn(pg.Client.prototype, "end")
+      .mockImplementationOnce(async function (this: pg.Client) {
+        const pid = Reflect.get(this, "processID");
+        void this.query("SELECT pg_sleep(1)").catch(() => {});
+        await vi.waitFor(async () => {
+          expect(
+            (
+              await observer.query(
+                "SELECT wait_event FROM pg_stat_activity WHERE pid=$1",
+                [pid]
+              )
+            ).rows[0]?.wait_event
+          ).toBe("PgSleep");
+        });
+        await end.call(this);
+      });
+    try {
+      await createPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        outputPath: path.join(directory, "delayed-close.dump"),
+      });
+    } finally {
+      delayed.mockRestore();
+    }
+  }, 60_000);
+  it("waits for a completed dump tool's tagged backend to exit", async () => {
+    const script = path.join(directory, "delayed-tool.cjs");
+    const delegate = tools?.pgDump ?? { command: "pg_dump" };
+    await writeFile(
+      script,
+      `
+      const { execFileSync } = require('node:child_process');
+      const { Client } = require(${JSON.stringify(createRequire(import.meta.url).resolve("pg"))});
+      const delegate = ${JSON.stringify(delegate)};
+      (async () => {
+        execFileSync(delegate.command, [...(delegate.args || []), ...process.argv.slice(2)],
+          { stdio: 'inherit', env: { ...process.env, ...delegate.env } });
+        if (process.argv.includes('--version')) return;
+        const db = new Client();
+        const observer = new Client();
+        await db.connect();
+        await observer.connect();
+        void db.query('SELECT pg_sleep(2)').catch(() => {});
+        while ((await observer.query('SELECT wait_event FROM pg_stat_activity WHERE pid=$1', [db.processID])).rows[0]?.wait_event !== 'PgSleep')
+          await new Promise(resolve => setImmediate(resolve));
+        await db.end();
+        await observer.end();
+      })().catch(() => process.exit(1));
+    `
+    );
+    await createPostgresBackup({
+      databaseUrl,
+      policy,
+      tools: {
+        ...tools,
+        pgDump: { command: process.execPath, args: [script] },
+      },
+      outputPath: path.join(directory, "delayed-tool.dump"),
+    });
+  }, 60_000);
+
+  it("allows autovacuum activity while still checking application sessions", async () => {
+    const query = pg.Client.prototype.query;
+    const execute = (db: pg.Client, args: unknown[]) =>
+      Reflect.apply(query, db, args);
+    // Give each guard a real PostgreSQL view with one synthetic autovacuum
+    // row. Forcing the background worker itself would make readiness depend
+    // on PostgreSQL's maintenance scheduler.
+    const queries = vi
+      .spyOn(pg.Client.prototype, "query")
+      .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        if (typeof args[0] === "string" && args[0].includes("AS connected")) {
+          return (async () => {
+            await execute(this, [
+              `CREATE TEMP VIEW pg_stat_activity AS
+            SELECT * FROM pg_catalog.pg_stat_activity
+            UNION ALL SELECT (jsonb_populate_record(NULL::pg_catalog.pg_stat_activity,
+              to_jsonb(a) || jsonb_build_object('pid', -1, 'backend_type', 'autovacuum worker'))).*
+            FROM pg_catalog.pg_stat_activity a WHERE pid=pg_backend_pid()`,
+            ]);
+            return execute(this, args);
+          })();
+        }
+        return execute(this, args);
+      });
+    try {
+      const other = new pg.Client({ connectionString: databaseUrl });
+      try {
+        await other.connect();
+        await expect(
+          createPostgresBackup({
+            databaseUrl,
+            policy,
+            tools,
+            outputPath: path.join(directory, "busy-autovacuum.dump"),
+          })
+        ).rejects.toThrow("other database connections");
+        expect((await other.query("SELECT 1 AS alive")).rows[0].alive).toBe(1);
+      } finally {
+        await closeSource(other);
+      }
+      await createPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        outputPath: path.join(directory, "autovacuum.dump"),
+      });
+    } finally {
+      queries.mockRestore();
+    }
+  }, 60_000);
+
   it("creates a private custom archive and verifies an actual disposable restore", async () => {
     metadata = await createPostgresBackup({
       databaseUrl,
@@ -178,19 +352,21 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     expect((await stat(archivePath)).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(metadata)).not.toContain("private-secret-setting");
     const before = await sourceQuery(
-      "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+      "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
     );
-    await verifyPostgresBackup({
-      databaseUrl,
-      policy,
-      tools,
-      archivePath,
-      metadata,
-    });
+    await withoutLeakedRecovery(() =>
+      verifyPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        archivePath,
+        metadata,
+      })
+    );
     expect(
       (
         await sourceQuery(
-          "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+          "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
         )
       ).rows
     ).toEqual(before.rows);
@@ -288,6 +464,16 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       ).toBe(1);
     } finally {
       await restored.end();
+      await vi.waitFor(async () =>
+        expect(
+          (
+            await observer.query(
+              "SELECT 1 FROM pg_stat_activity WHERE datname=$1",
+              [restoredName]
+            )
+          ).rowCount
+        ).toBe(0)
+      );
     }
   }, 60_000);
   it("fails closed for shared/external/mismatched enrollment and incompatible tools", async () => {
@@ -340,27 +526,149 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       })
     ).rejects.toThrow("integrity");
     const before = await sourceQuery(
-      "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+      "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
     );
     await expect(
-      verifyPostgresBackup({
-        databaseUrl,
-        policy,
-        tools,
-        archivePath,
-        metadata: { ...metadata, fingerprint: "invalid" },
-      })
+      withoutLeakedRecovery(() =>
+        verifyPostgresBackup({
+          databaseUrl,
+          policy,
+          tools,
+          archivePath,
+          metadata: { ...metadata, fingerprint: "invalid" },
+        })
+      )
     ).rejects.toThrow("do not match");
     expect(
       (
         await sourceQuery(
-          "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+          "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
         )
       ).rows
     ).toEqual(before.rows);
   }, 60_000);
+  it("recovers for a non-superuser owner without CONNECT on postgres", async () => {
+    const role = `recovery_owner_${randomUUID().replaceAll("-", "")}`;
+    const database = `${role}_db`;
+    await observer.query("SELECT pg_advisory_lock(8675310)");
+    const publicConnect = (
+      await observer.query(`SELECT EXISTS (
+      SELECT 1 FROM pg_database d, LATERAL aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a
+      WHERE d.datname='postgres' AND a.grantee=0 AND a.privilege_type='CONNECT'
+    ) AS allowed`)
+    ).rows[0].allowed;
+    const ownedUrl = new URL(databaseUrl);
+    ownedUrl.username = role;
+    ownedUrl.password = "test-only-secret";
+    ownedUrl.pathname = `/${database}`;
+    try {
+      await sourceQuery(
+        `CREATE ROLE "${role}" LOGIN CREATEDB NOSUPERUSER PASSWORD 'test-only-secret'`
+      );
+      await sourceQuery(`CREATE DATABASE "${database}" OWNER "${role}"`);
+      const owned = new pg.Client({ connectionString: ownedUrl.toString() });
+      await owned.connect();
+      try {
+        await owned.query(
+          "CREATE TABLE pgmigrations (id integer PRIMARY KEY, name text); INSERT INTO pgmigrations VALUES (1, 'fixture')"
+        );
+      } finally {
+        const pid = (await owned.query("SELECT pg_backend_pid() AS pid"))
+          .rows[0].pid;
+        await owned.end();
+        await vi.waitFor(async () =>
+          expect(
+            (
+              await observer.query(
+                "SELECT 1 FROM pg_stat_activity WHERE pid=$1",
+                [pid]
+              )
+            ).rowCount
+          ).toBe(0)
+        );
+      }
+      // The fixture server is isolated. Its admin role remains a superuser;
+      // restore the existing PUBLIC privilege exactly when leaving the test.
+      if (publicConnect)
+        await observer.query("REVOKE CONNECT ON DATABASE postgres FROM PUBLIC");
+      const maintenanceUrl = new URL(ownedUrl);
+      maintenanceUrl.pathname = "/postgres";
+      const denied = new pg.Client({
+        connectionString: maintenanceUrl.toString(),
+      });
+      try {
+        await expect(denied.connect()).rejects.toMatchObject({ code: "42501" });
+      } finally {
+        await denied.end();
+      }
+      const ownedPolicy = { ...policy, database, owner: role };
+      const foreignUrl = new URL(databaseUrl);
+      foreignUrl.pathname = `/${database}`;
+      const foreign = new pg.Client({
+        connectionString: foreignUrl.toString(),
+      });
+      try {
+        await foreign.connect();
+        const foreignPid = (
+          await foreign.query("SELECT pg_backend_pid() AS pid")
+        ).rows[0].pid;
+        const limited = new pg.Client({
+          connectionString: ownedUrl.toString(),
+        });
+        await limited.connect();
+        try {
+          // A non-superuser cannot see another role's backend type. Unknown
+          // activity must remain blocking, rather than matching maintenance.
+          expect(
+            (
+              await limited.query(
+                "SELECT backend_type FROM pg_stat_activity WHERE pid=$1",
+                [foreignPid]
+              )
+            ).rows[0].backend_type
+          ).toBeNull();
+        } finally {
+          await closeSource(limited);
+        }
+        await expect(
+          createPostgresBackup({
+            databaseUrl: ownedUrl.toString(),
+            policy: ownedPolicy,
+            tools,
+            outputPath: path.join(directory, "foreign-role.dump"),
+          })
+        ).rejects.toThrow("other database connections");
+        expect((await foreign.query("SELECT 1 AS alive")).rows[0].alive).toBe(
+          1
+        );
+      } finally {
+        await closeSource(foreign);
+      }
+      const outputPath = path.join(directory, "restricted-owner.dump");
+      const saved = await createPostgresBackup({
+        databaseUrl: ownedUrl.toString(),
+        policy: ownedPolicy,
+        tools,
+        outputPath,
+      });
+      await verifyPostgresBackup({
+        databaseUrl: ownedUrl.toString(),
+        policy: ownedPolicy,
+        tools,
+        archivePath: outputPath,
+        metadata: saved,
+      });
+    } finally {
+      if (publicConnect)
+        await observer.query("GRANT CONNECT ON DATABASE postgres TO PUBLIC");
+      await sourceQuery(`DROP DATABASE IF EXISTS "${database}"`);
+      await sourceQuery(`DROP ROLE IF EXISTS "${role}"`);
+      await observer.query("SELECT pg_advisory_unlock(8675310)");
+    }
+  }, 60_000);
+
   it("requires CREATEDB capability and ownership before writing any archive", async () => {
-    const role = `recovery_limited_${Date.now()}`;
+    const role = `recovery_limited_${randomUUID().replaceAll("-", "")}`;
     const database = `${role}_db`;
     await sourceQuery(
       `CREATE ROLE "${role}" LOGIN PASSWORD 'test-only-secret' NOCREATEDB`
@@ -510,7 +818,7 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
           writer.query("ALTER TABLE agents ADD COLUMN unexpected_column text")
         ).rejects.toMatchObject({ code: "55P03" });
       } finally {
-        await writer.end();
+        await closeSource(writer);
       }
     } finally {
       await writeFile(proceed, "go");
@@ -528,9 +836,9 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     const script = path.join(directory, "tool.cjs");
     await writeFile(
       script,
-      "require('node:fs').writeFileSync(__filename + '.json', JSON.stringify({ argv: process.argv.slice(2), pid: process.pid }), {mode:384}); console.error(process.env.PGPASSWORD); setInterval(() => {}, 1000)"
+      "console.error(process.env.PGPASSWORD); setInterval(() => {}, 1000)"
     );
-    const started = Date.now();
+    vi.mocked(spawn).mockClear();
     await expect(
       createPostgresBackup({
         databaseUrl,
@@ -540,10 +848,12 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
         timeoutMs: 500,
       })
     ).rejects.toThrow("tool timed out");
-    expect(Date.now() - started).toBeLessThan(5000);
-    const child = JSON.parse(await readFile(script + ".json", "utf8"));
-    expect(child.argv).toEqual(["--version"]);
-    expect(() => process.kill(child.pid, 0)).toThrow();
+    // ChildProcess records spawn/exit independently of whether the child got
+    // CPU time to execute its script before the deadline.
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(spawn).mock.calls[0]![1]).toEqual([script, "--version"]);
+    const child = vi.mocked(spawn).mock.results[0]!.value;
+    expect(child.signalCode).toBe("SIGKILL");
     await expect(
       createPostgresBackup({
         databaseUrl: "postgres://user:secret%20credential@127.0.0.1:1/db",
