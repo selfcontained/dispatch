@@ -13,9 +13,8 @@ else
   exit 1
 fi
 
-# Grab a free port from the OS. There is a small TOCTOU window between closing
-# the probe socket and the actual service binding, but this is acceptable for
-# dev/test tooling — collisions are extremely unlikely in practice.
+# The API needs an explicit port. Probe immediately before launching it;
+# PostgreSQL instead lets Docker allocate and bind its published port.
 find_free_port() {
   node -e '
     const net = require("net");
@@ -29,15 +28,12 @@ find_free_port() {
 
 # Include timestamp for uniqueness across CI parallel containers
 RUN_ID="e2e-$$-$(date +%s)"
-DB_PORT="$(find_free_port)"
-API_PORT="$(find_free_port)"
 
 export DISPATCH_DB_NAME="$RUN_ID"
-export DISPATCH_DB_PORT="$DB_PORT"
+export DISPATCH_DB_PORT=0
 # Per-run database: never resurrect it on daemon start. Without this, a run
 # that dies before `cleanup` leaves a container Docker keeps bringing back.
 export DISPATCH_DB_RESTART="no"
-export E2E_PORT="$API_PORT"
 # Core journeys exercise real hosts with the deterministic fake ACP engine.
 # Do not inherit runtime selection from the enclosing agent session.
 export DISPATCH_AGENT_RUNTIME="acp"
@@ -63,7 +59,6 @@ export DISPATCH_OPENCODE_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 echo "==> Ensuring the pinned Playwright chromium build is installed"
 pnpm exec playwright install chromium
 
-export DATABASE_URL="postgres://dispatch:dispatch@127.0.0.1:${DB_PORT}/dispatch_${RUN_ID}"
 export DISPATCH_FILES_ROOT="/tmp/dispatch-files-${RUN_ID}"
 # Keep the release store out of the host's ~/.dispatch/ — a stale version
 # there surfaces the update-available toast and intercepts clicks.
@@ -187,8 +182,15 @@ forward_and_wait() {
 trap 'forward_and_wait INT 130' INT
 trap 'forward_and_wait TERM 143' TERM
 
-echo "==> Starting isolated Postgres (project: ${PROJECT}, port: ${DB_PORT})"
+echo "==> Starting isolated Postgres (project: ${PROJECT}, Docker-assigned port)"
 $COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" up -d --wait
+DB_BINDING="$($COMPOSE -p "$PROJECT" -f "${ROOT_DIR}/docker-compose.yml" port postgres 5432)"
+DB_PORT="${DB_BINDING##*:}"
+if [[ ! "$DB_PORT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "No published PostgreSQL port: $DB_BINDING" >&2
+  exit 1
+fi
+export DATABASE_URL="postgres://dispatch:dispatch@127.0.0.1:${DB_PORT}/dispatch_${RUN_ID}"
 
 if [ "${E2E_SKIP_WEB_BUILD:-}" = "1" ]; then
   test -f "$ROOT_DIR/apps/web/dist/index.html" || { echo "Missing web build; run pnpm run build:web first" >&2; exit 1; }
@@ -197,6 +199,8 @@ else
   pnpm run build:web
 fi
 
+API_PORT="$(find_free_port)"
+export E2E_PORT="$API_PORT"
 echo "==> Running Playwright tests (API port: ${API_PORT})"
 E2E_SKIP_WEB_BUILD=1 pnpm exec playwright test "$@" &
 TEST_PID=$!
