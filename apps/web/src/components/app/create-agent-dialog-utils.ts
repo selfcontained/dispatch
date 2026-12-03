@@ -5,6 +5,7 @@ import { useAtom } from "jotai";
 import { type AgentType, isAgentType } from "@/lib/agent-types";
 import { api } from "@/lib/api";
 import {
+  createAgentEffortPrefAtom,
   createAgentModelPrefAtom,
   createPersonaPrefAtom,
   createBaseBranchPrefAtom,
@@ -221,6 +222,14 @@ export function useCreateAgentPrefs(cwd: string, agentType: AgentType) {
     [agentType, trimmedCwd]
   );
   const [model, setModel] = useAtom(modelAtom);
+  const effortAtom = useMemo(
+    () =>
+      createAgentEffortPrefAtom(
+        `${agentType}:${trimmedCwd}:${model ?? "default"}`
+      ),
+    [agentType, trimmedCwd, model]
+  );
+  const [effort, setEffort] = useAtom(effortAtom);
 
   return {
     persona,
@@ -235,5 +244,7 @@ export function useCreateAgentPrefs(cwd: string, agentType: AgentType) {
     setCreateNewBranch,
     model,
     setModel,
+    effort,
+    setEffort,
   };
 }
