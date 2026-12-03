@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ACP_ENGINE_IDS } from "@dispatch/runner-protocol/host";
 import {
   ENGINE_HOST_CALLS,
+  isEngineOperation,
   ENGINE_OPERATION_SUPPORT,
   RUNNER_ENGINES,
 } from "@dispatch/runner-protocol/engine-management";
@@ -155,6 +156,16 @@ it("accounts for every protocol engine/action through both production handler as
       for (const op of ENGINE_HOST_CALLS)
         expect(handlers[op], op).toBeTypeOf("function");
       for (const engine of PLUGIN_ENGINES) {
+        for (const type of [
+          "plugin_status",
+          "plugin_install",
+          "plugin_update",
+        ]) {
+          expect(
+            isEngineOperation({ type, engine, plugin: PLUGIN_ID }),
+            `${engine}/${type} HTTP guard`
+          ).toBe(true);
+        }
         const status = await handlers["engine.plugin.status"]!(
           { engine, plugin: PLUGIN_ID },
           {} as never

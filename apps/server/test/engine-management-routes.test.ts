@@ -253,3 +253,37 @@ describe("engine-management routes", () => {
     }
   );
 });
+
+it.each([
+  { kind: "local" } as const,
+  { kind: "runner", runnerId: "ubu" } as const,
+])(
+  "admits Antigravity plugin operations through the HTTP gate (%j)",
+  async (scope) => {
+    const app = Fastify();
+    const rpc = vi.fn(async () => ({ ok: true }));
+    await registerEngineManagementRoutes(
+      app,
+      { rpc } as unknown as ActualEngineManager,
+      { enabledAgentTypes: async () => ["antigravity"] }
+    );
+    try {
+      for (const type of ["plugin_status", "plugin_install", "plugin_update"]) {
+        const operation = {
+          type,
+          engine: "antigravity",
+          plugin: "dispatch@dispatch",
+        };
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/v1/engine-management/operations",
+          payload: { scope, operation },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(rpc).toHaveBeenLastCalledWith(scope, operation);
+      }
+    } finally {
+      await app.close();
+    }
+  }
+);

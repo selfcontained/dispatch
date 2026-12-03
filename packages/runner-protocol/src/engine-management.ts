@@ -5,6 +5,7 @@ import {
   type RunnerError,
 } from "./contract/index.js";
 import type { RunnerEngine } from "./execution.js";
+import { isPluginEngine } from "./plugin-engines.js";
 import { isRecord } from "./validation.js";
 
 /**
@@ -351,7 +352,7 @@ export function isEngineOperation(value: unknown): value is EngineOperation {
     case "plugin_install":
     case "plugin_update":
       return (
-        (value.engine === "claude" || value.engine === "codex") &&
+        isPluginEngine(value.engine) &&
         typeof value.plugin === "string" &&
         /^[\w-]{1,48}@[\w-]{1,48}$/.test(value.plugin)
       );
