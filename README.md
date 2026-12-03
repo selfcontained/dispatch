@@ -73,7 +73,7 @@ untouched and are unsupported.
   - quick phrases — reusable text snippets with template variables, sent to an agent as a prompt
   - durable agents: each runs under its own host process that outlives the server, so a restart never cuts a turn
   - agent lifecycle controls (create, start, stop, delete — with background archive cleanup)
-  - files pane for screenshots, video, text snippets, and live Playwright browser streaming (MJPEG over CDP)
+  - files pane for screenshots, video, and text snippets
   - one stream per agent: replies, questions and forms you answer in one click, files, links, checklists and reviews, with threads
   - live agent status (working, waiting, idle, blocked) derived by the server, over SSE
   - in-app browser notifications (with Slack fallback if no browser client acks)

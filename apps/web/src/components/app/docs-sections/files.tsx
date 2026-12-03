@@ -42,17 +42,6 @@ export function FilesContent() {
       </Section>
 
       <Section>
-        <H3>Screen streaming</H3>
-        <P>
-          Agents running Playwright can stream their browser session live. The
-          stream appears in the drawer as a real-time MJPEG feed via Chrome
-          DevTools Protocol, with a <strong>Pop out</strong> button that opens
-          it in its own window. When the stream ends, the last frame is saved as
-          a screenshot.
-        </P>
-      </Section>
-
-      <Section>
         <H3>Listing shared files</H3>
         <P>
           Agents can call <Code>list_files</Code> to enumerate the files they

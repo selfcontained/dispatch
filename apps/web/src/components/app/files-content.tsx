@@ -1,11 +1,10 @@
 import { type RefObject, useCallback, useRef, useState } from "react";
-import { Check, ExternalLink, Files, Upload } from "lucide-react";
+import { Check, Files, Upload } from "lucide-react";
 
 import { type FileItem, type SubAgentFiles } from "@/components/app/types";
 import { FileCardList } from "@/components/app/file-item-card";
 import { OwnerSwitch } from "@/components/app/owner-switch";
 import { Button } from "@/components/ui/button";
-import { StatusDot } from "@/components/ui/status-dot";
 import { STARTUP_FILE_ACCEPT } from "@/lib/file-accept";
 import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/ui/async-boundary";
@@ -43,52 +42,10 @@ export type FilesContentProps = {
   animatingFileKeys: Set<string>;
   drawerViewportRef: RefObject<HTMLDivElement>;
   openLightbox: (fileId: number) => void;
-  hasStream: boolean;
-  streamUrl: string | null;
   onUploadFile?: (agentId: string, file: File) => Promise<void>;
   /** Whether the tab is showing; file media loads only once it is. */
   active: boolean;
 };
-
-function LiveStreamSection({
-  streamUrl,
-  selectedAgentId,
-}: {
-  streamUrl: string;
-  selectedAgentId: string;
-}): JSX.Element {
-  const popOut = useCallback(() => {
-    window.open(
-      `/api/v1/agents/${selectedAgentId}/stream/viewer`,
-      `stream-${selectedAgentId}`,
-      "width=1300,height=860,menubar=no,toolbar=no,location=no,status=no"
-    );
-  }, [selectedAgentId]);
-
-  return (
-    <div className="border-b-2 border-border">
-      <div className="flex items-center gap-2 px-3 py-2">
-        <StatusDot tone="danger" className="animate-pulse" />
-        <span className="section-label text-danger">Live Stream</span>
-        <div className="ml-auto">
-          <Button size="xs" variant="ghost" onClick={popOut}>
-            <ExternalLink />
-            Pop out
-          </Button>
-        </div>
-      </div>
-      <div className="px-3 pb-3">
-        <div className="overflow-hidden rounded-sm border border-border bg-media">
-          <img
-            src={streamUrl}
-            alt="Live browser stream"
-            className="w-full object-contain"
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function FilesContent({
   files,
@@ -102,8 +59,6 @@ export function FilesContent({
   animatingFileKeys,
   drawerViewportRef,
   openLightbox,
-  hasStream,
-  streamUrl,
   onUploadFile,
   active,
 }: FilesContentProps): JSX.Element {
@@ -154,7 +109,7 @@ export function FilesContent({
   // The parent's stream is hidden while a sub agent is shown, so it only
   // counts as content in the parent's own view.
   const ownState = viewingSubAgent ? undefined : filesState;
-  const nothingShared = files.length === 0 && (viewingSubAgent || !hasStream);
+  const nothingShared = files.length === 0;
 
   return (
     <>
@@ -173,14 +128,6 @@ export function FilesContent({
           }))}
           viewOwnerId={filesOwnerId}
           onChange={onFilesOwnerChange}
-        />
-      ) : null}
-      {/* Stream and upload belong to the selected agent; a sub agent's files
-          are read-only from here. */}
-      {!viewingSubAgent && hasStream && streamUrl && selectedAgentId ? (
-        <LiveStreamSection
-          streamUrl={streamUrl}
-          selectedAgentId={selectedAgentId}
         />
       ) : null}
 

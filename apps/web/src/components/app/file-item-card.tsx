@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileText, MonitorPlay, User } from "lucide-react";
+import { FileText, User } from "lucide-react";
 
 import { type FileItem } from "@/components/app/types";
 import { FileActions } from "@/components/app/file-lightbox";
@@ -36,7 +36,6 @@ export function FileItemCard({
   if (active && !shown) setShown(true);
   const [loaded, setLoaded] = useState(false);
   const mediaSrc = shown ? cacheBustUrl : undefined;
-  const isStream = file.source === "stream";
   const isText = file.media === "text";
   const isDocument = file.media === "pdf";
   const isUser = file.source === "user";
@@ -50,29 +49,18 @@ export function FileItemCard({
       data-files-owner={file.ownerAgentId}
       className={cn(
         "border-b-2 border-border px-3 py-3",
-        isStream && "border-l-2 border-l-danger/line-strong bg-danger/wash",
         animating && "animate-file-in-slow"
       )}
     >
-      {isStream ? (
-        <div className="mb-2 flex items-center gap-1.5">
-          <MonitorPlay className="h-3.5 w-3.5 text-danger" />
-          <span className="section-label text-danger">Stream recording</span>
-          <span className="ml-auto text-body-sm text-muted-foreground">
-            {new Date(file.updatedAt).toLocaleString()}
-          </span>
-        </div>
-      ) : (
-        <div className="mb-2 flex items-center gap-1.5 text-body-sm text-muted-foreground">
-          <span>{new Date(file.updatedAt).toLocaleString()}</span>
-          {isUser ? (
-            <Badge size="sm" tone="info" className="ml-auto">
-              <User />
-              Shared by you
-            </Badge>
-          ) : null}
-        </div>
-      )}
+      <div className="mb-2 flex items-center gap-1.5 text-body-sm text-muted-foreground">
+        <span>{new Date(file.updatedAt).toLocaleString()}</span>
+        {isUser ? (
+          <Badge size="sm" tone="info" className="ml-auto">
+            <User />
+            Shared by you
+          </Badge>
+        ) : null}
+      </div>
       {isText || isDocument ? (
         <RowButton
           className={cn(

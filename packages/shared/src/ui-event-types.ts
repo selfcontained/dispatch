@@ -19,8 +19,7 @@ import type { MacAppUpdateSnapshot } from "./mac-app-update-types.js";
  * NOT here, on purpose — each side declares these four itself because the
  * payload types genuinely differ:
  *   - `snapshot` / `agent.upsert` — `AgentRecord` lives in `./agent-record.js`,
- *     but the payload types still differ: the server publishes it enriched
- *     with the `hasStream` flag, and the web client models the same rows with
+ *     but the web client models the same rows with
  *     a deliberately lenient `Agent` that relaxes the always-sent columns to
  *     optional.
  *   - `agent.diff_state_changed` — web's `DiffStats` makes `excludingTests`
@@ -59,8 +58,6 @@ export type SharedUiEvent =
   | StreamChangedEvent
   | StreamEntryEvent
   | StreamReadEvent
-  | { type: "stream.started"; agentId: string }
-  | { type: "stream.stopped"; agentId: string }
   | { type: "job.changed" }
   | { type: "template.changed" }
   | { type: "project.changed" }

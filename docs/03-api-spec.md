@@ -146,8 +146,6 @@ Server-Sent Events stream. Used by the frontend for real-time UI updates. Event 
 | `stream.changed`              | Agent ID whose stream changed; refetch the feed                   |
 | `stream.read`                 | Agent ID + the read boundary after `POST /streams/:rootId/read`   |
 | `agent.tool_invoked`          | `{ agentId, tool, at }` — an agent called an MCP tool (ephemeral) |
-| `stream.started`              | Agent ID whose live stream started                                |
-| `stream.stopped`              | Agent ID whose live stream stopped                                |
 | `job.changed`                 | (no payload) — job config or run state changed                    |
 | `template.changed`            | (no payload) — template created, updated, or deleted              |
 | `notification`                | Web notification payload (id, agent, event, message)              |
@@ -213,16 +211,6 @@ the Inbox. Updates replace the whole attachment list. The first-page
 `threadLinks` wire field now supplements direct and thread resource posts
 (newest 20, filtered before limit); the Inbox deduplicates exact URLs and shows 8. See [Inbox resources](design/blocks.md#inbox-resources) for scope and cache
 semantics.
-
-## Streaming
-
-Live Playwright browser streaming via Chrome DevTools Protocol.
-
-| Method | Path                        | Description                                |
-| ------ | --------------------------- | ------------------------------------------ |
-| POST   | `/agents/:id/stream`        | Start or stop a screen stream              |
-| GET    | `/agents/:id/stream`        | MJPEG stream (`multipart/x-mixed-replace`) |
-| GET    | `/agents/:id/stream/viewer` | HTML viewer page for the live stream       |
 
 ## Personas
 

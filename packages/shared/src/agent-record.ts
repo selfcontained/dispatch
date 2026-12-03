@@ -133,14 +133,8 @@ export type AgentRecord = {
   updatedAt: string;
 };
 
-/**
- * The agent row as it goes out on the `snapshot` and `agent.upsert` SSE
- * events: every publish site runs the record through the server's
- * `withStreamFlag` first, so `hasStream` is always present on the stream.
- * REST responses carry it too, but those are separate contracts — see
- * `apps/server/src/routes/agents/`.
- */
-export type StreamedAgentRecord = AgentRecord & { hasStream: boolean };
+/** Agent payload on snapshot and agent.upsert SSE events. */
+export type StreamedAgentRecord = AgentRecord;
 
 /** A stable identity, including agents no longer present in the live directory. */
 export type AgentIdentityRecord = Pick<

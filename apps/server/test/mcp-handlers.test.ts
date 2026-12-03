@@ -180,7 +180,7 @@ function createMockDeps() {
       sendNotification: vi.fn(async () => ({ ok: true })),
     },
     publishUiEvent: vi.fn(),
-    withStreamFlag: vi.fn((agent: any) => ({ ...agent, hasStream: false })),
+    projectAgentForClient: vi.fn((agent: any) => ({ ...agent })),
     sendAgentPrompt: vi.fn(async () => {}),
     enqueueAgentPrompt: vi.fn(async () => ({
       held: false,

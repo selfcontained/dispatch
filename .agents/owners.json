@@ -7,6 +7,15 @@
     },
     {
       "paths": [
+        "apps/server/src/observability/service-resources.ts",
+        "apps/server/test/service-resources.test.ts",
+        "docs/service-resources-dashboard-plan.md",
+        "apps/server/test/launch-env-listen-hosts.test.ts"
+      ],
+      "personas": ["code-review"]
+    },
+    {
+      "paths": [
         "apps/server/src/routes/system.ts",
         "apps/server/test/system-routes.test.ts",
         "e2e/engine-updates.spec.ts",
@@ -183,7 +192,6 @@
         "e2e/pending-interrupt.spec.ts",
         "e2e/progress-text-surfacing.spec.ts",
         "apps/server/test/lead-surfacing.test.ts",
-        "apps/server/src/stream-manager.ts",
         "apps/web/src/hooks/use-sse*",
         "packages/shared/src/conversation-delivery.ts",
         "packages/shared/src/inbox-checklists.ts",
