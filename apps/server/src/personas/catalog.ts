@@ -103,7 +103,7 @@ export class PersonaCatalogCache {
       )
       .catch(() => cwd);
     return {
-      personas: await loadPersonas(root, warnings, runners),
+      personas: await loadPersonas(root, warnings, runners, placement),
       warnings,
       refreshing: false,
       updatedAt: null,

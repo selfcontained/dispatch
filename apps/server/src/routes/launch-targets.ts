@@ -513,7 +513,7 @@ export async function registerLaunchTargetRoutes(
       )?.effort,
       directory: target.location.folders ? directory : "",
       branchesUrl: `${ROOT}/${target.key}/branches?${branchQuery}`,
-      personasUrl: `/api/v1/personas?${query({ cwd: located.directory, ...(!target.location.folders && { runner: target.id }), projectId: q.projectId, type: "task" })}`,
+      personasUrl: `/api/v1/personas?${query({ cwd: located.directory, runner: target.id, projectId: q.projectId, type: "task" })}`,
       defaults: {
         baseBranch: p && !p.repoRoot ? "" : target.sources.defaultBaseBranch,
         preferenceKey:

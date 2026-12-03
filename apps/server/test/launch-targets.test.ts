@@ -1,3 +1,4 @@
+import { runnerIdentities } from "../src/runners/identity.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import {
   controllerPlacement,
@@ -331,8 +332,44 @@ describe("launch target adapter", () => {
       defaultBranch: "develop",
     });
     expect((await get("/api/v1/agent-models")).body).toBe(before);
+    expect(
+      new URL(data.personasUrl, "http://fixture").searchParams.get("runner")
+    ).toBe("local");
     expect((await get(data.personasUrl)).statusCode).toBe(200);
   });
+  it.each(["fixture", null])(
+    "keeps folder persona URLs selected when the default is %s",
+    async (defaultRunnerId) => {
+      const original = runnerIdentities.current;
+      async function selectDefault(id: string | null) {
+        await runnerIdentities.load({
+          query: async () => ({
+            rows: original.runners.map((row) => ({
+              id: row.id,
+              name: row.name,
+              built_in: row.builtIn,
+              revoked_at: row.revoked ? new Date() : null,
+              default_runner_id: id,
+            })),
+          }),
+        } as never);
+      }
+      try {
+        await selectDefault(defaultRunnerId);
+        const { get, targets } = await setup();
+        const folder = targets.find((target: any) => target.location.folders);
+        const response = await get(
+          `${folder.dataUrl}?directory=%2Fchosen&agentType=claude`
+        );
+        expect(response.statusCode).toBe(200);
+        const url = new URL(response.json().personasUrl, "http://fixture");
+        expect(url.searchParams.get("runner")).toBe("local");
+        expect(url.searchParams.get("cwd")).toBe("/chosen");
+      } finally {
+        await selectDefault(original.defaultRunnerId);
+      }
+    }
+  );
   it("reads the runner's catalog and project's repository without install/sign-in gates", async () => {
     const { get, targets, branches } = await setup();
     const response = await get(
