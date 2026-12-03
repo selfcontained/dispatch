@@ -142,6 +142,7 @@ describe("provider plans reporter onReport", () => {
         homeDir: "/nobody",
         env: {},
         platform: "linux",
+        antigravityBin: null,
         read: async () => {
           throw new Error("none");
         },
@@ -231,6 +232,19 @@ describe("UsageWatchService (postgres)", () => {
           remainingPercent: bad,
         })
       ).rejects.toThrow(/between 0 and 100/);
+  });
+
+  it("evaluates Antigravity usage watches", async () => {
+    await feed(plan("antigravity", [50]));
+    const sub = await service.subscribe("agt_uw_a", {
+      type: "antigravity",
+      comparison: "at_or_below",
+      remainingPercent: 15,
+    });
+    expect(sub.matched).toBe(false);
+    await feed(plan("antigravity", [90]));
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0]?.[1]).toContain("antigravity");
   });
 
   it("notifies once per episode, ignores noise, rearms past the margin", async () => {

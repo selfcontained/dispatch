@@ -204,6 +204,39 @@ if (mode === "fail") {
     }
   );
 
+  it("includes the signed-in Antigravity email from the status-line probe", async () => {
+    const fake = make("fake");
+    const withProbe = new EngineLogins({
+      resolveBin: (
+        fake as unknown as {
+          deps: { resolveBin: () => Promise<string | null> };
+        }
+      ).deps.resolveBin,
+      command: (
+        fake as unknown as {
+          deps: {
+            command: (
+              b: string,
+              a: string[]
+            ) => { bin: string; args: string[] };
+          };
+        }
+      ).deps.command,
+      probeAntigravity: async () => ({
+        email: "person@example.com",
+        planTier: "Antigravity Starter Quota",
+        agentState: "initializing",
+        quota: {},
+      }),
+    });
+    expect(await withProbe.status("antigravity")).toEqual({
+      engine: "antigravity",
+      installed: true,
+      signedIn: true,
+      detail: "person@example.com",
+    });
+  });
+
   it("suppresses background updates after the login shell loads runner overrides", async () => {
     const runnerHome = mkdtempSync(path.join(dir, "runner-"));
     mkdirSync(path.join(runnerHome, ".dispatch"));

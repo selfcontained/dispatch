@@ -95,7 +95,7 @@ export type PlanCredits = {
 };
 
 export type ProviderPlan = {
-  engine: "claude" | "codex";
+  engine: "claude" | "codex" | "antigravity";
   /** The plan's name when the provider says it ("Pro", "Max"). */
   plan: string | null;
   observedAt: string | null;

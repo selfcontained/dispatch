@@ -200,6 +200,7 @@ describe("loadProviderPlans", () => {
     homeDir: "/home",
     env: {},
     platform: "linux" as const,
+    antigravityBin: null,
     read: async (file: string) =>
       file === "/home/.codex/auth.json" && auth !== undefined
         ? auth
@@ -376,6 +377,7 @@ describe("loadProviderPlans", () => {
         homeDir: "/home",
         env: { CODEX_HOME: root },
         platform: "linux",
+        antigravityBin: null,
         read,
         fetchUsage: vi.fn(
           async () => new Response(JSON.stringify(claudeUtilization))
@@ -396,6 +398,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/home",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       fetchUsage: fetchUsage as unknown as typeof fetch,
       codexFiles: async () => ["/new", "/old"],
@@ -424,6 +427,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/nobody",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       fetchUsage: fetchUsage as unknown as typeof fetch,
       codexFiles: async () => [],
@@ -438,6 +442,7 @@ describe("loadProviderPlans", () => {
       homeDir: "/nobody",
       env: {},
       platform: "linux",
+      antigravityBin: null,
       read,
       codexFiles: async () => {
         calls += 1;
@@ -749,6 +754,219 @@ describe("loadProviderPlans", () => {
       expect(fetchUsage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(warn.mock.calls)).not.toContain("codex-token");
       expect((error as Error).message).not.toContain("codex-token");
+    });
+  });
+
+  describe("Antigravity status-line plans", () => {
+    it("populates Antigravity plan tier and quota windows without leaking email", async () => {
+      const report = await loadProviderPlans({
+        now: NOW,
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: async () => ({
+          email: "person@example.com",
+          planTier: "Antigravity Starter Quota",
+          agentState: "initializing",
+          quota: {
+            "3p-weekly": {
+              remainingFraction: 1,
+              resetsAt: null,
+            },
+            "gemini-weekly": {
+              remainingFraction: 0.7315,
+              resetsAt: "2026-12-08T20:14:19Z",
+            },
+            "gemini-5h": {
+              remainingFraction: 0.95,
+              resetsAt: "2026-12-02T17:00:00Z",
+            },
+          },
+        }),
+      });
+      const agy = report.providers.find((p) => p.engine === "antigravity");
+      expect(agy).toEqual({
+        engine: "antigravity",
+        plan: "Antigravity Starter Quota",
+        observedAt: NOW.toISOString(),
+        source: "live",
+        windows: [
+          {
+            id: "gemini-5h",
+            label: "Gemini 5-hour",
+            usedPercent: 5,
+            resetsAt: "2026-12-02T17:00:00Z",
+          },
+          {
+            id: "gemini-weekly",
+            label: "Gemini weekly",
+            usedPercent: 26.8,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+          {
+            id: "3p-weekly",
+            label: "3rd-party weekly",
+            usedPercent: 0,
+            resetsAt: null,
+          },
+        ],
+      });
+      expect(JSON.stringify(agy)).not.toContain("person@example.com");
+    });
+
+    it("clears previous account windows on sign-out and updates on account change", async () => {
+      let state: "accountA" | "signedOut" | "accountB" = "accountA";
+      const reporterNoCache = createProviderPlansReporter(
+        {
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          probeAntigravity: async () => {
+            if (state === "signedOut") {
+              return {
+                email: null,
+                planTier: null,
+                agentState: "authenticating",
+                quota: {},
+              };
+            }
+            return {
+              email: state === "accountA" ? "a@example.com" : "b@example.com",
+              planTier: state === "accountA" ? "Starter" : "Pro",
+              agentState: "initializing",
+              quota: {
+                "gemini-weekly": {
+                  remainingFraction: state === "accountA" ? 0.8 : 0.4,
+                  resetsAt: "2026-12-08T20:14:19Z",
+                },
+              },
+            };
+          },
+        },
+        0
+      );
+      state = "accountA";
+      expect(
+        (await reporterNoCache()).providers.find(
+          (p) => p.engine === "antigravity"
+        )?.windows[0]?.usedPercent
+      ).toBe(20);
+
+      state = "signedOut";
+      const afterSignOut = (await reporterNoCache()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(afterSignOut?.windows).toEqual([]);
+      expect(afterSignOut?.unavailableReason).toMatch(/not signed in/i);
+
+      state = "accountB";
+      const afterSwitch = (await reporterNoCache()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(afterSwitch?.plan).toBe("Pro");
+      expect(afterSwitch?.windows[0]?.usedPercent).toBe(60);
+    });
+
+    it("preserves cached windows when authenticating timeout hits a verified signed-in account", async () => {
+      let slowAuth = false;
+      const probe = vi.fn(async () =>
+        slowAuth
+          ? {
+              email: null,
+              planTier: null,
+              agentState: "authenticating",
+              quota: {},
+            }
+          : {
+              email: "a@example.com",
+              planTier: "Pro",
+              agentState: "initializing",
+              quota: {
+                "gemini-weekly": {
+                  remainingFraction: 0.75,
+                  resetsAt: "2026-12-08T20:14:19Z",
+                },
+              },
+            }
+      );
+      const reporter = createProviderPlansReporter(
+        {
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          antigravitySignedIn: async () => true,
+          probeAntigravity: probe,
+        },
+        0
+      );
+      const first = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(first?.windows[0]?.usedPercent).toBe(25);
+
+      slowAuth = true;
+      const second = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(second?.windows[0]?.usedPercent).toBe(25);
+      expect(second?.unavailableReason).toMatch(/Could not refresh/);
+    });
+
+    it("skips probing and clears cached windows when antigravitySignedIn is false", async () => {
+      let signedIn = true;
+      const probe = vi.fn(async () => ({
+        email: "a@example.com",
+        planTier: "Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.7,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      }));
+      const reporter = createProviderPlansReporter(
+        {
+          homeDir: "/nobody",
+          env: {},
+          platform: "linux",
+          antigravityBin: "agy",
+          read: async () => {
+            throw new Error("ENOENT");
+          },
+          codexFiles: async () => [],
+          antigravitySignedIn: async () => signedIn,
+          probeAntigravity: probe,
+        },
+        0
+      );
+      expect(
+        (await reporter()).providers.find((p) => p.engine === "antigravity")
+          ?.windows[0]?.usedPercent
+      ).toBe(30);
+      expect(probe).toHaveBeenCalledTimes(1);
+
+      signedIn = false;
+      const signedOut = (await reporter()).providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(signedOut?.windows).toEqual([]);
+      expect(signedOut?.unavailableReason).toMatch(/not signed in/i);
     });
   });
 });

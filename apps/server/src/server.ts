@@ -991,7 +991,10 @@ async function registerRoutes() {
     projectAgentForClient,
   });
 
-  const providerPlans = createProviderPlansReporter({ log: app.log });
+  const providerPlans = createProviderPlansReporter({
+    log: app.log,
+    antigravityBin: config.antigravityBin,
+  });
   const redeemCodexReset = createCodexResetCoordinator({
     providerPlans,
     consume: (requestId) => consumeCodexLimitReset({ log: app.log, requestId }),

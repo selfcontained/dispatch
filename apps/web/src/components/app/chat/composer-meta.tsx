@@ -5,18 +5,14 @@ import type {
   PlanWindow,
   ProviderPlan,
 } from "@dispatch/shared";
-import {
-  AlertTriangle,
-  ChevronDown,
-  Gauge,
-  RefreshCw,
-  Sparkles,
-} from "lucide-react";
+import { ChevronDown, Gauge, Layers, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useDashboardContext } from "@/components/app/dashboard-context";
 import { EffortPicker } from "@/components/app/effort-picker";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { type Agent } from "@/components/app/types";
+import type { AgentType } from "@/lib/agent-types";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/ui/tooltip";
@@ -66,16 +62,14 @@ import {
   remainingPercent,
   formatCost,
   formatCredits,
-  formatExtraUsage,
-  formatLimitResets,
   formatResetExpiry,
   formatResetExpiryDate,
   hasExpiringResets,
   resetExpiresSoon,
   pickableOptions,
-  reportAge,
   resetsIn,
 } from "./composer-meta-format";
+import { PlanLimitsPanel, PlanLimitsTableSkeleton } from "./plan-limits-panel";
 import { Alert } from "@/components/ui/alert";
 
 /**
@@ -113,6 +107,7 @@ export function ComposerMeta({
   active,
   liveUsage,
   turnKey,
+  enabledAgentTypes,
 }: {
   agentId: string | null;
   agent: Agent | null;
@@ -121,7 +116,20 @@ export function ComposerMeta({
   liveUsage: LiveUsage | null;
   /** Changes when a turn starts or settles; the usage is read again then. */
   turnKey: string;
+  enabledAgentTypes?: AgentType[];
 }): JSX.Element | null {
+  const dashboard = useDashboardContext();
+  const effectiveEnabled = enabledAgentTypes ?? dashboard?.enabledAgentTypes;
+  const visibleEngines = useMemo(
+    () =>
+      effectiveEnabled
+        ? ENGINES.filter(
+            (engine) =>
+              effectiveEnabled.includes(engine) || agent?.type === engine
+          )
+        : ENGINES,
+    [effectiveEnabled, agent?.type]
+  );
   const query = useAgentUsage(agentId, active);
   const { refresh } = query;
   useEffect(() => {
@@ -138,10 +146,15 @@ export function ComposerMeta({
       {agentId && agent ? (
         <>
           <ModelChip agentId={agentId} agent={agent} active={active} />
-          <UsageChip agent={agent} usage={usage} />
+          <div className="flex shrink-0 items-center gap-1">
+            <SessionUsageChip agent={agent} usage={usage} />
+            <PlansChip visibleEngines={visibleEngines} />
+          </div>
         </>
       ) : (
-        <UsageChip agent={null} usage={undefined} />
+        <div className="col-start-2 flex shrink-0 items-center gap-1">
+          <PlansChip visibleEngines={visibleEngines} />
+        </div>
       )}
     </div>
   );
@@ -322,13 +335,64 @@ function ConfigSelect({
   );
 }
 
-/** With no agent, only the plans' limits: there is no session to report. */
-function UsageChip({
+const PANEL_CLASSES = cn(
+  "z-drawer-panel max-h-[75vh] w-[22rem] max-w-[calc(100vw-1rem)] space-y-4 overflow-y-auto p-3 text-body-sm",
+  "data-[state=open]:animate-usage-panel-in-up data-[state=open]:data-[side=bottom]:animate-usage-panel-in-down",
+  "data-[state=closed]:animate-usage-panel-out-up data-[state=closed]:data-[side=bottom]:animate-usage-panel-out-down",
+  "motion-reduce:!animate-none"
+);
+
+/** Current session details: context window, token breakdown, and session cost. */
+function SessionUsageChip({
   agent,
   usage,
 }: {
-  agent: Agent | null;
+  agent: Agent;
   usage: AgentUsageResponse | undefined;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const percent = contextRemainingPercent(usage);
+  const usageLabel =
+    percent === null ? "Session usage" : `Context: ${percent}% left`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Hint label={usageLabel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 tabular-nums"
+            aria-label={usageLabel}
+            data-testid="composer-usage-chip"
+          >
+            <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="composer-usage-full">
+              {percent === null ? "Session" : `${percent}% left · context`}
+            </span>
+            <span className="composer-usage-short hidden">
+              {percent === null ? "Session" : `${percent}% left`}
+            </span>
+          </Button>
+        </Hint>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        side="top"
+        className={PANEL_CLASSES}
+        data-testid="composer-usage-panel"
+      >
+        <UsageDetails usage={usage} agentType={agent.type ?? null} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Subscription plan limits across enabled agent providers. */
+function PlansChip({
+  visibleEngines,
+}: {
+  visibleEngines: ProviderPlan["engine"][];
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   // Read once on mount (including a closed chip), then use the shared cache.
@@ -336,12 +400,15 @@ function UsageChip({
   const plans = useProviderPlans(true);
   const { isStale, refetch } = plans;
   const now = useNow(true);
-  const expiring = (plans.data?.providers ?? []).some(
-    (plan) =>
-      plan.engine === "codex" && hasExpiringResets(plan.limitResets, now)
-  );
-  const percent = contextRemainingPercent(usage);
-  const usageLabel = percent === null ? "Usage" : `Context: ${percent}% left`;
+  const expiring =
+    visibleEngines.includes("codex") &&
+    (plans.data?.providers ?? []).some(
+      (plan) =>
+        plan.engine === "codex" && hasExpiringResets(plan.limitResets, now)
+    );
+  const chipLabel = expiring
+    ? "Plans · Codex reset credit expires within seven days"
+    : "Plan limits";
   return (
     <Popover
       open={open}
@@ -352,18 +419,14 @@ function UsageChip({
       }}
     >
       <PopoverTrigger asChild>
-        <Hint label={usageLabel}>
+        <Hint label={chipLabel}>
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            className={cn("shrink-0 tabular-nums", !agent && "col-start-2")}
-            aria-label={
-              expiring
-                ? `${usageLabel} · Codex reset credit expires within seven days`
-                : usageLabel
-            }
-            data-testid="composer-usage-chip"
+            className="shrink-0 tabular-nums"
+            aria-label={chipLabel}
+            data-testid="composer-plans-chip"
           >
             <span className="relative inline-flex shrink-0">
               <Gauge className="h-3 w-3" aria-hidden="true" />
@@ -375,33 +438,25 @@ function UsageChip({
                 />
               ) : null}
             </span>
-            <span className="composer-usage-full">
-              {percent === null ? "Usage" : `${percent}% left · context`}
-            </span>
-            <span className="composer-usage-short hidden">
-              {percent === null ? "Usage" : `${percent}% left`}
-            </span>
+            <span>Plans</span>
           </Button>
         </Hint>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         side="top"
-        // The shared popover's enter/exit classes need a plugin this app does
-        // not load, so this panel brings its own: it opens like a drawer from
-        // its chip, and Radix waits for the exit animation before unmounting.
         className={cn(
-          "z-drawer-panel max-h-[70vh] w-[22rem] max-w-[calc(100vw-1rem)] space-y-4 overflow-y-auto p-3 text-body-sm",
-          "data-[state=open]:animate-usage-panel-in-up data-[state=open]:data-[side=bottom]:animate-usage-panel-in-down",
-          "data-[state=closed]:animate-usage-panel-out-up data-[state=closed]:data-[side=bottom]:animate-usage-panel-out-down",
-          "motion-reduce:!animate-none"
+          PANEL_CLASSES,
+          "w-[calc(100vw-0.5rem)] p-2.5 space-y-3 sm:w-[29.5rem] sm:p-3"
         )}
-        data-testid="composer-usage-panel"
+        data-testid="composer-plans-panel"
       >
-        {agent ? (
-          <UsageDetails usage={usage} agentType={agent.type ?? null} />
-        ) : null}
-        <PlanLimits enabled={open} plans={plans} now={now} />
+        <PlanLimits
+          enabled={open}
+          plans={plans}
+          now={now}
+          visibleEngines={visibleEngines}
+        />
       </PopoverContent>
     </Popover>
   );
@@ -633,13 +688,8 @@ function SplitRow({
   );
 }
 
-const ENGINE_NAME: Record<ProviderPlan["engine"], string> = {
-  claude: "Claude",
-  codex: "Codex",
-};
-
-/** The cards' order, the same every time: Codex above Claude. */
-const ENGINES: ProviderPlan["engine"][] = ["codex", "claude"];
+/** The cards' order, the same every time. */
+const ENGINES: ProviderPlan["engine"][] = ["codex", "claude", "antigravity"];
 
 /**
  * Each engine's tint. Every card's icon badge wears it; only the agent's
@@ -648,10 +698,13 @@ const ENGINES: ProviderPlan["engine"][] = ["codex", "claude"];
 const ENGINE_CARD: Record<string, string> = {
   codex: "border-l-engine-codex/line-strong",
   claude: "border-l-engine-claude/line-strong",
+  antigravity: "border-l-engine-antigravity/line-strong",
 };
 const ENGINE_ICON: Record<string, string> = {
   codex: "border-engine-codex/line bg-engine-codex/tint text-engine-codex",
   claude: "border-engine-claude/line bg-engine-claude/tint text-engine-claude",
+  antigravity:
+    "border-engine-antigravity/line bg-engine-antigravity/tint text-engine-antigravity",
 };
 
 /** A card's first row: the engine's icon and name, and a value at the right. */
@@ -683,28 +736,9 @@ function CardHeader({
   );
 }
 
-/**
- * The money rows each provider's card always carries: Claude bills extra
- * usage past its windows, Codex spends prepaid credits. Either shows "—"
- * until the provider reports it.
- */
-const ENGINE_ROWS: Record<
-  ProviderPlan["engine"],
-  { spend: boolean; credits: boolean; resets: boolean }
-> = {
-  claude: { spend: true, credits: false, resets: false },
-  codex: { spend: false, credits: true, resets: true },
-};
-
-/** Windows a card shows before any report has ever been read here. */
-const SKELETON_WINDOWS: Record<ProviderPlan["engine"], number> = {
-  claude: 3,
-  codex: 2,
-};
-
-const CARD_CLASS = "rounded-md border bg-surface-subtle p-2";
+const CARD_CLASS = "flex flex-col rounded-md border bg-surface-subtle p-2.5";
 /** A card's rows, under its header and set in a little from it. */
-const CARD_BODY_CLASS = "mt-3 space-y-1.5 px-1";
+const CARD_BODY_CLASS = "mt-2 flex flex-1 flex-col gap-1.5 px-0.5";
 
 /** In the cards' fixed order; an engine the list does not know goes last. */
 function inEngineOrder<T extends { engine: string }>(items: T[]): T[] {
@@ -727,68 +761,24 @@ function useNow(enabled: boolean): number {
   return now;
 }
 
-/** Only before anything was ever read here: a card per provider, values loading. */
-function PlanLimitsSkeleton(): JSX.Element {
-  return (
-    <>
-      {ENGINES.map((id) => (
-        <div key={id} className={CARD_CLASS} aria-busy="true">
-          <CardHeader
-            engine={id}
-            title={ENGINE_NAME[id]}
-            right={<Line className="w-14" />}
-          />
-          <div className={CARD_BODY_CLASS}>
-            {Array.from({ length: SKELETON_WINDOWS[id] }, (_, i) => (
-              <div key={i} className="space-y-1">
-                <div className="flex justify-between gap-2">
-                  <Line className="w-12" />
-                  <Line className="w-32" />
-                </div>
-                <div className={BAR_TRACK_CLASS} />
-              </div>
-            ))}
-            {ENGINE_ROWS[id].spend ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Extra usage</span>
-                <Line className="w-24" />
-              </div>
-            ) : null}
-            {ENGINE_ROWS[id].credits ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Credits</span>
-                <Line className="w-12" />
-              </div>
-            ) : null}
-            {ENGINE_ROWS[id].resets ? (
-              <div className="flex justify-between text-muted-foreground">
-                <span>Limit resets</span>
-                <Line className="w-16" />
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ))}
-    </>
-  );
-}
-
 function PlanLimits({
   enabled,
   plans,
   now,
+  visibleEngines,
 }: {
   enabled: boolean;
   plans: ReturnType<typeof useProviderPlans>;
   now: number;
+  visibleEngines: ProviderPlan["engine"][];
 }): JSX.Element {
-  const providers = inEngineOrder(plans.data?.providers ?? []);
+  const providers = inEngineOrder(plans.data?.providers ?? []).filter((plan) =>
+    visibleEngines.includes(plan.engine)
+  );
   const busy = plans.isFetching || plans.refresh.isPending;
   const failure = plans.refresh.error ?? plans.error;
-  // The first open ever shows a guessed skeleton, and the answer can have
-  // fewer rows (a plan with one window). Hold the skeleton's height for the
-  // rest of that open so the panel never shrinks under the pointer; the next
-  // open starts from the stored answer and needs no floor.
+  // Hold the skeleton's height for the rest of the first open so the panel never
+  // shrinks under the pointer when a shorter response arrives.
   const cardsRef = useRef<HTMLDivElement>(null);
   const [floor, setFloor] = useState<number>();
   useLayoutEffect(() => {
@@ -827,88 +817,30 @@ function PlanLimits({
           Refresh
         </Button>
       </div>
-      <div
-        ref={cardsRef}
-        className="space-y-3"
-        style={{ minHeight: floor }}
-        data-testid="usage-plan-cards"
-      >
-        {plans.data ? (
-          providers.map((plan) => (
-            <ProviderLimits key={plan.engine} plan={plan} now={now} />
-          ))
+      <div ref={cardsRef} style={{ minHeight: floor }}>
+        {plans.data && providers.length > 0 ? (
+          <PlanLimitsPanel
+            providers={providers}
+            now={now}
+            renderResetButton={(plan) => (
+              <UseResetButton plan={plan} now={now} />
+            )}
+          />
+        ) : plans.data ? (
+          <div data-testid="usage-plan-cards">
+            <p className="text-body-sm text-muted-foreground">
+              No enabled providers report plan limits.
+            </p>
+          </div>
         ) : plans.error ? (
-          <p className="text-danger">{plans.error.message}</p>
+          <div data-testid="usage-plan-cards">
+            <p className="text-danger">{plans.error.message}</p>
+          </div>
         ) : (
-          <PlanLimitsSkeleton />
+          <PlanLimitsTableSkeleton visibleEngines={visibleEngines} />
         )}
       </div>
     </section>
-  );
-}
-
-function ProviderLimits({
-  plan,
-  now,
-}: {
-  plan: ProviderPlan;
-  now: number;
-}): JSX.Element {
-  const age = reportAge(plan.observedAt, plan.source, now);
-  const rows = ENGINE_ROWS[plan.engine] ?? {
-    spend: false,
-    credits: false,
-    resets: false,
-  };
-  return (
-    <div
-      className={CARD_CLASS}
-      data-engine={plan.engine}
-      data-testid={`usage-plan-${plan.engine}`}
-    >
-      <CardHeader
-        engine={plan.engine}
-        title={ENGINE_NAME[plan.engine] ?? plan.engine}
-        detail={plan.plan}
-        right={<PlanState plan={plan} age={age} />}
-      />
-      <div className={CARD_BODY_CLASS}>
-        {plan.windows.map((w) => (
-          <PlanWindowRow key={w.id} window={w} now={now} />
-        ))}
-        {rows.spend || plan.spend ? (
-          <div className="flex justify-between text-muted-foreground">
-            <span>Extra usage</span>
-            <span
-              className="tabular-nums"
-              data-testid={`usage-plan-spend-${plan.engine}`}
-            >
-              {formatExtraUsage(plan.spend)}
-            </span>
-          </div>
-        ) : null}
-        {rows.credits || plan.credits ? (
-          <div className="flex justify-between text-muted-foreground">
-            <span>Credits</span>
-            <span className="tabular-nums">{formatCredits(plan.credits)}</span>
-          </div>
-        ) : null}
-        {rows.resets || plan.limitResets ? (
-          <div className="space-y-1">
-            <div
-              className="flex justify-between text-muted-foreground"
-              title="Credits that reset the account's rate-limit windows at once"
-            >
-              <span>Limit resets</span>
-              <span className="tabular-nums">
-                {formatLimitResets(plan.limitResets)}
-              </span>
-            </div>
-            <UseResetButton plan={plan} now={now} />
-          </div>
-        ) : null}
-      </div>
-    </div>
   );
 }
 
@@ -930,6 +862,38 @@ export function UseResetButton({
   const available = resets?.available ?? 0;
   const expiry = formatResetExpiry(resets);
   const expiring = plan.engine === "codex" && hasExpiringResets(resets, now);
+  const hasItemDates = (resets?.items ?? []).some(
+    (item) => item.expiresAt && Number.isFinite(Date.parse(item.expiresAt))
+  );
+  const soonDates = new Set(
+    (resets?.items ?? [])
+      .filter(
+        (item) =>
+          plan.engine === "codex" &&
+          available > 0 &&
+          resetExpiresSoon(item.expiresAt, now)
+      )
+      .map((item) => formatResetExpiryDate(item.expiresAt))
+      .filter((d): d is string => d !== null)
+  );
+  const expiryEntries = expiry
+    ? expiry.split("\n").map((date, index) => {
+        const soon = hasItemDates
+          ? soonDates.has(date)
+          : expiring && index === 0;
+        return {
+          key: `${index}-${date}`,
+          label: date,
+          soon,
+          tag:
+            index === 0
+              ? soon
+                ? "Next · Expiring soon"
+                : "Next reset"
+              : `Reset #${index + 1}`,
+        };
+      })
+    : [];
   // Every way out (button, Escape, overlay) forgets the last answer, so the
   // next open asks for confirmation again rather than showing an old result.
   const close = () => {
@@ -948,35 +912,85 @@ export function UseResetButton({
       open={open}
       onOpenChange={(next) => (next ? setOpen(true) : close())}
     >
-      {/* Each expiry gets its own row, with the action below the list. */}
-      <div className="flex flex-col gap-2">
-        <div
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-label-sm font-medium text-foreground">
+              Limit resets
+            </span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-label-xs font-medium tabular-nums",
+                expiring
+                  ? "bg-primary/tint-strong text-primary"
+                  : available > 0
+                    ? "bg-surface-hover text-foreground"
+                    : "bg-surface-hover text-muted-foreground"
+              )}
+            >
+              {expiring ? (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-primary"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {available} available
+            </span>
+          </div>
+          <DialogTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              className="shrink-0"
+              disabled={available === 0}
+              data-testid="usage-codex-reset"
+            >
+              Use a reset…
+            </Button>
+          </DialogTrigger>
+        </div>
+        <ul
           className={cn(
-            "min-w-0 text-label-sm",
-            expiring ? "text-primary" : "text-faint"
+            "divide-y divide-border-subtle border-t border-border-subtle pt-1 text-label-sm",
+            expiring ? "text-primary" : "text-faint",
+            expiryEntries.length === 0 && "hidden"
           )}
           data-testid="usage-codex-reset-expiry"
           title={expiry ? `Resets expire: ${expiry}` : undefined}
         >
-          {expiry ? (
-            <ul className="space-y-1">
-              {expiry.split("\n").map((date, index) => (
-                <li key={index}>{date}</li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <DialogTrigger asChild>
-          <Button
-            type="button"
-            size="xs"
-            className="shrink-0 self-end"
-            disabled={available === 0}
-            data-testid="usage-codex-reset"
-          >
-            Use a reset…
-          </Button>
-        </DialogTrigger>
+          {expiryEntries.map((entry) => (
+            <li
+              key={entry.key}
+              className="flex items-center justify-between gap-2 py-1"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    entry.soon ? "bg-primary" : "bg-border"
+                  )}
+                  aria-hidden="true"
+                />
+                <span
+                  className={cn(
+                    "truncate tabular-nums",
+                    entry.soon ? "font-medium text-primary" : "text-foreground"
+                  )}
+                >
+                  {entry.label}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  "shrink-0 whitespace-nowrap text-label-xs",
+                  entry.soon ? "text-primary/soft" : "text-faint"
+                )}
+              >
+                {entry.tag}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
       <DialogContent busy={consume.isPending}>
         <DialogHeader>
@@ -1073,62 +1087,6 @@ export function UseResetButton({
   );
 }
 
-/**
- * The card's state in its header corner, so no card keeps a line for it:
- * the limit reached, or the report's age — with a warning sign when the
- * last refresh failed, and the reason and timestamp on hover.
- */
-function PlanState({
-  plan,
-  age,
-}: {
-  plan: ProviderPlan;
-  age: string | null;
-}): JSX.Element {
-  const reported = plan.observedAt
-    ? `Reported ${new Date(plan.observedAt).toLocaleString()}${
-        plan.source === "local"
-          ? " — read from the engine's files on this machine"
-          : ""
-      }`
-    : undefined;
-  if (plan.limitReached) {
-    return (
-      <span
-        className="shrink-0 text-label-sm text-danger"
-        role="status"
-        title={[
-          "Limit reached — requests are refused until a window resets",
-          reported,
-        ]
-          .filter(Boolean)
-          .join("\n")}
-        data-testid={`usage-plan-limit-${plan.engine}`}
-      >
-        Limit reached
-      </span>
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center gap-1 text-label-sm tabular-nums",
-        age === "live" ? "text-success" : "text-muted-foreground"
-      )}
-      title={[plan.unavailableReason, reported].filter(Boolean).join("\n")}
-      data-testid={`usage-plan-age-${plan.engine}`}
-    >
-      {plan.unavailableReason ? (
-        <AlertTriangle
-          className="h-3 w-3 text-warning"
-          aria-label="Could not refresh"
-        />
-      ) : null}
-      {age ?? ""}
-    </span>
-  );
-}
-
 function PlanWindowRow({
   window,
   now,
@@ -1139,7 +1097,7 @@ function PlanWindowRow({
   const resets = resetsIn(window.resetsAt, now);
   const percent = remainingPercent(window.usedPercent);
   return (
-    <div className="space-y-1.5 py-0.5">
+    <div className="space-y-1">
       {/* The percentage stands alone at the right; the reset sits, muted, by the label. */}
       <div className="flex items-baseline justify-between gap-2">
         <span className="flex min-w-0 items-baseline gap-1.5">

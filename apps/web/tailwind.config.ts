@@ -172,6 +172,7 @@ export default {
         engine: {
           codex: "hsl(var(--engine-codex) / <alpha-value>)",
           claude: "hsl(var(--engine-claude) / <alpha-value>)",
+          antigravity: "hsl(var(--engine-antigravity) / <alpha-value>)",
         },
         status: {
           working: "hsl(var(--status-working) / <alpha-value>)",

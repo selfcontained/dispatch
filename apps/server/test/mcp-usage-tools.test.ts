@@ -120,8 +120,7 @@ describe("get_usage", () => {
               {
                 type: "antigravity",
                 status: "unknown",
-                unavailableReason:
-                  "Antigravity does not report subscription limits.",
+                unavailableReason: "No usage report available.",
               },
             ],
           });
@@ -148,6 +147,110 @@ describe("get_usage", () => {
       expect(invalid.isError).toBe(true);
       expect(providerPlans).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("reports Antigravity subscription windows and headroom in get_usage", async () => {
+    const withAgy: ProviderPlansResponse = {
+      checkedAt: "2026-12-02T22:00:00Z",
+      providers: [
+        {
+          engine: "antigravity",
+          plan: "Google AI Pro",
+          observedAt: "2026-12-02T22:00:00Z",
+          source: "live",
+          windows: [
+            {
+              id: "gemini-5h",
+              label: "Gemini 5-hour",
+              usedPercent: 5,
+              resetsAt: "2026-12-03T03:00:00Z",
+            },
+            {
+              id: "gemini-weekly",
+              label: "Gemini weekly",
+              usedPercent: 2,
+              resetsAt: "2026-12-09T22:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    const providerPlans = vi.fn(async () => withAgy);
+    await withClient({ ...base, providerPlans }, async (client) => {
+      const result = await client.callTool({
+        name: "get_usage",
+        arguments: { type: "antigravity" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        suggestedType: null,
+        summary:
+          "Every reported type has headroom; any is fine. antigravity: 95% headroom (ok).",
+        providers: [
+          {
+            type: "antigravity",
+            plan: "Google AI Pro",
+            status: "ok",
+            headroomPercent: 95,
+            source: "live",
+            windows: [
+              { id: "gemini-5h", remainingPercent: 95 },
+              { id: "gemini-weekly", remainingPercent: 98 },
+            ],
+          },
+        ],
+      });
+    });
+
+    const fractionalAgy: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "antigravity",
+          plan: "Google AI Pro",
+          observedAt: report.providers[0]!.observedAt,
+          source: "live",
+          windows: [
+            {
+              id: "gemini-5h",
+              label: "Gemini 5-hour",
+              usedPercent: 80.1,
+              resetsAt: "2026-12-03T05:00:00Z",
+            },
+            {
+              id: "gemini-weekly",
+              label: "Gemini weekly",
+              usedPercent: 89.9,
+              resetsAt: "2026-12-09T22:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => fractionalAgy) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity" },
+        });
+        expect(result.isError).not.toBe(true);
+        expect(result.structuredContent).toMatchObject({
+          summary:
+            "Every reported type is low or exhausted. Tell the user before launching. antigravity: 10.1% headroom (low).",
+          providers: [
+            {
+              type: "antigravity",
+              headroomPercent: 10.1,
+              windows: [
+                { id: "gemini-5h", remainingPercent: 19.9 },
+                { id: "gemini-weekly", remainingPercent: 10.1 },
+              ],
+            },
+          ],
+        });
+      }
+    );
   });
 
   it("returns provider failures as tool errors", async () => {
@@ -408,7 +511,7 @@ describe("usage watch tools", () => {
         expect(
           listed.find((t) => t.name === "usage_watch")?.inputSchema.properties
             ?.type
-        ).toMatchObject({ enum: ["claude", "codex"] });
+        ).toMatchObject({ enum: ["claude", "codex", "antigravity"] });
         const names = listed.map((t) => t.name);
         expect(names).toEqual(
           expect.arrayContaining([

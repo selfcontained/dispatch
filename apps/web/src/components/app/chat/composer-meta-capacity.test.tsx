@@ -5,6 +5,7 @@ import type {
   ProviderPlan,
 } from "@dispatch/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Provider as JotaiProvider } from "jotai";
 import {
   cleanup,
   fireEvent,
@@ -118,13 +119,6 @@ describe("capacity presentation", () => {
       "40% left"
     );
     fireEvent.click(chip);
-    for (const engine of ["codex", "claude"]) {
-      const card = await screen.findByTestId(`usage-plan-${engine}`);
-      assertBar(card, "Weekly", 40, "bg-success");
-      assertBar(card, "Full", 100);
-      assertBar(card, "Empty", 0, "bg-danger");
-      expect(within(card).getByText("40% left")).toBeTruthy();
-    }
     assertBar(screen.getByTestId("usage-agent-card"), "Context", 40);
     expect(screen.getByTestId("usage-context").textContent).toBe(
       "120.0K / 200.0K (40% left)"
@@ -133,6 +127,28 @@ describe("capacity presentation", () => {
       "120 tokens"
     );
     expect(screen.getByTestId("usage-session-cost").textContent).toBe("$1.23");
+    expect(screen.queryByTestId("usage-plan-codex")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("composer-plans-chip"));
+    for (const engine of ["codex", "claude"]) {
+      const card = await screen.findByTestId(`usage-plan-${engine}`);
+      const weekly = within(card).getByRole("progressbar", {
+        name: "Weekly capacity left",
+      });
+      expect(weekly.getAttribute("aria-valuenow")).toBe("40");
+      expect(weekly.getAttribute("aria-valuetext")).toBe("40% left");
+      expect(weekly.getAttribute("title")).toBe("40% left");
+      expect(weekly.textContent).toContain("40%");
+
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      assertBar(card, "Full", 100);
+      assertBar(card, "Empty", 0, "bg-danger");
+    }
+    fireEvent.click(
+      within(screen.getByTestId("usage-plan-codex")).getByRole("button", {
+        expanded: false,
+      })
+    );
     fireEvent.click(screen.getByTestId("usage-codex-reset"));
     const dialog = screen.getByRole("dialog", {
       name: "Use a Codex limit reset?",
@@ -186,8 +202,9 @@ describe("capacity presentation", () => {
       ],
       { used: 1, size: 0 }
     );
-    fireEvent.click(await screen.findByTestId("composer-usage-chip"));
+    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
     const card = await screen.findByTestId("usage-plan-codex");
+    fireEvent.click(within(card).getByRole("button", { expanded: false }));
     for (const [label, , left, tone] of cases)
       assertBar(card, label, left, tone);
     const unknown = within(card).getByRole("progressbar", {
@@ -198,9 +215,180 @@ describe("capacity presentation", () => {
     expect(unknown.getAttribute("aria-valuetext")).toBe("not reported yet");
     expect(
       screen.getByTestId("composer-usage-chip").getAttribute("aria-label")
-    ).toBe("Usage");
+    ).toBe("Session usage");
+    fireEvent.click(screen.getByTestId("composer-usage-chip"));
     expect((await screen.findByTestId("usage-context")).textContent).toBe(
       "not reported yet"
     );
+  });
+
+  it("renders Antigravity plan limits and filters to enabled agent types", async () => {
+    const providers: ProviderPlan[] = [
+      {
+        engine: "codex",
+        plan: "Pro",
+        observedAt: new Date().toISOString(),
+        windows: [
+          { id: "w", label: "Weekly", usedPercent: 10, resetsAt: null },
+        ],
+      },
+      {
+        engine: "claude",
+        plan: "Max",
+        observedAt: new Date().toISOString(),
+        windows: [
+          { id: "w", label: "Weekly", usedPercent: 20, resetsAt: null },
+        ],
+      },
+      {
+        engine: "antigravity",
+        plan: "Antigravity Starter Quota",
+        observedAt: new Date().toISOString(),
+        source: "live",
+        windows: [
+          {
+            id: "gemini-weekly",
+            label: "Gemini Weekly",
+            usedPercent: 26.8,
+            resetsAt: null,
+          },
+        ],
+      },
+    ];
+    apiMock.mockImplementation(async (url) => {
+      if (url === "/api/v1/usage/plans")
+        return { checkedAt: new Date().toISOString(), providers };
+      return { models: {} };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["usage-plans"], {
+      checkedAt: new Date().toISOString(),
+      providers,
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ComposerMeta
+          agentId={null}
+          agent={null}
+          active
+          liveUsage={null}
+          turnKey="idle"
+          enabledAgentTypes={["antigravity"]}
+        />
+      </QueryClientProvider>
+    );
+    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
+    const agyCard = await screen.findByTestId("usage-plan-antigravity");
+    const agyWeekly = within(agyCard).getByRole("progressbar", {
+      name: "Gemini Weekly capacity left",
+    });
+    expect(agyWeekly.getAttribute("aria-valuenow")).toBe("73");
+    expect(agyWeekly.getAttribute("aria-valuetext")).toBe("73% left");
+    expect(agyWeekly.textContent).toContain("73%");
+    expect(screen.queryByTestId("usage-plan-codex")).toBeNull();
+    expect(screen.queryByTestId("usage-plan-claude")).toBeNull();
+  });
+
+  it("renders signed-out reason without fabricating Standard, visible limitReached status, and stale age", async () => {
+    const staleAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const providers: ProviderPlan[] = [
+      {
+        engine: "codex",
+        plan: "Pro",
+        observedAt: staleAt,
+        source: "live",
+        limitReached: true,
+        windows: [
+          { id: "w", label: "Weekly", usedPercent: 100, resetsAt: null },
+        ],
+      },
+      {
+        engine: "claude",
+        plan: null,
+        observedAt: staleAt,
+        source: "local",
+        windows: [
+          { id: "w", label: "Weekly", usedPercent: 25, resetsAt: null },
+        ],
+      },
+      {
+        engine: "antigravity",
+        plan: null,
+        observedAt: null,
+        windows: [],
+        unavailableReason: "Antigravity is not signed in on this machine.",
+      },
+    ];
+    apiMock.mockImplementation(async (url) => {
+      if (url === "/api/v1/usage/plans")
+        return { checkedAt: new Date().toISOString(), providers };
+      return { models: {} };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(["usage-plans"], {
+      checkedAt: new Date().toISOString(),
+      providers,
+    });
+    render(
+      <JotaiProvider>
+        <QueryClientProvider client={client}>
+          <ComposerMeta
+            agentId={null}
+            agent={null}
+            active
+            liveUsage={null}
+            turnKey="idle"
+          />
+        </QueryClientProvider>
+      </JotaiProvider>
+    );
+    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
+
+    const codexRow = await screen.findByTestId("usage-plan-codex");
+    const limitBadge = within(codexRow).getByTestId("usage-plan-limit-codex");
+    expect(limitBadge.textContent).toBe("Limit reached");
+    expect(limitBadge.getAttribute("role")).toBe("status");
+    expect(limitBadge.getAttribute("title")).toContain("Limit reached");
+
+    const claudeRow = screen.getByTestId("usage-plan-claude");
+    expect(claudeRow.textContent).not.toContain("Standard");
+    expect(
+      within(claudeRow).getByTestId("usage-plan-age-claude").textContent
+    ).toMatch(/as of /);
+
+    const agyRow = screen.getByTestId("usage-plan-antigravity");
+    expect(agyRow.textContent).not.toContain("Standard");
+    expect(
+      within(agyRow).getByTestId("usage-plan-unavailable-antigravity")
+        .textContent
+    ).toBe("Antigravity is not signed in on this machine.");
+  });
+
+  it("renders a single-column table skeleton while loading", async () => {
+    apiMock.mockImplementation(() => new Promise(() => {}));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <JotaiProvider>
+        <QueryClientProvider client={client}>
+          <ComposerMeta
+            agentId={null}
+            agent={null}
+            active
+            liveUsage={null}
+            turnKey="idle"
+          />
+        </QueryClientProvider>
+      </JotaiProvider>
+    );
+    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
+    const skeleton = await screen.findByTestId("usage-plan-cards");
+    expect(skeleton.getAttribute("aria-busy")).toBe("true");
+    expect(skeleton.className).not.toContain("lg:grid-cols-3");
   });
 });

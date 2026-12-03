@@ -12,6 +12,12 @@ import type {
   ProviderPlan,
   ProviderPlansResponse,
 } from "@dispatch/shared";
+import {
+  checkAntigravityAuth,
+  probeAntigravityStatusLine,
+  type AntigravityStatusLine,
+} from "./antigravity-statusline.js";
+import { findEngineBin } from "./engine-availability.js";
 
 /**
  * How much of their subscription plans the engines' logins have used: the
@@ -42,6 +48,15 @@ export type ProviderPlanOptions = {
   fetchUsage?: typeof fetch;
   /** Claude Code's login as it sits in the macOS Keychain. */
   readKeychain?: () => Promise<string>;
+  /** Configured Antigravity CLI path (or null when disabled/missing). */
+  antigravityBin?: string | null;
+  /** Test seam: probe Antigravity's status-line payload. */
+  probeAntigravity?: (bin: string) => Promise<AntigravityStatusLine | null>;
+  /** Test seam: verify Antigravity sign-in before probing status-line. */
+  antigravitySignedIn?: (
+    bin: string,
+    env: NodeJS.ProcessEnv
+  ) => Promise<boolean | null>;
   /** Told why a refresh failed. Never given a token or a provider body. */
   log?: { warn: (fields: Record<string, unknown>, message: string) => void };
 };
@@ -122,6 +137,166 @@ function observationTime(value: string | null): number {
 
 const NO_CLAUDE_REPORT = "No Claude plan usage has been reported yet.";
 const NO_CODEX_REPORT = "No Codex plan usage has been reported yet.";
+const NO_ANTIGRAVITY_REPORT =
+  "No Antigravity plan usage has been reported yet.";
+
+function antigravityWindowLabel(key: string, explicit?: string): string {
+  if (explicit) return explicit;
+  const parts = key.split(/[_-]+/).filter(Boolean);
+  return parts
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (lower === "3p") return "3rd-party";
+      if (lower === "5h") return "5-hour";
+      if (lower === "weekly") return "weekly";
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
+}
+
+function antigravityWindowRank(key: string): number {
+  const lower = key.toLowerCase();
+  const group = lower.startsWith("gemini") ? 0 : lower.startsWith("3p") ? 2 : 1;
+  const span = lower.endsWith("5h") ? 0 : lower.endsWith("weekly") ? 1 : 2;
+  return group * 10 + span;
+}
+
+/** Antigravity's subscription quota from `agy`'s status-line hook. */
+export function parseAntigravityStatusLinePlan(
+  status: AntigravityStatusLine | null,
+  observedAt: string | null,
+  options?: { signedIn?: boolean | null }
+): ProviderPlan {
+  if (!status) {
+    return {
+      engine: "antigravity",
+      plan: null,
+      observedAt: null,
+      windows: [],
+      unavailableReason: "Could not read Antigravity plan usage.",
+    };
+  }
+  const quotaEntries = Object.entries(status.quota).sort(([a], [b]) => {
+    const diff = antigravityWindowRank(a) - antigravityWindowRank(b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+  if (
+    status.agentState === "authenticating" &&
+    !status.email &&
+    quotaEntries.length === 0
+  ) {
+    if (options?.signedIn === true || options?.signedIn === null) {
+      return {
+        engine: "antigravity",
+        plan: null,
+        observedAt: null,
+        windows: [],
+        unavailableReason: "Could not refresh Antigravity plan usage.",
+      };
+    }
+    return {
+      engine: "antigravity",
+      plan: null,
+      observedAt: null,
+      windows: [],
+      unavailableReason: "Antigravity is not signed in on this machine.",
+    };
+  }
+  const windows: PlanWindow[] = [];
+  for (const [key, bucket] of quotaEntries) {
+    const label = antigravityWindowLabel(key, bucket.label);
+    const usedPercent = Math.round((1 - bucket.remainingFraction) * 1000) / 10;
+    const item = window(key, label, usedPercent, bucket.resetsAt);
+    if (item) windows.push(item);
+  }
+  if (windows.length === 0) {
+    return {
+      engine: "antigravity",
+      plan: status.planTier,
+      observedAt: null,
+      windows: [],
+      unavailableReason: NO_ANTIGRAVITY_REPORT,
+    };
+  }
+  return {
+    engine: "antigravity",
+    plan: status.planTier,
+    observedAt,
+    source: "live",
+    windows,
+  };
+}
+
+async function loadAntigravityPlan(
+  options: ProviderPlanOptions,
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+  now: Date
+): Promise<ProviderPlan> {
+  if (options.antigravityBin === null) {
+    return {
+      engine: "antigravity",
+      plan: null,
+      observedAt: null,
+      windows: [],
+      unavailableReason: "Antigravity is not installed on this machine.",
+    };
+  }
+  const agyEnv = env.HOME ? env : { ...env, HOME: homeDir };
+  const bin = options.probeAntigravity
+    ? (options.antigravityBin ?? "agy")
+    : await findEngineBin(options.antigravityBin ?? "agy", agyEnv);
+  if (!bin) {
+    return {
+      engine: "antigravity",
+      plan: null,
+      observedAt: null,
+      windows: [],
+      unavailableReason: "Antigravity is not installed on this machine.",
+    };
+  }
+  try {
+    let signedIn: boolean | null | undefined;
+    if (options.antigravitySignedIn || !options.probeAntigravity) {
+      signedIn = await (options.antigravitySignedIn ?? checkAntigravityAuth)(
+        bin,
+        agyEnv
+      );
+      if (signedIn === false) {
+        return {
+          engine: "antigravity",
+          plan: null,
+          observedAt: null,
+          windows: [],
+          unavailableReason: "Antigravity is not signed in on this machine.",
+        };
+      }
+    }
+    const status = options.probeAntigravity
+      ? await options.probeAntigravity(bin)
+      : await probeAntigravityStatusLine({
+          bin,
+          env: agyEnv,
+          now,
+          ...(signedIn === true ? { authSettleMs: 8_000 } : {}),
+        });
+    return parseAntigravityStatusLinePlan(status, now.toISOString(), {
+      signedIn,
+    });
+  } catch (error) {
+    options.log?.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      "could not refresh Antigravity plan usage"
+    );
+    return {
+      engine: "antigravity",
+      plan: null,
+      observedAt: null,
+      windows: [],
+      unavailableReason: "Could not refresh Antigravity plan usage.",
+    };
+  }
+}
 
 /** Claude's utilization, as the OAuth endpoint returns it or `.claude.json` caches it. */
 export function parseClaudeUtilization(
@@ -881,11 +1056,15 @@ export async function loadProviderPlans(
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? os.homedir();
-  const [claude, codex] = await Promise.all([
+  const [claude, codex, antigravity] = await Promise.all([
     loadClaudePlan(options, env, homeDir, now),
     loadCodexLivePlan(options, env, homeDir, now),
+    loadAntigravityPlan(options, env, homeDir, now),
   ]);
-  return { checkedAt: now.toISOString(), providers: [claude, codex] };
+  return {
+    checkedAt: now.toISOString(),
+    providers: [claude, codex, antigravity],
+  };
 }
 
 /** A forced refresh still reuses a report this young: a guard on the provider. */
@@ -939,7 +1118,11 @@ export function createProviderPlansReporter(
           const previous = cached?.report.providers.find(
             (candidate) => candidate.engine === plan.engine
           );
-          return previous &&
+          const cleared = /not signed in|not installed/i.test(
+            plan.unavailableReason ?? ""
+          );
+          return !cleared &&
+            previous &&
             plan.unavailableReason &&
             observationTime(previous.observedAt) >
               observationTime(plan.observedAt)

@@ -13,6 +13,10 @@ import type {
 } from "@dispatch/shared";
 
 import { loginShellCommand } from "./acp/runtime.js";
+import {
+  probeAntigravityStatusLine,
+  type AntigravityStatusLine,
+} from "./antigravity-statusline.js";
 
 /**
  * Signing an engine CLI in from the browser. The CLI's own login runs here,
@@ -133,6 +137,8 @@ export type EngineLoginDeps = {
   now?: () => number;
   /** Test seam: how long the CLI gets to print its link. */
   linkTimeoutMs?: number;
+  /** Test seam: probe Antigravity's status-line payload for account email. */
+  probeAntigravity?: (bin: string) => Promise<AntigravityStatusLine | null>;
 };
 
 export type LoginScriptOptions = {
@@ -416,7 +422,29 @@ export class EngineLogins {
           : /please sign in to view available models/i.test(output)
             ? false
             : null;
-      return { engine, installed: true, signedIn };
+      if (signedIn !== true) return { engine, installed: true, signedIn };
+      const statusLine = await (
+        this.deps.probeAntigravity
+          ? this.deps.probeAntigravity(bin)
+          : probeAntigravityStatusLine({
+              bin,
+              env: this.env,
+              authSettleMs: 8_000,
+              timeoutMs: 8_000,
+              ...(this.deps.command
+                ? {
+                    command: (b, a) =>
+                      this.deps.command!(b, a, { engine: "antigravity" }),
+                  }
+                : {}),
+            })
+      ).catch(() => null);
+      return {
+        engine,
+        installed: true,
+        signedIn: true,
+        ...(statusLine?.email ? { detail: statusLine.email } : {}),
+      };
     }
     const args =
       engine === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
@@ -486,14 +514,17 @@ export class EngineLogins {
         VERIFY_TIMEOUT_MS,
         "Could not verify Antigravity sign-in in time."
       );
+      const status = await this.status("antigravity").catch(() => null);
       const signedIn =
-        entry.view.status === "verifying" ||
-        (await this.status("antigravity").catch(() => null))?.signedIn === true;
+        entry.view.status === "verifying" || status?.signedIn === true;
       if (!this.active(entry.view)) return;
       this.finish(
         entry,
         signedIn
-          ? { status: "succeeded" }
+          ? {
+              status: "succeeded",
+              ...(status?.detail ? { detail: status.detail } : {}),
+            }
           : {
               status: "failed",
               error: "Antigravity exited before receiving the sign-in code.",
