@@ -398,6 +398,28 @@ export function Sheet({
           transitionDuration,
         };
 
+  const content = (
+    <div
+      className={cn(
+        "flex min-h-0 w-full flex-col text-foreground",
+        modal && side === "bottom" ? "flex-1" : "h-full",
+        glassPanel,
+        modal
+          ? (side === "bottom" || size === "md") && shape.edge
+          : "rounded-l-lg border-l",
+        className
+      )}
+      style={!modal && docked ? { width } : undefined}
+      {...(open ? {} : { inert: "" })}
+    >
+      <ClosingContext.Provider value={closing}>
+        <AncestorPanelsContext.Provider value={[...ancestors, panel]}>
+          {children}
+        </AncestorPanelsContext.Provider>
+      </ClosingContext.Provider>
+    </div>
+  );
+
   const sheet = (
     <>
       {modal ? (
@@ -437,7 +459,7 @@ export function Sheet({
                   : ["pointer-events-none", shape.closed],
               ]
             : docked
-              ? "relative h-full min-w-0 flex-none overflow-hidden transition-[width,margin-left] ease-out"
+              ? "relative h-full min-w-0 flex-none transition-[width,margin-left] ease-out"
               : [
                   // Fixed, so the closed panel parked off-canvas is no
                   // overflow on the row: anything that scrollIntoViews there
@@ -466,25 +488,17 @@ export function Sheet({
         }}
       >
         {edge}
-        <div
-          className={cn(
-            "flex min-h-0 w-full flex-col text-foreground",
-            modal && side === "bottom" ? "flex-1" : "h-full",
-            glassPanel,
-            modal
-              ? (side === "bottom" || size === "md") && shape.edge
-              : "rounded-l-lg border-l",
-            className
-          )}
-          style={!modal && docked ? { width } : undefined}
-          {...(open ? {} : { inert: "" })}
-        >
-          <ClosingContext.Provider value={closing}>
-            <AncestorPanelsContext.Provider value={[...ancestors, panel]}>
-              {children}
-            </AncestorPanelsContext.Provider>
-          </ClosingContext.Provider>
-        </div>
+        {modal ? (
+          content
+        ) : (
+          // A docked panel clips its content as its width animates. The clip
+          // is this inner layer, not the panel, so the edge drawn on the
+          // panel (a resize handle) can reach past its border. Always
+          // present, so pinning never remounts what is inside.
+          <div className={cn("absolute inset-0", docked && "overflow-hidden")}>
+            {content}
+          </div>
+        )}
       </div>
       {open && dismissable ? (
         <SheetDismiss

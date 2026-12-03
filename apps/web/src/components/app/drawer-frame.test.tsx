@@ -127,7 +127,9 @@ describe("DrawerFrame resize", () => {
     // The closed frame is 0 wide; its content is laid out at the new width.
     const closed = screen.getByTestId("drawer-wrapper");
     expect(closed.style.width).toBe("0px");
-    expect((closed.lastElementChild as HTMLElement).style.width).toBe("500px");
+    // Its content sits in the clip layer, laid out at the new width.
+    const content = closed.lastElementChild?.firstElementChild as HTMLElement;
+    expect(content.style.width).toBe("500px");
   });
 
   it("floating, drags past the old cap to all but the edge gutter, and the handle still works there", async () => {

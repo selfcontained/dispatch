@@ -45,7 +45,10 @@ import { type NavSection } from "@/components/app/sidebar-shell";
 import { type Agent, type AgentVisualState } from "@/components/app/types";
 import { Sheet } from "@/components/ui/sheet";
 import { CENTER_PANE_ID, centerTabLabel } from "@/lib/center-tabs";
-import { NavigationSidebar } from "@/components/app/navigation-sidebar";
+import {
+  NavigationSidebar,
+  useNavSidebarWidth,
+} from "@/components/app/navigation-sidebar";
 import { uploadAgentFile } from "@/lib/file-upload";
 import { type AgentType } from "@/lib/agent-types";
 import { type IdeType } from "@/lib/ide-types";
@@ -305,7 +308,8 @@ export function AgentsView({
       setMobileDrawerOpen(false);
     }
   }, [isMobile, taskPaneOpen, setMobileLeftOpen, setMobileDrawerOpen]);
-  const pinnedReserve = drawerPinnedReserve(leftOpen);
+  const navSidebarWidth = useNavSidebarWidth();
+  const pinnedReserve = drawerPinnedReserve(leftOpen, navSidebarWidth);
   // Keep the global header visible in empty and newly archived agent states.
   // Navigation opens only through its explicit control.
   const closeDrawer = useCallback(() => {
