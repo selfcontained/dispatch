@@ -112,7 +112,7 @@ export async function registerRunnerRoutes(
               ...(capabilities.revoke ? ["revoke" as const] : []),
             ],
             update,
-            engines: runner.engines ?? [],
+            engines: runner.engines ?? null,
             ...(runner.health && { health: runner.health }),
             ...(runner.healthReceivedAt && {
               healthReceivedAt: runner.healthReceivedAt,

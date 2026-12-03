@@ -61,7 +61,8 @@ export type RunnerView = {
   update?: RunnerUpdateView;
   automaticUpdates?: boolean;
   /** The runner's engines as last reported: live online, last known offline. */
-  engines?: EngineInventoryEntry[];
+  /** Null until an inventory has been reported; [] is a reported empty inventory. */
+  engines?: EngineInventoryEntry[] | null;
   /** Management actions this runner takes. */
   actions?: Array<"rename" | "revoke">;
   /**

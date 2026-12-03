@@ -61,6 +61,8 @@ it("serializes the same public runner fields for every implementation", async ()
       ])
         expect(runner).not.toHaveProperty(key);
     }
+    expect(first.engines).toBeNull();
+    expect(second.engines).toBeNull();
     expect(first.builtIn).toBe(true);
     expect(second.builtIn).toBe(false);
     expect(first.capabilities.revoke).toBe(false);

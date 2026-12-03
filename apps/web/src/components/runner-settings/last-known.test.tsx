@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -224,4 +225,36 @@ describe("a Sign in link's one automatic start", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(starts()).toBe(0);
   });
+});
+
+function unreportedRunner(): Runner {
+  return {
+    ...runner("unreported-peer", true),
+    engines: null,
+    lastKnown: undefined,
+    githubManagement: false,
+  };
+}
+it("keeps the projected null inventory pending until the first read answers", () => {
+  vi.mocked(api).mockReturnValue(new Promise(() => {}));
+  show(<RunnerDetail runner={unreportedRunner()} />);
+  expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
+  expect(screen.queryByText("No engines reported")).toBeNull();
+});
+it("offers retry after a failed first inventory read, then accepts reported empty inventory", async () => {
+  let failed = true;
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.includes("/inventory")) {
+      if (failed) throw new Error("inventory unavailable");
+      return { entries: [] };
+    }
+    return { engines: [] };
+  });
+  show(<RunnerDetail runner={unreportedRunner()} />);
+  await screen.findByText("Couldn’t load engines");
+  expect(screen.queryByText("No engines reported")).toBeNull();
+  failed = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("No engines reported");
+  expect(screen.queryByText("Couldn’t load engines")).toBeNull();
 });

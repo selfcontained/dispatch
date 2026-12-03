@@ -1511,6 +1511,7 @@ export class RemoteRunnerService {
       return {
         runnerId: runnerIdFromWire(id),
         displayName: name,
+        builtIn: seen?.description.builtIn,
         build: {
           version: build?.version ?? "",
           ...(build?.revision && { revision: build.revision }),
@@ -1520,6 +1521,7 @@ export class RemoteRunnerService {
           .filter(({ installed }) => installed)
           .map(({ id }) => id),
         capabilities: {
+          ...seen?.description.capabilities,
           ...(advert && { selfUpdate: advert }),
           sources: seen?.description.capabilities.sources ?? {
             directory: false,

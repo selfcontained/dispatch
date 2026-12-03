@@ -1,3 +1,5 @@
+import { runnerDirectory } from "../src/runners/directory.js";
+import { placementForRunner } from "../src/runners/placement.js";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
@@ -69,6 +71,8 @@ function dialRunner(input: {
   answer?: boolean;
   health?: RunnerHealth;
   selfUpdate?: object;
+  capabilities?: object;
+  builtIn?: boolean;
   engines?: unknown[];
 }): Promise<FakeRunner> {
   const url = new URL(input.endpoint);
@@ -91,12 +95,14 @@ function dialRunner(input: {
         return value({
           runnerId: input.label,
           displayName: input.label,
+          builtIn: input.builtIn,
           build: { version: "1.0" },
           protocol: 1,
           engines: [],
-          capabilities: input.selfUpdate
-            ? { selfUpdate: input.selfUpdate }
-            : {},
+          capabilities: {
+            ...input.capabilities,
+            ...(input.selfUpdate && { selfUpdate: input.selfUpdate }),
+          },
         });
       if (frame.op === "runner.health") {
         if (input.health) value(input.health);
@@ -514,6 +520,65 @@ describe("runner enrollment service", () => {
       healthReceivedAt: expect.any(String),
     });
     expect(rows.find((r) => r.id === beta.id)?.health).toBeUndefined();
+  });
+
+  it("preserves advertised management metadata through the real directory online and offline", async () => {
+    const service = makeService();
+    const alpha = await enroll(service, "capabilities");
+    const advertised = {
+      revoke: false,
+      rename: false,
+      repositoryPicker: false,
+      ideOpen: true,
+      updateMode: "with-dispatch",
+    };
+    const peer = await dialRunner({
+      ...alpha,
+      label: "capabilities",
+      capabilities: advertised,
+      builtIn: false,
+    });
+    runners.push(peer);
+    await waitFor(async () =>
+      service
+        .runnerDescriptions()
+        .some((description) => description.capabilities.ideOpen === true)
+    );
+    const directory = runnerDirectory({ remote: service });
+    for (const status of ["online", "offline"]) {
+      if (status === "offline") {
+        peer.socket.destroy();
+        await waitFor(
+          async () =>
+            (await service.list()).find((runner) => runner.id === alpha.id)
+              ?.status === "offline"
+        );
+      }
+      expect(
+        service
+          .runnerDescriptions()
+          .find((description) => String(description.runnerId) === alpha.id)
+      ).toMatchObject({ builtIn: false, capabilities: advertised });
+      expect(
+        directory.for(placementForRunner(alpha.id)).describe().capabilities
+          .ideOpen
+      ).toBe(true);
+      const row = (await directory.managementList()).find(
+        (runner) => runner.id === alpha.id
+      );
+      expect(row).toMatchObject({
+        status,
+        builtIn: false,
+        isDefault: false,
+        capabilities: {
+          revoke: false,
+          rename: false,
+          repositoryPicker: false,
+          ideOpen: true,
+        },
+        updateMode: "with-dispatch",
+      });
+    }
   });
 
   it("keeps the last pushed engines listed while a runner is offline", async () => {

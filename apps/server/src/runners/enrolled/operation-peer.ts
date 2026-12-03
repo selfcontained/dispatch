@@ -124,6 +124,8 @@ export function attachAuthenticatedRunner(
         description.protocol !== RUNNER_WIRE_VERSION
       )
         return socket.destroy();
+      const { selfUpdate: _unvalidatedSelfUpdate, ...capabilities } =
+        description.capabilities;
       const selfUpdate = parseSelfUpdateAdvert(
         description.capabilities.selfUpdate
       );
@@ -135,7 +137,7 @@ export function attachAuthenticatedRunner(
           ...description,
           runnerId: runnerIdFromWire(registration.id),
           displayName: registration.name,
-          capabilities: selfUpdate ? { selfUpdate } : {},
+          capabilities: { ...capabilities, ...(selfUpdate && { selfUpdate }) },
         },
         ...(selfUpdate && { selfUpdate }),
       };
