@@ -1,0 +1,1 @@
+The New agent dialog no longer loses typed instructions, files or links to a stray click outside it. With context entered, a click outside is ignored, and the close button, Cancel and Escape ask before discarding the draft.
