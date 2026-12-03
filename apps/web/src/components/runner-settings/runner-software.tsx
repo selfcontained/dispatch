@@ -30,7 +30,11 @@ import {
 } from "@/hooks/use-runners";
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import { isVersionNewer } from "@/lib/tips/version-compare";
+import {
+  compareReleaseTags,
+  plainReleaseTag,
+  betaReleaseTag,
+} from "../../../../server/src/release-version";
 import { Group, Row, RowList, StepBar, type Tone } from "./parts";
 import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 
@@ -47,10 +51,13 @@ function useBuildStatus(runner: Runner) {
     target.version === reported &&
     Boolean(target.revision && health.revision) &&
     sameRevision(health.revision!, target.revision!);
-  const comparable = /^\d+\.\d+\.\d+$/.test(reported);
+  const comparable = [target.version, reported].every(
+    (version) =>
+      plainReleaseTag.test(`v${version}`) || betaReleaseTag.test(`v${version}`)
+  );
   const updateAvailable =
     comparable &&
-    (isVersionNewer(target.version, reported) ||
+    (compareReleaseTags(`v${target.version}`, `v${reported}`) > 0 ||
       (target.version === reported &&
         Boolean(target.revision && health.revision) &&
         !sameBuild));
