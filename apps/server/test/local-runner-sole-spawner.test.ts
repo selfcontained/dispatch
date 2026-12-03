@@ -298,8 +298,9 @@ describe("the local runner child is the only spawner", () => {
     expect(host).toBeGreaterThan(0);
     const t0 = performance.now();
     let answers = 0;
-    // Not forced: the child waits main's grace for the host to exit by
-    // itself (it will not: nobody asked it to), then SIGTERM, then SIGKILL.
+    // Keep termination in flight deliberately: graceful stop now signals
+    // immediately on every carrier, so an unblocked host may already exit.
+    process.kill(host!, "SIGSTOP");
     const stop = requestLocalSession(runner.session, "session.stop", {
       session: sessionFromWire(agentId),
       force: false,
@@ -313,6 +314,7 @@ describe("the local runner child is the only spawner", () => {
     const killed = performance.now();
     mark(proof, "killedAt", t0);
     await lost;
+    process.kill(host!, "SIGCONT");
     await runner.ready(1);
     await requestLocalSession(runner.session, "session.stop", {
       session: sessionFromWire(agentId),
