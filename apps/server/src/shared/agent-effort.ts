@@ -1,7 +1,6 @@
 import type { AgentType, Effort } from "@dispatch/shared";
 import {
   agentModelDefaults,
-  LOCAL_MODEL_SCOPE,
   scopeModelOptions,
   type ModelScope,
 } from "./agent-models.js";
@@ -16,7 +15,7 @@ export function validateAgentEffort(
   type: AgentType,
   effort: unknown,
   model?: string | null,
-  scope: ModelScope = LOCAL_MODEL_SCOPE
+  scope?: ModelScope
 ): Effort | null {
   if (effort == null) return null;
   if (typeof effort !== "string" || !effort.trim() || effort.length > 128) {
@@ -27,7 +26,7 @@ export function validateAgentEffort(
   const options = scopeModelOptions(type, scope);
   if (options === null) return effort;
   model ??=
-    scope.kind === "runner"
+    scope !== undefined
       ? (scope.defaultModel ?? undefined)
       : agentModelDefaults()[type];
   const choices = model

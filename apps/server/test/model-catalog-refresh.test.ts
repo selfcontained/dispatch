@@ -755,7 +755,7 @@ describe.each(validationTargets)(
     it("accepts an unseeded OpenCode model at once, without asking the runner", async () => {
       const f = validationFixture();
       const scope = await modelScopeFor(target, "opencode", { model: "new" });
-      expect(scope).toEqual({ kind: "engine" });
+      expect(scope).toEqual({ models: null });
       expect(validateAgentModel("opencode", "new", scope)).toBe("new");
       expect(f.listing).not.toHaveBeenCalled();
       expect(f.inventory).not.toHaveBeenCalled();
@@ -794,7 +794,7 @@ describe.each(validationTargets)(
         model: "provider/unseeded",
         effort: "unseen-effort",
       });
-      expect(scope).toEqual({ kind: "engine" });
+      expect(scope).toEqual({ models: null });
       expect(validateAgentModel("codex", "provider/unseeded", scope)).toBe(
         "provider/unseeded"
       );
@@ -806,7 +806,7 @@ describe.each(validationTargets)(
       const f = validationFixture();
       f.listing.mockRejectedValueOnce(new Error("fixture"));
       const scope = await modelScopeFor(target, "opencode", { model: "new" });
-      expect(scope).toEqual({ kind: "engine" });
+      expect(scope).toEqual({ models: null });
       expect(validateAgentModel("opencode", "new", scope)).toBe("new");
     });
     it("keeps stored effort authoritative for a model whose effort was never read", async () => {

@@ -940,7 +940,7 @@ export class TaskService {
           column.trigger ? [column.trigger.templateId] : []
         );
     if (templateIds.length === 0)
-      return validateAgentModel(agentType, model, { kind: "engine" });
+      return validateAgentModel(agentType, model, { models: null });
     const targets = new Map<string, typeof controllerPlacement>();
     for (const id of templateIds) {
       const template = await this.deps.getTemplate(id);

@@ -2948,7 +2948,7 @@ export class AgentManager {
       Parameters<typeof resolveCheckoutIntent>[1],
       "id" | "name"
     >,
-    runnerEngine: boolean
+    engineValidatesModel: boolean
   ): Promise<PreparedCreateInputs> {
     const id = this.newAgentId();
     const type: AgentType = input.type ?? "claude";
@@ -2957,7 +2957,7 @@ export class AgentManager {
       type,
       input.effort,
       input.model,
-      runnerEngine ? { kind: "engine" } : undefined
+      engineValidatesModel ? { models: null } : undefined
     );
     const role: AgentRole = input.role ?? "standard";
     const fullAccess = type === "opencode" || (input.fullAccess ?? false);

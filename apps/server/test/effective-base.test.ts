@@ -10,7 +10,7 @@ import {
   type ComparisonUse,
   type LaunchCheckout,
 } from "../src/agents/effective-base.js";
-import { agentDiffPath } from "../src/agents/workspace-target.js";
+import { recordedDiffDirectory as agentDiffPath } from "../src/agents/workspace-target.js";
 import type { RemoteRunnerService } from "../src/agents/remote/service.js";
 
 const LOCAL = {

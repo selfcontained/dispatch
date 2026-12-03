@@ -7,9 +7,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
-  agentDiffPath,
+  recordedDiffDirectory as agentDiffPath,
   agentStreamDirectory,
-  agentWorkspaceDir,
+  recordedCheckoutDirectory as agentWorkspaceDir,
 } from "../src/agents/workspace-target.js";
 import { detectDefaultBranch } from "../../../packages/runner/src/workload/shared/git/default-branch.js";
 

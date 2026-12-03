@@ -352,24 +352,11 @@ export function describeAgentModelCatalog(
   return sentences.join(" ");
 }
 
-/**
- * The catalog a model id and effort are checked against: the one on the
- * machine the agent will run on.
- * - `local`: this Mac's learned (or seed) catalog.
- * - `runner`: the catalog the target runner reported for the engine.
- * - `engine`: no catalog to check here; any well-formed id passes and the
- *   engine validates it over ACP at launch.
- */
-export type ModelScope =
-  | { kind: "local" }
-  | {
-      kind: "runner";
-      defaultModel: string | null;
-      models: readonly AgentModelOption[];
-    }
-  | { kind: "engine" };
-
-export const LOCAL_MODEL_SCOPE: ModelScope = { kind: "local" };
+/** The selected catalog's data; null models defer validation to the engine. */
+export type ModelScope = {
+  defaultModel?: string | null;
+  models: readonly AgentModelOption[] | null;
+};
 
 /** Reads a runner's reported catalog for one engine; null when unavailable. */
 export type RunnerModelCatalogSource = (
@@ -414,25 +401,22 @@ export async function modelScopeFor(
   if (catalogValidation) await catalogValidation(runnerId, agentType, request);
   const catalog = readStoredModelCatalog(runnerId, agentType);
   if (getLearnedAgentModels(agentType, runnerId) === undefined)
-    return { kind: "engine" };
-  return { kind: "runner", ...catalog };
+    return { models: null };
+  return catalog;
 }
 
 /** The ids a scope offers for a type; null when the engine checks at launch. */
 export function scopeModelOptions(
   agentType: AgentType,
-  scope: ModelScope
+  scope?: ModelScope
 ): readonly AgentModelOption[] | null {
-  if (scope.kind === "engine") return null;
-  return scope.kind === "runner"
-    ? scope.models
-    : getAgentModelOptions(agentType);
+  return scope ? scope.models : getAgentModelOptions(agentType);
 }
 
 export function validateAgentModel(
   agentType: AgentType,
   model: string | undefined,
-  scope: ModelScope = LOCAL_MODEL_SCOPE
+  scope?: ModelScope
 ): string | undefined {
   const normalizedModel = model?.trim() || undefined;
   if (normalizedModel === undefined) return undefined;
@@ -476,7 +460,7 @@ export function validateAgentModelChoice(
   agentType: AgentType,
   model: string | undefined,
   saved?: string | null,
-  scope: ModelScope = LOCAL_MODEL_SCOPE
+  scope?: ModelScope
 ): string | undefined {
   const valid = validateAgentModel(agentType, model, scope);
   assertModelSelectable(agentType, valid, saved);
@@ -517,7 +501,7 @@ export type AgentConfigDefaults<T extends AgentType = AgentType> = {
 export function applyAgentConfigDefaults<T extends AgentType = AgentType>(
   input: AgentConfigInput<T>,
   savedModel?: string | null,
-  scope: ModelScope = LOCAL_MODEL_SCOPE
+  scope?: ModelScope
 ): AgentConfigDefaults<T> {
   const agentType = input.agentType ?? "claude";
   return {
@@ -554,7 +538,7 @@ export function resolveAgentModelForUpdate(params: {
   scope?: ModelScope;
 }): string | null {
   const nextAgentType = params.inputAgentType ?? params.existingAgentType;
-  const scope = params.scope ?? LOCAL_MODEL_SCOPE;
+  const scope = params.scope;
   const sameType = nextAgentType === params.existingAgentType;
   if (params.inputModel !== undefined) {
     return (

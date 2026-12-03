@@ -226,7 +226,7 @@ it("clears an implicit cross-type model when the target catalog is unavailable, 
     existingAgentType: "claude" as const,
     existingModel: "opus",
     inputModel: undefined,
-    scope: { kind: "engine" as const },
+    scope: { models: null },
   };
   expect(resolveAgentModelForUpdate(base)).toBeNull();
   expect(
