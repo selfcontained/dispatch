@@ -10,10 +10,10 @@ before serving either update file.
 
 There are two Ed25519 key pairs from the first native release:
 
-| Key ID     | Role    | Private key lives                                                                                                                           |
-| ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runner-a` | Active  | The `RUNNER_UPDATE_SIGNING_KEY` Actions secret, the owner's password manager, and one offline copy (the mode-0600 file on the owner's Mac). |
-| `runner-b` | Standby | Two offline places: the owner's password manager and a second offline location. Never GitHub, never CI.                                     |
+| Key ID     | Role    | Private key lives                                                                                                      |
+| ---------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `runner-a` | Active  | The `RUNNER_UPDATE_SIGNING_KEY` Actions secret, the owner's password manager, and a mode-0600 file on the owner's Mac. |
+| `runner-b` | Standby | The owner's password manager and a second location that is offline. Never GitHub, never CI, and not left on the Mac.   |
 
 Both public keys are committed in `productionRunnerUpdateKeys` in
 [update-format.ts](../packages/runner-protocol/src/update-format.ts): `runner-a`
@@ -38,7 +38,7 @@ GitHub CLI signed in as a repository admin:
 scripts/provision-runner-update-keys.sh
 ```
 
-The script:
+With no arguments the script:
 
 - refuses to run if any key file, the Actions secret or the Actions variable
   already exists;
@@ -64,12 +64,30 @@ If macOS's own `openssl` cannot create Ed25519 keys, name another binary:
    node --experimental-strip-types scripts/verify-runner-update-key.mjs "$keys/runner-b.private.pem" runner-b
    ```
 
-3. Save both private files in the password manager.
-4. Move `runner-b.private.pem` to its second offline location and delete it
+3. Save both private files in the password manager as file attachments, not
+   as pasted text.
+4. Move `runner-b.private.pem` to its second, offline location and delete it
    from the Mac. `runner-a.private.pem` stays where it is, mode 0600.
 
 Never paste a private key into a chat, an issue, a terminal command or a
 secret-sharing tool. The only path into GitHub is `gh secret set … < file`.
+
+### Use a key from the password manager
+
+When a procedure below needs a private key as a file, save the attachment
+straight into the key directory, which only the owner can read, and remove it
+when the step is done:
+
+```sh
+keys="$HOME/.local/state/dispatch/runner-update-production"
+chmod 700 "$keys"
+# Save the attachment as "$keys/runner-b.private.pem", then:
+chmod 600 "$keys/runner-b.private.pem"
+# … use the file …
+rm "$keys/runner-b.private.pem"
+```
+
+Do not save it to Downloads, the desktop or a temporary directory.
 
 ## Release checks
 
@@ -101,35 +119,79 @@ The script signs a dummy manifest and checks it against the committed public
 keys through the verifier runners use. It prints the matching key ID and never
 the key or the signature. Run it for `runner-a` as well when convenient.
 
+## Create a replacement standby key
+
+Whenever a key is lost or leaked, the list needs a new standby. Create it with
+the same script, which makes one pair and changes nothing in GitHub:
+
+```sh
+scripts/provision-runner-update-keys.sh --standby runner-c
+```
+
+Use a key ID that has never been used. Then:
+
+1. Commit the printed public key in `productionRunnerUpdateKeys`, in the slot
+   of the key that is being retired.
+2. From the checkout root, confirm it:
+
+   ```sh
+   keys="$HOME/.local/state/dispatch/runner-update-production"
+   node --experimental-strip-types scripts/check-runner-update-keys.mjs --keys-only
+   node --experimental-strip-types scripts/verify-runner-update-key.mjs "$keys/runner-c.private.pem" runner-c
+   ```
+
+3. Store the private key as for `runner-b`: the password manager and a second,
+   offline location. Delete it from the Mac.
+
+Runners trust the new standby once they have updated to a release built with
+it.
+
 ## Lost active key
 
 If every copy of `runner-a`'s private key is gone, the standby takes over:
 
-1. Put the standby in the secret and switch the key ID, together:
+1. Put `runner-b.private.pem` in the key directory, as in "Use a key from the
+   password manager".
+2. Put the standby in the secret and switch the key ID, together:
 
    ```sh
-   gh secret set RUNNER_UPDATE_SIGNING_KEY --repo selfcontained/dispatch < /path/to/runner-b.private.pem
+   keys="$HOME/.local/state/dispatch/runner-update-production"
+   gh secret set RUNNER_UPDATE_SIGNING_KEY --repo selfcontained/dispatch < "$keys/runner-b.private.pem"
    gh variable set RUNNER_UPDATE_SIGNING_KEY_ID --repo selfcontained/dispatch --body runner-b
    ```
 
-2. Releases now sign with `runner-b`. Installed runners already trust it.
-3. Create a new standby pair with a new key ID such as `runner-c`, kept offline
-   like the old standby. In the next runner release, put its public key in the
-   slot `runner-a` held. `runner-b` is now the active key and `runner-c` the
-   standby.
+3. Releases now sign with `runner-b`. Installed runners already trust it.
+   `runner-b` is the active key from here on, so its file stays on the Mac,
+   mode 0600, like `runner-a`'s did.
+4. Create a replacement standby (above) and commit its public key in the slot
+   `runner-a` held. Ship it in the next runner release.
 
 ## Leaked key
 
 Treat a private key that may have been seen by anyone else as leaked.
 
-- **Active key leaked:** switch signing to the standby at once, as for a lost
-  key. Remove the leaked public key in the next runner release and add a new
-  standby in its place.
-- **Standby key leaked:** keep signing with the active key. Replace the leaked
-  public key with a new standby's in the next runner release.
+**Active key leaked**
 
-A runner stops trusting a removed key only once it has updated to a release
-built without it, so get runners onto that release promptly.
+1. Switch signing to the standby at once: steps 1 to 3 of "Lost active key".
+2. Create a replacement standby and commit its public key in place of the
+   leaked one. Ship that runner release promptly.
+3. Delete every copy of the leaked private key: the file on the Mac and the
+   password manager entry.
+4. Check each runner. A runner stops trusting the leaked key only once it has
+   updated to the release built without it. Whoever holds the leaked key and
+   can act as a controller can sign an update for a very high version; a
+   runner that installs it raises its version floor and then refuses the fix
+   release as a downgrade. A runner that cannot take the fix release, or that
+   reports a version above the latest real release, may have installed a
+   forged update. Reinstall it from a trusted release.
+
+**Standby key leaked**
+
+1. Keep signing with the active key.
+2. Create a replacement standby and commit its public key in place of the
+   leaked one. Ship that runner release promptly.
+3. Delete every copy of the leaked private key.
+4. Check runners as in step 4 above.
 
 ## Signature lifetime and key retirement
 

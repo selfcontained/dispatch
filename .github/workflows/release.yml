@@ -108,11 +108,7 @@ jobs:
         env:
           RUNNER_UPDATE_SIGNING_KEY_PRESENT: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}
           RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
-        run: |
-          set -euo pipefail
-          # A recovery run may build a tag that predates native runner assets.
-          grep -q -- --runner-arch bin/pack-release || exit 0
-          node --experimental-strip-types scripts/check-runner-update-keys.mjs
+        run: node --experimental-strip-types scripts/check-runner-update-keys.mjs
 
       - name: Prepare release commit
         id: prepare

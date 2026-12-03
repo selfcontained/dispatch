@@ -13,9 +13,8 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import YAML from "yaml";
 
-const workflow = YAML.parse(
-  readFileSync(".github/workflows/release.yml", "utf8")
-);
+const workflowText = readFileSync(".github/workflows/release.yml", "utf8");
+const workflow = YAML.parse(workflowText);
 const step = (job, name) =>
   workflow.jobs[job].steps.find((s) => s.name === name);
 
@@ -77,7 +76,28 @@ test("runner update signing is checked before a tag exists, without giving the p
     });
     assert.match(check.run, /check-runner-update-keys\.mjs/);
   }
-  // Only the signing step itself receives the private key.
+  // A new release always runs the check; only an existing tag may predate native runners.
+  assert.doesNotMatch(before.run, /exit 0/);
+  assert.match(after.run, /--runner-arch bin\/pack-release \|\| exit 0/);
+
+  // Every reference to the secret is accounted for, wherever it appears:
+  // the signing step's value and the two presence tests.
+  assert.deepEqual(
+    [
+      ...workflowText.matchAll(
+        /\$\{\{[^}]*secrets\.RUNNER_UPDATE_SIGNING_KEY\b[^}]*\}\}/g
+      ),
+    ].map(([expression]) => expression),
+    [
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}",
+    ]
+  );
+  assert.equal(
+    workflowText.match(/secrets\.RUNNER_UPDATE_SIGNING_KEY\b/g).length,
+    3
+  );
   const holders = Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
     steps
       .filter((s) =>

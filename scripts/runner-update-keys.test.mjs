@@ -165,7 +165,7 @@ const canProvision =
     .status === 0;
 
 test(
-  "provisioning creates both pairs, gives GitHub only the active key on stdin, and refuses to run twice",
+  "provisioning creates both pairs, gives GitHub only the active key on stdin, refuses to run twice, and adds a standby without touching GitHub",
   { skip: !canProvision && "openssl cannot create Ed25519 keys here" },
   () => {
     const root = mkdtempSync(path.join(tmpdir(), "runner-key-provision-"));
@@ -185,16 +185,20 @@ esac
 `
       );
       chmodSync(path.join(bin, "gh"), 0o755);
-      const run = () =>
-        spawnSync("bash", ["scripts/provision-runner-update-keys.sh"], {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            HOME: root,
-            PATH: `${bin}:${process.env.PATH}`,
-            OPENSSL: openssl,
-          },
-        });
+      const run = (...args) =>
+        spawnSync(
+          "bash",
+          ["scripts/provision-runner-update-keys.sh", ...args],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              HOME: root,
+              PATH: `${bin}:${process.env.PATH}`,
+              OPENSSL: openssl,
+            },
+          }
+        );
       const directory = path.join(
         root,
         ".local/state/dispatch/runner-update-production"
@@ -268,6 +272,43 @@ esac
         /already exists; refusing to replace a signing key/
       );
       assert.equal(read("runner-a.private.pem"), before);
+
+      // A replacement standby is one more pair and no GitHub call.
+      const standby = run("--standby", "runner-c");
+      assert.equal(standby.status, 0, standby.stderr);
+      assert.equal(readdirSync(directory).length, 6);
+      assert.equal(
+        statSync(path.join(directory, "runner-c.private.pem")).mode & 0o777,
+        0o600
+      );
+      assert.ok(standby.stdout.includes(read("runner-c.public.pem").trim()));
+      assert.match(standby.stdout, /GitHub was not changed/);
+      assert.ok(!(standby.stdout + standby.stderr).includes("PRIVATE KEY"));
+      assert.ok(
+        !(standby.stdout + standby.stderr).includes(
+          read("runner-c.private.pem").split("\n")[1]
+        )
+      );
+      assert.deepEqual(
+        trustedKeyProblems(
+          new Map([
+            ["runner-b", read("runner-b.public.pem")],
+            ["runner-c", read("runner-c.public.pem")],
+          ])
+        ),
+        []
+      );
+      assert.equal(readFileSync(log, "utf8"), calls);
+      assert.equal(run("--standby", "runner-c").status, 1);
+      for (const bad of [
+        ["--standby", "../runner-d"],
+        ["--standby"],
+        ["runner-d"],
+      ]) {
+        const refused = run(...bad);
+        assert.equal(refused.status, 1);
+        assert.equal(readdirSync(directory).length, 6);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
