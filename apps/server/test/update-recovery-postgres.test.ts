@@ -53,6 +53,7 @@ function testTools(): PostgresTools | undefined {
         "PGPASSWORD",
         "PGDATABASE",
         "PGSSLMODE",
+        "PGAPPNAME",
       ].flatMap((k) => ["-e", k]),
       container,
     ];
@@ -219,8 +220,11 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
           query as (...args: unknown[]) => Promise<pg.QueryResult>
         ).apply(this, args);
         return result.then((value) => {
-          if (typeof args[0] === "string" && args[0].includes("AS sessions")) {
-            if (value.rows[0]?.sessions.length) observedClosing++;
+          if (
+            typeof args[0] === "string" &&
+            args[0].includes("application_name=ANY")
+          ) {
+            if (value.rows.length) observedClosing++;
             timers.push(
               setTimeout(() => {
                 drains.push(release());

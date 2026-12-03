@@ -764,15 +764,44 @@ describe("handleSubmit", () => {
     "omits an implicit base and preserves an explicit branch for %j",
     async (base) => {
       const { result } = await setup();
+      await waitFor(() =>
+        expect(result.current.targetData.isSuccess).toBe(true)
+      );
       act(() => result.current.handlePathInfoChange(REPO_INFO));
       if (base !== undefined)
         act(() => result.current.setCreateBaseBranch(base));
-      expect(result.current.createBaseBranch).toBe(base ?? "");
+      expect(result.current.createBaseBranch).toBe(base ?? "main");
 
       await act(async () => result.current.handleSubmit(submitEvent()));
       expect(agentsPostJson().baseBranch).toBe(base || undefined);
     }
   );
+
+  it("preserves a branch chosen before target defaults resolve", async () => {
+    const fallback = apiMock.getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    apiMock.mockImplementation(async (url, init) => {
+      if (url.startsWith("/fixture/controller?")) await pending;
+      return fallback(url, init);
+    });
+    const { result } = await setup();
+    await waitFor(() => expect(result.current.launch.target).toBeDefined());
+    expect(result.current.targetData.data).toBeUndefined();
+    act(() => {
+      result.current.handlePathInfoChange(REPO_INFO);
+      result.current.setCreateBaseBranch("main");
+    });
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(result.current.targetData.isSuccess).toBe(true));
+    expect(result.current.createBaseBranch).toBe("main");
+    await act(async () => result.current.handleSubmit(submitEvent()));
+    expect(agentsPostJson().baseBranch).toBe("main");
+  });
 
   it.each([false, true])(
     "keeps main's custom base string in the payload (multipart=%j)",

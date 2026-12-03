@@ -197,8 +197,8 @@ export function useCreateAgentForm({
     setFullAccess: setCreateFullAccess,
     useWorktree: createUseWorktree,
     setUseWorktree: setCreateUseWorktree,
-    baseBranch: createBaseBranch,
-    setBaseBranch: setCreateBaseBranch,
+    baseBranch: savedBaseBranch,
+    setBaseBranch: saveBaseBranch,
     createNewBranch,
     setCreateNewBranch,
     model: savedModel,
@@ -207,6 +207,27 @@ export function useCreateAgentForm({
     targetData.data?.defaults.preferenceKey ?? createCwd,
     createType,
     targetData.defaultBaseBranch
+  );
+  // Metadata can change the preference atom's default/key after an edit.
+  // Keep an explicit choice owned by this opening until its location changes.
+  const [branchChoice, setBranchChoice] = useState<{
+    location: string;
+    value: string;
+  } | null>(null);
+  const branchLocation = JSON.stringify([
+    createCwd,
+    createProjectId,
+    launch.key,
+  ]);
+  const explicitBaseBranch =
+    branchChoice?.location === branchLocation ? branchChoice.value : null;
+  const createBaseBranch = explicitBaseBranch ?? savedBaseBranch;
+  const setCreateBaseBranch = useCallback(
+    (value: string) => {
+      setBranchChoice({ location: branchLocation, value });
+      saveBaseBranch(value);
+    },
+    [branchLocation, saveBaseBranch]
   );
   // Location preferences seed a form. Once the person chooses a model, that
   // choice belongs to this opening, including while another target loads.
@@ -417,8 +438,9 @@ export function useCreateAgentForm({
             : undefined,
           baseBranch:
             submitUseWorktree &&
-            createBaseBranch !== targetData.defaultBaseBranch
-              ? createBaseBranch
+            (explicitBaseBranch !== null ||
+              createBaseBranch !== targetData.defaultBaseBranch)
+              ? createBaseBranch || undefined
               : undefined,
           initialPrompt: contextInitialPrompt,
           taskId: task?.id,
@@ -465,6 +487,7 @@ export function useCreateAgentForm({
     },
     [
       createBaseBranch,
+      explicitBaseBranch,
       launch.target?.launchFields,
       targetData.defaultBaseBranch,
       projectRepository,

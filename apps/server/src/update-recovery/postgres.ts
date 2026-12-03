@@ -82,16 +82,23 @@ function budget(options: Options) {
     fail("invalid timeout");
   return timeout;
 }
-type Backend = { pid: number; start: string | null };
-type ClosedClients = Set<string>;
-function backendKey(url: URL, backend: Backend) {
-  return JSON.stringify([url.host, url.pathname, backend.pid, backend.start]);
-}
+// Only backends whose local clients have finished closing enter this registry.
+// The next enrolled connection observes their server-side exit. A process-wide
+// registry also covers successive recovery calls, without an extra connection
+// to a maintenance database or an observer that would itself need draining.
+// Cluster/user keys contain no credentials; backend start time fences PID reuse.
+const closedClients = new Map<string, Map<number, string>>();
+const closedTools = new Map<string, Set<string>>();
+const serverKey = (url: URL) =>
+  JSON.stringify([
+    url.hostname,
+    url.port || "5432",
+    decodeURIComponent(url.username),
+  ]);
 
 async function client<T>(
   url: URL,
   timeout: number,
-  closed: ClosedClients,
   work: (db: pg.Client) => Promise<T>
 ): Promise<T> {
   const db = new pg.Client({
@@ -100,26 +107,58 @@ async function client<T>(
     statement_timeout: timeout,
     query_timeout: timeout,
   });
-  // Do not let asynchronous connection errors leak credentials or crash the helper.
   db.on("error", () => {});
-  let identity: Backend | undefined;
+  const key = serverKey(url);
+  let identity: { pid: number; started: string } | undefined;
   try {
     await db.connect();
-    const own = await db.query<Backend>(
-      "SELECT pid, extract(epoch FROM backend_start)::text AS start FROM pg_stat_activity WHERE pid=pg_backend_pid()"
-    );
-    identity = own.rows[0];
+    identity = (
+      await db.query<{ pid: number; started: string }>(
+        "SELECT pid, extract(epoch FROM backend_start)::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()"
+      )
+    ).rows[0];
+    const pending = closedClients.get(key);
+    const tools = closedTools.get(key);
+    const deadline = Date.now() + timeout;
+    while (pending?.size || tools?.size) {
+      const clients = [...(pending ?? [])];
+      const toolNames = [...(tools ?? [])];
+      const { rows } = await db.query<{
+        pid: number;
+        started: string;
+        application_name: string;
+      }>(
+        "SELECT pid, extract(epoch FROM backend_start)::text AS started, application_name FROM pg_stat_activity WHERE pid=ANY($1::int[]) OR application_name=ANY($2::text[])",
+        [clients.map(([pid]) => pid), toolNames]
+      );
+      for (const [pid, started] of clients) {
+        if (
+          pending?.get(pid) === started &&
+          !rows.some((row) => row.pid === pid && row.started === started)
+        )
+          pending?.delete(pid);
+      }
+      for (const name of toolNames) {
+        if (!rows.some((row) => row.application_name === name))
+          tools?.delete(name);
+      }
+      if (!pending?.size && !tools?.size) break;
+      if (Date.now() >= deadline) fail("closed recovery backend did not exit");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     return await work(db);
   } finally {
-    try {
-      await db.end();
-      // end() can finish before PostgreSQL removes this exact backend.
-      // Never infer ownership from application_name or a PID alone.
-      if (identity && typeof identity.start === "string")
-        closed.add(backendKey(url, identity));
-    } catch {
-      // An unconfirmed close is never eligible for the drain wait.
-    }
+    // Client.end acknowledges local socket close, not backend exit. Register
+    // only after it succeeds; active/unrelated sessions are never exempted.
+    await db
+      .end()
+      .then(() => {
+        if (!identity) return;
+        let pending = closedClients.get(key);
+        if (!pending) closedClients.set(key, (pending = new Map()));
+        pending.set(identity.pid, identity.started);
+      })
+      .catch(() => {});
   }
 }
 
@@ -131,6 +170,7 @@ async function run(
   timeout: number,
   io: { input?: number; output?: number } = {}
 ): Promise<string> {
+  const applicationName = `dispatch-recovery-${randomUUID()}`;
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     LANG: "C",
@@ -144,8 +184,9 @@ async function run(
     PGPASSFILE: "/dev/null",
     PGSSLMODE: url.searchParams.get("sslmode") ?? "disable",
     ...tool.env,
+    PGAPPNAME: applicationName,
   };
-  return await new Promise((resolve, reject) => {
+  return await new Promise<string>((resolve, reject) => {
     const child = spawn(tool.command, [...(tool.args ?? []), ...args], {
       env,
       shell: false,
@@ -181,14 +222,19 @@ async function run(
         );
       else resolve(output);
     });
+  }).finally(() => {
+    const key = serverKey(url);
+    let pending = closedTools.get(key);
+    if (!pending) closedTools.set(key, (pending = new Set()));
+    pending.add(applicationName);
   });
 }
-async function preflight(options: Options, closed: ClosedClients) {
+async function preflight(options: Options) {
   const url = connection(options);
   const timeout = budget(options);
   const dump = options.tools?.pgDump ?? { command: "pg_dump" };
   const restore = options.tools?.pgRestore ?? { command: "pg_restore" };
-  const identity = await client(url, timeout, closed, async (db) => {
+  const identity = await client(url, timeout, async (db) => {
     const { rows } =
       await db.query(`SELECT d.oid::text AS oid, current_database() AS name, current_user AS role,
       pg_get_userbyid(d.datdba) AS owner, r.rolcreatedb OR r.rolsuper AS capable,
@@ -235,36 +281,18 @@ async function preflight(options: Options, closed: ClosedClients) {
 async function assertNoOtherConnections(
   url: URL,
   timeout: number,
-  closed: ClosedClients,
   allowedPid?: number
 ): Promise<void> {
-  await client(url, timeout, closed, async (db) => {
-    const deadline = performance.now() + Math.min(timeout, 5000);
-    for (;;) {
-      const { rows } = await db.query<{
-        sessions: Backend[];
-        prepared: boolean;
-      }>(
-        `SELECT COALESCE((SELECT json_agg(json_build_object('pid', pid,
-          'start', extract(epoch FROM backend_start)::text))
-          FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
-            AND ($1::integer IS NULL OR pid<>$1)), '[]'::json) AS sessions,
-          EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database=current_database()) AS prepared`,
-        [allowedPid ?? null]
-      );
-      const peers = rows[0]?.sessions ?? [];
-      if (
-        rows[0]?.prepared ||
-        peers.some((peer) => !closed.has(backendKey(url, peer)))
-      )
-        fail("other database connections or prepared transactions remain");
-      if (!peers.length) return;
-      // Only our already-closed clients may still be disappearing. All
-      // external sessions (including reused PIDs) fail above, without waiting.
-      if (performance.now() >= deadline)
-        fail("other database connections or prepared transactions remain");
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  await client(url, timeout, async (db) => {
+    const { rows } = await db.query(
+      `SELECT
+      EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+        AND ($1::integer IS NULL OR pid<>$1)) AS connected,
+      EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database=current_database()) AS prepared`,
+      [allowedPid ?? null]
+    );
+    if (rows[0]?.connected || rows[0]?.prepared)
+      fail("other database connections or prepared transactions remain");
   });
 }
 
@@ -274,10 +302,9 @@ async function assertNoOtherConnections(
 async function withLockedSnapshot<T>(
   url: URL,
   timeout: number,
-  closed: ClosedClients,
   work: (snapshot: string, backendPid: number) => Promise<T>
 ): Promise<T> {
-  return client(url, timeout, closed, async (db) => {
+  return client(url, timeout, async (db) => {
     await db.query("BEGIN");
     try {
       const tables =
@@ -303,12 +330,8 @@ async function withLockedSnapshot<T>(
 }
 
 /** Full migration history and schema; row counts + deterministic representative rows of every user table. */
-async function fingerprint(
-  url: URL,
-  timeout: number,
-  closed: ClosedClients
-): Promise<string> {
-  return client(url, timeout, closed, async (db) => {
+async function fingerprint(url: URL, timeout: number): Promise<string> {
+  return client(url, timeout, async (db) => {
     await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const schema = await db.query(`SELECT table_schema, table_name, column_name,
       data_type, udt_name, is_nullable, column_default FROM information_schema.columns
@@ -421,11 +444,9 @@ async function archiveHash(file: Awaited<ReturnType<typeof open>>) {
     hash.update(chunk);
   return hash.digest("hex");
 }
-async function safe<T>(
-  work: (closed: ClosedClients) => Promise<T>
-): Promise<T> {
+async function safe<T>(work: () => Promise<T>): Promise<T> {
   try {
-    return await work(new Set());
+    return await work();
   } catch (error) {
     // Even SQL object names and server diagnostics can contain secrets. Never expose causes.
     const message =
@@ -438,18 +459,12 @@ async function safe<T>(
 export async function createPostgresBackup(
   options: Options & { outputPath: string }
 ): Promise<PostgresBackupMetadata> {
-  return safe(async (closed) => {
-    const { url, timeout, dump, major, databaseOid } = await preflight(
-      options,
-      closed
-    );
-    await assertNoOtherConnections(url, timeout, closed);
+  return safe(async () => {
+    const { url, timeout, dump, major, databaseOid } = await preflight(options);
+    await assertNoOtherConnections(url, timeout);
     await privateParent(options.outputPath);
-    const backup = async (
-      snapshot: string,
-      backendPid: number
-    ): Promise<PostgresBackupMetadata> => {
-      const baseline = await fingerprint(url, timeout, closed);
+    return withLockedSnapshot(url, timeout, async (snapshot, backendPid) => {
+      const baseline = await fingerprint(url, timeout);
       const file = await open(
         options.outputPath,
         constants.O_CREAT |
@@ -483,8 +498,8 @@ export async function createPostgresBackup(
       }
       const read = await openPrivateArchive(options.outputPath);
       try {
-        await assertNoOtherConnections(url, timeout, closed, backendPid);
-        if (baseline !== (await fingerprint(url, timeout, closed)))
+        await assertNoOtherConnections(url, timeout, backendPid);
+        if (baseline !== (await fingerprint(url, timeout)))
           fail("database changed during backup; writers must be fenced");
         return {
           version: 1,
@@ -498,19 +513,16 @@ export async function createPostgresBackup(
       } finally {
         await read.close();
       }
-    };
-    return withLockedSnapshot(url, timeout, closed, backup);
+    });
   });
 }
 async function restoreCopy(
   options: RestoreOptions,
   retain: boolean
 ): Promise<PostgresRestoreResult> {
-  return safe(async (closed) => {
-    const { url, timeout, restore, major, databaseOid } = await preflight(
-      options,
-      closed
-    );
+  return safe(async () => {
+    const { url, timeout, restore, major, databaseOid } =
+      await preflight(options);
     const meta = options.metadata;
     if (
       !meta ||
@@ -543,7 +555,7 @@ async function restoreCopy(
       )
         fail("archive integrity or permissions failed");
       // Hashing used positional reads; restore starts from position zero on this same descriptor.
-      await client(url, timeout, closed, async (db) => {
+      await client(url, timeout, async (db) => {
         await db.query(
           `CREATE DATABASE ${ident(name)} WITH TEMPLATE template0`
         );
@@ -569,7 +581,7 @@ async function restoreCopy(
         timeout,
         { input: file.fd }
       );
-      if ((await fingerprint(target, timeout, closed)) !== meta.fingerprint)
+      if ((await fingerprint(target, timeout)) !== meta.fingerprint)
         fail("restored schema or records do not match backup");
       success = true;
       return { databaseUrl: target.toString(), databaseOid: restoredOid };
@@ -577,7 +589,7 @@ async function restoreCopy(
       await file.close();
       // The only DROP target is this invocation's unpredictable name, after successful CREATE.
       if (created && (!retain || !success))
-        await client(url, timeout, closed, async (db) => {
+        await client(url, timeout, async (db) => {
           const owned = await db.query(
             "SELECT pg_get_userbyid(datdba) = current_user AS owned FROM pg_database WHERE datname=$1",
             [name]
@@ -604,7 +616,7 @@ export async function restorePostgresBackup(
 export async function verifyRestoredPostgresDatabase(
   options: Options & { metadata: PostgresBackupMetadata; databaseOid: string }
 ): Promise<void> {
-  return safe(async (closed) => {
+  return safe(async () => {
     const target = new URL(options.databaseUrl);
     const name = decodeURIComponent(target.pathname.slice(1));
     if (
@@ -624,21 +636,18 @@ export async function verifyRestoredPostgresDatabase(
       )
     )
       fail("backup identity mismatch");
-    const { url, timeout, databaseOid, major } = await preflight(
-      {
-        ...options,
-        policy: { ...options.policy, database: name },
-      },
-      closed
-    );
+    const { url, timeout, databaseOid, major } = await preflight({
+      ...options,
+      policy: { ...options.policy, database: name },
+    });
     if (
       databaseOid !== options.databaseOid ||
       major !== meta.serverMajor ||
       major !== meta.toolMajor
     )
       fail("restored database identity mismatch");
-    await assertNoOtherConnections(url, timeout, closed);
-    if ((await fingerprint(url, timeout, closed)) !== meta.fingerprint)
+    await assertNoOtherConnections(url, timeout);
+    if ((await fingerprint(url, timeout)) !== meta.fingerprint)
       fail("restored schema or records do not match backup");
   });
 }

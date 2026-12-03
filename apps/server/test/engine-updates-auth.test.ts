@@ -5,13 +5,26 @@ const ctx = useInjectApp({ setupAuth: false });
 
 describe("engine updates use normal Dispatch authentication", () => {
   it("allows passwordless access and requires authentication after password setup", async () => {
-    await vi.waitFor(async () => {
-      const ready = await ctx.app.inject({
-        method: "GET",
-        url: "/api/v1/system/engines",
-      });
-      expect(ready.statusCode).toBe(200);
-    });
+    // App.ready() does not join the supervised child handshake. Authentication
+    // must be exercised after the fixture runner is online, rather than racing
+    // engine operations against startup (Vitest waitFor defaults to only 1s).
+    await vi.waitFor(
+      async () => {
+        const directory = await ctx.app.inject({
+          method: "GET",
+          url: "/api/v1/launch-targets",
+        });
+        expect(directory.statusCode).toBe(200);
+        expect(
+          directory
+            .json()
+            .targets.some(
+              (target: { status: string }) => target.status === "online"
+            )
+        ).toBe(true);
+      },
+      { timeout: 20_000 }
+    );
     const before = await ctx.app.inject({
       method: "GET",
       url: "/api/v1/system/engines",
