@@ -1,9 +1,64 @@
 import * as React from "react";
-import { ChevronRight } from "lucide-react";
-import { Link, type To } from "react-router-dom";
+import { ArrowLeft, ChevronRight } from "lucide-react";
+import { Link, useLocation, useNavigate, type To } from "react-router-dom";
+
+import { Button } from "@/components/ui/button";
 
 import { panelFrame } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+/** History state a page carries when its parent opened it. */
+export const OPENED_FROM_PARENT = { openedFromParent: true } as const;
+
+/**
+ * Back up to the parent page. Opened from it, Back pops history (with the
+ * same view transition) so browser Back doesn't reopen the page just left;
+ * reached directly (a link or reload), it replaces this entry instead.
+ */
+export function BackLink({
+  to,
+  children,
+}: {
+  to: To;
+  children: React.ReactNode;
+}): JSX.Element {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const fromParent = Boolean(
+    (location.state as { openedFromParent?: boolean } | null)?.openedFromParent
+  );
+  return (
+    <Button asChild size="sm" variant="ghost" className="-ml-2">
+      <Link
+        to={to}
+        viewTransition
+        replace
+        onClick={(event) => {
+          if (
+            !fromParent ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          const back = () => Promise.resolve(navigate(-1));
+          if (!document.startViewTransition) return void back();
+          document.startViewTransition(async () => {
+            await back();
+            // Let the parent page commit before the new state is captured.
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          });
+        }}
+      >
+        <ArrowLeft aria-hidden="true" />
+        {children}
+      </Link>
+    </Button>
+  );
+}
+
 /**
  * A view-transition-name shared by an element on two pages (a list row and
  * the detail page it opens), so the browser morphs one into the other.
@@ -92,6 +147,7 @@ export function Row({
                   id={linkId}
                   data-testid={linkTestId}
                   viewTransition={viewTransition}
+                  state={viewTransition ? OPENED_FROM_PARENT : undefined}
                   aria-label={label}
                   className="rounded-sm focus-visible:outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
@@ -114,7 +170,7 @@ export function Row({
           </div>
         </div>
         {trailing || to ? (
-          <div className="relative z-10 ml-auto flex shrink-0 items-center gap-2">
+          <div className="relative z-sticky ml-auto flex shrink-0 items-center gap-2">
             {trailing}
             {to ? (
               <ChevronRight
@@ -126,7 +182,7 @@ export function Row({
         ) : null}
       </div>
       {children ? (
-        <div className="relative z-10 px-3 pb-3">{children}</div>
+        <div className="relative z-sticky px-3 pb-3">{children}</div>
       ) : null}
     </div>
   );

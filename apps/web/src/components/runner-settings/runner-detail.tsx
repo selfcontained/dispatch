@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Ellipsis, Loader2 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Ellipsis, Loader2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import type { Agent } from "@/components/app/types";
@@ -44,6 +44,8 @@ import {
 import { RunnerGitHub } from "./runner-github";
 import { RunnerSoftware } from "./runner-software";
 import {
+  BackLink,
+  OPENED_FROM_PARENT,
   Group,
   Meter,
   Row,
@@ -78,17 +80,9 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
   return (
     <div className="min-w-0 space-y-6" data-testid="runner-detail">
       <div className="space-y-3">
-        <Button asChild size="sm" variant="ghost" className="-ml-2">
-          {/* Back replaces this entry: history Back won't reopen it. */}
-          <Link
-            to={href({ runner: null, engine: null, signin: null })}
-            viewTransition
-            replace
-          >
-            <ArrowLeft aria-hidden="true" />
-            Runners
-          </Link>
-        </Button>
+        <BackLink to={href({ runner: null, engine: null, signin: null })}>
+          Runners
+        </BackLink>
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
             <RunnerIcon id={runner.id} />
@@ -240,6 +234,7 @@ function EngineRow({
       onClick={() =>
         navigate(href({ engine: engine.id, signin: "1" }), {
           viewTransition: true,
+          state: OPENED_FROM_PARENT,
         })
       }
     >

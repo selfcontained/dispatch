@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ChevronRight } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { CheckCircle2, ChevronRight } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 
 import { ENGINE_INSTALL_COMMANDS } from "@dispatch/runner-protocol/engine-management";
 
@@ -32,7 +32,15 @@ import {
   useRunnerEngines,
   useStartEngineOperation,
 } from "./engine-data";
-import { Group, Row, RowList, sharedName, StepBar, type Tone } from "./parts";
+import {
+  BackLink,
+  Group,
+  Row,
+  RowList,
+  sharedName,
+  StepBar,
+  type Tone,
+} from "./parts";
 import {
   ENGINE_OPERATION_STEPS,
   operationKind,
@@ -56,12 +64,7 @@ export function EnginePage({
   return (
     <div className="min-w-0 space-y-6" data-testid="runner-engine-page">
       <div className="space-y-3">
-        <Button asChild size="sm" variant="ghost" className="-ml-2">
-          <Link to={backTo} viewTransition replace>
-            <ArrowLeft aria-hidden="true" />
-            {runner.name}
-          </Link>
-        </Button>
+        <BackLink to={backTo}>{runner.name}</BackLink>
         <div className="flex items-center gap-3">
           <span style={sharedName("engine-icon", engineId)}>
             <AgentTypeIcon
