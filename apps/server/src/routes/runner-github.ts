@@ -39,11 +39,12 @@ export class RunnerGitHubAccounts {
 
   /** Record a result; `since` is the generation a background read began in. */
   record(runnerId: string, result: GitHubStatus, since?: number): void {
-    if (
-      since !== undefined &&
-      (since !== this.generation(runnerId) || this.signingIn.has(runnerId))
-    )
-      return;
+    if (since !== undefined) {
+      // Overtaken by an explicit action, or not yet the end of a sign-in
+      // under way (a signed-in answer does settle it, screen open or not).
+      if (since !== this.generation(runnerId)) return;
+      if (this.signingIn.has(runnerId) && result.status !== "signed-in") return;
+    }
     if (result.status === "pending") this.signingIn.add(runnerId);
     else if (result.status !== "unavailable") this.signingIn.delete(runnerId);
     if (result.status !== "signed-in" && result.status !== "signed-out") return;
@@ -111,6 +112,8 @@ export function registerRunnerGitHub(
           status: "unavailable" as const,
           message: "The runner could not report its GitHub account.",
         }));
+        // Background reads begun while this action ran are stale too.
+        if (operation !== "status") accounts.act(id);
         accounts.record(id, result);
         return result;
       },

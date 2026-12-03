@@ -1754,7 +1754,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       ).catch(async (error: unknown) => {
         if (!placement || error instanceof RunnerHostGone)
           throw await launchFailed(input.agentId, error);
-        throw error;
+        // Unchanged, but saying which part of the runner's report it proves
+        // stale, if any (a lost acknowledgement proves nothing).
+        throw error instanceof Error
+          ? withLaunchFailure(error, classifyStartError(error))
+          : error;
       });
       const { launchExited } = launched;
       try {
@@ -1794,8 +1798,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         if (
           !launchExited &&
           (await runtime.isAlive(input.agentId).catch(() => true))
-        )
-          throw err;
+        ) {
+          // The host may still come up, so only an engine's own refusal
+          // (missing, signed out, too old) is named; never "not connected".
+          const failure = classifyStartError(err);
+          throw err instanceof Error && failure?.kind !== "runner_unavailable"
+            ? withLaunchFailure(err, failure)
+            : err;
+        }
         throw await launchFailed(input.agentId, err);
       }
     },

@@ -333,6 +333,44 @@ describe("runner snapshots", () => {
       expect(accounts.stored("rnr_ubu")).toEqual(signedIn("hubot"));
     });
 
+    it("drops a background read begun while a sign-out was running", async () => {
+      const accounts = new RunnerGitHubAccounts(new RunnerSnapshots(null));
+      accounts.record("rnr_ubu", signedIn("octocat"));
+      accounts.act("rnr_ubu"); // logout sent
+      let finish!: (status: ReturnType<typeof signedIn>) => void;
+      const slow = accounts.background(
+        "rnr_ubu",
+        () => new Promise((resolve) => (finish = resolve))
+      );
+      accounts.act("rnr_ubu"); // logout answered
+      accounts.record("rnr_ubu", { status: "signed-out" });
+      finish(signedIn("octocat"));
+      await slow;
+      expect(accounts.stored("rnr_ubu")).toEqual({ status: "signed-out" });
+    });
+
+    it("lets a background read settle a sign-in nobody is watching", async () => {
+      const changed = vi.fn();
+      const accounts = new RunnerGitHubAccounts(
+        new RunnerSnapshots(null),
+        changed
+      );
+      accounts.record("rnr_ubu", { status: "signed-out" });
+      accounts.act("rnr_ubu");
+      accounts.record("rnr_ubu", {
+        status: "pending",
+        code: "ABCD-1234",
+      } as never);
+      await accounts.background("rnr_ubu", async () => ({
+        status: "signed-out",
+      }));
+      expect(accounts.signingIn.has("rnr_ubu")).toBe(true);
+      await accounts.background("rnr_ubu", async () => signedIn("octocat"));
+      expect(accounts.signingIn.has("rnr_ubu")).toBe(false);
+      expect(accounts.stored("rnr_ubu")).toEqual(signedIn("octocat"));
+      expect(changed).toHaveBeenLastCalledWith("rnr_ubu");
+    });
+
     it("drops a background read that a sign-out overtook", async () => {
       const accounts = new RunnerGitHubAccounts(new RunnerSnapshots(null));
       accounts.record("rnr_ubu", signedIn("octocat"));
