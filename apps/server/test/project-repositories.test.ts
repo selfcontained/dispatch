@@ -264,6 +264,7 @@ it("merges into the oldest project and preserves non-colliding project data", as
     `);
     const log = { info: vi.fn(), warn: vi.fn() };
     await backfillProjectRepositories(
+      "normal",
       pool,
       log,
       undefined,
@@ -282,12 +283,52 @@ it("merges into the oldest project and preserves non-colliding project data", as
       "https://user:password@example.com/owner/repo.git"
     );
     await backfillProjectRepositories(
+      "probation",
+      pool,
+      log,
+      undefined,
+      testCheckoutRunners()
+    );
+    expect(
+      (await pool.query("SELECT id FROM projects WHERE id='new'")).rowCount
+    ).toBe(1);
+    expect(
+      (
+        await pool.query(
+          "SELECT key FROM settings WHERE key LIKE 'project-merge:%'"
+        )
+      ).rowCount
+    ).toBe(0);
+    await backfillProjectRepositories(
+      "normal",
       pool,
       log,
       undefined,
       testCheckoutRunners()
     );
     expect(log.warn).not.toHaveBeenCalled();
+    const reports = () =>
+      pool.query(
+        "SELECT value::jsonb AS report FROM settings WHERE key LIKE 'project-merge:%'"
+      );
+    const recorded = await reports();
+    expect(recorded.rows).toMatchObject([
+      {
+        report: {
+          kept: { id: "old", repo_root: old },
+          folded: { id: "new", repo_root: newer },
+          counts: { agents: 2, tasks: 2 },
+        },
+      },
+    ]);
+    await backfillProjectRepositories(
+      "normal",
+      pool,
+      log,
+      undefined,
+      testCheckoutRunners()
+    );
+    expect((await reports()).rows).toEqual(recorded.rows);
     expect(log.info.mock.calls).toEqual([
       [
         {

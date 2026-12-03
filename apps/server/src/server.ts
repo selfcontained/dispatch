@@ -1807,6 +1807,7 @@ function backfillRepositoriesWhenReady() {
     return;
   repositoryBackfillPending = false;
   void backfillProjectRepositories(
+    recoveryMaintenance.mode,
     pool,
     app.log,
     () => uiEventBroker.publish({ type: "project.changed" }),
