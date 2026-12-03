@@ -8,9 +8,8 @@ it("lists Local's management capabilities without enrollment, offline until the 
   const [local] = await runnerDirectory({}).managementList();
   expect(local).toMatchObject({
     id: "local",
-    kind: "local",
     status: "offline",
-    engineScope: { kind: "local" },
+    engineScope: { runnerId: "local" },
     githubManagement: true,
     engineManagement: true,
     repositoryPicker: true,

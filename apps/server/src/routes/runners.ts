@@ -1,3 +1,4 @@
+import type { RunnerView } from "@dispatch/shared";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   RunnerUpdateIneligible,
@@ -69,16 +70,54 @@ export async function registerRunnerRoutes(
         (await (deps.directory?.managementList(includeCleared === "true") ??
           deps.runners?.list(includeCleared === "true"))) ?? [];
       return {
-        runners: runners.map((entry) => {
+        runners: runners.map((entry): RunnerView => {
           const runner = withSnapshot(entry);
-          if ("kind" in runner && runner.kind === "local") return runner;
-          if (!("status" in runner)) return runner;
-          if (runner.status === "revoked") return runner;
-          const update = deps.updates?.view(
-            runner.id,
-            runner.status === "offline" ? runner.health : undefined
-          );
-          return update ? { ...runner, update } : runner;
+          const capabilities =
+            "capabilities" in entry
+              ? (entry.capabilities as import("@dispatch/shared").RunnerView["capabilities"])
+              : {
+                  revoke: entry.status !== "revoked",
+                  rename: entry.status !== "revoked",
+                  ideOpen: false,
+                  repositoryPicker: false,
+                };
+          const mode =
+            (entry as { updateMode?: "self" | "with-dispatch" }).updateMode ??
+            "self";
+          const update =
+            mode === "with-dispatch"
+              ? { mode }
+              : {
+                  ...(runner.status !== "revoked" &&
+                    deps.updates?.view(
+                      runner.id,
+                      runner.status === "offline" ? runner.health : undefined
+                    )),
+                  mode,
+                };
+          return {
+            id: runner.id,
+            name: runner.name,
+            status: runner.status,
+            isDefault: Boolean("isDefault" in entry && entry.isDefault),
+            capabilities,
+            engineManagement: runner.engineManagement,
+            engineCapabilities: runner.engineCapabilities ?? false,
+            githubManagement: runner.githubManagement,
+            repositoryPicker: capabilities.repositoryPicker,
+            automaticUpdates: runner.automaticUpdates ?? false,
+            actions: [
+              ...(capabilities.rename ? ["rename" as const] : []),
+              ...(capabilities.revoke ? ["revoke" as const] : []),
+            ],
+            update,
+            engines: runner.engines ?? [],
+            ...(runner.health && { health: runner.health }),
+            ...(runner.healthReceivedAt && {
+              healthReceivedAt: runner.healthReceivedAt,
+            }),
+            ...("lastKnown" in runner && { lastKnown: runner.lastKnown }),
+          };
         }),
       };
     });
@@ -91,7 +130,7 @@ export async function registerRunnerRoutes(
      */
     function withSnapshot<T extends { id: string; status?: string }>(
       runner: T & { engines?: unknown }
-    ) {
+    ): T & { lastKnown?: RunnerView["lastKnown"] } {
       if (runner.status === "revoked" || runner.status === "pending")
         return runner;
       const view = deps.snapshots?.view(runner.id);
@@ -100,7 +139,7 @@ export async function registerRunnerRoutes(
       return {
         ...runner,
         ...(engines !== undefined && { engines }),
-        lastKnown,
+        lastKnown: lastKnown as RunnerView["lastKnown"],
       };
     }
 

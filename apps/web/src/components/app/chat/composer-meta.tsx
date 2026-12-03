@@ -5,7 +5,7 @@ import {
 } from "@/components/runner-engines/provider-usage";
 export { UseResetButton } from "@/components/runner-engines/provider-usage";
 import { AgentRunnerLink } from "../agent-runner-link";
-import { LOCAL_ENGINE_SCOPE } from "@/lib/engine-management";
+import { useDefaultEngineScope } from "@/hooks/use-default-engine-scope";
 import type { AgentConfigOption, AgentUsageResponse } from "@dispatch/shared";
 import { ChevronDown, Gauge, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -308,7 +308,7 @@ function UsageChip({
   const [open, setOpen] = useState(false);
   // Read once on mount (including a closed chip), then use the shared cache.
   // No network polling: the local clock alone keeps expiry reminders current.
-  const scope = agent?.engineScope ?? LOCAL_ENGINE_SCOPE;
+  const scope = useDefaultEngineScope(agent?.engineScope);
   const plans = useScopedProviderUsage(scope, true, open);
   const { isStale, refetch } = plans;
   const now = useNow(true);

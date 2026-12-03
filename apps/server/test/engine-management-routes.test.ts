@@ -68,7 +68,7 @@ describe("engine-management routes", () => {
 
     const ok = await test.inject({
       method: "GET",
-      url: "/api/v1/engine-management/inventory?scope=local",
+      url: "/api/v1/engine-management/inventory?runnerId=local",
     });
     expect(ok.statusCode).toBe(200);
     expect(JSON.parse(ok.body).entries).toEqual(
@@ -99,7 +99,7 @@ describe("engine-management routes", () => {
       method: "POST",
       url: "/api/v1/engine-management/operations",
       payload: {
-        scope: { kind: "runner", runnerId: "r1" },
+        scope: { runnerId: "r1" },
         operation: { type: "login_start", engine: "claude" },
       },
     });
@@ -122,19 +122,21 @@ describe("engine-management routes", () => {
     } as AgentRecord;
     const agent = agentForClient(storedAgent, false);
     expect(agent.engineScope).toEqual({
-      kind: "runner",
       runnerId: "runner-42",
     });
     expect(agent.runnerId).toBe("runner-42");
     expect(
       agentForClient({ ...storedAgent, placement: controllerPlacement }, false)
         .engineScope
-    ).toEqual({ kind: "local" });
+    ).toEqual({ runnerId: "local" });
     // Open in IDE is offered only for a checkout on this machine.
-    expect(agent.checkoutOnServerHost).toBe(false);
+    expect(agent.ideOpen).toBe(false);
     expect(
-      agentForClient({ ...storedAgent, placement: controllerPlacement }, false)
-        .checkoutOnServerHost
+      agentForClient(
+        { ...storedAgent, placement: controllerPlacement },
+        false,
+        true
+      ).ideOpen
     ).toBe(true);
 
     const engines = fakeEngines();
@@ -158,7 +160,10 @@ describe("engine-management routes", () => {
       app.inject({
         method: "POST",
         url: "/api/v1/engine-management/operations",
-        payload: { scope, operation },
+        payload: {
+          scope,
+          operation,
+        },
       });
     const status = { type: "login_status", engine: "claude" };
     try {
@@ -211,7 +216,7 @@ describe("engine-management routes", () => {
       method: "POST",
       url: "/api/v1/engine-management/operations",
       payload: {
-        scope: { kind: "local" },
+        scope: { runnerId: "local" },
         operation: { type: "launch_rocket" },
       },
     });
@@ -234,7 +239,9 @@ describe("engine-management routes", () => {
           method: "POST",
           url: "/api/v1/engine-management/operations",
           payload: {
-            scope,
+            scope: {
+              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+            },
             operation: {
               type: "plugin_install",
               engine: "codex",
@@ -277,7 +284,12 @@ it.each([
         const response = await app.inject({
           method: "POST",
           url: "/api/v1/engine-management/operations",
-          payload: { scope, operation },
+          payload: {
+            scope: {
+              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+            },
+            operation,
+          },
         });
         expect(response.statusCode).toBe(200);
         expect(rpc).toHaveBeenLastCalledWith(scope, operation);

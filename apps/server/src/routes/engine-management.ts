@@ -1,3 +1,4 @@
+import { engineScopeForRunner } from "../runners/placement.js";
 import { PLUGIN_AGENT_TYPES } from "../shared/agent-types.js";
 import {
   ENGINE_INSTALL_COMMANDS,
@@ -12,20 +13,12 @@ import {
   type EngineScope,
 } from "../agents/remote/engine-manager.js";
 
-const scopeSchema = z.union([
-  z.object({ kind: z.literal("local") }),
-  z.object({
-    kind: z.literal("runner"),
-    runnerId: z.string().min(1).max(128),
-  }),
-]);
+const scopeSchema = z
+  .object({ runnerId: z.string().min(1).max(128) })
+  .transform(({ runnerId }) => engineScopeForRunner(runnerId));
 
 function parseScopeQuery(query: unknown): EngineScope | null {
-  const q = (query ?? {}) as Record<string, unknown>;
-  const parsed = scopeSchema.safeParse({
-    kind: q.scope,
-    ...(q.scope === "runner" ? { runnerId: q.runnerId } : {}),
-  });
+  const parsed = scopeSchema.safeParse(query ?? {});
   return parsed.success ? parsed.data : null;
 }
 

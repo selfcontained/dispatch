@@ -1,9 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type {
-  EngineOperationAck,
-  EngineScope,
-} from "@dispatch/runner-protocol/engine-management";
+import type { EngineOperationAck, EngineScope } from "@dispatch/shared";
 
 import { engineStatusKey, type EngineStatus } from "@/hooks/use-engines";
 import {
@@ -16,7 +13,7 @@ import { engineScopeQuery } from "@/lib/engine-management";
 import { engineViews, type EngineView } from "./summary";
 
 export function runnerEngineScope(runner: Runner): EngineScope {
-  return runner.engineScope ?? { kind: "runner", runnerId: runner.id };
+  return { runnerId: runner.id };
 }
 
 /** Whether Dispatch can ask this runner about its engines right now. */

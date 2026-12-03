@@ -1,3 +1,4 @@
+import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 import {
   placementOf,
   placementRunner,
@@ -45,4 +46,11 @@ export function isOnEnrolledRunner(placement: Placement, runnerId: string) {
 /** Runner address for session services before the runtime has opened its connection. */
 export function sessionLocation(placement: Placement) {
   return enrolledRunnerId(placement) ?? null;
+}
+
+/** The legacy local identity is an alias of the controller runner. */
+export function engineScopeForRunner(runnerId: string): EngineScope {
+  return runnerId === runnerIdToWire(LOCAL_RUNNER_ID)
+    ? { kind: "local" }
+    : { kind: "runner", runnerId };
 }

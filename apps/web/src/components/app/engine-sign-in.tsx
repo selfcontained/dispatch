@@ -1,4 +1,4 @@
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+import type { EngineScope } from "@dispatch/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 

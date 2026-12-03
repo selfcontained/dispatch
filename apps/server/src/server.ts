@@ -582,7 +582,16 @@ const staticTheme = createStaticThemeRuntime(embeddedStaticFiles);
 function withStreamFlag<T extends AgentRecord>(
   agent: T
 ): T & { hasStream: boolean } {
-  return agentForClient(agent, streamManager.hasStream(agent.id));
+  return agentForClient(
+    agent,
+    streamManager.hasStream(agent.id),
+    runnerDirectory({
+      remote: remoteRunner,
+      child: () => localRunnerOf(localRunnerProcess),
+    })
+      .for(agent.placement)
+      .describe().capabilities.ideOpen ?? false
+  );
 }
 
 const serverDir = resolveConfiguredPath(

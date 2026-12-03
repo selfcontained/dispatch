@@ -3,7 +3,7 @@ import {
   githubDeviceUrl,
   isGitHubAccountIssue,
   type GitHubStatus,
-} from "@dispatch/runner-protocol";
+} from "@dispatch/shared";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Github, Loader2, TriangleAlert } from "lucide-react";

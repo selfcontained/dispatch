@@ -50,8 +50,8 @@ import {
 } from "@/components/app/chat/composer-meta-format";
 import { Alert } from "@/components/ui/alert";
 
-import { LOCAL_ENGINE_SCOPE } from "@/lib/engine-management";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+import { useDefaultEngineScope } from "@/hooks/use-default-engine-scope";
+import type { EngineScope } from "@dispatch/shared";
 /**
  * The bar's colour: the provider's own warning level when it gives one
  * ("normal", "warning", anything worse), else by used capacity.
@@ -422,7 +422,7 @@ export function PlanLimits({
   enabled,
   plans,
   now,
-  scope = LOCAL_ENGINE_SCOPE,
+  scope: requestedScope,
   allowReset = true,
   configured,
   engine,
@@ -436,6 +436,7 @@ export function PlanLimits({
   now: number;
   configured?: boolean;
 }): JSX.Element {
+  const scope = useDefaultEngineScope(requestedScope);
   const providers = inEngineOrder(plans.data?.providers ?? []).filter(
     (plan) => engine === undefined || plan.engine === engine
   );
@@ -497,7 +498,7 @@ export function PlanLimits({
               className="underline"
               to={{
                 pathname: "/settings/runners",
-                search: `?${new URLSearchParams({ runner: scope.kind === "local" ? "local" : scope.runnerId })}`,
+                search: `?${new URLSearchParams({ runner: scope.runnerId })}`,
               }}
             >
               Set up Claude or Codex
@@ -527,7 +528,7 @@ export function PlanLimits({
 function ProviderLimits({
   plan,
   now,
-  scope = LOCAL_ENGINE_SCOPE,
+  scope: requestedScope,
   allowReset,
 }: {
   allowReset: boolean;
@@ -535,6 +536,7 @@ function ProviderLimits({
   now: number;
   scope?: EngineScope;
 }): JSX.Element {
+  const scope = useDefaultEngineScope(requestedScope);
   const age = reportAge(plan.observedAt, plan.source, now);
   const rows = ENGINE_ROWS[plan.engine] ?? {
     spend: false,
@@ -603,12 +605,13 @@ function ProviderLimits({
 export function UseResetButton({
   plan,
   now,
-  scope = LOCAL_ENGINE_SCOPE,
+  scope: requestedScope,
 }: {
   plan: ProviderPlan;
   now: number;
   scope?: EngineScope;
 }): JSX.Element {
+  const scope = useDefaultEngineScope(requestedScope);
   const [open, setOpen] = useState(false);
   const consume = useConsumeCodexReset(scope);
   const resets: PlanLimitResets | undefined = plan.limitResets;

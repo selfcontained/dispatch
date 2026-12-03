@@ -400,7 +400,10 @@ function ActivityGroup({ runner }: { runner: Runner }) {
 // ---- Management -----------------------------------------------------------
 
 function RunnerMenu({ runner }: { runner: Runner }) {
-  const actions = runner.actions ?? [];
+  const actions = [
+    ...(runner.capabilities.rename ? ["rename"] : []),
+    ...(runner.capabilities.revoke ? ["revoke"] : []),
+  ];
   const [renaming, setRenaming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [name, setName] = useState(runner.name);

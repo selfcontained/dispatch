@@ -114,7 +114,7 @@ function renderSection(): void {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  client.setQueryData(["engine-status", "scope=local"], {
+  client.setQueryData(["engine-status", "runnerId=fixture-default"], {
     engines: [],
     canManage: false,
   });

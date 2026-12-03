@@ -1,0 +1,119 @@
+/** Engine destination exposed to application clients. Runner IDs are opaque. */
+export type EngineScope = { runnerId: string };
+export function engineScopeKey(scope: EngineScope): string {
+  return `runner:${scope.runnerId}`;
+}
+export type {
+  RunnerHealth,
+  RunnerEngine,
+  GitHubStatus,
+} from "@dispatch/runner-protocol";
+export {
+  githubCliMissing,
+  githubDeviceUrl,
+  isGitHubAccountIssue,
+} from "@dispatch/runner-protocol";
+export type {
+  EngineInventoryEntry,
+  EngineOperation,
+  EngineOperationAck,
+  EngineCapabilityOperation,
+  EngineCapabilityResult,
+  EngineSupportedAction,
+} from "@dispatch/runner-protocol/engine-management";
+export {
+  ENGINE_INSTALL_COMMANDS,
+  RUNNER_ENGINES,
+} from "@dispatch/runner-protocol/engine-management";
+export type {
+  PluginEngine,
+  PluginStatus,
+} from "@dispatch/runner-protocol/plugin-engines";
+export { PLUGIN_ENGINES } from "@dispatch/runner-protocol/plugin-engines";
+
+import type {
+  RunnerHealth,
+  EngineInventoryEntry,
+  RunnerUpdateView,
+} from "./index.js";
+export type RunnerStatus = "pending" | "online" | "offline" | "revoked";
+
+export type RunnerView = {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  capabilities: {
+    revoke: boolean;
+    rename: boolean;
+    repositoryPicker: boolean;
+    ideOpen: boolean;
+  };
+  status: RunnerStatus;
+  engineManagement?: boolean;
+  engineCapabilities?: boolean;
+  githubManagement?: boolean;
+  repositoryPicker?: boolean;
+  health?: RunnerHealth;
+  healthReceivedAt?: string;
+  update?: RunnerUpdateView;
+  automaticUpdates?: boolean;
+  /** The runner's engines as last reported: live online, last known offline. */
+  engines?: EngineInventoryEntry[];
+  /** Management actions this runner takes. */
+  actions?: Array<"rename" | "revoke">;
+  /**
+   * What the runner last reported beside its engines, stored by the server:
+   * screens render from it instead of asking the runner when they open.
+   */
+  lastKnown?: {
+    engineStatus?: EngineStatus[];
+    plugins?: import("@dispatch/shared").PluginStatus[];
+    github?: import("@dispatch/shared").GitHubStatus;
+    reportedAt?: string;
+  };
+};
+
+export type EngineUpdateOperation = {
+  id: string;
+  engineId: string;
+  action?: "install" | "update";
+  status: "running" | "succeeded" | "failed" | "interrupted";
+  phase: "starting" | "refreshing" | "updating" | "complete";
+  message: string;
+  output: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  retryBlocked: boolean;
+};
+
+/**
+ * An engine Dispatch can drive and whether this machine has its CLI. The
+ * ACP adapters ship inside the Dispatch binary, so the CLI is the only
+ * thing that can be missing, and it is the person's to install and sign
+ * into. Read so a picker can say so before anyone launches an agent.
+ */
+export type EngineStatus = {
+  id: string;
+  label: string;
+  installed: boolean;
+  signedIn?: boolean | null;
+  path: string | null;
+  /** The CLI's own `--version`, reduced to the number; null when unknown. */
+  version?: string | null;
+  compatibilityError?: string;
+  install: string;
+  update?: {
+    realPath: string | null;
+    source: string;
+    packageChannel?: string;
+    migrationWarning?: string;
+    canUpdate: boolean;
+    reason: string;
+    command: string;
+    latestVersion: string | null;
+    latestPending: boolean;
+    available: boolean;
+    operation?: EngineUpdateOperation | null;
+  };
+};

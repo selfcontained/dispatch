@@ -1,7 +1,7 @@
 import type {
   EngineInventoryEntry,
   EngineSupportedAction,
-} from "@dispatch/runner-protocol/engine-management";
+} from "@dispatch/shared";
 import type { RunnerUpdatePhaseView } from "@dispatch/shared";
 
 import type { EngineStatus, EngineUpdateOperation } from "@/hooks/use-engines";

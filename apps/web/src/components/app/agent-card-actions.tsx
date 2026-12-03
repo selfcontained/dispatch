@@ -155,7 +155,7 @@ export function AgentActionsMenu({
   const ideOptions = useIdeLaunchOptions(
     dir,
     enabledIdes,
-    agent.checkoutOnServerHost !== false
+    agent.ideOpen !== false
   );
   const isReviewer = agent.role === "review";
   const archiving = agent.status === "archiving";

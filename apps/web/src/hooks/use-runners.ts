@@ -1,43 +1,12 @@
-import type { RunnerHealth } from "@dispatch/runner-protocol";
-import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";
-import type { RunnerUpdateAction, RunnerUpdateView } from "@dispatch/shared";
+import type { RunnerUpdateAction } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import { api } from "@/lib/api";
 import { subscribeServerVersion } from "@/lib/version";
 
-export type RunnerStatus = "pending" | "online" | "offline" | "revoked";
-
-export type Runner = {
-  id: string;
-  name: string;
-  kind?: "local" | "enrolled";
-  engineScope?: import("@dispatch/runner-protocol/engine-management").EngineScope;
-  status?: RunnerStatus;
-  engineManagement?: true;
-  engineCapabilities?: true;
-  githubManagement?: boolean;
-  repositoryPicker?: boolean;
-  health?: RunnerHealth;
-  healthReceivedAt?: string;
-  update?: RunnerUpdateView;
-  automaticUpdates?: boolean;
-  /** The runner's engines as last reported: live online, last known offline. */
-  engines?: EngineInventoryEntry[];
-  /** Management actions this runner takes. */
-  actions?: Array<"rename" | "revoke">;
-  /**
-   * What the runner last reported beside its engines, stored by the server:
-   * screens render from it instead of asking the runner when they open.
-   */
-  lastKnown?: {
-    engineStatus?: import("@/hooks/use-engines").EngineStatus[];
-    plugins?: import("@dispatch/runner-protocol/plugin-engines").PluginStatus[];
-    github?: import("@dispatch/runner-protocol").GitHubStatus;
-    reportedAt?: string;
-  };
-};
+export type { RunnerStatus } from "@dispatch/shared";
+export type Runner = import("@dispatch/shared").RunnerView;
 
 export type RunnerPairing = { id: string; command: string; expiresAt: string };
 
@@ -48,7 +17,7 @@ export const runnerInstallerQueryKey = ["runner-installer"] as const;
  * The wanted build is cached for minutes and follows Dispatch's build. Read
  * it again when what is shown beside it moves, or Dispatch's version does.
  */
-export function useWantedBuildRefresh({ health, update, kind }: Runner) {
+export function useWantedBuildRefresh({ health, update }: Runner) {
   const queryClient = useQueryClient();
   const shown = JSON.stringify([
     health?.version,
@@ -58,12 +27,12 @@ export function useWantedBuildRefresh({ health, update, kind }: Runner) {
     update?.result,
   ]);
   useEffect(() => {
-    if (kind === "local") return;
+    if (update?.mode === "with-dispatch") return;
     const refresh = () =>
       void queryClient.invalidateQueries({ queryKey: runnerInstallerQueryKey });
     refresh();
     return subscribeServerVersion(refresh);
-  }, [queryClient, shown, kind]);
+  }, [queryClient, shown, update?.mode]);
 }
 
 export function useRunners(

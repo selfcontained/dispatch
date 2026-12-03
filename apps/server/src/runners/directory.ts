@@ -62,8 +62,15 @@ export interface CheckoutDirectory extends Runners {
   managementList(includeCleared?: boolean): Promise<
     Array<
       import("../agents/remote/service.js").RunnerSummary & {
-        kind?: "local" | "enrolled";
-        engineScope: import("@dispatch/runner-protocol/engine-management").EngineScope;
+        isDefault: boolean;
+        capabilities: {
+          revoke: boolean;
+          rename: boolean;
+          ideOpen: boolean;
+          repositoryPicker: boolean;
+        };
+        updateMode: "self" | "with-dispatch";
+        engineScope: import("@dispatch/shared").EngineScope;
         launchFields: Record<string, string>;
       }
     >
@@ -79,6 +86,11 @@ const localDescription: RunnerDescription = {
   engines: [],
   capabilities: {
     sources: { directory: true, repository: true, defaultBaseBranch: "" },
+    repositoryPicker: true,
+    revoke: false,
+    rename: false,
+    ideOpen: true,
+    updateMode: "with-dispatch",
   },
 };
 
@@ -158,12 +170,12 @@ export function runnerDirectory(
     async managementList(includeCleared = false) {
       const entries = [
         {
-          id: "local",
+          id: runnerIdToWire(LOCAL_RUNNER_ID),
+          isDefault: true,
           status:
             "offline" as import("../agents/remote/service.js").RunnerStatus,
           name: "Local",
-          kind: "local" as const,
-          engineScope: { kind: "local" as const },
+          engineScope: { runnerId: runnerIdToWire(LOCAL_RUNNER_ID) },
           launchFields: {},
           engineManagement: true as const,
           engineCapabilities: true as const,
@@ -172,12 +184,31 @@ export function runnerDirectory(
         },
         ...((await remote?.list(includeCleared)) ?? []).map((runner) => ({
           ...runner,
-          engineScope: { kind: "runner" as const, runnerId: runner.id },
+          isDefault: false,
+          engineScope: { runnerId: runner.id },
           launchFields: { runner: runner.id },
         })),
       ];
       return Promise.all(
-        entries.map(async (entry) => {
+        entries.map(async (raw) => {
+          const description = this.for(
+            placementOf(runnerIdFromWire(raw.id))
+          ).describe();
+          const advertised = description.capabilities;
+          const entry = {
+            ...raw,
+            capabilities: {
+              revoke: raw.status !== "revoked" && (advertised.revoke ?? true),
+              rename: raw.status !== "revoked" && (advertised.rename ?? true),
+              ideOpen: advertised.ideOpen ?? false,
+              repositoryPicker:
+                advertised.repositoryPicker ?? raw.repositoryPicker ?? false,
+            },
+            updateMode:
+              advertised.updateMode === "with-dispatch"
+                ? ("with-dispatch" as const)
+                : ("self" as const),
+          };
           if (entry.status === "pending" || entry.status === "revoked")
             return entry;
           const runner = this.for(placementOf(runnerIdFromWire(entry.id)));

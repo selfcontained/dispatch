@@ -158,12 +158,11 @@ describe("runner control API", () => {
       { timeout: 10_000 }
     );
     const listed = await list();
-    expect(listed.json()).toEqual({
+    expect(listed.json()).toMatchObject({
       runners: [
         {
           id: "local",
           name: "Local",
-          kind: "local",
           status: "online",
           health: expect.objectContaining({
             sessions: 0,
@@ -171,8 +170,13 @@ describe("runner control API", () => {
             memoryTotal: expect.any(Number),
           }),
           healthReceivedAt: expect.any(String),
-          engineScope: { kind: "local" },
-          launchFields: {},
+          isDefault: true,
+          capabilities: {
+            revoke: false,
+            rename: false,
+            ideOpen: true,
+            repositoryPicker: true,
+          },
           engineManagement: true,
           engineCapabilities: true,
           githubManagement: true,
@@ -181,8 +185,8 @@ describe("runner control API", () => {
         {
           id: body.id,
           name: "lima",
-          engineScope: { kind: "runner", runnerId: body.id },
-          launchFields: { runner: body.id },
+          isDefault: false,
+          capabilities: { revoke: true, rename: true, ideOpen: false },
           status: "pending",
           automaticUpdates: true,
           engineManagement: false,

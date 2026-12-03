@@ -1,5 +1,5 @@
 import type { GitContext as AgentGitContext } from "@dispatch/runner-protocol/git-context";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+import type { EngineScope } from "./runner-view.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
 import type { Effort } from "./agent-types.js";
 import type { AgentInputState } from "./conversation-delivery.js";
@@ -73,10 +73,9 @@ export type AgentRecord = {
   /** Runner directory identity, supplied by the client projection. */
   runnerId?: string;
   /**
-   * The checkout is on the machine Dispatch serves from, so a desktop there
-   * can open it (Open in IDE). Supplied by the client projection.
+   * Whether the runner advertises IDE launch availability for this checkout.
    */
-  checkoutOnServerHost?: boolean;
+  ideOpen?: boolean;
   cwd: string;
   /** Directory requested at creation, before any managed worktree changed cwd. */
   launchCwd?: string | null;

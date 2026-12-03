@@ -97,8 +97,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
     });
     try {
       const query = new URLSearchParams({
-        scope: scope.kind,
-        ...(scope.kind === "runner" ? { runnerId: scope.runnerId } : {}),
+        runnerId: scope.kind === "local" ? "local" : scope.runnerId,
       });
       for (const route of ["status", "auth", "plugins"]) {
         expect(
@@ -150,7 +149,12 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
         const response = await app.inject({
           method: "POST",
           url: "/api/v1/engine-management/operations",
-          payload: { scope, operation },
+          payload: {
+            scope: {
+              runnerId: scope.kind === "local" ? "local" : scope.runnerId,
+            },
+            operation,
+          },
         });
         expect(response.statusCode).toBe(200);
         expect(response.json().ack.ok).toBe(true);

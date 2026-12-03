@@ -39,6 +39,11 @@ export const runnerDescription = object({
   engines: array(string),
   capabilities: object({
     selfUpdate: optional(selfUpdateCapability),
+    repositoryPicker: optional(boolean),
+    revoke: optional(boolean),
+    rename: optional(boolean),
+    ideOpen: optional(boolean),
+    updateMode: optional(string),
     sources: optional(
       object({
         directory: boolean,

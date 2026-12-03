@@ -50,6 +50,13 @@ const status = {
 
 /** The same runner, Local or enrolled: only its ID differs. */
 const runner = (id: string, online: boolean): Runner => ({
+  isDefault: true,
+  capabilities: {
+    revoke: true,
+    rename: true,
+    repositoryPicker: true,
+    ideOpen: true,
+  },
   id,
   name: "Studio",
   status: online ? "online" : "offline",
@@ -92,7 +99,7 @@ const runnerReads = () =>
     .mock.calls.map(([url]) => String(url))
     .filter((url) => /engine-management|\/github/.test(url));
 
-describe.each(["local", "rnr_ubu"])("runner %s", (id) => {
+describe.each(["fixture-default", "rnr_ubu"])("runner %s", (id) => {
   it("shows its last-known engines and account offline, actions in place but disabled", () => {
     vi.mocked(api).mockReturnValue(new Promise(() => {}));
     show(<RunnerDetail runner={runner(id, false)} />);

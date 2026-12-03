@@ -181,7 +181,7 @@ it("does not carry personas or preferences from the previous folder while the ne
   );
 });
 
-it.each(["scope=local", "scope=runner&runnerId=r1"])(
+it.each(["runnerId=fixture-default", "runnerId=r1"])(
   "refreshes launch models after scoped engine metadata changes: %s",
   async (scope) => {
     request.mockResolvedValue({

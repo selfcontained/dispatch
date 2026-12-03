@@ -452,12 +452,7 @@ export function scopedEngineCalls(
   };
 }
 
-/** The legacy local identity is an alias of the controller runner. */
-export function engineScopeForRunner(runnerId: string): EngineScope {
-  return runnerId === runnerIdToWire(LOCAL_RUNNER_ID)
-    ? { kind: "local" }
-    : { kind: "runner", runnerId };
-}
+export { engineScopeForRunner } from "./placement.js";
 
 /** Bootstrap metadata: the child must know which server executable mode starts hosts. */
 function serverHostCommand(): string[] {

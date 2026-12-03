@@ -128,17 +128,22 @@ describe("runner update routes", () => {
     expect(updates.forceUpdate).not.toHaveBeenCalled();
   });
 
-  it("adds update state only where there is any", async () => {
+  it("reports a uniform update mode and optional availability", async () => {
     const { app } = await routes();
     const { runners } = (await app.inject("/api/v1/runners")).json();
-    expect(runners).toEqual([
+    expect(runners).toMatchObject([
       {
         ...runner("capable", "online"),
-        update: { available: { version: "1.2.3", action: "update" } },
+        update: {
+          mode: "self",
+          available: { version: "1.2.3", action: "update" },
+        },
       },
-      runner("plain", "online"),
-      runner("gone", "revoked"),
+      { ...runner("plain", "online"), update: { mode: "self" } },
+      { ...runner("gone", "revoked"), update: { mode: "self" } },
     ]);
+    expect(runners[1].update).not.toHaveProperty("available");
+    expect(runners[2].capabilities.revoke).toBe(false);
   });
 });
 
@@ -189,8 +194,15 @@ describe("runner management routes", () => {
             id: "local",
             name: "Local",
             status: "online",
-            kind: "local",
-            engineScope: { kind: "local" },
+            isDefault: true,
+            capabilities: {
+              revoke: false,
+              rename: false,
+              ideOpen: true,
+              repositoryPicker: true,
+            },
+            updateMode: "with-dispatch",
+            engineScope: { runnerId: "local" },
             launchFields: {},
             engineManagement: true,
             githubManagement: true,
@@ -204,6 +216,6 @@ describe("runner management routes", () => {
       id: "local",
       engines: entries,
     });
-    expect(reply.json().runners[0].actions).toBeUndefined();
+    expect(reply.json().runners[0].actions).toEqual([]);
   });
 });

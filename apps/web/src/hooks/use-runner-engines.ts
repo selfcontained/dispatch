@@ -1,6 +1,6 @@
 import { pluginStatusKey } from "@/hooks/use-plugin-status";
 import { providerPlansKey, useProviderPlans } from "@/hooks/use-agent-usage";
-import type { RunnerEngine } from "@dispatch/runner-protocol";
+import type { RunnerEngine } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -10,7 +10,7 @@ import {
   type EngineOperation,
   type EngineOperationAck,
   type EngineScope,
-} from "@dispatch/runner-protocol/engine-management";
+} from "@dispatch/shared";
 
 import type { EngineUpdateOperation } from "@/hooks/use-engines";
 import { engineStatusKey } from "@/hooks/use-engines";
@@ -26,7 +26,7 @@ import { api } from "@/lib/api";
  * - `POST /api/v1/engine-management/operations` with `{ scope, operation }`
  *   body → `{ ack }`
  *
- * where the scope query is `scope=local` or `scope=runner&runnerId=<id>`.
+ * where the scope query is `runnerId=<opaque-id>`.
  * Both routes back onto `EngineManager`
  * (`apps/server/src/agents/remote/engine-manager.ts`).
  */
@@ -53,7 +53,7 @@ function hasPendingWork(
 export function useRunnerEngineInventory(scope: EngineScope, enabled = true) {
   return useQuery<{ entries: EngineInventoryEntry[] | null }>({
     queryKey: runnerEnginesKey(scope),
-    enabled,
+    enabled: enabled && !!scope.runnerId,
     queryFn: () =>
       api(`/api/v1/engine-management/inventory?${scopeQuery(scope)}`),
     refetchInterval: (query) =>
@@ -74,10 +74,10 @@ export function useEnginesRefreshAfterUpdate(
     if (!updating) return;
     return () => {
       for (const queryKey of [
-        runnerEnginesKey({ kind: "runner", runnerId }),
-        pluginStatusKey({ kind: "runner", runnerId }),
-        providerPlansKey({ kind: "runner", runnerId }),
-        engineStatusKey({ kind: "runner", runnerId }),
+        runnerEnginesKey({ runnerId }),
+        pluginStatusKey({ runnerId }),
+        providerPlansKey({ runnerId }),
+        engineStatusKey({ runnerId }),
       ])
         void queryClient.invalidateQueries({ queryKey });
     };

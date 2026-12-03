@@ -1192,7 +1192,7 @@ describe("AgentCardActions and child agents", () => {
     ).not.toBeNull();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
-    rerender({ agent: makeAgent({ checkoutOnServerHost: false }) });
+    rerender({ agent: makeAgent({ ideOpen: false }) });
     await openActions();
     expect(
       screen

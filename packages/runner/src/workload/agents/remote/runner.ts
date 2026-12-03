@@ -953,6 +953,11 @@ export async function runRemoteRunner(
                   engines: [],
                   capabilities: {
                     ...(advert && { selfUpdate: advert }),
+                    repositoryPicker: true,
+                    revoke: true,
+                    rename: true,
+                    ideOpen: false,
+                    updateMode: "self",
                     sources: {
                       directory: false,
                       repository: true,

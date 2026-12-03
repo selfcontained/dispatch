@@ -59,6 +59,7 @@ export type RunnerUpdateResultReason =
 
 /** A runner's controller-driven update, as the runner list reports it. */
 export type RunnerUpdateView = {
+  mode?: "self" | "with-dispatch";
   /** An update Dispatch can run now, and the action that starts it. */
   available?: { version: string; action: RunnerUpdateAction };
   attempt?: {

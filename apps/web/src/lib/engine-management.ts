@@ -3,13 +3,11 @@ import type {
   EngineOperationAck,
   EngineCapabilityOperation,
   EngineCapabilityResult,
-} from "@dispatch/runner-protocol/engine-management";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-export const LOCAL_ENGINE_SCOPE: EngineScope = { kind: "local" };
+} from "@dispatch/shared";
+import type { EngineScope } from "@dispatch/shared";
+/** Serialize only the opaque runner destination. */
 export function engineScopeQuery(scope: EngineScope): string {
-  const params = new URLSearchParams({ scope: scope.kind });
-  if (scope.kind === "runner") params.set("runnerId", scope.runnerId);
-  return params.toString();
+  return new URLSearchParams({ runnerId: scope.runnerId }).toString();
 }
 
 export async function runnerEngineCapability<
@@ -19,15 +17,14 @@ export async function runnerEngineCapability<
   operation: EngineCapabilityOperation,
   type: T
 ): Promise<Extract<EngineCapabilityResult, { type: T }>> {
+  if (!(typeof runnerId === "string" ? runnerId : runnerId.runnerId))
+    throw new Error("Select a runner first.");
   const { ack } = await api<{ ack: EngineOperationAck }>(
     "/api/v1/engine-management/operations",
     {
       method: "POST",
       body: JSON.stringify({
-        scope:
-          typeof runnerId === "string"
-            ? { kind: "runner", runnerId }
-            : runnerId,
+        scope: typeof runnerId === "string" ? { runnerId } : runnerId,
         operation,
       }),
     }
@@ -40,11 +37,12 @@ export async function runnerEngineCapability<
 
 /** Open a runner's settings, or one engine's page on it (and its sign-in). */
 export function runnerEngineSettingsPath(
-  scope: EngineScope = LOCAL_ENGINE_SCOPE,
+  scope?: EngineScope,
   engine?: string,
   signIn = false
 ): string {
-  const runner = scope.kind === "local" ? "local" : scope.runnerId;
+  if (!scope?.runnerId) return "/settings/runners";
+  const runner = scope.runnerId;
   return engineSettingsPath(runner, engine, signIn);
 }
 

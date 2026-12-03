@@ -243,6 +243,11 @@ export async function runLocalRunner(
     engines: message.config.engines,
     capabilities: {
       sources: { directory: true, repository: true, defaultBaseBranch: "" },
+      repositoryPicker: true,
+      revoke: false,
+      rename: false,
+      ideOpen: true,
+      updateMode: "with-dispatch",
     },
   };
   const extra = options.handlers?.(message, fence!);

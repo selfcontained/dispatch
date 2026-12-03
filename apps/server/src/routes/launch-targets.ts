@@ -43,7 +43,7 @@ type Target = {
     repository: boolean;
     defaultBaseBranch: string;
   };
-  engineScope: import("@dispatch/runner-protocol/engine-management").EngineScope;
+  engineScope: import("@dispatch/shared").EngineScope;
   launchFields: Record<string, string>;
   modelReports: "availability" | "history";
   status: string;
@@ -137,7 +137,7 @@ export async function registerLaunchTargetRoutes(
           id: entry.id,
           name: entry.name,
           status: "status" in entry ? entry.status : "online",
-          engineScope: entry.engineScope,
+          engineScope: { runnerId: entry.id },
           launchFields: entry.launchFields,
           modelReports: runner.settings.modelReports,
           sources,
@@ -448,7 +448,7 @@ export async function registerLaunchTargetRoutes(
     let engine = q.agentType ?? settings.enabledAgentTypes[0] ?? "claude";
     const inventory = await read<{ entries: EngineOption[] | null }>(
       request,
-      `/api/v1/engine-management/inventory?${query({ scope: target.engineScope.kind, ...(target.engineScope.kind === "runner" && { runnerId: target.engineScope.runnerId }) })}`
+      `/api/v1/engine-management/inventory?${query({ runnerId: target.engineScope.runnerId })}`
     );
     const engines = inventory;
     const engineOptions = inventory.entries;

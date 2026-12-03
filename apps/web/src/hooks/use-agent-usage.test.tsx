@@ -25,7 +25,10 @@ const stored: ProviderPlansResponse = {
 
 // The persisted atom reads storage when the hooks' module loads, so seed it
 // first.
-window.localStorage.setItem("dispatch:usage-plans", JSON.stringify(stored));
+window.localStorage.setItem(
+  "dispatch:usage-plans:fixture-default",
+  JSON.stringify(stored)
+);
 const { useProviderPlans } = await import("./use-agent-usage");
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -47,7 +50,8 @@ describe("useProviderPlans", () => {
       ack: { ok: true, capability: { type: "provider_usage", usage: fresh } },
     });
     const { result, rerender } = renderHook(
-      ({ enabled }) => useProviderPlans(enabled),
+      ({ enabled }) =>
+        useProviderPlans(enabled, { runnerId: "fixture-default" }),
       { wrapper, initialProps: { enabled: false } }
     );
     expect(result.current.data).toEqual(stored);
@@ -60,24 +64,31 @@ describe("useProviderPlans", () => {
       {
         method: "POST",
         body: JSON.stringify({
-          scope: { kind: "local" },
+          scope: { runnerId: "fixture-default" },
           operation: { type: "provider_usage" },
         }),
       }
     );
     expect(
-      JSON.parse(window.localStorage.getItem("dispatch:usage-plans")!)
+      JSON.parse(
+        window.localStorage.getItem("dispatch:usage-plans:fixture-default")!
+      )
     ).toEqual(fresh);
   });
 
   it("keeps the last answer on screen when the refetch fails", async () => {
     apiMock.mockRejectedValue(new Error("offline"));
-    const { result } = renderHook(() => useProviderPlans(true), { wrapper });
+    const { result } = renderHook(
+      () => useProviderPlans(true, { runnerId: "fixture-default" }),
+      { wrapper }
+    );
     await waitFor(() => expect(result.current.error?.message).toBe("offline"));
     expect(result.current.data?.providers[0]?.engine).toBe("codex");
   });
-  it("never seeds or persists an enrolled report in Local's saved cache", async () => {
-    const localBefore = window.localStorage.getItem("dispatch:usage-plans");
+  it("keeps each runner's saved report isolated", async () => {
+    const localBefore = window.localStorage.getItem(
+      "dispatch:usage-plans:fixture-default"
+    );
     const report = {
       ...stored,
       checkedAt: "2026-09-24T13:00:00Z",
@@ -87,18 +98,16 @@ describe("useProviderPlans", () => {
       ack: { ok: true, capability: { type: "provider_usage", usage: report } },
     });
     const { result, rerender } = renderHook(
-      ({ enabled }) =>
-        useProviderPlans(enabled, { kind: "runner", runnerId: "r1" }),
+      ({ enabled }) => useProviderPlans(enabled, { runnerId: "r1" }),
       { wrapper, initialProps: { enabled: false } }
     );
     expect(result.current.data).toBeUndefined();
     rerender({ enabled: true });
     await waitFor(() => expect(result.current.data).toEqual(report));
-    expect(window.localStorage.getItem("dispatch:usage-plans")).toBe(
-      localBefore
-    );
+    expect(
+      window.localStorage.getItem("dispatch:usage-plans:fixture-default")
+    ).toBe(localBefore);
     expect(JSON.parse(String(apiMock.mock.calls[0]![1]!.body)).scope).toEqual({
-      kind: "runner",
       runnerId: "r1",
     });
   });

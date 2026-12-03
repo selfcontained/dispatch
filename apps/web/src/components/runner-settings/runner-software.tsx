@@ -262,31 +262,33 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             </div>
           ) : null}
         </Row>
-        {runner.automaticUpdates !== undefined && (
-          <label className="flex min-h-14 cursor-pointer items-center justify-between gap-3 px-3 py-2.5 hover:bg-surface-hover">
-            <span className="min-w-0">
-              <span className="block text-body-md font-medium">
-                Update automatically
+        {runner.status !== "revoked" &&
+          runner.update?.mode !== "with-dispatch" &&
+          runner.automaticUpdates !== undefined && (
+            <label className="flex min-h-14 cursor-pointer items-center justify-between gap-3 px-3 py-2.5 hover:bg-surface-hover">
+              <span className="min-w-0">
+                <span className="block text-body-md font-medium">
+                  Update automatically
+                </span>
+                <span
+                  className={
+                    policy.error
+                      ? "block text-body-sm text-danger"
+                      : "block text-body-sm text-muted-foreground"
+                  }
+                >
+                  {policy.error
+                    ? policy.error.message
+                    : `Installs new builds when agents on ${runner.name} are idle`}
+                </span>
               </span>
-              <span
-                className={
-                  policy.error
-                    ? "block text-body-sm text-danger"
-                    : "block text-body-sm text-muted-foreground"
-                }
-              >
-                {policy.error
-                  ? policy.error.message
-                  : `Installs new builds when agents on ${runner.name} are idle`}
-              </span>
-            </span>
-            <Switch
-              checked={runner.automaticUpdates}
-              disabled={policy.isPending}
-              onCheckedChange={(automatic) => policy.mutate(automatic)}
-            />
-          </label>
-        )}
+              <Switch
+                checked={runner.automaticUpdates}
+                disabled={policy.isPending}
+                onCheckedChange={(automatic) => policy.mutate(automatic)}
+              />
+            </label>
+          )}
       </RowList>
       <ConfirmDialog
         open={confirmNow}

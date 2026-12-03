@@ -67,10 +67,10 @@ function mount(
     if (url.endsWith("/config")) return { running: false, options: [] };
     return { models: {} };
   });
-  const client = new QueryClient({
+  const client = runnerQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  client.setQueryData(["usage-plans", "scope=local"], {
+  client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
     checkedAt: new Date().toISOString(),
     providers,
   });
@@ -212,3 +212,15 @@ describe("capacity presentation", () => {
     );
   });
 });
+
+function runnerQueryClient(
+  options?: ConstructorParameters<typeof QueryClient>[0]
+) {
+  const client = new QueryClient(options);
+  client.setQueryDefaults(["runners"], { staleTime: Infinity });
+  client.setQueryData(
+    ["runners"],
+    [{ id: "fixture-default", name: "Default", isDefault: true }]
+  );
+  return client;
+}

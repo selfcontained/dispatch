@@ -583,8 +583,8 @@ describe("TurnEntryView", () => {
       const fetch = vi.fn();
       vi.stubGlobal("fetch", fetch);
       const engineScope = runnerId
-        ? { kind: "runner" as const, runnerId }
-        : { kind: "local" as const };
+        ? { runnerId }
+        : { runnerId: "fixture-default" };
       renderTurn(
         turn({
           agentId: peer ? "agt_child" : AGENT_ID,
@@ -612,7 +612,7 @@ describe("TurnEntryView", () => {
           .getByRole("link", { name: "Sign in on runner" })
           .getAttribute("href")
       ).toBe(
-        `/settings/runners?runner=${runnerId ?? "local"}&engine=claude&signin=1`
+        `/settings/runners?runner=${runnerId ?? "fixture-default"}&engine=claude&signin=1`
       );
       expect(screen.queryByTestId("engine-sign-in-start")).toBeNull();
       expect(

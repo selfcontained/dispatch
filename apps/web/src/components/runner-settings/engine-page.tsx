@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
-import { ENGINE_INSTALL_COMMANDS } from "@dispatch/runner-protocol/engine-management";
+import { ENGINE_INSTALL_COMMANDS } from "@dispatch/shared";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { EngineSignIn } from "@/components/app/engine-sign-in";

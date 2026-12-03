@@ -10,11 +10,8 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  RUNNER_ENGINES,
-  type EngineScope,
-} from "@dispatch/runner-protocol/engine-management";
-import { PLUGIN_ENGINES } from "@dispatch/runner-protocol/plugin-engines";
+import { RUNNER_ENGINES, type EngineScope } from "@dispatch/shared";
+import { PLUGIN_ENGINES } from "@dispatch/shared";
 import { EnginePage } from "@/components/runner-settings/engine-page";
 import type { Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
@@ -27,8 +24,8 @@ afterEach(() => {
   vi.mocked(api).mockReset();
 });
 const scopes: EngineScope[] = [
-  { kind: "local" },
-  { kind: "runner", runnerId: "r1" },
+  { runnerId: "fixture-default" },
+  { runnerId: "r1" },
 ];
 const plugin = {
   agentType: "claude",
@@ -39,10 +36,16 @@ const plugin = {
   updateAvailable: true,
 };
 const runnerFor = (scope: EngineScope): Runner => ({
-  id: scope.kind === "local" ? "local" : scope.runnerId,
+  isDefault: true,
+  capabilities: {
+    revoke: true,
+    rename: true,
+    repositoryPicker: true,
+    ideOpen: true,
+  },
+  id: scope.runnerId,
   name: "Machine",
   status: "online",
-  engineScope: scope,
   engineManagement: true,
   engineCapabilities: true,
 });
@@ -126,10 +129,8 @@ it.each(scopes)("keeps settings actions on the $kind scope", async (scope) => {
     }
     const parsed = new URL(url, "http://localhost");
     expect(parsed.pathname.startsWith("/api/v1/engine-management/")).toBe(true);
-    expect(parsed.searchParams.get("scope")).toBe(scope.kind);
-    expect(parsed.searchParams.get("runnerId")).toBe(
-      scope.kind === "runner" ? scope.runnerId : null
-    );
+    expect(parsed.searchParams.has("scope")).toBe(false);
+    expect(parsed.searchParams.get("runnerId")).toBe(scope.runnerId);
     if (parsed.pathname.endsWith("/inventory"))
       return {
         entries: [
@@ -176,7 +177,7 @@ it.each(scopes)(
     vi.mocked(api).mockImplementation(async (url, init) => {
       if (init?.method === "POST") return { ack: { ok: true } };
       const parsed = new URL(url, "http://localhost");
-      expect(parsed.searchParams.get("scope")).toBe(scope.kind);
+      expect(parsed.searchParams.has("scope")).toBe(false);
       if (parsed.pathname.endsWith("/inventory"))
         return {
           entries: [
@@ -226,7 +227,7 @@ const LABELS: Record<string, string> = {
   antigravity: "Antigravity",
 };
 const pluginCases = scopes.flatMap((scope) =>
-  RUNNER_ENGINES.map((engine) => ({ scope, engine, kind: scope.kind }))
+  RUNNER_ENGINES.map((engine) => ({ scope, engine, kind: scope.runnerId }))
 );
 
 // A new engine either has a plugin, and then every runner offers its

@@ -1,7 +1,4 @@
-import {
-  placementOf,
-  runnerIdFromWire,
-} from "@dispatch/runner-protocol/contract";
+import type { AgentRecord } from "@dispatch/shared";
 import { localAgentPlacement } from "@/test-utils/__fixtures__/agent-placement";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -130,7 +127,7 @@ describe("PersonaLauncher", () => {
     renderLauncher({
       ...agent,
       cwd: "/srv/linux/checkout",
-      placement: placementOf(runnerIdFromWire(runnerId)),
+      placement: { runner: runnerId } as unknown as AgentRecord["placement"],
       workspacePath: "/remote/repo",
       reviewAgentType: "claude",
     });

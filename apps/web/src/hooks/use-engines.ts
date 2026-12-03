@@ -1,69 +1,29 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { LOCAL_ENGINE_SCOPE, engineScopeQuery } from "@/lib/engine-management";
+import type { EngineScope } from "@dispatch/shared";
+import { engineScopeQuery } from "@/lib/engine-management";
 
 export const engineStatusKey = (scope: EngineScope) =>
   ["engine-status", engineScopeQuery(scope)] as const;
 
-export type EngineUpdateOperation = {
-  id: string;
-  engineId: string;
-  action?: "install" | "update";
-  status: "running" | "succeeded" | "failed" | "interrupted";
-  phase: "starting" | "refreshing" | "updating" | "complete";
-  message: string;
-  output: string;
-  startedAt: string;
-  updatedAt: string;
-  finishedAt: string | null;
-  retryBlocked: boolean;
-};
-
-/**
- * An engine Dispatch can drive and whether this machine has its CLI. The
- * ACP adapters ship inside the Dispatch binary, so the CLI is the only
- * thing that can be missing, and it is the person's to install and sign
- * into. Read so a picker can say so before anyone launches an agent.
- */
-export type EngineStatus = {
-  id: string;
-  label: string;
-  installed: boolean;
-  signedIn?: boolean | null;
-  path: string | null;
-  /** The CLI's own `--version`, reduced to the number; null when unknown. */
-  version?: string | null;
-  compatibilityError?: string;
-  install: string;
-  update?: {
-    realPath: string | null;
-    source: string;
-    packageChannel?: string;
-    migrationWarning?: string;
-    canUpdate: boolean;
-    reason: string;
-    command: string;
-    latestVersion: string | null;
-    latestPending: boolean;
-    available: boolean;
-    operation?: EngineUpdateOperation | null;
-  };
-};
+export type { EngineUpdateOperation, EngineStatus } from "@dispatch/shared";
+import type { EngineStatus } from "@dispatch/shared";
 
 export function useEngines(
   enabled = true,
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
+  requestedScope?: EngineScope
 ): {
   engines: EngineStatus[];
   /** Absent while the check is in flight, so nothing reads as missing yet. */
   loaded: boolean;
 } {
+  const scope = useDefaultEngineScope(requestedScope);
   const { data } = useQuery<{ engines: EngineStatus[] }>({
     queryKey: engineStatusKey(scope),
-    enabled,
+    enabled: enabled && !!scope.runnerId,
     queryFn: () =>
       api(`/api/v1/engine-management/status?${engineScopeQuery(scope)}`),
     staleTime: 60_000,

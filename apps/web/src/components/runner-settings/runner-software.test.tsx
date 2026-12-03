@@ -54,6 +54,13 @@ const runner = (
   update?: RunnerUpdateView,
   status: Runner["status"] = "online"
 ): Runner => ({
+  isDefault: true,
+  capabilities: {
+    revoke: true,
+    rename: true,
+    repositoryPicker: true,
+    ideOpen: true,
+  },
   id: "rnr/one",
   name: "Build machine",
   status,

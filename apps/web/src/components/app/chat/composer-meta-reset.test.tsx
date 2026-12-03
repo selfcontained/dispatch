@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ProviderPlan } from "@dispatch/shared";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+import type { EngineScope } from "@dispatch/shared";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -49,10 +49,10 @@ const plan: ProviderPlan = {
 };
 
 function renderButton(providerPlan = plan) {
-  const client = new QueryClient({
+  const client = runnerQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  client.setQueryData(["usage-plans", "scope=local"], {
+  client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
     providers: [providerPlan],
     codexResetAccount: "account",
   });
@@ -228,7 +228,7 @@ describe("UseResetButton", () => {
       expect.objectContaining({ method: "POST" })
     );
     expect(JSON.parse(String(apiMock.mock.calls[0]![1]!.body))).toMatchObject({
-      scope: { kind: "local" },
+      scope: { runnerId: "fixture-default" },
       operation: { type: "codex_reset", account: "account" },
     });
 
@@ -304,7 +304,7 @@ describe("Codex expiry reminder", () => {
         ? { entries: [{ id: "codex", installed: true, signedIn: true }] }
         : answer
     );
-    const client = new QueryClient({
+    const client = runnerQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
@@ -357,7 +357,8 @@ describe("Codex expiry reminder", () => {
     expect(
       apiMock.mock.calls.every(
         ([url, init]) =>
-          url === "/api/v1/engine-management/inventory?scope=local" ||
+          url ===
+            "/api/v1/engine-management/inventory?runnerId=fixture-default" ||
           (url === "/api/v1/engine-management/operations" &&
             JSON.parse(String(init?.body)).operation.type === "provider_usage")
       )
@@ -377,7 +378,7 @@ function LocationProbe() {
 describe("the usage chip on a runner agent", () => {
   async function openRunnerChip(
     entries: object[],
-    scope: EngineScope = { kind: "runner", runnerId: "runner-1" }
+    scope: EngineScope = { runnerId: "runner-1" }
   ) {
     apiMock.mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v1/engine-management/inventory"))
@@ -401,9 +402,9 @@ describe("the usage chip on a runner agent", () => {
     } as unknown as Parameters<typeof ComposerMeta>[0]["agent"];
     render(
       <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
+        client={runnerQueryClient({
+          defaultOptions: { queries: { retry: false } },
+        })}
       >
         <MemoryRouter>
           <LocationProbe />
@@ -444,13 +445,13 @@ describe("the usage chip on a runner agent", () => {
     expect(calls.length).toBeGreaterThan(0);
     for (const [, init] of calls)
       expect(JSON.parse(String(init?.body))).toEqual({
-        scope: { kind: "runner", runnerId: "runner-1" },
+        scope: { runnerId: "runner-1" },
         operation: { type: "provider_usage" },
       });
   });
   it.each<EngineScope>([
-    { kind: "local" },
-    { kind: "runner", runnerId: "runner-1" },
+    { runnerId: "fixture-default" },
+    { runnerId: "runner-1" },
   ])(
     "opens the $kind runner settings from unconfigured chat usage",
     async (scope) => {
@@ -464,7 +465,7 @@ describe("the usage chip on a runner agent", () => {
       const link = await screen.findByRole("link", {
         name: "Set up Claude or Codex",
       });
-      const runnerId = scope.kind === "local" ? "local" : scope.runnerId;
+      const runnerId = scope.runnerId;
       const destination = `/settings/runners?runner=${runnerId}`;
       expect(link.getAttribute("href")).toBe(destination);
       expect(screen.queryByTestId("usage-plan-codex")).toBeNull();
@@ -475,10 +476,8 @@ describe("the usage chip on a runner agent", () => {
       for (const [url, init] of apiMock.mock.calls) {
         if (url.startsWith("/api/v1/engine-management/inventory")) {
           const query = new URL(url, "http://fixture").searchParams;
-          expect(query.get("scope")).toBe(scope.kind);
-          expect(query.get("runnerId")).toBe(
-            scope.kind === "runner" ? runnerId : null
-          );
+          expect(query.has("scope")).toBe(false);
+          expect(query.get("runnerId")).toBe(runnerId);
         }
         if (init?.method === "POST")
           expect(JSON.parse(String(init.body)).scope).toEqual(scope);
@@ -486,3 +485,15 @@ describe("the usage chip on a runner agent", () => {
     }
   );
 });
+
+function runnerQueryClient(
+  options?: ConstructorParameters<typeof QueryClient>[0]
+) {
+  const client = new QueryClient(options);
+  client.setQueryDefaults(["runners"], { staleTime: Infinity });
+  client.setQueryData(
+    ["runners"],
+    [{ id: "fixture-default", name: "Default", isDefault: true }]
+  );
+  return client;
+}

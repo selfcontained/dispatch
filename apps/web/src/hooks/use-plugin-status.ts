@@ -1,13 +1,14 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 import type {
   PluginEngine as PluginAgentType,
   PluginStatus,
-} from "@dispatch/runner-protocol/plugin-engines";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+} from "@dispatch/shared";
+import type { EngineScope } from "@dispatch/shared";
 
-import { engineScopeQuery, LOCAL_ENGINE_SCOPE } from "@/lib/engine-management";
+import { engineScopeQuery } from "@/lib/engine-management";
 import { runnerEngineCapability } from "@/lib/engine-management";
 import { toast } from "@/components/ui/toast";
 
@@ -26,17 +27,15 @@ export function hasPlugin(engine: string): engine is PluginAgentType {
 
 export const pluginStatusKey = (scope: EngineScope) =>
   ["plugin", "status", engineScopeQuery(scope)] as const;
-export const PLUGIN_STATUS_QUERY_KEY = pluginStatusKey(LOCAL_ENGINE_SCOPE);
+export const PLUGIN_STATUS_QUERY_KEY = ["plugin", "status"] as const;
 
 type PluginStatusResponse = { statuses: PluginStatus[] };
 
-export function usePluginStatus(
-  scope: EngineScope = LOCAL_ENGINE_SCOPE,
-  enabled = true
-) {
+export function usePluginStatus(requestedScope?: EngineScope, enabled = true) {
+  const scope = useDefaultEngineScope(requestedScope);
   return useQuery<PluginStatusResponse>({
     queryKey: pluginStatusKey(scope),
-    enabled,
+    enabled: enabled && !!scope.runnerId,
     queryFn: () =>
       api<PluginStatusResponse>(
         `/api/v1/engine-management/plugins?${engineScopeQuery(scope)}`
@@ -51,8 +50,9 @@ type UpdatePluginResponse = { status: PluginStatus };
 
 export function useUpdatePlugin(
   action: "update" | "install" = "update",
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
+  requestedScope?: EngineScope
 ) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation<UpdatePluginResponse, Error, PluginAgentType>({
     mutationFn: async (agentType) => {
@@ -110,9 +110,8 @@ export function useUpdatePlugin(
   });
 }
 
-export function useRefreshPluginStatus(
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
-) {
+export function useRefreshPluginStatus(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>

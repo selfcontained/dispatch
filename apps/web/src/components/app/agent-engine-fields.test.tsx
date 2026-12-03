@@ -148,7 +148,7 @@ beforeEach(() => {
         agentTypes: enabledAgentTypes,
         engineOptions: engines,
       };
-    if (path === "/api/v1/engine-management/status?scope=local")
+    if (path === "/api/v1/engine-management/status?runnerId=fixture-default")
       return { engines };
     if (path === "/api/v1/agent-models") return { models };
     return [];
@@ -174,7 +174,7 @@ const column = {
 } as unknown as TaskColumn;
 
 const renderHost = (host: "create" | "trigger") => {
-  const client = new QueryClient({
+  const client = runnerQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
@@ -290,3 +290,15 @@ it("keeps the Model field in Create Agent without a catalog", async () => {
   expect(trigger).toContain("grid-cols-[minmax(0,1fr)_4.75rem]");
   expect(trigger).toContain("/usr/local/bin/opencode");
 });
+
+function runnerQueryClient(
+  options?: ConstructorParameters<typeof QueryClient>[0]
+) {
+  const client = new QueryClient(options);
+  client.setQueryDefaults(["runners"], { staleTime: Infinity });
+  client.setQueryData(
+    ["runners"],
+    [{ id: "fixture-default", name: "Default", isDefault: true }]
+  );
+  return client;
+}

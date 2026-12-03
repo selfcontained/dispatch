@@ -1,3 +1,4 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -10,7 +11,7 @@ import type {
   EngineOperation,
   EngineScope,
   EngineOperationAck,
-} from "@dispatch/runner-protocol/engine-management";
+} from "@dispatch/shared";
 
 import { api } from "@/lib/api";
 import { runnerEnginesKey } from "@/hooks/use-runner-engines";
@@ -29,14 +30,16 @@ export function isLoginEngine(
   return type === "claude" || type === "codex" || type === "antigravity";
 }
 
-import { LOCAL_ENGINE_SCOPE, engineScopeQuery } from "@/lib/engine-management";
+import { engineScopeQuery } from "@/lib/engine-management";
 export const engineAuthKey = (scope: EngineScope) =>
   ["engine-auth", engineScopeQuery(scope)] as const;
 
 /** Whether each engine's CLI is signed in on the server, and as whom. */
-export function useEngineAuth(scope: EngineScope = LOCAL_ENGINE_SCOPE) {
+export function useEngineAuth(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   return useQuery<{ engines: EngineAuthStatus[] }>({
     queryKey: engineAuthKey(scope),
+    enabled: !!scope.runnerId,
     queryFn: () =>
       api(`/api/v1/engine-management/auth?${engineScopeQuery(scope)}`),
     staleTime: 30_000,
@@ -51,10 +54,7 @@ export function isLoginActive(login: EngineLogin | null | undefined): boolean {
   );
 }
 
-export function engineLoginKey(
-  engine: EngineLoginEngine,
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
-) {
+export function engineLoginKey(engine: EngineLoginEngine, scope: EngineScope) {
   return ["engine-login", engine, engineScopeQuery(scope)] as const;
 }
 
@@ -89,12 +89,14 @@ async function engineLoginRequest(
  */
 export function useEngineLogin(
   engine: EngineLoginEngine,
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
+  requestedScope?: EngineScope
 ) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   const key = engineLoginKey(engine, scope);
   const current = useQuery<{ login: EngineLogin | null }>({
     queryKey: key,
+    enabled: !!scope.runnerId,
     retry: false,
     queryFn: () =>
       engineLoginRequest(scope, engine, { type: "login_status", engine }),
@@ -138,10 +140,9 @@ export function useEngineLogin(
     onSuccess: set,
   });
   const succeeded = login?.status === "succeeded";
-  const runnerId = scope.kind === "runner" ? scope.runnerId : null;
+  const runnerId = scope.runnerId;
   useEffect(() => {
-    const scope: EngineScope =
-      runnerId === null ? LOCAL_ENGINE_SCOPE : { kind: "runner", runnerId };
+    const scope: EngineScope = { runnerId };
     if (succeeded) {
       void queryClient.invalidateQueries({ queryKey: runnerEnginesKey(scope) });
       void queryClient.invalidateQueries({ queryKey: engineAuthKey(scope) });

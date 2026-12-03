@@ -1,4 +1,4 @@
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
+import type { EngineScope } from "@dispatch/shared";
 import { useAtomValue } from "jotai";
 import { chatShowProgressTextAtom } from "@/lib/store";
 import { SystemEventEntry } from "./system-event-entry";

@@ -1,3 +1,4 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import type {
   AgentConfigResponse,
   AgentConfigUpdateRequest,
@@ -5,11 +6,12 @@ import type {
   ProviderPlansResponse,
 } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { atomFamily } from "jotai/utils";
 import { useAtom } from "jotai";
 import { useEffect } from "react";
 
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { LOCAL_ENGINE_SCOPE, engineScopeQuery } from "@/lib/engine-management";
+import type { EngineScope } from "@dispatch/shared";
+import { engineScopeQuery } from "@/lib/engine-management";
 import { runnerEngineCapability } from "@/lib/engine-management";
 import { createClientId } from "@/lib/client-id";
 import { api } from "@/lib/api";
@@ -40,16 +42,18 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
  * The last plans answer, kept across reloads so the usage popover opens on
  * it (with its age) instead of on placeholders that grow into the real rows.
  */
-const lastPlansAtom = atomWithLocalStorage<ProviderPlansResponse | null>(
-  "dispatch:usage-plans",
-  null,
-  {
-    validate: (value): value is ProviderPlansResponse | null =>
-      value === null ||
-      (isObject(value) &&
-        typeof value.checkedAt === "string" &&
-        Array.isArray(value.providers)),
-  }
+const lastPlansAtom = atomFamily((runnerId: string) =>
+  atomWithLocalStorage<ProviderPlansResponse | null>(
+    `dispatch:usage-plans:${runnerId}`,
+    null,
+    {
+      validate: (value): value is ProviderPlansResponse | null =>
+        value === null ||
+        (isObject(value) &&
+          typeof value.checkedAt === "string" &&
+          Array.isArray(value.providers)),
+    }
+  )
 );
 
 /**
@@ -112,7 +116,8 @@ export type CodexResetResult = {
  * Spend one of the Codex account's limit resets. Only ever sent from the
  * confirmed dialog; the plans are read again once it answers.
  */
-export function useConsumeCodexReset(scope: EngineScope = LOCAL_ENGINE_SCOPE) {
+export function useConsumeCodexReset(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation<CodexResetResult, Error, void>({
     mutationFn: async () => {
@@ -140,16 +145,16 @@ export function useConsumeCodexReset(scope: EngineScope = LOCAL_ENGINE_SCOPE) {
 /** How much of the subscription plans the engines' logins have used. */
 export function useProviderPlans(
   enabled: boolean,
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
+  requestedScope?: EngineScope
 ) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
-  const [stored, setLast] = useAtom(lastPlansAtom);
-  const local = scope.kind === "local";
-  const last = local ? stored : null;
+  const [stored, setLast] = useAtom(lastPlansAtom(scope.runnerId));
+  const last = stored;
   const query = useQuery<ProviderPlansResponse>({
     queryKey: providerPlansKey(scope),
     queryFn: () => readProviderPlans(scope),
-    enabled,
+    enabled: enabled && !!scope.runnerId,
     staleTime: 60_000,
     // Read when enabled; the usage chip enables this while mounted, without
     // polling, so its closed-state reminder can use fresh data. Keep the last answer, from
@@ -161,8 +166,8 @@ export function useProviderPlans(
     initialDataUpdatedAt: last ? Date.parse(last.checkedAt) || 0 : undefined,
   });
   useEffect(() => {
-    if (local && query.data) setLast(query.data);
-  }, [query.data, setLast, local]);
+    if (query.data) setLast(query.data);
+  }, [query.data, setLast]);
   const refresh = useMutation<ProviderPlansResponse, Error, void>({
     mutationFn: () => readProviderPlans(scope, true),
     onSuccess: (data) =>

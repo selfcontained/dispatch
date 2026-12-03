@@ -142,7 +142,7 @@ async function setup(
   }));
   app.get("/api/v1/engine-management/inventory", async (request) => ({
     entries:
-      (request.query as { scope: string }).scope === "local"
+      (request.query as { runnerId: string }).runnerId === "local"
         ? [
             {
               id: "claude",
@@ -170,8 +170,8 @@ async function setup(
             capability: {
               type: "model_catalog",
               catalog:
-                (request.body as { scope: { kind: string } }).scope.kind ===
-                "local"
+                (request.body as { scope: { runnerId: string } }).scope
+                  .runnerId === "local"
                   ? { models: catalog.models.claude, defaultModel: "retained" }
                   : {
                       models: [
@@ -322,7 +322,7 @@ describe("launch target adapter", () => {
     const data = response.json();
     expect(data.catalog).toEqual(catalog);
     expect(data.engineOptions).toEqual(
-      (await get("/api/v1/engine-management/inventory?scope=local")).json()
+      (await get("/api/v1/engine-management/inventory?runnerId=local")).json()
         .entries
     );
     expect(data.agentTypes).toEqual(["claude", "codex"]);
@@ -518,10 +518,10 @@ it("uses reported source capabilities and defaults independently of identity and
   expect(local.defaults.baseBranch).toBe("");
   expect(enrolled.defaults.baseBranch).toBe("develop");
   expect(operations).toHaveBeenCalledWith(
-    expect.objectContaining({ scope: { kind: "local" } })
+    expect.objectContaining({ scope: { runnerId: "local" } })
   );
   expect(operations).toHaveBeenCalledWith(
-    expect.objectContaining({ scope: { kind: "runner", runnerId: "fixture" } })
+    expect.objectContaining({ scope: { runnerId: "fixture" } })
   );
 });
 
