@@ -8,7 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -29,6 +29,11 @@ import {
   setupTestDb,
   teardownTestDb,
 } from "./db/setup.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 
 /** Prefer the fixture container's tools so PATH cannot select another PostgreSQL major. */
 function testTools(): PostgresTools | undefined {
@@ -281,6 +286,57 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       },
       outputPath: path.join(directory, "delayed-tool.dump"),
     });
+  }, 60_000);
+
+  it("allows autovacuum activity while still checking application sessions", async () => {
+    const query = pg.Client.prototype.query;
+    const execute = (db: pg.Client, args: unknown[]) =>
+      Reflect.apply(query, db, args);
+    // Give each guard a real PostgreSQL view with one synthetic autovacuum
+    // row. Forcing the background worker itself would make readiness depend
+    // on PostgreSQL's maintenance scheduler.
+    const queries = vi
+      .spyOn(pg.Client.prototype, "query")
+      .mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        if (typeof args[0] === "string" && args[0].includes("AS connected")) {
+          return (async () => {
+            await execute(this, [
+              `CREATE TEMP VIEW pg_stat_activity AS
+            SELECT * FROM pg_catalog.pg_stat_activity
+            UNION ALL SELECT (jsonb_populate_record(NULL::pg_catalog.pg_stat_activity,
+              to_jsonb(a) || jsonb_build_object('pid', -1, 'backend_type', 'autovacuum worker'))).*
+            FROM pg_catalog.pg_stat_activity a WHERE pid=pg_backend_pid()`,
+            ]);
+            return execute(this, args);
+          })();
+        }
+        return execute(this, args);
+      });
+    try {
+      const other = new pg.Client({ connectionString: databaseUrl });
+      try {
+        await other.connect();
+        await expect(
+          createPostgresBackup({
+            databaseUrl,
+            policy,
+            tools,
+            outputPath: path.join(directory, "busy-autovacuum.dump"),
+          })
+        ).rejects.toThrow("other database connections");
+        expect((await other.query("SELECT 1 AS alive")).rows[0].alive).toBe(1);
+      } finally {
+        await closeSource(other);
+      }
+      await createPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        outputPath: path.join(directory, "autovacuum.dump"),
+      });
+    } finally {
+      queries.mockRestore();
+    }
   }, 60_000);
 
   it("creates a private custom archive and verifies an actual disposable restore", async () => {
@@ -546,6 +602,48 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
         await denied.end();
       }
       const ownedPolicy = { ...policy, database, owner: role };
+      const foreignUrl = new URL(databaseUrl);
+      foreignUrl.pathname = `/${database}`;
+      const foreign = new pg.Client({
+        connectionString: foreignUrl.toString(),
+      });
+      try {
+        await foreign.connect();
+        const foreignPid = (
+          await foreign.query("SELECT pg_backend_pid() AS pid")
+        ).rows[0].pid;
+        const limited = new pg.Client({
+          connectionString: ownedUrl.toString(),
+        });
+        await limited.connect();
+        try {
+          // A non-superuser cannot see another role's backend type. Unknown
+          // activity must remain blocking, rather than matching maintenance.
+          expect(
+            (
+              await limited.query(
+                "SELECT backend_type FROM pg_stat_activity WHERE pid=$1",
+                [foreignPid]
+              )
+            ).rows[0].backend_type
+          ).toBeNull();
+        } finally {
+          await closeSource(limited);
+        }
+        await expect(
+          createPostgresBackup({
+            databaseUrl: ownedUrl.toString(),
+            policy: ownedPolicy,
+            tools,
+            outputPath: path.join(directory, "foreign-role.dump"),
+          })
+        ).rejects.toThrow("other database connections");
+        expect((await foreign.query("SELECT 1 AS alive")).rows[0].alive).toBe(
+          1
+        );
+      } finally {
+        await closeSource(foreign);
+      }
       const outputPath = path.join(directory, "restricted-owner.dump");
       const saved = await createPostgresBackup({
         databaseUrl: ownedUrl.toString(),
@@ -738,9 +836,9 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     const script = path.join(directory, "tool.cjs");
     await writeFile(
       script,
-      "require('node:fs').writeFileSync(__filename + '.json', JSON.stringify({ argv: process.argv.slice(2), pid: process.pid }), {mode:384}); console.error(process.env.PGPASSWORD); setInterval(() => {}, 1000)"
+      "console.error(process.env.PGPASSWORD); setInterval(() => {}, 1000)"
     );
-    const started = Date.now();
+    vi.mocked(spawn).mockClear();
     await expect(
       createPostgresBackup({
         databaseUrl,
@@ -750,10 +848,12 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
         timeoutMs: 500,
       })
     ).rejects.toThrow("tool timed out");
-    expect(Date.now() - started).toBeLessThan(5000);
-    const child = JSON.parse(await readFile(script + ".json", "utf8"));
-    expect(child.argv).toEqual(["--version"]);
-    expect(() => process.kill(child.pid, 0)).toThrow();
+    // ChildProcess records spawn/exit independently of whether the child got
+    // CPU time to execute its script before the deadline.
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(spawn).mock.calls[0]![1]).toEqual([script, "--version"]);
+    const child = vi.mocked(spawn).mock.results[0]!.value;
+    expect(child.signalCode).toBe("SIGKILL");
     await expect(
       createPostgresBackup({
         databaseUrl: "postgres://user:secret%20credential@127.0.0.1:1/db",

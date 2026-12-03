@@ -278,6 +278,8 @@ async function preflight(options: Options) {
   return { url, timeout, dump, restore, major, databaseOid };
 }
 
+// Autovacuum maintains PostgreSQL storage/catalogs, not application writes.
+// It may start after admission is fenced and is safe with exported snapshots.
 async function assertNoOtherConnections(
   url: URL,
   timeout: number,
@@ -287,6 +289,7 @@ async function assertNoOtherConnections(
     const { rows } = await db.query(
       `SELECT
       EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+        AND backend_type IS DISTINCT FROM 'autovacuum worker'
         AND ($1::integer IS NULL OR pid<>$1)) AS connected,
       EXISTS (SELECT 1 FROM pg_prepared_xacts WHERE database=current_database()) AS prepared`,
       [allowedPid ?? null]
