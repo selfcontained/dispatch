@@ -263,6 +263,13 @@ export async function startLocalLane(): Promise<Lane> {
         );
       }),
     ]);
+    // The launcher publishes an endpoint before the operation client's own
+    // connection handshake. Fixture startup explicitly waits; product calls do not.
+    await session.call(
+      "runner.describe",
+      {},
+      { wait: true, signal: AbortSignal.timeout(30_000) }
+    );
   } catch (error) {
     await close();
     throw new LaneUnavailable((error as Error).message);

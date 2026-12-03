@@ -231,6 +231,35 @@ export async function startRemoteLane(): Promise<Lane> {
   let listener: ReturnType<typeof acceptRemoteRunner> | undefined;
   let managedListener: ReturnType<typeof acceptRemoteRunner> | undefined;
   const cleanup = () => {
+    const diagnostics = process.env.RUNNER_CONFORMANCE_DIAGNOSTICS;
+    if (diagnostics) {
+      mkdirSync(diagnostics, { recursive: true });
+      try {
+        const [inspect] = JSON.parse(run("docker", ["inspect", container]));
+        writeFileSync(
+          join(diagnostics, `${container}.state.json`),
+          JSON.stringify(
+            {
+              id: inspect.Id,
+              name: inspect.Name,
+              state: inspect.State,
+              memoryLimit: inspect.HostConfig.Memory,
+            },
+            null,
+            2
+          )
+        );
+        writeFileSync(
+          join(diagnostics, `${container}.logs.txt`),
+          run("docker", ["logs", "--timestamps", container])
+        );
+      } catch (error) {
+        writeFileSync(
+          join(diagnostics, `${container}.diagnostic-error.txt`),
+          String(error)
+        );
+      }
+    }
     try {
       run("docker", ["rm", "-f", container]);
     } catch {
@@ -371,28 +400,6 @@ export async function startRemoteLane(): Promise<Lane> {
       if (profile.exitCode !== 0 || profile.stdout !== `${UID}:literal ; $HOME`)
         throw new Error(
           "Direct checkout exec did not use the workload login PATH and request environment."
-        );
-      const bytes = 33 * 1024 * 1024;
-      const { stdout, stderr, exitCode, truncated } = await call([
-        "/bin/sh",
-        "-c",
-        `head -c ${bytes} /dev/zero | tr '\\000' x; printf tail >&2`,
-      ]);
-      if (
-        exitCode !== 0 ||
-        stdout.length !== bytes ||
-        stderr !== "tail" ||
-        truncated !== undefined
-      )
-        throw new Error(
-          "Checkout exec returned unexpected large-output status " +
-            JSON.stringify({
-              exitCode,
-              stdoutLength: stdout.length,
-              stderr,
-              truncated,
-              expectedLength: bytes,
-            })
         );
       const bounded = await accepted.runner.call("checkout.exec", {
         ...exec,

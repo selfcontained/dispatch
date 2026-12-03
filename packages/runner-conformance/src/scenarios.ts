@@ -175,6 +175,37 @@ const written: Scenario[] = [
     },
   },
   {
+    id: "checkout.exec/collection-ceiling",
+    op: "checkout.exec",
+    async run(fixture) {
+      const bytes = 33 * 1024 * 1024;
+      for (const output of ["stdout", "stderr"]) {
+        const req = await guarded(fixture, [
+          "/bin/sh",
+          "-c",
+          `head -c ${bytes} /dev/zero | tr '\\000' x${output === "stderr" ? " >&2" : ""}`,
+        ]);
+        await rejectsWith(
+          fixture.runner.call("checkout.exec", { ...req, maxOutput: null }),
+          "too_large"
+        );
+      }
+      const small = await guarded(fixture, [
+        "/bin/sh",
+        "-c",
+        "printf still-connected",
+      ]);
+      const result = await fixture.runner.call("checkout.exec", {
+        ...small,
+        maxOutput: null,
+      });
+      expect(
+        result.stdout === "still-connected" && result.exitCode === 0,
+        "Collection refusal poisoned the session."
+      );
+    },
+  },
+  {
     id: "checkout.exec/stale",
     op: "checkout.exec",
     async run(fixture) {

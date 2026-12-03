@@ -12,7 +12,14 @@ export class LaneUnavailable extends Error {
   override name = "LaneUnavailable";
 }
 
-export type Result = { id: string; ok: boolean; error?: string; ms: number };
+export type Result = {
+  id: string;
+  ok: boolean;
+  error?: string;
+  ms: number;
+  startedAt?: string;
+  finishedAt?: string;
+};
 
 /** A red entry: a scenario that fails on a lane today, and the task that turns it green. */
 export type BaselineEntry = {
@@ -59,15 +66,24 @@ export async function runLane(
   try {
     for (const scenario of selected) {
       const started = performance.now();
+      const startedAt = new Date().toISOString();
       try {
         await withTimeout(scenario.run(fixture), SCENARIO_TIMEOUT_MS);
-        results.push({ id: scenario.id, ok: true, ms: elapsed(started) });
+        results.push({
+          id: scenario.id,
+          ok: true,
+          ms: elapsed(started),
+          startedAt,
+          finishedAt: new Date().toISOString(),
+        });
       } catch (error) {
         results.push({
           id: scenario.id,
           ok: false,
           error: `${(error as Error).name}: ${(error as Error).message}`,
           ms: elapsed(started),
+          startedAt,
+          finishedAt: new Date().toISOString(),
         });
       }
     }
