@@ -2,6 +2,7 @@
  * Settings → Runners. `?runner=<id>` opens a runner, `&engine=<id>` one of
  * its engines, and `&signin=1` starts that engine's sign-in on arrival.
  */
+import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { RunnerOnboarding } from "@/components/app/runner-onboarding";
@@ -20,6 +21,7 @@ export function RunnerSettings(): JSX.Element {
   const href = useRunnerHref();
   const runnerId = params.get("runner");
   const engineId = params.get("engine");
+  useReturnFocus(runnerId, engineId);
   const runner = runners.data?.find(
     (candidate) => candidate.id === runnerId && candidate.status !== "revoked"
   );
@@ -83,4 +85,28 @@ export function RunnerSettings(): JSX.Element {
       </section>
     </SettingsPage>
   );
+}
+
+/**
+ * Coming back up a level puts focus on the row that was opened, so keyboard
+ * and screen-reader users continue where they left off.
+ */
+function useReturnFocus(runnerId: string | null, engineId: string | null) {
+  const previous = useRef({ runnerId, engineId });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { runnerId, engineId };
+    const target =
+      before.runnerId && !runnerId
+        ? `runner-select-${encodeURIComponent(before.runnerId)}`
+        : before.engineId && !engineId && runnerId === before.runnerId
+          ? `engine-select-${encodeURIComponent(before.engineId)}`
+          : null;
+    if (!target) return;
+    // The row renders with the view; wait a frame for it.
+    const frame = requestAnimationFrame(() =>
+      document.getElementById(target)?.focus()
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [runnerId, engineId]);
 }

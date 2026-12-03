@@ -71,6 +71,8 @@ type StoredStatus = Omit<
     "operation"
   >;
 };
+const PENDING_RECHECKS = 6;
+const PENDING_RECHECK_MS = 5_000;
 type StoredPlugin = { agentType: PluginEngine; [field: string]: unknown };
 
 export type EngineManagerChangeListener = (
@@ -99,11 +101,25 @@ export class EngineManager {
    * server-driven refresh (connect, interval, after an action). Screens never
    * call this; they read the snapshot.
    */
-  async refresh(scope: EngineScope): Promise<void> {
+  async refresh(scope: EngineScope, after = false): Promise<void> {
     const snapshots = this.deps.snapshots;
     if (!snapshots) return;
     const id = snapshotRunnerId(scope);
     let pending = this.refreshing.get(id);
+    // After an action, a read already under way may predate it: queue one
+    // more behind it instead of joining.
+    if (pending && after) {
+      const queued = this.queued.get(id);
+      if (queued) return queued;
+      const next = pending
+        .catch(() => undefined)
+        .then(() => {
+          this.queued.delete(id);
+          return this.refresh(scope);
+        });
+      this.queued.set(id, next);
+      return next;
+    }
     if (!pending) {
       pending = (async () => {
         // Live only: an unreachable runner keeps its last report, rather
@@ -123,6 +139,7 @@ export class EngineManager {
     return pending;
   }
   private readonly refreshing = new Map<string, Promise<void>>();
+  private readonly queued = new Map<string, Promise<void>>();
 
   /** Each placement's latest sign-in per engine, by scope key. */
   private readonly logins = new Map<string, Map<RunnerEngine, string>>();
@@ -354,7 +371,7 @@ export class EngineManager {
       return { ok: true };
     }
     const ack = await this.sessionLogin(scope, operation);
-    this.observeSignIn(scope, ack);
+    await this.observeSignIn(scope, ack);
     if (scope.kind === "runner" && operation.type === "login_start")
       this.track(scope, ack.ok ? ack.login : undefined);
     // Refresh before returning, so a caller that awaits `rpc` sees the
@@ -383,7 +400,7 @@ export class EngineManager {
     operation: Extract<EngineOperation, { type: `login_${string}` }>
   ): Promise<EngineOperationAck> {
     const ack = await this.sessionLogin(scope, operation);
-    this.observeSignIn(scope, ack);
+    await this.observeSignIn(scope, ack);
     if (operation.type === "login_start")
       this.track(scope, ack.ok ? ack.login : undefined);
     return ack;
@@ -447,13 +464,15 @@ export class EngineManager {
   }
 
   private readonly completedSignIns = new Set<string>();
-  private observeSignIn(scope: EngineScope, ack: EngineOperationAck) {
+  /** A finished sign-in re-reads the snapshot before its ack is returned. */
+  private async observeSignIn(scope: EngineScope, ack: EngineOperationAck) {
     if (!ack.ok || ack.login?.status !== "succeeded") return;
     const key = JSON.stringify([engineScopeKey(scope), ack.login.id]);
     if (this.completedSignIns.has(key)) return;
     this.completedSignIns.add(key);
     this.invalidateInventory(scope);
     this.deps.onSignedIn?.(scope, ack.login.engine);
+    await this.refresh(scope, true).catch(() => undefined);
   }
 
   private track(
@@ -491,22 +510,48 @@ export class EngineManager {
         operation?.finishedAt &&
         Date.parse(operation.finishedAt) > (storedAt ?? 0)
     );
+    // A finished install/update changed the installation: re-read all of it
+    // (engines too). Unreachable, the last report stands.
+    if (changed) await this.refresh(scope, true);
     const statuses =
-      storedAt === undefined || changed
-        ? await this.readStatuses(scope)
-        : snapshots.get<StoredStatus[]>(id, "engine-status")!;
+      snapshots.get<StoredStatus[]>(id, "engine-status") ??
+      (storedAt === undefined ? await this.readStatuses(scope) : []);
     return statuses.map((engine) => ({
       ...engine,
       update: { ...engine.update, operation: operations[engine.id] ?? null },
     }));
   }
 
+  /**
+   * A runner answers "latest version pending" while it looks the version up
+   * in the background; read again shortly, a bounded number of times, so the
+   * snapshot doesn't keep the pending answer until the next interval.
+   */
+  private recheckPending(scope: EngineScope, statuses: StoredStatus[]) {
+    const id = snapshotRunnerId(scope);
+    if (!statuses.some((status) => status.update?.latestPending)) {
+      this.pendingChecks.delete(id);
+      return;
+    }
+    const tries = this.pendingChecks.get(id) ?? 0;
+    if (tries >= PENDING_RECHECKS) return;
+    this.pendingChecks.set(id, tries + 1);
+    setTimeout(
+      () => void this.readStatuses(scope).catch(() => undefined),
+      PENDING_RECHECK_MS
+    ).unref?.();
+  }
+  private readonly pendingChecks = new Map<string, number>();
+
   /** The installation half of each engine's status, read from the runner. */
   private async readStatuses(scope: EngineScope): Promise<StoredStatus[]> {
     const statuses = (
-      await engineStatusPresentation(this.deps.engineActions.calls(scope), {
-        read: async () => ({}),
-      } as unknown as EngineUpdateOperations)
+      await engineStatusPresentation(
+        this.deps.engineActions.calls(scope, true),
+        {
+          read: async () => ({}),
+        } as unknown as EngineUpdateOperations
+      )
     ).map(({ update: { operation: _operation, ...update }, ...engine }) => ({
       ...engine,
       update,
@@ -516,6 +561,7 @@ export class EngineManager {
       "engine-status",
       statuses
     );
+    this.recheckPending(scope, statuses);
     return statuses;
   }
 

@@ -419,17 +419,18 @@ export type BlockStartupStep = {
   detail?: string;
 };
 
-/**
- * The launch card's record of an agent starting: the steps so far, and
- * how it ended. Written as the phases happen, so the stream shows the
- * startup as live activity rather than after the fact.
- */
+/** Which part of a runner's stale report a failed start proved wrong. */
 export type BlockLaunchFailure = {
   kind: "engine_missing" | "signed_out" | "incompatible" | "runner_unavailable";
   engine: string;
   runnerId: string;
 };
 
+/**
+ * The launch card's record of an agent starting: the steps so far, and
+ * how it ended. Written as the phases happen, so the stream shows the
+ * startup as live activity rather than after the fact.
+ */
 export type BlockStartup = {
   steps: BlockStartupStep[];
   /** When every step finished and the agent was running. */

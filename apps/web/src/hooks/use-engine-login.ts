@@ -14,6 +14,8 @@ import type {
 
 import { api } from "@/lib/api";
 import { runnerEnginesKey } from "@/hooks/use-runner-engines";
+import { engineStatusKey } from "@/hooks/use-engines";
+import { runnersQueryKey } from "@/hooks/use-runners";
 
 export const ENGINE_LOGIN_LABELS: Record<EngineLoginEngine, string> = {
   antigravity: "Antigravity",
@@ -143,6 +145,9 @@ export function useEngineLogin(
     if (succeeded) {
       void queryClient.invalidateQueries({ queryKey: runnerEnginesKey(scope) });
       void queryClient.invalidateQueries({ queryKey: engineAuthKey(scope) });
+      // The server re-read the runner's snapshot before answering.
+      void queryClient.invalidateQueries({ queryKey: engineStatusKey(scope) });
+      void queryClient.invalidateQueries({ queryKey: runnersQueryKey });
     }
   }, [succeeded, queryClient, runnerId]);
   return {

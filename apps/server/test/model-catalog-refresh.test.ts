@@ -788,73 +788,20 @@ describe.each(validationTargets)(
       );
       expect(f.listing).not.toHaveBeenCalled();
     });
-    it.each([
-      "failed",
-      "fenced",
-      "timeout",
-      "offline",
-      "not installed",
-      "not signed in",
-    ])(
-      "falls back to the seed while no catalog has been read (runner %s), caching nothing",
-      async (reason) => {
-        const f = validationFixture();
-        if (reason === "offline") f.setOnline(false);
-        if (reason === "not installed")
-          f.inventory.mockResolvedValue({
-            entries: [
-              {
-                id: "codex",
-                installed: false,
-                signedIn: true,
-                actions: ["login"],
-              },
-            ],
-          });
-        if (reason === "not signed in")
-          f.inventory.mockResolvedValue({
-            entries: [
-              {
-                id: "codex",
-                installed: true,
-                signedIn: false,
-                actions: ["login"],
-              },
-            ],
-          });
-        if (reason === "failed" || reason === "fenced")
-          f.listing.mockRejectedValueOnce(
-            new RunnerCallError({
-              code: reason === "fenced" ? "fenced" : "internal",
-              message: "fixture",
-            })
-          );
-        if (reason === "timeout") {
-          vi.useFakeTimers();
-          f.listing.mockReturnValueOnce(new Promise(() => {}));
-        }
-        const validation = modelScopeFor(target, "codex", {
-          model: "provider/unseeded",
-          effort: "unseen-effort",
-        });
-        if (reason === "timeout") await vi.advanceTimersByTimeAsync(20_001);
-        const scope = await validation;
-        expect(scope.kind).toBe("runner");
-        expect(() =>
-          validateAgentModel("codex", "no-such-model", scope)
-        ).toThrow(
-          'Model "no-such-model" is not supported for codex. Choose a configured model or omit model for the CLI default.'
-        );
-        expect(validateAgentModel("codex", "gpt-6-astra", scope)).toBe(
-          "gpt-6-astra"
-        );
-        expect(getLearnedAgentModels("codex", id)).toBeUndefined();
-        expect(f.learned).not.toHaveBeenCalled();
-        expect(
-          readStoredModelCatalog(id, "codex").models.length
-        ).toBeGreaterThan(0);
-      }
-    );
+    it("defers to the engine for a seeded engine whose catalog was never read, caching nothing", async () => {
+      const f = validationFixture();
+      const scope = await modelScopeFor(target, "codex", {
+        model: "provider/unseeded",
+        effort: "unseen-effort",
+      });
+      expect(scope).toEqual({ kind: "engine" });
+      expect(validateAgentModel("codex", "provider/unseeded", scope)).toBe(
+        "provider/unseeded"
+      );
+      expect(getLearnedAgentModels("codex", id)).toBeUndefined();
+      expect(f.learned).not.toHaveBeenCalled();
+      expect(f.inventory).not.toHaveBeenCalled();
+    });
     it("defers to the engine when no catalog or seed exists", async () => {
       const f = validationFixture();
       f.listing.mockRejectedValueOnce(new Error("fixture"));

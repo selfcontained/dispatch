@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ChevronRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -57,7 +57,7 @@ export function EnginePage({
     <div className="min-w-0 space-y-6" data-testid="runner-engine-page">
       <div className="space-y-3">
         <Button asChild size="sm" variant="ghost" className="-ml-2">
-          <Link to={backTo} viewTransition>
+          <Link to={backTo} viewTransition replace>
             <ArrowLeft aria-hidden="true" />
             {runner.name}
           </Link>
@@ -373,7 +373,11 @@ function AccountGroup({
 }) {
   const [params, setParams] = useSearchParams();
   // Arriving from a "Sign in" link starts the sign-in here, once.
-  const [autoStart] = useState(() => params.get("signin") === "1");
+  // Used once, and only if the runner could take it when the link arrived.
+  const [autoStart, setAutoStart] = useState(
+    () => params.get("signin") === "1" && live
+  );
+  const autoStarted = useCallback(() => setAutoStart(false), []);
   useEffect(() => {
     if (params.get("signin") === null) return;
     const next = new URLSearchParams(params);
@@ -427,6 +431,7 @@ function AccountGroup({
                 scope={runnerEngineScope(runner)}
                 primary
                 autoStart={autoStart && engine.signedIn === false}
+                onAutoStarted={autoStarted}
               />
             ) : (
               <div className="flex flex-wrap items-center gap-2">

@@ -399,21 +399,23 @@ export function onModelCatalogValidation(
   };
 }
 
-/** Launches establish an authoritative catalog; picker reads never wait. */
+/**
+ * What a launch checks a model against, from what Dispatch already holds:
+ * launches never wait on a runner. A runner whose catalog was never read
+ * defers to the engine at the real start (and the read is queued); a known
+ * catalog is authoritative, keeping stored effort metadata.
+ */
 export async function modelScopeFor(
   placement: typeof controllerPlacement | undefined,
   agentType: AgentType,
   request: ModelValidationRequest = {}
 ): Promise<ModelScope> {
   const runnerId = runnerIdForPlacement(placement ?? controllerPlacement);
-  const ready = catalogValidation
-    ? await catalogValidation(runnerId, agentType, request)
-    : getLearnedAgentModels(agentType, runnerId) !== undefined;
-  // A failed first discovery still has the same seed authority as main.
-  // Retain stored effort metadata even when its foreground refresh times out.
-  if (!ready && getAgentModelOptions(agentType, runnerId).length === 0)
+  if (catalogValidation) await catalogValidation(runnerId, agentType, request);
+  const catalog = readStoredModelCatalog(runnerId, agentType);
+  if (getLearnedAgentModels(agentType, runnerId) === undefined)
     return { kind: "engine" };
-  return { kind: "runner", ...readStoredModelCatalog(runnerId, agentType) };
+  return { kind: "runner", ...catalog };
 }
 
 /** The ids a scope offers for a type; null when the engine checks at launch. */

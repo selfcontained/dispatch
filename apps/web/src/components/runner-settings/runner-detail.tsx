@@ -79,9 +79,11 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
     <div className="min-w-0 space-y-6" data-testid="runner-detail">
       <div className="space-y-3">
         <Button asChild size="sm" variant="ghost" className="-ml-2">
+          {/* Back replaces this entry: history Back won't reopen it. */}
           <Link
             to={href({ runner: null, engine: null, signin: null })}
             viewTransition
+            replace
           >
             <ArrowLeft aria-hidden="true" />
             Runners
@@ -290,6 +292,7 @@ function EngineRow({
       label={engine.label}
       to={href({ engine: engine.id, signin: null })}
       viewTransition
+      linkId={`engine-select-${encodeURIComponent(engine.id)}`}
       meta={
         <>
           {engine.installed && engine.version && (

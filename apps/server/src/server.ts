@@ -155,7 +155,10 @@ import { ProjectStore } from "./projects/store.js";
 import { registerPersonaRoutes } from "./routes/personas.js";
 import { registerPersonalityRoutes } from "./routes/personalities.js";
 import { registerQuickPhraseRoutes } from "./routes/quick-phrases.js";
-import { registerRunnerGitHub } from "./routes/runner-github.js";
+import {
+  registerRunnerGitHub,
+  RunnerGitHubAccounts,
+} from "./routes/runner-github.js";
 import { registerRunnerInstaller } from "./routes/runner-installer.js";
 import { registerRunnerArtifacts } from "./routes/runner-artifacts.js";
 import {
@@ -478,6 +481,10 @@ const mergeRiskAssessor = new MergeRiskAssessor({
   settings: routingSettings,
   warn: (error) => app.log.warn({ err: error }, "Merge-risk assessment failed"),
 });
+/** Each runner's GitHub account; an account change drops its PR data. */
+const githubAccounts = new RunnerGitHubAccounts(runnerSnapshots, (id) =>
+  pullRequests.invalidateRunner(id)
+);
 const pullRequests = new PullRequestRefresher({
   pool,
   listAgents: async () =>
@@ -1227,9 +1234,10 @@ async function registerRoutes() {
     observeModelUpdates(
       engineOperationStore(pool, calls.settings),
       (engine) => {
-        engineManager.invalidateInventory(
-          engineScopeForRunner(calls.settings.runnerId)
-        );
+        const scope = engineScopeForRunner(calls.settings.runnerId);
+        engineManager.invalidateInventory(scope);
+        // The installation changed: the runner's snapshot follows.
+        void engineManager.refresh(scope, true).catch(() => undefined);
         catalogRefresh.invalidate(calls.settings.runnerId, engine);
       }
     );
@@ -1462,13 +1470,12 @@ async function registerRoutes() {
   const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
   const refreshSnapshot = (runnerId: string) => {
     void engineManager.refresh(engineScopeForRunner(runnerId));
-    void snapshotRunners
-      .for(placementForRunner(runnerId))
-      .call("github.account", {})
-      .then((account) => {
-        if (account.status === "signed-in" || account.status === "signed-out")
-          runnerSnapshots.set(runnerId, "github", account);
-      })
+    void githubAccounts
+      .background(runnerId, () =>
+        snapshotRunners
+          .for(placementForRunner(runnerId))
+          .call("github.account", {})
+      )
       .catch(() => undefined);
   };
   const stopInventoryConnections = remoteRunner?.onConnectionChange((id) => {
@@ -1732,8 +1739,7 @@ async function registerRoutes() {
   registerRunnerGitHub(
     app,
     runnerDirectory(agentManager.checkoutReadRunners()),
-    (id) => pullRequests.invalidateRunner(id),
-    runnerSnapshots
+    githubAccounts
   );
   if (remoteRunner) {
     registerRunnerInstaller(app, {

@@ -29,6 +29,7 @@ export function EngineSignIn({
   extra,
   primary = false,
   autoStart = false,
+  onAutoStarted,
 }: {
   engine: EngineLoginEngine;
   scope?: EngineScope;
@@ -47,6 +48,8 @@ export function EngineSignIn({
   primary?: boolean;
   /** Start the sign-in once on mount, as when a "Sign in" link led here. */
   autoStart?: boolean;
+  /** Told once `autoStart` is used, so a remount doesn't start another. */
+  onAutoStarted?: () => void;
 }): JSX.Element {
   const flow = useEngineLogin(engine, scope);
   const { login } = flow;
@@ -68,8 +71,9 @@ export function EngineSignIn({
   useEffect(() => {
     if (!autoStart || autoStarted.current || !flow.loaded) return;
     autoStarted.current = true;
+    onAutoStarted?.();
     if (!isLoginActive(login)) flow.start();
-  }, [autoStart, flow, login]);
+  }, [autoStart, flow, login, onAutoStarted]);
 
   const lead = primary
     ? ({ size: "sm", variant: "primary" } as const)

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { GitHubStatus } from "@dispatch/runner-protocol";
 import type { Runners } from "@dispatch/runner-protocol/contract";
 import { placementForRunner } from "../runners/placement.js";
 import type { RunnerSnapshots } from "../runners/snapshots.js";
@@ -10,15 +11,69 @@ declare module "fastify" {
   }
 }
 
+/**
+ * Each runner's GitHub account as Dispatch knows it: the one writer of the
+ * snapshot's `github`, for the routes' answers and the server's background
+ * reads alike. It notices an account change, whichever writer saw it, and
+ * drops a background read that an explicit sign-in, sign-out or cancel has
+ * overtaken.
+ */
+export class RunnerGitHubAccounts {
+  /** Runners with a sign-in under way: their status is read live until it settles. */
+  readonly signingIn = new Set<string>();
+  private readonly generations = new Map<string, number>();
+
+  constructor(
+    private readonly snapshots?: Pick<RunnerSnapshots, "get" | "set">,
+    private readonly onIdentityChange?: (runnerId: string) => void
+  ) {}
+
+  stored(runnerId: string): GitHubStatus | undefined {
+    return this.snapshots?.get<GitHubStatus>(runnerId, "github");
+  }
+
+  /** An explicit action: background reads begun before it are stale. */
+  act(runnerId: string): void {
+    this.generations.set(runnerId, this.generation(runnerId) + 1);
+  }
+
+  /** Record a result; `since` is the generation a background read began in. */
+  record(runnerId: string, result: GitHubStatus, since?: number): void {
+    if (
+      since !== undefined &&
+      (since !== this.generation(runnerId) || this.signingIn.has(runnerId))
+    )
+      return;
+    if (result.status === "pending") this.signingIn.add(runnerId);
+    else if (result.status !== "unavailable") this.signingIn.delete(runnerId);
+    if (result.status !== "signed-in" && result.status !== "signed-out") return;
+    const before = this.stored(runnerId);
+    const login = (status: GitHubStatus | undefined) =>
+      status?.status === "signed-in" ? status.login : null;
+    this.snapshots?.set(runnerId, "github", result);
+    if (before === undefined || login(before) !== login(result))
+      this.onIdentityChange?.(runnerId);
+  }
+
+  /** The server's own read of a runner's account (connect, interval). */
+  async background(
+    runnerId: string,
+    read: () => Promise<GitHubStatus>
+  ): Promise<void> {
+    const since = this.generation(runnerId);
+    this.record(runnerId, await read(), since);
+  }
+
+  private generation(runnerId: string): number {
+    return this.generations.get(runnerId) ?? 0;
+  }
+}
+
 export function registerRunnerGitHub(
   app: FastifyInstance,
   runners: Pick<Runners, "for">,
-  onIdentityChange?: (runnerId: string) => void,
-  snapshots?: RunnerSnapshots
+  accounts: RunnerGitHubAccounts = new RunnerGitHubAccounts()
 ) {
-  const identities = new Map<string, string | null>();
-  /** Runners with a sign-in under way: their status is read live until it settles. */
-  const signingIn = new Set<string>();
   const base = "/api/v1/runners/:id/github";
   const operations = [
     ["GET", base, "status"],
@@ -36,9 +91,10 @@ export function registerRunnerGitHub(
         const id = req.params.id;
         // The account is part of the runner's snapshot: opening a screen
         // reads it there, and the actions below keep it current.
-        const stored = snapshots?.get<object>(id, "github");
-        if (operation === "status" && stored && !signingIn.has(id))
+        const stored = accounts.stored(id);
+        if (operation === "status" && stored && !accounts.signingIn.has(id))
           return stored;
+        if (operation !== "status") accounts.act(id);
         const runner = runners.for(placementForRunner(id));
         const result = await (
           operation === "status"
@@ -55,16 +111,7 @@ export function registerRunnerGitHub(
           status: "unavailable" as const,
           message: "The runner could not report its GitHub account.",
         }));
-        if (result.status === "pending") signingIn.add(id);
-        else if (result.status !== "unavailable") signingIn.delete(id);
-        if (result.status === "signed-in" || result.status === "signed-out") {
-          snapshots?.set(id, "github", result);
-          const login = result.status === "signed-in" ? result.login : null;
-          if (identities.get(id) !== login) {
-            identities.set(id, login);
-            onIdentityChange?.(id);
-          }
-        }
+        accounts.record(id, result);
         return result;
       },
     });

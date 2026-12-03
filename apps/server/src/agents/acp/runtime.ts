@@ -1,4 +1,5 @@
 import { AgentError } from "../errors.js";
+import { classifyStartError, withLaunchFailure } from "../launch-failure.js";
 import { isPromptImageMimeType } from "./prompt-source.js";
 import type { RuntimeLaunch } from "../runtime.js";
 import { sameConversation, type PromptConversation } from "@dispatch/shared";
@@ -1441,21 +1442,26 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
    * says so, so the agent's error names it.
    */
   async function launchFailed(agentId: string, err: unknown) {
+    // Classified from the runner's own error, before any log tail joins it.
+    const failure = classifyStartError(err);
     if (
       err instanceof RunnerCallError &&
       err.code === "unsupported" &&
       err.details === "engine_missing"
     )
-      return new AgentError(err.message, 422);
+      return withLaunchFailure(new AgentError(err.message, 422), failure);
     if (err instanceof RunnerCallError && err.code === "unavailable")
-      return new Error(
-        "The local runner did not come back in time; the agent was not started. Try again."
+      return withLaunchFailure(
+        new Error(
+          "The local runner did not come back in time; the agent was not started. Try again."
+        ),
+        failure
       );
     const message = err instanceof Error ? err.message : String(err);
     const tail = await readLogTail(agentId);
     // A host whose engine never came up has nothing to serve.
     await runtime.stop(agentId, true).catch(() => {});
-    return new Error(`${message}${tail}`);
+    return withLaunchFailure(new Error(`${message}${tail}`), failure);
   }
 
   const identify = (entry: Live): RunnerHostIdentity => {

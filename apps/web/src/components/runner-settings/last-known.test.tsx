@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -145,5 +151,69 @@ describe.each(["local", "rnr_ubu"])("runner %s", (id) => {
       })
     ).toHaveProperty("disabled", true);
     expect(runnerReads()).toEqual([]);
+  });
+});
+
+describe("a Sign in link's one automatic start", () => {
+  /** Sign-in requests the page makes; nothing else answers. */
+  const starts = () =>
+    vi
+      .mocked(api)
+      .mock.calls.filter(([, init]) =>
+        String((init as RequestInit | undefined)?.body ?? "").includes(
+          '"login_start"'
+        )
+      ).length;
+  const answerSignIn = () =>
+    vi.mocked(api).mockImplementation(async (_url, init) => {
+      const body = String((init as RequestInit | undefined)?.body ?? "");
+      if (body.includes('"login_status"')) return { ack: { ok: true } };
+      if (body.includes('"login_start"'))
+        return { ack: { ok: false, error: "Not in this test." } };
+      return new Promise(() => {});
+    });
+
+  function page(online: boolean) {
+    return (
+      <EnginePage
+        runner={runner("rnr_ubu", online)}
+        engineId="claude"
+        backTo="/"
+      />
+    );
+  }
+  function showAt(url: string, online: boolean) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[url]}>{page(online)}</MemoryRouter>
+      </QueryClientProvider>
+    );
+    return (next: boolean) =>
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[url]}>{page(next)}</MemoryRouter>
+        </QueryClientProvider>
+      );
+  }
+
+  it("starts once, and not again when the runner drops and returns", async () => {
+    answerSignIn();
+    const rerender = showAt("/?signin=1", true);
+    await waitFor(() => expect(starts()).toBe(1));
+    rerender(false);
+    rerender(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(starts()).toBe(1);
+  });
+
+  it("doesn't start later when the link arrived while the runner was offline", async () => {
+    answerSignIn();
+    const rerender = showAt("/?signin=1", false);
+    rerender(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(starts()).toBe(0);
   });
 });

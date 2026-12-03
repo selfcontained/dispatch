@@ -1,4 +1,12 @@
 import {
+  classifyStartError,
+  withLaunchFailure,
+} from "../../src/agents/launch-failure.js";
+import {
+  RunnerAcknowledgementLost,
+  RunnerUnavailable,
+} from "../../src/agents/remote/errors.js";
+import {
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
@@ -2047,40 +2055,51 @@ describe("AgentManager", () => {
       expect(failed!.setupPhase).toBeNull();
     });
 
+    /** The runtime classifies a host start's own error before failing it. */
+    const fromHostStart = (error: Error) =>
+      withLaunchFailure(error, classifyStartError(error));
     it.each([
       [
         "engine_missing",
-        new RunnerCallError({
-          code: "unsupported",
-          message: "Claude Code is not installed on this machine.",
-          details: "engine_missing",
-        }),
+        fromHostStart(
+          new RunnerCallError({
+            code: "unsupported",
+            message: "Claude Code is not installed on this machine.",
+            details: "engine_missing",
+          })
+        ),
         "Claude Code isn’t installed on Studio.",
       ],
       [
         "engine_missing",
-        new Error(
-          'engine failed: Could not find the claude CLI (got ""). Install it, or set DISPATCH_CLAUDE_BIN to its absolute path.'
+        fromHostStart(
+          new Error(
+            'engine failed: Could not find the claude CLI (got ""). Install it, or set DISPATCH_CLAUDE_BIN to its absolute path.'
+          )
         ),
         "Claude Code isn’t installed on Studio.",
       ],
       [
         "signed_out",
-        new Error(
-          "engine failed: Agent connection failed: Claude sign-in required. Run `claude auth login` in a terminal."
+        fromHostStart(
+          new Error(
+            "engine failed: Agent connection failed: Claude sign-in required. Run `claude auth login` in a terminal."
+          )
         ),
         "Claude Code is signed out on Studio.",
       ],
       [
         "incompatible",
-        new Error(
-          "engine failed: Antigravity requires agy 1.5.0 or later. Update the CLI in Settings → Updates."
+        fromHostStart(
+          new Error(
+            "engine failed: Antigravity requires agy 1.5.0 or later. Update the CLI in Settings → Updates."
+          )
         ),
         "Claude Code on Studio needs an update to work with Dispatch.",
       ],
       [
         "runner_unavailable",
-        new Error("The session runner is unavailable."),
+        new RunnerUnavailable("The session runner is unavailable."),
         "Studio isn’t connected, so the agent didn’t start.",
       ],
     ] as const)(
@@ -2106,7 +2125,7 @@ describe("AgentManager", () => {
           kind,
           engine: failed!.type,
           runnerId: "local",
-          detail: error.message,
+          detail: expect.any(String),
         });
         const { rows } = await pool.query(
           "SELECT state FROM blocks WHERE kind = 'launch' AND state->'startup' IS NOT NULL"
@@ -2115,6 +2134,41 @@ describe("AgentManager", () => {
           failed: message,
           failure: { kind, engine: failed!.type, runnerId: "local" },
         });
+      }
+    );
+
+    it.each([
+      [
+        "a log tail that mentions sign-in or versions",
+        fromHostStart(
+          new Error(
+            "adapter crashed\n--- host log ---\nmcp: requires Node.js 22 or later. Update the CLI now\nClaude sign-in required. Run `claude auth login`"
+          )
+        ),
+      ],
+      [
+        "another launch stage's similar wording",
+        new Error("pnpm requires Node 22 or later. Update the CLI"),
+      ],
+      [
+        "an outcome the runner could not confirm",
+        new RunnerAcknowledgementLost("The runner did not acknowledge."),
+      ],
+    ] as const)(
+      "keeps the real error for %s and leaves the report alone",
+      async (_case, error) => {
+        const stale = vi.fn();
+        manager.attachRunnerReports({
+          names: async () => ({ runnerName: "Studio", engineName: "Claude" }),
+          stale,
+        });
+        runtime.launch.mockRejectedValueOnce(error);
+        await expect(
+          manager.createAgent({ cwd: "/tmp", useWorktree: false })
+        ).rejects.toThrow(`Failed to create agent: ${error.message}`);
+        const [failed] = await manager.listAgents();
+        expect(failed!.lastError).toBe(error.message);
+        expect(stale).not.toHaveBeenCalled();
       }
     );
 

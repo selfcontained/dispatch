@@ -45,10 +45,7 @@ import {
   type FileDiffResponse,
 } from "@dispatch/shared";
 import type { BlockLaunchFailure } from "@dispatch/shared";
-import {
-  classifyLaunchFailure,
-  launchFailureMessage,
-} from "./launch-failure.js";
+import { launchFailureMessage, launchFailureOf } from "./launch-failure.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -1756,8 +1753,9 @@ export class AgentManager {
     id: string,
     error: unknown
   ): Promise<{ message: string; failure: BlockLaunchFailure } | undefined> {
-    const kind = classifyLaunchFailure(error);
-    if (!kind) return undefined;
+    const classified = launchFailureOf(error);
+    if (!classified) return undefined;
+    const { kind } = classified;
     const agent = await this.getAgent(id).catch(() => null);
     if (!agent) return undefined;
     const failure: BlockLaunchFailure = {
@@ -1765,7 +1763,7 @@ export class AgentManager {
       engine: agent.type,
       runnerId: runnerIdForPlacement(agent.placement),
     };
-    this.runnerReports?.stale({ ...failure, detail: errorMessage(error) });
+    this.runnerReports?.stale({ ...failure, detail: classified.detail });
     const names = (await this.runnerReports
       ?.names(failure.runnerId, failure.engine)
       .catch(() => undefined)) ?? {

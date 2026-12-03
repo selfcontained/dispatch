@@ -1,11 +1,14 @@
 import Fastify from "fastify";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 
 import { EngineManager } from "../src/agents/remote/engine-manager.js";
-import { registerRunnerGitHub } from "../src/routes/runner-github.js";
+import {
+  registerRunnerGitHub,
+  RunnerGitHubAccounts,
+} from "../src/routes/runner-github.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
 import { RunnerSnapshots, runnerReports } from "../src/runners/snapshots.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
@@ -29,14 +32,28 @@ const ENTRY = {
 function countingRunner() {
   const calls: string[] = [];
   let reachable = true;
+  /** What the machine has now; tests change it to model an action. */
+  const now = { ...ENTRY, latestPending: false };
+  const entry = () => {
+    const { latestPending: _pending, ...rest } = now;
+    return rest;
+  };
   const call = async (op: string, request: Record<string, unknown>) => {
     calls.push(op);
     if (!reachable) throw new Error("The runner is unavailable.");
-    if (op === "engine.list") return { entries: [ENTRY] };
+    if (op === "engine.list") return { entries: [entry()] };
+    if (op === "engine.login.status")
+      return {
+        id: request.loginId,
+        engine: "claude",
+        status: "succeeded",
+        needsCode: false,
+        finishedAt: new Date().toISOString(),
+      };
     if (op === "engine.update.inspect")
       return {
         status: {
-          ...ENTRY,
+          ...entry(),
           path: "/usr/local/bin/claude",
           install: "",
           update: {
@@ -45,9 +62,9 @@ function countingRunner() {
             canUpdate: true,
             reason: "",
             command: "npm i -g @anthropic-ai/claude-code",
-            latestVersion: "2.2.0",
-            latestPending: false,
-            available: true,
+            latestVersion: now.latestPending ? null : "2.2.0",
+            latestPending: now.latestPending,
+            available: !now.latestPending,
           },
         },
       };
@@ -67,6 +84,7 @@ function countingRunner() {
   return {
     calls,
     call,
+    now,
     goOffline: () => {
       reachable = false;
     },
@@ -75,9 +93,10 @@ function countingRunner() {
 
 function manager(
   runner: ReturnType<typeof countingRunner>,
-  snapshots: RunnerSnapshots
+  snapshots: RunnerSnapshots,
+  operations: Record<string, unknown> = {}
 ) {
-  const updates = { read: async () => ({}) };
+  const updates = { read: async () => operations };
   return new EngineManager({
     snapshots,
     local: { engines: runner, updates } as never,
@@ -142,8 +161,7 @@ describe("runner snapshots", () => {
       registerRunnerGitHub(
         app,
         { for: () => runner as never },
-        undefined,
-        after
+        new RunnerGitHubAccounts(after)
       );
       await registerRunnerRoutes(app, {
         directory: {
@@ -217,6 +235,74 @@ describe("runner snapshots", () => {
       }
     );
 
+    it("keeps the stored status when a finished operation can't be re-read offline", async () => {
+      const runner = countingRunner();
+      const snapshots = new RunnerSnapshots(null);
+      await manager(runner, snapshots).refresh(scope);
+      runner.goOffline();
+      const later = new Date(Date.now() + 60_000).toISOString();
+      const engines = manager(runner, snapshots, {
+        claude: { id: "op", status: "failed", finishedAt: later },
+      });
+      const [status] = await engines.presentation(scope);
+      expect(status).toMatchObject({ id: "claude", version: "2.1.0" });
+      expect(snapshots.get(runnerId, "engine-status")).toHaveLength(1);
+    });
+
+    it("re-reads the engines once an install or update finishes", async () => {
+      const runner = countingRunner();
+      const snapshots = new RunnerSnapshots(null);
+      await manager(runner, snapshots).refresh(scope);
+      runner.now.version = "2.2.0";
+      const later = new Date(Date.now() + 60_000).toISOString();
+      const engines = manager(runner, snapshots, {
+        claude: { id: "op", status: "succeeded", finishedAt: later },
+      });
+      await engines.presentation(scope);
+      expect(await engines.inventory(scope)).toEqual([
+        expect.objectContaining({ version: "2.2.0" }),
+      ]);
+    });
+
+    it("re-reads the snapshot when a sign-in succeeds, before answering", async () => {
+      const runner = countingRunner();
+      runner.now.signedIn = false;
+      const snapshots = new RunnerSnapshots(null);
+      const engines = manager(runner, snapshots);
+      await engines.refresh(scope);
+      expect((await engines.inventory(scope))?.[0]?.signedIn).toBe(false);
+      runner.now.signedIn = true;
+      const ack = await engines.rpc(scope, {
+        type: "login_status",
+        loginId: "login-1",
+      });
+      expect(ack).toMatchObject({ ok: true, login: { status: "succeeded" } });
+      expect((await engines.inventory(scope))?.[0]?.signedIn).toBe(true);
+    });
+
+    it("checks again shortly while the latest version is still being looked up", async () => {
+      vi.useFakeTimers();
+      try {
+        const runner = countingRunner();
+        runner.now.latestPending = true;
+        const snapshots = new RunnerSnapshots(null);
+        const engines = manager(runner, snapshots);
+        await engines.refresh(scope);
+        expect((await engines.presentation(scope))[0]?.update).toMatchObject({
+          latestPending: true,
+        });
+        runner.now.latestPending = false;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect((await engines.presentation(scope))[0]?.update).toMatchObject({
+          latestPending: false,
+          latestVersion: "2.2.0",
+          available: true,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("refreshes the snapshot when the runner reports, and keeps it when the runner can't be reached", async () => {
       const runner = countingRunner();
       const snapshots = new RunnerSnapshots(pool);
@@ -225,6 +311,41 @@ describe("runner snapshots", () => {
       runner.goOffline();
       await engines.refresh(scope);
       expect(snapshots.get(runnerId, "engines")).toEqual([ENTRY]);
+    });
+  });
+
+  describe("GitHub account", () => {
+    const signedIn = (login: string) =>
+      ({ status: "signed-in", login }) as const;
+
+    it("notices an account change a background read finds", async () => {
+      const changed = vi.fn();
+      const accounts = new RunnerGitHubAccounts(
+        new RunnerSnapshots(null),
+        changed
+      );
+      await accounts.background("rnr_ubu", async () => signedIn("octocat"));
+      changed.mockClear();
+      await accounts.background("rnr_ubu", async () => signedIn("octocat"));
+      expect(changed).not.toHaveBeenCalled();
+      await accounts.background("rnr_ubu", async () => signedIn("hubot"));
+      expect(changed).toHaveBeenCalledWith("rnr_ubu");
+      expect(accounts.stored("rnr_ubu")).toEqual(signedIn("hubot"));
+    });
+
+    it("drops a background read that a sign-out overtook", async () => {
+      const accounts = new RunnerGitHubAccounts(new RunnerSnapshots(null));
+      accounts.record("rnr_ubu", signedIn("octocat"));
+      let finish!: (status: ReturnType<typeof signedIn>) => void;
+      const slow = accounts.background(
+        "rnr_ubu",
+        () => new Promise((resolve) => (finish = resolve))
+      );
+      accounts.act("rnr_ubu");
+      accounts.record("rnr_ubu", { status: "signed-out" });
+      finish(signedIn("octocat"));
+      await slow;
+      expect(accounts.stored("rnr_ubu")).toEqual({ status: "signed-out" });
     });
   });
 });

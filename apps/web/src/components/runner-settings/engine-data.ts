@@ -45,12 +45,21 @@ export function useRunnerEngines(runner: Runner): {
     queryFn: () =>
       api(`/api/v1/engine-management/status?${engineScopeQuery(scope)}`),
     staleTime: 60_000,
-    refetchInterval: (query) =>
-      query.state.data?.engines.some(
-        (engine) => engine.update?.operation?.status === "running"
+    // Fast while an install or update runs; slower while a blocked retry or
+    // a latest-version lookup may clear on its own.
+    refetchInterval: (query) => {
+      const engines = query.state.data?.engines ?? [];
+      if (
+        engines.some((engine) => engine.update?.operation?.status === "running")
       )
-        ? 1_500
-        : false,
+        return 1_500;
+      return engines.some(
+        (engine) =>
+          engine.update?.operation?.retryBlocked || engine.update?.latestPending
+      )
+        ? 5_000
+        : false;
+    },
   });
   // The runner's last report renders at once; live reads update it in place.
   const entries = live

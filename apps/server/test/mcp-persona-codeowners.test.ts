@@ -322,20 +322,10 @@ describe("code owner launches through the checkout boundary", () => {
       const options = {
         context: "Review",
         agentType: "claude" as const,
-        model: source === "never read" ? "opus" : "runner-custom/review",
+        model: "runner-custom/review",
         effort: "runner-effort",
       };
-      // A catalog never read leaves the seed to decide; launch doesn't ask.
-      if (source === "never read")
-        await expect(
-          handlers.launchPersonaAgent("parent", {
-            ...options,
-            model: "runner-custom/review",
-            persona: "owner-one",
-          })
-        ).rejects.toThrow(
-          'Model "runner-custom/review" is not supported for claude. Choose a configured model or omit model for the CLI default.'
-        );
+      // A catalog never read leaves the engine to check; launch doesn't ask.
       await handlers.launchPersonaAgent("parent", {
         ...options,
         persona: "owner-one",
