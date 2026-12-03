@@ -12,6 +12,10 @@ data folder, and processes.
 The temporary **v2 beta** choice follows its own signed feed at
 `https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml` with no extra Sparkle channels. It is removed when v2 reaches preview. Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.
 
+The Mac picker always shows **v2 beta** because the app cannot tell whether a beta exists. Publish the signed v2 feed before shipping the bridge. An empty signed feed is sufficient. A missing feed causes an update error when someone selects v2.
+
+Remove the `v2` case from `UpdateChannel` in the final 2.0.0 Mac app. As long as the case exists, a Mac with a saved v2 preference keeps reading the v2 feed.
+
 Stable and Preview share the main Sparkle appcast:
 
 - `https://dispatch.berad.dev/updates/macos/appcast-arm64.xml`

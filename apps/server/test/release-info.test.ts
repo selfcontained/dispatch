@@ -152,10 +152,10 @@ describe("deriveCurrentTag chain", () => {
     expect(result.snapshot.currentTag).toBe("v1.2.3");
   });
 
-  it("returns null currentTag when the app version is not a supported release version", async () => {
+  it("returns null currentTag when the app version is not plain semver", async () => {
     readReleaseStoreMock.mockResolvedValue(null);
     const deps = makeDeps({
-      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-rc.1" })),
+      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-beta.1" })),
     });
 
     const result = await computeReleaseInfo(deps);

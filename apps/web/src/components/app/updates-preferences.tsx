@@ -37,9 +37,15 @@ export function UpdatesPreferences({
         layout="action"
         label="Release channel"
         description={
-          showV2
-            ? v2UpdateWarning
-            : "Stable gets promoted releases. Preview gets every release as soon as it ships."
+          <>
+            Stable gets promoted releases. Preview gets every release as soon as
+            it ships.
+            {showV2 && (
+              <span className="mt-1 block">
+                <strong>v2 beta.</strong> {v2UpdateWarning}
+              </span>
+            )}
+          </>
         }
         status={channelStatus}
       >

@@ -119,7 +119,7 @@ export function UpdatesCheckPanel({
                 )}
 
                 {displayInfo.latestTag.includes("-beta.") && (
-                  <p>{v2UpdateWarning}</p>
+                  <Alert tone="warning" title={v2UpdateWarning} />
                 )}
                 {updateError && (
                   <Alert
