@@ -82,6 +82,20 @@ function budget(options: Options) {
     fail("invalid timeout");
   return timeout;
 }
+// Only backends whose local clients have finished closing enter this registry.
+// The next enrolled connection observes their server-side exit. A process-wide
+// registry also covers successive recovery calls, without an extra connection
+// to a maintenance database or an observer that would itself need draining.
+// Cluster/user keys contain no credentials; backend start time fences PID reuse.
+const closedClients = new Map<string, Map<number, string>>();
+const closedTools = new Map<string, Set<string>>();
+const serverKey = (url: URL) =>
+  JSON.stringify([
+    url.hostname,
+    url.port || "5432",
+    decodeURIComponent(url.username),
+  ]);
+
 async function client<T>(
   url: URL,
   timeout: number,
@@ -93,47 +107,58 @@ async function client<T>(
     statement_timeout: timeout,
     query_timeout: timeout,
   });
-  // Do not let asynchronous connection errors leak credentials or crash the helper.
   db.on("error", () => {});
-  let backendPid: number | undefined;
+  const key = serverKey(url);
+  let identity: { pid: number; started: string } | undefined;
   try {
     await db.connect();
-    backendPid = (await db.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    identity = (
+      await db.query<{ pid: number; started: string }>(
+        "SELECT pid, extract(epoch FROM backend_start)::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()"
+      )
+    ).rows[0];
+    const pending = closedClients.get(key);
+    const tools = closedTools.get(key);
+    const deadline = Date.now() + timeout;
+    while (pending?.size || tools?.size) {
+      const clients = [...(pending ?? [])];
+      const toolNames = [...(tools ?? [])];
+      const { rows } = await db.query<{
+        pid: number;
+        started: string;
+        application_name: string;
+      }>(
+        "SELECT pid, extract(epoch FROM backend_start)::text AS started, application_name FROM pg_stat_activity WHERE pid=ANY($1::int[]) OR application_name=ANY($2::text[])",
+        [clients.map(([pid]) => pid), toolNames]
+      );
+      for (const [pid, started] of clients) {
+        if (
+          pending?.get(pid) === started &&
+          !rows.some((row) => row.pid === pid && row.started === started)
+        )
+          pending?.delete(pid);
+      }
+      for (const name of toolNames) {
+        if (!rows.some((row) => row.application_name === name))
+          tools?.delete(name);
+      }
+      if (!pending?.size && !tools?.size) break;
+      if (Date.now() >= deadline) fail("closed recovery backend did not exit");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     return await work(db);
   } finally {
-    await db.end().catch(() => {});
-    // Client.end acknowledges the local socket close, not PostgreSQL backend
-    // exit. Observe our own backend from the maintenance database before the
-    // next recovery connection enforces the no-other-sessions guard.
-    if (backendPid !== undefined) {
-      const maintenance = new URL(url);
-      maintenance.pathname = "/postgres";
-      const observer = new pg.Client({
-        connectionString: maintenance.toString(),
-        connectionTimeoutMillis: timeout,
-        statement_timeout: timeout,
-        query_timeout: timeout,
-      });
-      observer.on("error", () => {});
-      try {
-        await observer.connect();
-        const deadline = Date.now() + timeout;
-        while (
-          (
-            await observer.query(
-              "SELECT 1 FROM pg_stat_activity WHERE pid = $1",
-              [backendPid]
-            )
-          ).rowCount
-        ) {
-          if (Date.now() >= deadline)
-            fail("closed recovery backend did not exit");
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      } finally {
-        await observer.end().catch(() => {});
-      }
-    }
+    // Client.end acknowledges local socket close, not backend exit. Register
+    // only after it succeeds; active/unrelated sessions are never exempted.
+    await db
+      .end()
+      .then(() => {
+        if (!identity) return;
+        let pending = closedClients.get(key);
+        if (!pending) closedClients.set(key, (pending = new Map()));
+        pending.set(identity.pid, identity.started);
+      })
+      .catch(() => {});
   }
 }
 
@@ -145,6 +170,7 @@ async function run(
   timeout: number,
   io: { input?: number; output?: number } = {}
 ): Promise<string> {
+  const applicationName = `dispatch-recovery-${randomUUID()}`;
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     LANG: "C",
@@ -158,8 +184,9 @@ async function run(
     PGPASSFILE: "/dev/null",
     PGSSLMODE: url.searchParams.get("sslmode") ?? "disable",
     ...tool.env,
+    PGAPPNAME: applicationName,
   };
-  return await new Promise((resolve, reject) => {
+  return await new Promise<string>((resolve, reject) => {
     const child = spawn(tool.command, [...(tool.args ?? []), ...args], {
       env,
       shell: false,
@@ -195,6 +222,11 @@ async function run(
         );
       else resolve(output);
     });
+  }).finally(() => {
+    const key = serverKey(url);
+    let pending = closedTools.get(key);
+    if (!pending) closedTools.set(key, (pending = new Set()));
+    pending.add(applicationName);
   });
 }
 async function preflight(options: Options) {
