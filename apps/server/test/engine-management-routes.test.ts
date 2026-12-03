@@ -134,11 +134,8 @@ describe("engine-management routes", () => {
     // Open in IDE is offered only for a checkout on this machine.
     expect(agent.ideOpen).toBe(false);
     expect(
-      agentForClient(
-        { ...storedAgent, placement: controllerPlacement() },
-        false,
-        true
-      ).ideOpen
+      agentForClient({ ...storedAgent, placement: controllerPlacement() }, true)
+        .ideOpen
     ).toBe(true);
 
     const engines = fakeEngines();
