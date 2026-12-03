@@ -322,7 +322,7 @@ it("does not carry an old request's spinner into a disabled target", async () =>
   expect(
     screen
       .getByTestId("branch-select-base-branch")
-      .querySelector(".animate-spin")
+      .querySelector(".dispatch-spinner-arc")
   ).not.toBeNull();
   view.rerender(
     <BranchSelect {...props} sourceUrl="/fixture/second" disabled />
@@ -332,7 +332,7 @@ it("does not carry an old request's spinner into a disabled target", async () =>
   );
   const control = screen.getByTestId("branch-select-base-branch");
   expect(control).toHaveProperty("disabled", true);
-  expect(control.querySelector(".animate-spin")).toBeNull();
+  expect(control.querySelector(".dispatch-spinner-arc")).toBeNull();
   expect(api).toHaveBeenCalledTimes(1);
   view.rerender(<BranchSelect {...props} sourceUrl="/fixture/second" />);
   await waitFor(() => expect(control.textContent).toBe("master"));

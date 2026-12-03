@@ -795,7 +795,7 @@ it.each(["Local", "Runner A"])(
       ).toBe(true)
     );
     await waitFor(() =>
-      expect(starting.querySelector(".animate-spin")).toBeNull()
+      expect(starting.querySelector(".dispatch-spinner-arc")).toBeNull()
     );
     const branch = screen.getByRole("textbox", { name: "New branch name" });
     expect(branch).toHaveProperty("disabled", false);
@@ -882,7 +882,7 @@ it.each([true, false])(
     await waitFor(() => {
       expect(worktree).toHaveProperty("disabled", false);
       expect(starting).toHaveProperty("disabled", false);
-      expect(starting.querySelector(".animate-spin")).toBeNull();
+      expect(starting.querySelector(".dispatch-spinner-arc")).toBeNull();
       expect(
         vi
           .mocked(api)
@@ -919,7 +919,7 @@ it.each([true, false])(
     );
     await waitFor(() => {
       expect(starting).toHaveProperty("disabled", false);
-      expect(starting.querySelector(".animate-spin")).toBeNull();
+      expect(starting.querySelector(".dispatch-spinner-arc")).toBeNull();
     });
     expect(model.textContent).toContain("Haiku");
     expect(
