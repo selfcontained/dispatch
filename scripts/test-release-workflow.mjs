@@ -13,9 +13,8 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import YAML from "yaml";
 
-const workflow = YAML.parse(
-  readFileSync(".github/workflows/release.yml", "utf8")
-);
+const workflowText = readFileSync(".github/workflows/release.yml", "utf8");
+const workflow = YAML.parse(workflowText);
 const step = (job, name) =>
   workflow.jobs[job].steps.find((s) => s.name === name);
 
@@ -45,6 +44,70 @@ test("recovery does not enter bump branch and validates immutable tag before bui
     prepare.run,
     /artifact_name=.*GITHUB_RUN_ID.*GITHUB_RUN_ATTEMPT/
   );
+});
+
+test("runner update signing is checked before a tag exists, without giving the prepare job the key", () => {
+  const steps = workflow.jobs["prepare-release"].steps;
+  const index = (name) => steps.findIndex((s) => s.name === name);
+  const before = step(
+    "prepare-release",
+    "Check runner update signing before tagging"
+  );
+  const after = step(
+    "prepare-release",
+    "Check runner update signing for the release commit"
+  );
+  assert.ok(index(before.name) < index("Prepare release commit"));
+  assert.ok(index(after.name) > index("Prepare release commit"));
+  // Exactly one of the two runs: a new release before its tag, an existing tag at its commit.
+  assert.equal(
+    before.if,
+    "github.event_name == 'workflow_dispatch' && inputs.recovery_tag == ''"
+  );
+  assert.equal(
+    after.if,
+    "github.event_name != 'workflow_dispatch' || inputs.recovery_tag != ''"
+  );
+  for (const check of [before, after]) {
+    assert.deepEqual(check.env, {
+      RUNNER_UPDATE_SIGNING_KEY_PRESENT:
+        "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      RUNNER_UPDATE_SIGNING_KEY_ID: "${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}",
+    });
+    assert.match(check.run, /check-runner-update-keys\.mjs/);
+  }
+  // A new release always runs the check; only an existing tag may predate native runners.
+  assert.doesNotMatch(before.run, /exit 0/);
+  assert.match(after.run, /--runner-arch bin\/pack-release \|\| exit 0/);
+
+  // Every reference to the secret is accounted for, wherever it appears:
+  // the signing step's value and the two presence tests.
+  assert.deepEqual(
+    [
+      ...workflowText.matchAll(
+        /\$\{\{[^}]*secrets\.RUNNER_UPDATE_SIGNING_KEY\b[^}]*\}\}/g
+      ),
+    ].map(([expression]) => expression),
+    [
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}",
+    ]
+  );
+  assert.equal(
+    workflowText.match(/secrets\.RUNNER_UPDATE_SIGNING_KEY\b/g).length,
+    3
+  );
+  const holders = Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
+    steps
+      .filter((s) =>
+        Object.values(s.env ?? {}).includes(
+          "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}"
+        )
+      )
+      .map((s) => `${job}: ${s.name}`)
+  );
+  assert.deepEqual(holders, ["publish-release: Sign native runner manifests"]);
 });
 
 for (const [job, cleanupName] of [

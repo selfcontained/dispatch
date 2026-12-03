@@ -101,6 +101,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+      # A release that cannot sign runner updates must stop before it has a
+      # commit or a tag. This job sees only whether the key is set, never the key.
+      - name: Check runner update signing before tagging
+        if: github.event_name == 'workflow_dispatch' && inputs.recovery_tag == ''
+        env:
+          RUNNER_UPDATE_SIGNING_KEY_PRESENT: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}
+          RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
+        run: node --experimental-strip-types scripts/check-runner-update-keys.mjs
+
       - name: Prepare release commit
         id: prepare
         run: |
@@ -225,6 +234,19 @@ jobs:
           RECOVERY_TAG: ${{ inputs.recovery_tag }}
           RECOVERY_COMMIT: ${{ inputs.recovery_commit }}
           RECOVERY_TAG_OBJECT: ${{ inputs.recovery_tag_object }}
+
+      # An existing tag is checked at its own commit: that key list is what the
+      # runners built from it will trust.
+      - name: Check runner update signing for the release commit
+        if: github.event_name != 'workflow_dispatch' || inputs.recovery_tag != ''
+        env:
+          RUNNER_UPDATE_SIGNING_KEY_PRESENT: ${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}
+          RUNNER_UPDATE_SIGNING_KEY_ID: ${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          # A recovery run may build a tag that predates native runner assets.
+          grep -q -- --runner-arch bin/pack-release || exit 0
+          node --experimental-strip-types scripts/check-runner-update-keys.mjs
 
   verify-release:
     needs: prepare-release
