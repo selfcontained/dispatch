@@ -71,3 +71,42 @@ it("serializes the same public runner fields for every implementation", async ()
     await app.close();
   }
 });
+
+it("keeps runner behavior fields identical when only the identity label changes", async () => {
+  const app = Fastify();
+  const entry = {
+    id: "opaque-runner",
+    name: "Runner",
+    status: "online",
+    isDefault: true,
+    engineManagement: true,
+    githubManagement: true,
+    capabilities: {
+      revoke: true,
+      rename: true,
+      ideOpen: false,
+      repositoryPicker: true,
+    },
+    updateMode: "self",
+  };
+  try {
+    await registerRunnerRoutes(app, {
+      directory: {
+        managementList: async () => [
+          { ...entry, builtIn: true },
+          { ...entry, builtIn: false },
+        ],
+      } as never,
+    });
+    const response = await app.inject({ method: "GET", url: "/api/runners" });
+    expect(response.statusCode).toBe(200);
+    const [
+      { builtIn: firstLabel, ...first },
+      { builtIn: secondLabel, ...second },
+    ] = response.json().runners;
+    expect([firstLabel, secondLabel]).toEqual([true, false]);
+    expect(first).toEqual(second);
+  } finally {
+    await app.close();
+  }
+});

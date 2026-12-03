@@ -28,7 +28,15 @@ import {
   type Runner,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
@@ -407,6 +415,19 @@ describe("a mutation whose child dies mid-call", () => {
 });
 
 describe("workspace.release whose reply is lost", () => {
+  // Each fault gets a fresh supervisor/session, rather than inheriting pending
+  // reconnects from the preceding sequence of deliberately killed carriers.
+  beforeEach(async () => {
+    await child.stop();
+    child = startTestLocalRunner(join(root, "state"), {
+      backoffMs: RESTART_BACKOFF_MS,
+      env: {
+        RUNNER_DIE_BEFORE_RELEASE: join(root, "die-before"),
+        RUNNER_DIE_AFTER_RELEASE: join(root, "die-after"),
+      },
+    });
+    await child.ready();
+  });
   let owned = "";
   let worktree: string;
   const release = () =>
