@@ -572,11 +572,13 @@ describe("optional routing shadow", () => {
     expect((await finished(2))[1].result.applied).toBe(false);
   });
   it("bounds the whole active path and ignores a late provider response", async () => {
+    const entered = Promise.withResolvers<void>();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     transport.mockImplementation(async () => {
+      entered.resolve();
       await gate;
       return ok();
     });
@@ -588,7 +590,23 @@ describe("optional routing shadow", () => {
       40
     );
     const original = { ...event.placement };
-    expect(await experiment.route(event)).toBeUndefined();
+    // Database setup must not consume this provider-timeout scenario's 40 ms
+    // budget. Freeze the deadline until the provider is actually waiting.
+    const clearStartupBudget = clearTimeout;
+    const startupBudget = setTimeout(
+      () => entered.reject(new Error("Routing provider did not start")),
+      5_000
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const routing = experiment.route(event);
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(40);
+      expect(await routing).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      clearStartupBudget(startupBudget);
+    }
     experiment.frozen(event.turnRow.id, original);
     release();
     await finished();
