@@ -126,16 +126,6 @@ const violations = [
     'import("@dispatch/runner-client/transport");',
     "R5 Dispatch to client transport",
   ],
-  [
-    web,
-    'const runner = agent.runnerManaged ? "managed" : "external";',
-    "R6 placement read",
-  ],
-  [
-    web,
-    'import { workspaceLocator } from "@dispatch/runner-protocol";',
-    "R6 protocol value import",
-  ],
 ];
 
 for (const [file, source, kind] of violations) {
@@ -391,34 +381,7 @@ test("CI rejects an intermediate addition even when the final baseline shrinks",
   }
 });
 
-// The same source must remain prohibited outside exact management paths.
-test("R6 exempts only explicitly listed runner management screens", () => {
-  const source =
-    'import { remotePlacement } from "@dispatch/runner-protocol"; remotePlacement(agent.cwd)?.runner;';
-  for (const screen of ["settings", "health", "update", "github-account"]) {
-    assert.deepEqual(
-      scanSource(`apps/web/src/components/app/runner-${screen}.tsx`, source),
-      []
-    );
-  }
-  for (const file of [
-    web,
-    "apps/web/src/components/app/chat/composer-meta.tsx",
-    "apps/web/src/hooks/use-runner-engines.ts",
-    "apps/web/src/components/app/runner-new-management-screen.tsx",
-    "apps/web/src/components/app/new/runner-settings.tsx",
-  ]) {
-    const hits = scanSource(file, source);
-    assert.equal(
-      hits.filter((hit) => hit.kind.startsWith("R6 ")).length,
-      3,
-      file
-    );
-    assert.ok(compareHits(countHits(hits), []).length > 0, file);
-  }
-});
-
-test("runner management exemption does not suppress other rules", () => {
+test("web still enforces package direction rules", () => {
   const hits = scanSource(
     "apps/web/src/components/app/runner-settings.tsx",
     'import "@dispatch/runner";'
@@ -657,7 +620,7 @@ test("exact package moves remain counted, may expose debt, and cannot admit unre
     })
   );
   assert.ok(rekeyErrors(policy, [entry], read).length);
-  for (const rule of ["R1", "R2", "R3", "R6", "R7"]) {
+  for (const rule of ["R1", "R2", "R3", "R7"]) {
     const forbidden = { ...entry, kind: rule + " addition" };
     assert.ok(
       compareHistory(

@@ -31,7 +31,7 @@ it("exposes opaque runner destinations without implementation constants", () => 
         const source = readFileSync(file, "utf8");
         expect(source, file).not.toMatch(/@dispatch\/runner-protocol/);
         expect(source, file).not.toMatch(
-          /(?:runnerId|runner|scope)\s*:\s*["']local["']|scope=local|LOCAL_ENGINE_SCOPE|LOCAL_RUNNER_ID/
+          /(?:runnerId|runner|scope)\s*:\s*["']local["']|(?:\.id|\.runnerId|\brunnerId)\s*[!=]==?\s*["']local["']|scope=local|LOCAL_ENGINE_SCOPE|LOCAL_RUNNER_ID/
         );
       }
     }

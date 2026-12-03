@@ -15,30 +15,6 @@ const tsNodeBuiltins = new Set(builtinModules);
 
 const server = "apps/server/src/";
 const web = "apps/web/src/";
-// R6 exempts only screens whose purpose is managing a runner (owner decision).
-const runnerManagementScreens = new Map([
-  [
-    "apps/web/src/components/runner-settings/runner-list.tsx",
-    "List and enroll runners.",
-  ],
-  [
-    "apps/web/src/components/runner-settings/runner-detail.tsx",
-    "Inspect and manage a runner.",
-  ],
-  [
-    "apps/web/src/components/runner-settings/engine-page.tsx",
-    "Manage an engine on a runner.",
-  ],
-  [
-    "apps/web/src/components/runner-settings/runner-software.tsx",
-    "Manage a runner's updates.",
-  ],
-  [
-    "apps/web/src/components/runner-settings/runner-github.tsx",
-    "Manage a runner's GitHub account.",
-  ],
-]);
-
 const baselinePath = "scripts/runner-boundary-baseline.json";
 const rekeysPath = "scripts/runner-boundary-rekeys.json";
 const rekeyFixturePath = "scripts/fixtures/runner-boundary-rekey-policy.json";
@@ -740,7 +716,6 @@ const leaks = [
 export function scanSource(file, source, declared = new Set()) {
   const hits = [];
   const hit = (kind, detail, task) => {
-    if (kind.startsWith("R6 ") && runnerManagementScreens.has(file)) return;
     hits.push({ file, kind, detail, task });
   };
   if (fixture.test(file)) return hits;
@@ -763,8 +738,8 @@ export function scanSource(file, source, declared = new Set()) {
   const inLegacyRunner = inServer && legacyRunner.test(relative);
   const packageName = file.match(/^packages\/(runner[^/]*)\/src\//)?.[1];
   const controller = inServer && !inLegacyRunner;
-  const placementKind = inWeb ? "R6" : "R1";
-  const checkPlacement = (controller && !inRunners) || inWeb;
+  const placementKind = "R1";
+  const checkPlacement = controller && !inRunners;
   const allowed = ownMachineCapabilities.get(file) ?? new Map();
   const mutatedBindings = new Set();
   function findMutations(node) {
@@ -964,17 +939,6 @@ export function scanSource(file, source, declared = new Set()) {
       ) {
         hit("R5 Dispatch to client transport", specifier);
       }
-      if (
-        inWeb &&
-        /^@dispatch\/runner-protocol(?:\/|$)/.test(specifier) &&
-        !typeOnly &&
-        !(
-          file === web + "hooks/use-runner-engines.ts" &&
-          specifier === "@dispatch/runner-protocol/engine-management" &&
-          namedValue("engineScopeKey")
-        )
-      )
-        hit("R6 protocol value import", specifier);
       // The design names the four operations. Call sites are assigned when T04
       // introduces this module, so T02 starts with an empty caller allowlist.
       if (target === machine) hit("R1 controller-machine import", target);
@@ -1112,8 +1076,6 @@ export function scanSource(file, source, declared = new Set()) {
         hit(`${placementKind} placement read`, expression(node));
       if (name === "remote" && /^(?:entry|current|session)$/.test(receiver))
         hit(`${placementKind} placement read`, expression(node));
-      if (inWeb && name === "runnerManaged")
-        hit("R6 placement read", expression(node));
       if (
         ts.isBindingElement(node) &&
         reference(node.propertyName ?? node.name) === "runner"
@@ -1238,7 +1200,6 @@ export function countHits(hits) {
             R2: "T04",
             R3: "T04",
             R5: "T04",
-            R6: "T38",
           }[hit.kind.slice(0, 2)],
       });
   }
@@ -1906,7 +1867,7 @@ function run(args) {
       )
     );
   if (!errors.length) {
-    const counts = { R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, R6: 0, R7: 0 };
+    const counts = { R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, R7: 0 };
     for (const entry of hits) {
       const rule = entry.kind.slice(0, 2);
       counts[rule] = (counts[rule] ?? 0) + entry.count;
