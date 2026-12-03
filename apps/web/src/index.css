@@ -1857,6 +1857,10 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.composer-meta:has([data-testid="agent-runner-link"]) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
 @container composer-footer (max-width: 32rem) {
   .chat-composer-footer-layout > [data-testid="chat-composer-routing"],
   .chat-composer-footer-layout > .composer-meta {

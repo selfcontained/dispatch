@@ -1,3 +1,4 @@
+import { AgentRunnerLink } from "./agent-runner-link";
 import { AgentPreview } from "./agent-preview";
 import React from "react";
 import { AssignedTaskRow } from "./assigned-task-row";
@@ -24,7 +25,7 @@ function CompactMetaRow({
 }: {
   label: string;
   icon?: React.ReactNode;
-  value: string;
+  value: React.ReactNode;
   mono?: boolean;
   truncateStart?: boolean;
 }): JSX.Element {
@@ -42,7 +43,7 @@ function CompactMetaRow({
       <div className="min-w-0 flex-1 text-left">
         {truncateStart ? (
           <FrontTruncatedValue
-            value={value}
+            value={String(value)}
             mono={mono}
             className="text-left text-foreground"
             tooltipClassName="max-w-[420px]"
@@ -162,9 +163,17 @@ export function AgentCardDetails({
           />
         }
         value={
-          agent.model
-            ? agentModelLabel(modelCatalog, agent.type, agent.model)
-            : (agent.type ?? "agent")
+          <span
+            className="flex min-w-0 items-center gap-1.5"
+            data-testid="agent-engine-row"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {agent.model
+                ? agentModelLabel(modelCatalog, agent.type, agent.model)
+                : (agent.type ?? "agent")}
+            </span>
+            <AgentRunnerLink agent={agent} />
+          </span>
         }
         mono
       />

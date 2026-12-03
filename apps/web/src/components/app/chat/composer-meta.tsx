@@ -4,6 +4,7 @@ import {
   useNow,
 } from "@/components/runner-engines/provider-usage";
 export { UseResetButton } from "@/components/runner-engines/provider-usage";
+import { AgentRunnerLink } from "../agent-runner-link";
 import { LOCAL_ENGINE_SCOPE } from "@/lib/engine-management";
 import type { AgentConfigOption, AgentUsageResponse } from "@dispatch/shared";
 import { ChevronDown, Gauge, Sparkles } from "lucide-react";
@@ -106,6 +107,7 @@ export function ComposerMeta({
       {agentId && agent ? (
         <>
           <ModelChip agentId={agentId} agent={agent} active={active} />
+          <AgentRunnerLink agent={agent} chip />
           <UsageChip agent={agent} usage={usage} />
         </>
       ) : (

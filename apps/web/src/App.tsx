@@ -8,6 +8,7 @@ import { type DashboardContextValue } from "@/components/app/dashboard-context";
 import { initEnergyMetrics } from "@/lib/energy-metrics";
 import { api } from "@/lib/api";
 import { useAuthContext } from "@/contexts/auth-context";
+import { useRunners } from "@/hooks/use-runners";
 import { useHealth } from "@/hooks/use-health";
 import { useLayout } from "@/hooks/use-layout";
 import { useSectionNavigate } from "@/hooks/use-section-navigate";
@@ -58,6 +59,9 @@ export function DashboardLayout(): JSX.Element {
     handleSetLeftPanelOpen,
   } = useLayout();
   const { apiState, dbState } = useHealth(true);
+  // Resolve directory membership before showing agent metadata, so a cold
+  // directory fetch cannot insert chips into an already visible composer.
+  const runners = useRunners({ poll: true });
 
   const [enabledAgentTypes, setEnabledAgentTypes] = useState<AgentType[]>([
     ...AGENT_TYPES,
@@ -185,7 +189,7 @@ export function DashboardLayout(): JSX.Element {
         <div className="flex h-full min-h-0 flex-col">
           <ExposureBanner />
           <div className="min-h-0 flex-1">
-            <Outlet context={context} />
+            {!runners.isPending ? <Outlet context={context} /> : null}
           </div>
         </div>
       </UserAvatarProvider>
