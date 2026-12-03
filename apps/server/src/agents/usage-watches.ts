@@ -21,7 +21,7 @@ import type { Pool } from "pg";
  */
 
 /** Types whose provider reports subscription windows. OpenCode never does. */
-export const USAGE_WATCH_TYPES = ["claude", "codex"] as const;
+export const USAGE_WATCH_TYPES = ["claude", "codex", "antigravity"] as const;
 export type UsageWatchType = (typeof USAGE_WATCH_TYPES)[number];
 export const USAGE_WATCH_COMPARISONS = ["at_or_below", "at_or_above"] as const;
 export type UsageWatchComparison = (typeof USAGE_WATCH_COMPARISONS)[number];
@@ -41,7 +41,9 @@ export function withRemaining(
 ): RemainingWindow[] {
   return windows.map((window) => ({
     ...window,
-    remainingPercent: Math.max(0, Math.min(100, 100 - window.usedPercent)),
+    remainingPercent:
+      Math.round(Math.max(0, Math.min(100, 100 - window.usedPercent)) * 1e4) /
+      1e4,
   }));
 }
 

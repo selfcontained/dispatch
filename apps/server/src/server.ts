@@ -110,6 +110,7 @@ import {
 } from "./generated/runtime-assets.js";
 import { BrainStore } from "./brain/store.js";
 import { registerActivityRoutes } from "./routes/activity/index.js";
+import { getEnabledAgentTypes } from "./agent-type-settings.js";
 import { createProviderPlansReporter } from "./agents/provider-plans.js";
 import { RiskExplanations } from "./agents/merge-risk/explanations.js";
 import { registerAgentRoutes } from "./routes/agents/index.js";
@@ -991,7 +992,14 @@ async function registerRoutes() {
     projectAgentForClient,
   });
 
-  const providerPlans = createProviderPlansReporter({ log: app.log });
+  const providerPlans = createProviderPlansReporter({
+    log: app.log,
+    antigravityBin: config.antigravityBin,
+    antigravityEnabled: async () =>
+      (await getEnabledAgentTypes(pool)).includes("antigravity"),
+    onBackgroundReport: () =>
+      uiEventBroker.publish({ type: "usage_plans.changed" }),
+  });
   const redeemCodexReset = createCodexResetCoordinator({
     providerPlans,
     consume: (requestId) => consumeCodexLimitReset({ log: app.log, requestId }),
@@ -1112,6 +1120,10 @@ async function registerRoutes() {
   await registerEngineLoginRoutes(
     app,
     new EngineLogins({
+      isEnabled: async (engine) =>
+        (await getEnabledAgentTypes(pool)).includes(engine),
+      cachedAntigravityStatus: () => providerPlans.antigravityStatus(),
+      onAntigravitySignedIn: () => providerPlans.invalidateAntigravity(),
       resolveBin: async (engine) =>
         (
           await engineStatuses({

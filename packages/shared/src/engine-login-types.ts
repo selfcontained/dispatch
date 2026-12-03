@@ -38,6 +38,8 @@ export type EngineLogin = {
 export type EngineAuthStatus = {
   engine: EngineLoginEngine;
   installed: boolean;
+  /** True when the engine is switched off in Settings; status check was skipped. */
+  disabled?: boolean;
   /** Null when the CLI cannot reach the service to check. */
   signedIn: boolean | null;
   /** The account (Claude's email) or how it signed in (Codex). */

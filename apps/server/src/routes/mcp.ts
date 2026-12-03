@@ -162,9 +162,14 @@ export async function registerMcpRoutes(
   app: FastifyInstance,
   deps: McpRouteDeps
 ): Promise<void> {
-  const providerPlans =
-    deps.providerPlans ?? createProviderPlansReporter({ log: app.log });
   const enabledAgentTypes = () => getEnabledAgentTypes(deps.pool);
+  const providerPlans =
+    deps.providerPlans ??
+    createProviderPlansReporter({
+      log: app.log,
+      antigravityEnabled: async () =>
+        (await enabledAgentTypes()).includes("antigravity"),
+    });
 
   app.post(
     "/api/mcp",

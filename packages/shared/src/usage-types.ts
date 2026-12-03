@@ -95,7 +95,7 @@ export type PlanCredits = {
 };
 
 export type ProviderPlan = {
-  engine: "claude" | "codex";
+  engine: "claude" | "codex" | "antigravity";
   /** The plan's name when the provider says it ("Pro", "Max"). */
   plan: string | null;
   observedAt: string | null;
@@ -115,6 +115,11 @@ export type ProviderPlan = {
    * provider does not report it; the windows' percentages decide then.
    */
   limitReached?: boolean;
+  /**
+   * True while an initial background probe is still running so UIs can show a
+   * neutral checking indicator rather than a transient failure warning.
+   */
+  checking?: boolean;
   /** Why there is nothing to show, when there is not. */
   unavailableReason?: string;
 };
