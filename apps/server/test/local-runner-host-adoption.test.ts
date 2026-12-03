@@ -140,7 +140,13 @@ async function launchInApp(agentId: string) {
     }
   );
   const pidFile = path.join(stateRoot, agentId, "host.pid");
-  await until(() => existsSync(pidFile));
+  // Legacy hosts open/truncate the pid file before writing it. Existence alone
+  // can expose an empty file (Number("") === 0) during a busy full-suite run.
+  await until(
+    () =>
+      existsSync(pidFile) &&
+      /^[1-9][0-9]*$/.test(readFileSync(pidFile, "utf8").trim())
+  );
   const pid = Number(readFileSync(pidFile, "utf8"));
   cleanups.push(async () => {
     await local.requestSession({ kind: "stop", agentId, force: true });
