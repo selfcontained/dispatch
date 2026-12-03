@@ -17,12 +17,31 @@ export const NAV_SIDEBAR_WIDTH_PX = 320;
 export const NAV_SIDEBAR_MIN_WIDTH_PX = 240;
 export const NAV_SIDEBAR_MAX_WIDTH_PX = 480;
 
-export function clampNavSidebarWidth(width: number): number {
-  if (!Number.isFinite(width)) return NAV_SIDEBAR_WIDTH_PX;
+/**
+ * The widest the sidebar may be in a viewport this wide. It always leaves a
+ * usable centre column plus the narrowest drawer, so a width saved on a big
+ * monitor can't squeeze the chat away in a small window; the saved width
+ * comes back whole when the window does.
+ */
+export function navSidebarMaxWidth(viewportWidth: number): number {
+  const reserve = DRAWER_PINNED_CENTRE_MIN_PX + DRAWER_MIN_WIDTH_PX;
+  return Math.max(
+    NAV_SIDEBAR_MIN_WIDTH_PX,
+    Math.min(NAV_SIDEBAR_MAX_WIDTH_PX, viewportWidth - reserve)
+  );
+}
+
+export function clampNavSidebarWidth(
+  width: number,
+  viewportWidth: number
+): number {
+  if (!Number.isFinite(width)) {
+    return Math.min(NAV_SIDEBAR_WIDTH_PX, navSidebarMaxWidth(viewportWidth));
+  }
   return Math.round(
     Math.min(
       Math.max(width, NAV_SIDEBAR_MIN_WIDTH_PX),
-      NAV_SIDEBAR_MAX_WIDTH_PX
+      navSidebarMaxWidth(viewportWidth)
     )
   );
 }

@@ -38,17 +38,18 @@ type ResizeHandleProps = {
  * Where each part sits, by the panel edge the handle is on. A panel that
  * grows rightward has its handle on its right edge, and the reverse.
  *
- * The hit area straddles the edge: 12px for a mouse; on a touch screen 28px,
- * reaching mostly outward so it stays clear of the panel's own controls.
+ * The hit area straddles the edge, reaching mostly outward so it stays
+ * clear of the panel's own controls and scrollbar: 12px for a mouse (3px
+ * inside), 28px on a touch screen (11px inside).
  */
 const EDGE = {
   right: {
-    hit: "right-0 translate-x-1/2 pointer-coarse:translate-x-[60%]",
+    hit: "right-0 translate-x-3/4 pointer-coarse:translate-x-[60%]",
     highlight: "rounded-r-lg border-r-[3px]",
     grip: "right-0 translate-x-1/2",
   },
   left: {
-    hit: "left-0 -translate-x-1/2 pointer-coarse:-translate-x-[60%]",
+    hit: "left-0 -translate-x-3/4 pointer-coarse:-translate-x-[60%]",
     highlight: "rounded-l-lg border-l-[3px]",
     grip: "left-0 -translate-x-1/2",
   },

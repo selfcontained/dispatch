@@ -1,9 +1,4 @@
-import {
-  type RefObject,
-  useCallback,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type RefObject, useCallback, useState } from "react";
 import { useAtom } from "jotai";
 import { Pin, PinOff } from "lucide-react";
 
@@ -13,6 +8,7 @@ import { TerminalLazyBoundary } from "@/components/terminal/terminal-lazy-bounda
 import { FilesContent, type FilesState } from "@/components/app/files-content";
 import { InboxPanel } from "@/components/app/inbox";
 import { type Inbox } from "@/hooks/use-inbox";
+import { useViewportWidth } from "@/hooks/use-viewport-width";
 import { cn } from "@/lib/utils";
 import {
   clampDrawerWidth,
@@ -232,19 +228,6 @@ export function DrawerContent({
   );
 }
 
-function subscribeViewportWidth(onChange: () => void): () => void {
-  window.addEventListener("resize", onChange);
-  return () => window.removeEventListener("resize", onChange);
-}
-
-function useViewportWidth(): number {
-  return useSyncExternalStore(
-    subscribeViewportWidth,
-    () => window.innerWidth,
-    () => DRAWER_WIDTH_PX + DRAWER_MIN_WIDTH_PX
-  );
-}
-
 /**
  * The drawer's width, from the one client-wide preference, clamped to what
  * this viewport allows. `dragWidth` is the width mid-drag: it lives only in
@@ -253,7 +236,7 @@ function useViewportWidth(): number {
  */
 function useDrawerWidth() {
   const [storedWidth, setStoredWidth] = useAtom(drawerWidthAtom);
-  const viewportWidth = useViewportWidth();
+  const viewportWidth = useViewportWidth(DRAWER_WIDTH_PX + DRAWER_MIN_WIDTH_PX);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const clamp = useCallback(
     (width: number) =>

@@ -1,22 +1,31 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useAtom, useAtomValue } from "jotai";
 
 import type { DashboardContextValue } from "@/components/app/dashboard-context";
 import { type NavSection, SidebarShell } from "@/components/app/sidebar-shell";
 import {
   clampNavSidebarWidth,
-  NAV_SIDEBAR_MAX_WIDTH_PX,
   NAV_SIDEBAR_MIN_WIDTH_PX,
   NAV_SIDEBAR_WIDTH_PX,
+  navSidebarMaxWidth,
 } from "@/components/app/drawer-constants";
+import { useViewportWidth } from "@/hooks/use-viewport-width";
 import { GlassSidebar } from "@/components/ui/glass-sidebar";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { navSidebarWidthAtom } from "@/lib/store";
 
-/** The left sidebar's saved width, clamped to its bounds. */
+// Stands in for the window's width where there is none (server render):
+// wide enough for the full range.
+const SERVER_VIEWPORT_WIDTH_PX = 1440;
+
+/**
+ * The left sidebar's saved width, clamped to its bounds and to what this
+ * window leaves room for. The saved value itself is kept as dragged.
+ */
 export function useNavSidebarWidth(): number {
   const stored = useAtomValue(navSidebarWidthAtom);
-  return clampNavSidebarWidth(stored ?? NAV_SIDEBAR_WIDTH_PX);
+  const viewportWidth = useViewportWidth(SERVER_VIEWPORT_WIDTH_PX);
+  return clampNavSidebarWidth(stored ?? NAV_SIDEBAR_WIDTH_PX, viewportWidth);
 }
 
 /**
@@ -26,16 +35,21 @@ export function useNavSidebarWidth(): number {
 function useResizableNavSidebarWidth() {
   const [stored, setStored] = useAtom(navSidebarWidthAtom);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const viewportWidth = useViewportWidth(SERVER_VIEWPORT_WIDTH_PX);
+  const clamp = useCallback(
+    (width: number) => clampNavSidebarWidth(width, viewportWidth),
+    [viewportWidth]
+  );
   return {
-    width: clampNavSidebarWidth(dragWidth ?? stored ?? NAV_SIDEBAR_WIDTH_PX),
+    width: clamp(dragWidth ?? stored ?? NAV_SIDEBAR_WIDTH_PX),
     min: NAV_SIDEBAR_MIN_WIDTH_PX,
-    max: NAV_SIDEBAR_MAX_WIDTH_PX,
-    clamp: clampNavSidebarWidth,
+    max: navSidebarMaxWidth(viewportWidth),
+    clamp,
     dragging: dragWidth !== null,
     setDragWidth,
     commit: (next: number) => {
       setDragWidth(null);
-      setStored(clampNavSidebarWidth(next));
+      setStored(clamp(next));
     },
   };
 }

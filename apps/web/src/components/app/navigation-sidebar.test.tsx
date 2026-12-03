@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -67,8 +73,17 @@ function release(handle: HTMLElement, x: number) {
   fireEvent.pointerUp(handle, { pointerId: 1, clientX: x });
 }
 
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    value: width,
+  });
+}
+
 beforeEach(() => {
   window.localStorage.clear();
+  // Wide enough for the full 240-480 range.
+  setViewportWidth(1600);
 });
 
 afterEach(() => {
@@ -119,6 +134,37 @@ describe("NavigationSidebar resize", () => {
     const Sidebar = await loadSidebar();
     render(<Sidebar />);
     expect(frameWidth()).toBe(NAV_SIDEBAR_MAX_WIDTH_PX);
+  });
+
+  it("caps a saved width to what a small window leaves room for, and gives it back when the window grows", async () => {
+    window.localStorage.setItem(STORAGE_KEY, String(NAV_SIDEBAR_MAX_WIDTH_PX));
+    setViewportWidth(900);
+    const Sidebar = await loadSidebar();
+    render(<Sidebar />);
+    // 900 less a usable centre column and the narrowest drawer (320 + 320).
+    expect(frameWidth()).toBe(260);
+    expect(
+      screen
+        .getByTestId("nav-sidebar-resize-handle")
+        .getAttribute("aria-valuemax")
+    ).toBe("260");
+    // The saved preference is untouched.
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe(
+      String(NAV_SIDEBAR_MAX_WIDTH_PX)
+    );
+
+    act(() => {
+      setViewportWidth(1600);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(frameWidth()).toBe(NAV_SIDEBAR_MAX_WIDTH_PX);
+  });
+
+  it("never caps below its minimum in a very small window", async () => {
+    setViewportWidth(800);
+    const Sidebar = await loadSidebar();
+    render(<Sidebar />);
+    expect(frameWidth()).toBe(NAV_SIDEBAR_MIN_WIDTH_PX);
   });
 
   it("steps with the arrow keys, jumps with Home and End, and resets on double-click", async () => {
