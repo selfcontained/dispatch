@@ -22,6 +22,11 @@ import type { Pool } from "pg";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 
+vi.mock("../../src/agents/lifecycle-hooks.js", () => ({
+  runLifecycleHook: vi.fn().mockResolvedValue(undefined),
+}));
+import { runLifecycleHook } from "../../src/agents/lifecycle-hooks.js";
+
 // Silence shell side effects (git, hooks) from AgentManager.
 // A worktree is its own top level, as the local runner's removal checks.
 vi.mock(
@@ -102,6 +107,8 @@ const AgentManager = withTestWorkspaceRunner(HostAgentManager, {
   recordedArchiveFixture: true,
 });
 
+const { deleteAgentDirect } = await import("../../src/agents/archive.js");
+
 let pool: Pool;
 
 const noopLogger = {
@@ -166,6 +173,78 @@ async function archive(id: string): Promise<void> {
     });
   });
 }
+
+describe("stop hook invocation counts", () => {
+  beforeEach(() => vi.mocked(runLifecycleHook).mockClear());
+  const stopCount = (id: string) =>
+    vi
+      .mocked(runLifecycleHook)
+      .mock.calls.filter(
+        ([stage, agent]) => stage === "stop" && agent.id === id
+      ).length;
+
+  it("does not repeat a completed stop when archived", async () => {
+    const agent = await manager.createAgent({
+      cwd: "/tmp",
+      useWorktree: false,
+    });
+    await pool.query("UPDATE agents SET status='running' WHERE id=$1", [
+      agent.id,
+    ]);
+    await manager.stopAgent(agent.id, {});
+    expect(stopCount(agent.id)).toBe(1);
+    await archive(agent.id);
+    expect(stopCount(agent.id)).toBe(1);
+  });
+
+  it("runs stop once when archiving a running agent", async () => {
+    const agent = await manager.createAgent({
+      cwd: "/tmp",
+      useWorktree: false,
+    });
+    await pool.query("UPDATE agents SET status='running' WHERE id=$1", [
+      agent.id,
+    ]);
+    await archive(agent.id);
+    expect(stopCount(agent.id)).toBe(1);
+  });
+
+  it("does not repeat a stopped child's hook during cascade", async () => {
+    const parent = await manager.createAgent({
+      cwd: "/tmp",
+      useWorktree: false,
+    });
+    const child = await manager.createAgent({
+      cwd: "/tmp",
+      useWorktree: false,
+      parentAgentId: parent.id,
+    });
+    await pool.query("UPDATE agents SET status='running' WHERE id=ANY($1)", [
+      [parent.id, child.id],
+    ]);
+    await manager.stopAgent(child.id, {});
+    expect(stopCount(child.id)).toBe(1);
+    await archive(parent.id);
+    expect(stopCount(parent.id)).toBe(1);
+    expect(stopCount(child.id)).toBe(1);
+  });
+
+  it.each([true, false])(
+    "direct delete after stop=%s runs stop once",
+    async (stopFirst) => {
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      await pool.query("UPDATE agents SET status='running' WHERE id=$1", [
+        agent.id,
+      ]);
+      if (stopFirst) await manager.stopAgent(agent.id, {});
+      await deleteAgentDirect(manager["archiveDeps"](), agent.id);
+      expect(stopCount(agent.id)).toBe(1);
+    }
+  );
+});
 
 describe("archive branch cleanup", () => {
   it("archives a child's reviewers before cleaning their shared checkout and spares independent launches", async () => {

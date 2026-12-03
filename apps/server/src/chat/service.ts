@@ -4552,6 +4552,12 @@ export class StreamService {
     this.deps.publishUiEvent({ type: "stream.changed", agentId: streamId });
   }
 
+  /** One turn's feed entry, assembled from its stream rows. */
+  async loadTurnEntry(agentId: string, turnId: number) {
+    const turns = await loadTurnEntries(this.store.db, agentId, [turnId]);
+    return turns.get(turnId) ?? null;
+  }
+
   /** The agent's open turn: the block it writes to and the prompt it answers. */
   async currentTurn(
     agentId: string

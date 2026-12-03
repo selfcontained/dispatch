@@ -83,9 +83,6 @@ async function dropTasks(): Promise<void> {
     "DROP FUNCTION IF EXISTS fill_legacy_job_run_location() CASCADE"
   );
   await pool.query(
-    "ALTER TABLE agents DROP COLUMN IF EXISTS archive_stop_hook_required"
-  );
-  await pool.query(
     "DELETE FROM pgmigrations WHERE name = '0074_runner_identity'"
   );
   await pool.query(

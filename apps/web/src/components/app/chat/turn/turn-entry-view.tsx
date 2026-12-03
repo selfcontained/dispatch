@@ -61,7 +61,9 @@ export function resultTurnModel(
     role: "assistant",
     content,
     // Only a lead the answer still opens with splits it.
-    ...(lead && content.startsWith(lead) ? { lead } : {}),
+    ...(lead && content.startsWith(lead)
+      ? { lead, ...(turn.result?.showLead ? { showLead: true } : {}) }
+      : {}),
     timestamp: Date.parse(turn.trace.endedAt ?? block.createdAt),
     trace,
     ...(turn.error

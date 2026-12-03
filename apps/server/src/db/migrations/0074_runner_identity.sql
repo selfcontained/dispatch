@@ -105,6 +105,3 @@ $$;
 CREATE TRIGGER job_runs_legacy_location_insert BEFORE INSERT ON job_runs
   FOR EACH ROW EXECUTE FUNCTION fill_legacy_job_run_location();
 ALTER TABLE job_runs ALTER COLUMN location SET NOT NULL;
-
--- Preserve the pre-claim stop state across asynchronous archive execution.
-ALTER TABLE agents ADD COLUMN archive_stop_hook_required boolean NOT NULL DEFAULT true;

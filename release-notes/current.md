@@ -1,11 +1,10 @@
 ## What's Changed
-* Steer running Antigravity turns with follow-up prompts by @selfcontained in https://github.com/selfcontained/dispatch/pull/1646
-* Serve Antigravity a compact MCP tool listing by @selfcontained in https://github.com/selfcontained/dispatch/pull/1650
-* Move metrics and charts from post to post_visualization by @selfcontained in https://github.com/selfcontained/dispatch/pull/1652
-* Manage the Dispatch plugin for Antigravity in Settings by @selfcontained in https://github.com/selfcontained/dispatch/pull/1647
-* Explain unsupported MCP inventory for Antigravity and OpenCode by @selfcontained in https://github.com/selfcontained/dispatch/pull/1648
-* Allow safe 0775 native Antigravity installations to update by @selfcontained in https://github.com/selfcontained/dispatch/pull/1649
-* Show the review chaser once, on the Reviews totals line by @selfcontained in https://github.com/selfcontained/dispatch/pull/1653
+* fix: eliminate recurring CI test races by @selfcontained in https://github.com/selfcontained/dispatch/pull/1654
+* Hide engines that are not installed from Engine sign-in by @selfcontained in https://github.com/selfcontained/dispatch/pull/1656
+* Remember effort in the New agent dialog by @selfcontained in https://github.com/selfcontained/dispatch/pull/1657
+* Use a steady shared loading spinner by @selfcontained in https://github.com/selfcontained/dispatch/pull/1658
+* Wait for the journal observer before asserting Antigravity steering by @selfcontained in https://github.com/selfcontained/dispatch/pull/1659
+* Show progress text that holds the answer when progress is hidden by @selfcontained in https://github.com/selfcontained/dispatch/pull/1655
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.8.0...v1.8.1
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.8.1...v1.8.2

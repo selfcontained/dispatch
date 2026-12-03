@@ -162,7 +162,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
 const isArchiveClaim = (sql: unknown) =>
   typeof sql === "string" &&
   sql.includes("SET status = 'archiving'") &&
-  sql.includes("RETURNING id");
+  /RETURNING (?:agents\.)?id/.test(sql);
 
 /** Answers the claim as Postgres would for an unclaimed agent. */
 const defaultQueryImpl = async (sql: unknown) =>
@@ -314,6 +314,63 @@ describe("executeArchive", () => {
     vi.clearAllMocks();
     vi.mocked(observeGitCheckout).mockResolvedValue(cleanCheckout);
   });
+
+  it.each(["built-in", "enrolled"])(
+    "still tears down a surviving %s host and cleans the worktree after an already completed stop",
+    async (kind) => {
+      const agent = makeAgent("a1", {
+        placement:
+          kind === "built-in"
+            ? controllerPlacement()
+            : placementForRunner("enrolled-fixture"),
+        status: "archiving",
+        worktreePath: "/tmp/wt",
+        archiveCleanupMode: "force",
+      });
+      const pool = makePool(async (sql: unknown) =>
+        typeof sql === "string" && sql.includes("previous_status")
+          ? {
+              rows: [{ id: agent.id, previous_status: "stopped" }],
+              rowCount: 1,
+            }
+          : defaultQueryImpl(sql)
+      );
+      const deps = makeDeps({
+        pool: pool as never,
+        getRequiredAgent: vi.fn().mockResolvedValue(agent),
+      });
+      const child = deps.localRunnerChild!()!;
+      const call = vi.fn(child.call.bind(child));
+      deps.localRunnerChild = () => ({ ...child, call });
+      if (kind === "enrolled") {
+        deps.remote = {
+          call: async (_id: string, op: any, input: any) => call(op, input),
+          available: () => true,
+          connectionEpoch: () => 1,
+        } as never;
+      }
+      await beginArchive(deps, agent.id, "force");
+      const callbacks = makeCallbacks();
+      await executeArchive(deps, agent.id, callbacks);
+      expect(runLifecycleHook).toHaveBeenCalledExactlyOnceWith(
+        "archive",
+        agent,
+        expect.anything(),
+        expect.anything(),
+        undefined
+      );
+      expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
+      expect(deps.settleStream).toHaveBeenCalledWith(agent.id);
+      expect(
+        call.mock.calls.some(
+          ([op, input]) => op === "session.retire" && input.session === agent.id
+        )
+      ).toBe(true);
+      expect(cleanupGitWorktree).toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
+    }
+  );
 
   describe("phase transitions", () => {
     it("progresses through all phases for an agent with a clean worktree", async () => {
@@ -1690,12 +1747,11 @@ describe("stop hooks across stop and archive", () => {
           ? controllerPlacement()
           : placementForRunner("enrolled-fixture");
       const agent = makeAgent("once", { status: "running", placement });
-      let hookRequired = true;
       const pool = makePool(async (sql) => {
         if (isArchiveClaim(sql)) {
-          hookRequired = agent.status !== "stopped";
+          const previous_status = agent.status;
           agent.status = "archiving";
-          return { rows: [{ id: agent.id }], rowCount: 1 };
+          return { rows: [{ id: agent.id, previous_status }], rowCount: 1 };
         }
         if (String(sql).includes('AS "repositorySource"'))
           return {
@@ -1704,7 +1760,6 @@ describe("stop hooks across stop and archive", () => {
                 repositorySource: false,
                 preparationPending: false,
                 repositoryBranchCreated: false,
-                stopHookRequired: hookRequired,
               },
             ],
             rowCount: 1,

@@ -16,6 +16,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { RunnerRepositoryPicker } from "./runner-repository-picker";
 import { CreateAgentDialog } from "./create-agent-dialog";
+import { describeDraft } from "./create-agent-dialog-utils";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 
@@ -59,7 +60,8 @@ function mount(
   task: { id: string; title: string; projectId: string } | null = null,
   repositoryOnly = false,
   labels: { project?: string; runner?: string } = {},
-  store = createStore()
+  store = createStore(),
+  setOpen: (open: boolean) => void = vi.fn()
 ) {
   let engineOptions: object[] = [];
   vi.mocked(api).mockImplementation(async (path) => {
@@ -200,7 +202,7 @@ function mount(
             task={task}
             enabledAgentTypes={[...types]}
             initialAgentType={type}
-            setOpen={vi.fn()}
+            setOpen={setOpen}
             resolveDefaultCwd={() => "/repo"}
             onCreated={vi.fn()}
           />
@@ -1108,3 +1110,79 @@ it.each(["config", "context"])(
     ).toBe(false);
   }
 );
+
+it("asks before a close throws away typed context", async () => {
+  const setOpen = vi.fn();
+  mount(
+    "claude",
+    catalog,
+    false,
+    "/agents?project=p1",
+    false,
+    null,
+    false,
+    {},
+    createStore(),
+    setOpen
+  );
+  await screen.findByRole("checkbox", { name: /Start in full access mode/ });
+  fireEvent.click(screen.getByTestId("create-agent-with-context"));
+  fireEvent.change(await screen.findByTestId("create-agent-initial-prompt"), {
+    target: { value: "Fix the flaky test" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await screen.findByText("Discard this draft?");
+  screen.getByText("Your instructions will be lost.");
+  expect(setOpen).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByTestId("create-agent-discard-cancel"));
+  await waitFor(() =>
+    expect(screen.queryByText("Discard this draft?")).toBeNull()
+  );
+  expect(
+    (screen.getByTestId("create-agent-initial-prompt") as HTMLTextAreaElement)
+      .value
+  ).toBe("Fix the flaky test");
+
+  // Back on the first step the context is still held, so Cancel asks too.
+  fireEvent.click(screen.getByTestId("create-agent-context-back"));
+  fireEvent.click(await screen.findByTestId("create-agent-cancel"));
+  fireEvent.click(await screen.findByTestId("create-agent-discard-confirm"));
+  await waitFor(() => expect(setOpen).toHaveBeenCalledWith(false));
+});
+
+it("closes at once when no context was entered", async () => {
+  const setOpen = vi.fn();
+  mount(
+    "claude",
+    catalog,
+    false,
+    "/agents?project=p1",
+    false,
+    null,
+    false,
+    {},
+    createStore(),
+    setOpen
+  );
+  await screen.findByRole("checkbox", { name: /Start in full access mode/ });
+  fireEvent.click(screen.getByTestId("create-agent-with-context"));
+  fireEvent.change(await screen.findByTestId("create-agent-initial-prompt"), {
+    target: { value: "   " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(setOpen).toHaveBeenCalledWith(false);
+  expect(screen.queryByText("Discard this draft?")).toBeNull();
+});
+
+it("names what a discard would lose", () => {
+  expect(describeDraft("", 0, 0)).toBeNull();
+  expect(describeDraft("  ", 0, 0)).toBeNull();
+  expect(describeDraft("do it", 0, 0)).toBe("Your instructions");
+  expect(describeDraft("", 1, 0)).toBe("1 file");
+  expect(describeDraft("do it", 2, 0)).toBe("Your instructions and 2 files");
+  expect(describeDraft("do it", 2, 1)).toBe(
+    "Your instructions, 2 files and 1 link"
+  );
+});

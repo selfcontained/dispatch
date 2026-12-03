@@ -50,6 +50,9 @@ vi.mock("./use-create-agent-form", async () => {
         engines,
         chooseTarget: vi.fn(),
         creating: false,
+        initialPrompt: "",
+        startupFiles: [],
+        startupLinks: [],
       };
     },
   };

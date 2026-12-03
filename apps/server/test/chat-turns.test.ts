@@ -905,6 +905,42 @@ describe("groupTurnRows", () => {
 });
 
 describe("toTurnEntry", () => {
+  it("flags a lead to show only when the turn's verdict says so", () => {
+    const build = (leadVerdict?: object) => {
+      seq = 0;
+      const turnRow = row(
+        "turn",
+        {
+          state: "settled",
+          prompt: { source: "system", text: "p" },
+          ...(leadVerdict ? { leadVerdict } : {}),
+        },
+        0
+      );
+      const rows = [
+        turnRow,
+        row("assistant", { text: "Here is the plan.", streaming: false }, 1),
+        row(
+          "tool_call",
+          { toolKind: "execute", title: "Bash", status: "completed" },
+          2
+        ),
+        row("assistant", { text: "Posted.", streaming: false }, 3),
+      ];
+      const [group] = groupTurnRows(rows);
+      const [turn] = assembleTurns(rows, new Map());
+      return toTurnEntry(turn, group, "agt_x").result;
+    };
+    expect(build({ show: true, by: "structure" })).toMatchObject({
+      lead: "Here is the plan.",
+      showLead: true,
+    });
+    expect(
+      build({ show: false, by: "decision", probability: 0.1 })?.showLead
+    ).toBeUndefined();
+    expect(build()?.showLead).toBeUndefined();
+  });
+
   it("anchors the entry on the turn row and moves updatedAt with the newest row", () => {
     seq = 0;
     const turnRow = row(

@@ -265,6 +265,11 @@ export async function finishCheckout(
   return outcome.kind === "pending";
 }
 
+// Archive execution is asynchronous; retain the status from the atomic claim,
+// before the public record changes to archiving. Pool scoping keeps managers
+// (and isolated databases) independent without changing the persisted model.
+const stoppedArchiveClaims = new WeakMap<Pool, Set<string>>();
+
 export async function beginArchive(
   deps: ArchiveDeps,
   id: string,
@@ -273,10 +278,15 @@ export async function beginArchive(
   const { pool } = deps;
 
   const result = await pool.query(
-    `UPDATE agents
-     SET status = 'archiving', archive_stop_hook_required = status <> 'stopped', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = NULL, updated_at = NOW()
-     WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
-     RETURNING id`,
+    `WITH prior AS MATERIALIZED (
+       SELECT id, status FROM agents
+       WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
+       FOR UPDATE
+     )
+     UPDATE agents
+     SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = NULL, updated_at = NOW()
+     FROM prior WHERE agents.id = prior.id
+     RETURNING agents.id, prior.status AS previous_status`,
     [id, cleanupWorktree]
   );
 
@@ -286,6 +296,12 @@ export async function beginArchive(
       throw new AgentError("Agent not found.", 404);
     }
     throw new AgentError("Agent is already being archived.", 409);
+  }
+
+  if (result.rows[0].previous_status === "stopped") {
+    let claims = stoppedArchiveClaims.get(pool);
+    if (!claims) stoppedArchiveClaims.set(pool, (claims = new Set()));
+    claims.add(id);
   }
 
   return await deps.getRequiredAgent(id);
@@ -316,7 +332,7 @@ export async function executeArchive(
     try {
       if ((await deps.waitForRunner?.(agent)) === false) return;
       if (
-        source.stopHookRequired &&
+        !stoppedArchiveClaims.get(pool)?.has(id) &&
         !(
           source.repositorySource &&
           source.preparationPending &&
@@ -444,6 +460,8 @@ export async function executeArchive(
       /* best effort */
     }
     callbacks.onError(error);
+  } finally {
+    stoppedArchiveClaims.get(pool)?.delete(id);
   }
 }
 
@@ -469,7 +487,7 @@ export async function deleteAgentDirect(
   const claim = async () => {
     const result = await pool.query(
       `UPDATE agents
-       SET status = 'archiving', archive_stop_hook_required = status <> 'stopped', archive_phase = 'stopping', archive_cleanup_mode = $2, updated_at = NOW()
+       SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, updated_at = NOW()
        WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
        RETURNING id`,
       [id, mode]
