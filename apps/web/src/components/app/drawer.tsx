@@ -1,9 +1,6 @@
 import {
-  type KeyboardEvent,
-  type PointerEvent,
   type RefObject,
   useCallback,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -20,14 +17,13 @@ import { cn } from "@/lib/utils";
 import {
   clampDrawerWidth,
   DRAWER_EDGE_GUTTER_PX,
-  DRAWER_KEYBOARD_BIG_STEP_PX,
-  DRAWER_KEYBOARD_STEP_PX,
   DRAWER_MIN_WIDTH_PX,
   DRAWER_WIDTH_PX,
   drawerMaxWidth,
   drawerPinnedReserve,
 } from "@/components/app/drawer-constants";
 import { CountBubble } from "@/components/ui/count-bubble";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetClose, type SheetProps } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -280,90 +276,20 @@ function useDrawerWidth() {
   };
 }
 
-/**
- * The drawer's left edge, dragged (mouse, pen, touch) or stepped with the
- * arrow keys to resize it. The drawer grows leftward, so moving the pointer
- * left widens it and ArrowLeft does the same.
- */
+/** The drawer's left edge; the drawer grows leftward. */
 function DrawerResizeHandle({
   drawerWidth,
 }: {
   drawerWidth: ReturnType<typeof useDrawerWidth>;
 }): JSX.Element {
-  const { width, min, max, clamp, setDragWidth, commit } = drawerWidth;
-  const dragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startWidth: number;
-    width: number;
-  } | null>(null);
-
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    // No text selection, and no native drag of whatever is under the edge.
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: width,
-      width,
-    };
-    setDragWidth(width);
-  };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    drag.width = clamp(drag.startWidth + (drag.startX - event.clientX));
-    setDragWidth(drag.width);
-  };
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    commit(drag.width);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.shiftKey
-      ? DRAWER_KEYBOARD_BIG_STEP_PX
-      : DRAWER_KEYBOARD_STEP_PX;
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = width + step;
-    else if (event.key === "ArrowRight") next = width - step;
-    else if (event.key === "Home") next = min;
-    else if (event.key === "End") next = max;
-    if (next === null) return;
-    event.preventDefault();
-    commit(next);
-  };
-
   return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize drawer"
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={width}
-      tabIndex={0}
+    <ResizeHandle
+      {...drawerWidth}
+      grows="left"
+      resetWidth={DRAWER_WIDTH_PX}
+      label="Resize drawer"
       data-testid="drawer-resize-handle"
-      className="group absolute inset-y-0 left-0 z-sticky w-2 -translate-x-1/2 cursor-col-resize touch-none outline-none"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={endDrag}
-      onKeyDown={onKeyDown}
-      onDoubleClick={() => commit(DRAWER_WIDTH_PX)}
-    >
-      <div
-        className={cn(
-          "mx-auto h-full w-0.5 bg-transparent transition-colors",
-          "group-hover:bg-primary/veil group-focus-visible:bg-primary",
-          drawerWidth.dragging && "bg-primary/veil"
-        )}
-      />
-    </div>
+    />
   );
 }
 

@@ -1,0 +1,1 @@
+Drag the left sidebar's edge to resize it between 240px and 480px; the width is remembered, and a double-click resets it. Every resizable edge (left sidebar, right drawer, split panes) now shares one treatment: a neutral highlight and grip on hover, drag or keyboard focus, a wider grab area on touch screens, and no stray text selection while dragging on iPad.

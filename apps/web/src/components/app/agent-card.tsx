@@ -192,7 +192,9 @@ function AgentCardImpl({
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.2, ease: "easeOut" }}
-              className="mt-2 overflow-hidden"
+              // -mx/px: room for the actions' focus rings at the sides; the height
+              // animation needs the clip, and pt/pb inside leave the same room.
+              className="-mx-0.5 mt-2 overflow-hidden px-0.5"
             >
               <div className="flex flex-col gap-2 pb-0.5 pt-0.5">
                 <AgentCardDetails

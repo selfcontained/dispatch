@@ -7,8 +7,25 @@ export const DRAWER_WIDTH_PX = 400;
 // the drawer has to learn a narrower layout.
 export const DRAWER_MIN_WIDTH_PX = 320;
 
-// The left navigation sidebar's width while it is open.
+// The left navigation sidebar's width while it is open, until someone drags
+// its right edge, and what a reset goes back to.
 export const NAV_SIDEBAR_WIDTH_PX = 320;
+
+// How far the left sidebar's edge may be dragged. Below 240 agent names and
+// the header's controls truncate to nothing; above 480 the sidebar starts
+// taking the centre column's room on an ordinary laptop screen.
+export const NAV_SIDEBAR_MIN_WIDTH_PX = 240;
+export const NAV_SIDEBAR_MAX_WIDTH_PX = 480;
+
+export function clampNavSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return NAV_SIDEBAR_WIDTH_PX;
+  return Math.round(
+    Math.min(
+      Math.max(width, NAV_SIDEBAR_MIN_WIDTH_PX),
+      NAV_SIDEBAR_MAX_WIDTH_PX
+    )
+  );
+}
 
 // A floating drawer slides over everything, so the only thing it must
 // leave is a strip for its own left edge: the resize handle sits on that
@@ -24,15 +41,12 @@ export const DRAWER_EDGE_GUTTER_PX = 48;
 export const DRAWER_PINNED_CENTRE_MIN_PX = 320;
 
 /** What a pinned drawer leaves the rest of the row, by left sidebar state. */
-export function drawerPinnedReserve(navSidebarOpen: boolean): number {
-  return (
-    DRAWER_PINNED_CENTRE_MIN_PX + (navSidebarOpen ? NAV_SIDEBAR_WIDTH_PX : 0)
-  );
+export function drawerPinnedReserve(
+  navSidebarOpen: boolean,
+  navSidebarWidth: number = NAV_SIDEBAR_WIDTH_PX
+): number {
+  return DRAWER_PINNED_CENTRE_MIN_PX + (navSidebarOpen ? navSidebarWidth : 0);
 }
-
-/** How far one arrow press moves the resize handle; Shift moves it further. */
-export const DRAWER_KEYBOARD_STEP_PX = 16;
-export const DRAWER_KEYBOARD_BIG_STEP_PX = 64;
 
 /**
  * The widest the drawer may be in a viewport this wide, leaving `reserve`.
