@@ -156,3 +156,6 @@ export function progressPercent(
   }
   return Math.min(100, (progress.bytesReceived / progress.totalBytes) * 100);
 }
+
+export const v2UpdateWarning =
+  "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.";

@@ -1,3 +1,4 @@
+import { v2UpdateWarning } from "./release-utils";
 import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
@@ -117,6 +118,9 @@ export function UpdatesCheckPanel({
                   </a>
                 )}
 
+                {displayInfo.latestTag.includes("-beta.") && (
+                  <p>{v2UpdateWarning}</p>
+                )}
                 {updateError && (
                   <Alert
                     title="Couldn’t start the update."

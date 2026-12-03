@@ -1,3 +1,4 @@
+import { v2UpdateWarning } from "./release-utils";
 import { Switch } from "@/components/ui/switch";
 import {
   SegmentedControl,
@@ -8,6 +9,7 @@ import { SettingsGroup } from "@/components/app/settings-layout";
 import type { ReleaseChannel } from "@/hooks/use-release-stream";
 
 type UpdatesPreferencesProps = {
+  showV2: boolean;
   channel: ReleaseChannel;
   channelStatus: SaveStatus;
   onChannelChange: (channel: ReleaseChannel) => void;
@@ -21,6 +23,7 @@ type UpdatesPreferencesProps = {
  * follows, and whether it polls for new releases on its own.
  */
 export function UpdatesPreferences({
+  showV2,
   channel,
   channelStatus,
   onChannelChange,
@@ -33,7 +36,11 @@ export function UpdatesPreferences({
       <SettingRow
         layout="action"
         label="Release channel"
-        description="Stable gets promoted releases. Preview gets every release as soon as it ships."
+        description={
+          showV2
+            ? v2UpdateWarning
+            : "Stable gets promoted releases. Preview gets every release as soon as it ships."
+        }
         status={channelStatus}
       >
         <SegmentedControl
@@ -43,6 +50,9 @@ export function UpdatesPreferences({
         >
           <SegmentedControlItem value="stable">Stable</SegmentedControlItem>
           <SegmentedControlItem value="preview">Preview</SegmentedControlItem>
+          {showV2 && (
+            <SegmentedControlItem value="v2">v2 beta</SegmentedControlItem>
+          )}
         </SegmentedControl>
       </SettingRow>
       <SettingRow
