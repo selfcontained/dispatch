@@ -21,6 +21,7 @@ export async function registerUpdateRecoveryRoutes(
   deps: {
     maintenance: RecoveryMaintenance;
     keyFile: string;
+    crossingHistory?: () => Promise<unknown>;
     /**
      * Another per-installation secret held only by the local supervisor (the
      * Mac menu app's control token). It doubles as the proof key.
@@ -67,6 +68,12 @@ export async function registerUpdateRecoveryRoutes(
     };
   }
 
+  // Ordinary operator authentication, unlike the helper-only signed protocol.
+  app.get(
+    "/api/v1/app/pre-v2-recovery",
+    async () => deps.crossingHistory?.() ?? []
+  );
+
   app.get(route("status"), { config }, async (request, reply) => {
     const auth = await authorize(request);
     if (!("key" in auth)) return reply.code(auth.status).send(auth);
@@ -79,6 +86,7 @@ export async function registerUpdateRecoveryRoutes(
       ...maintenance.status(),
       ...(await maintenance.activity()),
       ...maintenance.identity(),
+      preV2Recovery: (await deps.crossingHistory?.().catch(() => null)) ?? null,
     });
   });
 

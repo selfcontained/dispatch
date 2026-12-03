@@ -143,6 +143,19 @@ async function recordRepository(
     }
     const [winner, loser] = rows;
     const counts = loser ? await mergeProjects(db, loser.id, winner!.id) : null;
+    if (loser && counts) {
+      const summary = `“${loser.name}” (${loser.repo_root ?? "no folder"}) was merged into “${winner!.name}” (${winner!.repo_root ?? "no folder"}). Moved ${counts.agents} agents, ${counts.templates} templates, ${counts.tasks} tasks, ${counts.labels} labels and ${counts.watches} board watches. Appended ${counts.columnsAppended} columns and removed ${counts.columnsDropped} duplicate columns.`;
+      await db.query("INSERT INTO settings (key, value) VALUES ($1, $2)", [
+        `project-merge:${loser.id}`,
+        JSON.stringify({
+          repository,
+          kept: winner,
+          folded: loser,
+          counts,
+          summary,
+        }),
+      ]);
+    }
     await db.query("UPDATE projects SET repository = $2 WHERE id = $1", [
       winner!.id,
       repository,
@@ -162,11 +175,13 @@ async function recordRepository(
 
 /** Each unresolved folder gets one bounded Git config read per server start. */
 export async function backfillProjectRepositories(
+  mode: import("../update-recovery/maintenance.js").RecoveryMode,
   pool: Pool,
   log: Pick<FastifyBaseLogger, "info" | "warn">,
   onMerge: () => void = () => {},
   runners: CheckoutCommandRunners = {}
 ) {
+  if (mode !== "normal") return;
   try {
     const { rows } = await pool.query<Candidate>(
       `SELECT id, repo_root FROM projects WHERE repository IS NULL AND repo_root IS NOT NULL

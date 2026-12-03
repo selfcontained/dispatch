@@ -1807,6 +1807,7 @@ function backfillRepositoriesWhenReady() {
     return;
   repositoryBackfillPending = false;
   void backfillProjectRepositories(
+    recoveryMaintenance.mode,
     pool,
     app.log,
     () => uiEventBroker.publish({ type: "project.changed" }),
@@ -1928,6 +1929,7 @@ export async function initializeApp(options?: {
   }
   await app.ready();
   if (recoveryMaintenance.mode === "probation") {
+    await updateRecoveryRuntime.finishPreservation();
     recoveryMaintenance.markProbationReady();
   }
   return app;

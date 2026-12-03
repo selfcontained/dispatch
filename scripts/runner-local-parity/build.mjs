@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -159,7 +160,10 @@ export async function buildSide({ name, ref, root, signal }) {
       { cwd: directory, signal }
     );
     if (!existsSync(binary)) throw new Error(`No ${name} binary was produced`);
-    return { binary, commit, migrations };
+    const { version } = JSON.parse(
+      readFileSync(join(directory, "package.json"), "utf8")
+    );
+    return { binary, commit, migrations, version };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

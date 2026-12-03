@@ -28,6 +28,7 @@ import { UserAvatarProvider } from "@/components/app/user-avatar/user-avatar-pro
 import { TipQueueProvider } from "@/components/tips/tip-queue-provider";
 import { TipsVersionInit } from "@/components/tips/tips-version-init";
 import { ReleaseAvailableToast } from "@/components/app/release-available-toast";
+import { ProjectMergeNotices } from "@/components/app/project-merge-notices";
 import { UpdateAvailableToast } from "@/components/app/update-available-toast";
 import { ExposureBanner } from "@/components/app/exposure-banner";
 
@@ -194,6 +195,7 @@ export function DashboardLayout(): JSX.Element {
       <AttentionToasts isMobile={isMobile} />
       <ReleaseAvailableToast />
       <UpdateAvailableToast />
+      <ProjectMergeNotices />
     </TipQueueProvider>
   );
 }

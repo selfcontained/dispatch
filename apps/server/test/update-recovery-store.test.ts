@@ -1,3 +1,8 @@
+import {
+  preV2History,
+  preservePreV2,
+  PRE_V2_RETENTION_MS,
+} from "../src/update-recovery/files.js";
 import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -48,7 +53,7 @@ async function expectFifoRejected(root: string, operation: string) {
   });
 }
 
-async function fixture() {
+async function fixture(previous = "v1.0.1", target = "v1.0.2") {
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "dispatch-recovery-"))
   );
@@ -63,8 +68,8 @@ async function fixture() {
   const transaction = await store.begin({
     instanceId: "installation-one",
     wasRunning: true,
-    previous: { version: "v1.0.1", sha256: sha256("old executable") },
-    target: { version: "v1.0.2", sha256: sha256("new executable") },
+    previous: { version: previous, sha256: sha256("old executable") },
+    target: { version: target, sha256: sha256("new executable") },
   });
   const input = {
     files: [
@@ -86,6 +91,46 @@ async function fixture() {
 }
 
 describe("durable update recovery storage", () => {
+  it.each(["v1.8.2", "v2.0.0-beta.1"])(
+    "preserves only the crossing from %s across legacy cleanup",
+    async (version) => {
+      const {
+        store,
+        transaction: tx,
+        input,
+      } = await fixture(version, "2.0.0-beta.2");
+      await store.checkpoint(tx.id, input);
+      await store.transition(tx.id, "backed-up", "activating");
+      await store.transition(tx.id, "activating", "probation");
+      await preservePreV2(store, tx.id, tx.instanceId);
+      await store.verify(tx.id);
+      const committed = await store.transition(tx.id, "probation", "committed");
+      await store.pruneCompleted(tx.instanceId);
+      await expect(
+        lstat(path.join(store.root, "points", tx.id))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      const end = Date.parse(committed.updatedAt) + PRE_V2_RETENTION_MS;
+      await store.begin({
+        instanceId: tx.instanceId,
+        previous: tx.target,
+        target: tx.target,
+        wasRunning: true,
+      });
+      const reports = await preV2History(store, tx.instanceId, true, end - 1);
+      if (version.startsWith("v1.")) {
+        expect(await readFile(path.join(reports[0].path!, "1"), "utf8")).toBe(
+          "database snapshot"
+        );
+        expect((await store.read(tx.id)).phase).toBe("committed");
+        expect(
+          (await preV2History(store, tx.instanceId, true, end))[0].path
+        ).toBeNull();
+        await expect(lstat(reports[0].path!)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      } else expect(reports).toEqual([]);
+    }
+  );
   it("preserves abandoned lock evidence only after proving the external OS lease", async () => {
     const { store, transaction } = await fixture();
     const lock = path.join(store.root, "locks", transaction.id);

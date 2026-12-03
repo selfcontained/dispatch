@@ -12,10 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { repository } from "../build.mjs";
 import { HarnessError } from "../world.mjs";
 import {
   agentPath,
@@ -32,9 +30,6 @@ import {
   waitForTurnStart,
 } from "./support.mjs";
 
-const { version: VERSION } = createRequire(join(repository, "package.json"))(
-  join(repository, "package.json")
-);
 const PREFIX = "/api/v1/system/update-recovery/";
 
 const canonical = (value) =>
@@ -103,7 +98,7 @@ class Update {
         transactionId: this.id,
         nonce: this.nonce,
         instanceId: "parity-instance",
-        expectedVersion: VERSION,
+        expectedVersion: this.w.builds[this.w.side].version,
       },
       { nonce: this.nonce }
     );
@@ -115,7 +110,7 @@ class Update {
       DISPATCH_RECOVERY_TRANSACTION_ID: this.id,
       DISPATCH_RECOVERY_NONCE: this.nonce,
       DISPATCH_RECOVERY_INSTANCE_ID: "parity-instance",
-      DISPATCH_RECOVERY_EXPECTED_VERSION: VERSION,
+      DISPATCH_RECOVERY_EXPECTED_VERSION: this.w.builds[this.w.side].version,
     };
   }
 
