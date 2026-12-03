@@ -1,5 +1,5 @@
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
-import { RunnerCapabilityUnavailable } from "../agents/remote/service.js";
+import { RunnerCapabilityUnavailable } from "../runners/errors.js";
 import { readAgentCheckoutFile } from "../server/mcp-checkout.js";
 import { personaCheckoutRoot, type PersonaScope } from "./persona-scope.js";
 import { PERSONA_DIRS } from "./paths.js";
@@ -129,14 +129,21 @@ async function personaSources(scope: PersonaScope): Promise<Sources> {
   if (scope.kind === "builtins") return null;
   const cwd = scope.kind === "folder" ? scope.cwd : scope.repoRoot;
   const root =
-    (await personaCheckoutRoot(cwd, scope.runners()).catch(() => null)) ?? cwd;
+    (await personaCheckoutRoot(cwd, scope.runners(), scope.placement).catch(
+      () => null
+    )) ?? cwd;
   const workspace = scope.kind === "folder" && scope.source === "workspace";
   return {
     load: (warnings: string[]) =>
-      workspace ? loadPersonas(root, warnings, scope.runners()) : [],
+      workspace
+        ? loadPersonas(root, warnings, scope.runners(), scope.placement)
+        : [],
     loadSlug: (slug: string) =>
-      workspace ? loadPersonaBySlug(root, slug, scope.runners()) : null,
-    catalog: (wait: boolean) => personaCatalog.get(root, wait, scope.runners()),
+      workspace
+        ? loadPersonaBySlug(root, slug, scope.runners(), scope.placement)
+        : null,
+    catalog: (wait: boolean) =>
+      personaCatalog.get(root, wait, scope.runners(), scope.placement),
   };
 }
 

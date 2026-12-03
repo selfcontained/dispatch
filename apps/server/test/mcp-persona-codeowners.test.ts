@@ -73,7 +73,7 @@ const personaFile = (slug: string) => `.agents/personas/${slug}.md`;
 const ownersMap = (...personas: string[]) =>
   JSON.stringify({ version: 1, rules: [{ paths: ["src/**"], personas }] });
 type Query = Parameters<
-  import("../src/agents/manager.js").AgentManager["inspectCheckout"]
+  import("./helpers/agent-manager.js").AgentManager["inspectCheckout"]
 >[1];
 
 function setup(parentChanges: Record<string, unknown> = {}) {
@@ -144,7 +144,7 @@ function setup(parentChanges: Record<string, unknown> = {}) {
     createAgent: vi.fn(
       async (
         input: Parameters<
-          import("../src/agents/manager.js").AgentManager["createAgent"]
+          import("./helpers/agent-manager.js").AgentManager["createAgent"]
         >[0]
       ) => ({
         id: `agent-${input.name}`,

@@ -12,7 +12,7 @@ import {
   type CheckoutCommandRunners,
   type RunnerComposition,
 } from "../runners/directory.js";
-import type { RemoteRunnerService } from "./remote/service.js";
+
 import type { AgentRecord, WorktreeCleanupMode } from "./types.js";
 
 export type ArchiveCheckoutAgent = Pick<
@@ -25,11 +25,12 @@ type RepositoryArchiveState = {
   repositorySource: boolean;
   preparationPending: boolean;
   repositoryBranchCreated: boolean;
+  stopHookRequired: boolean;
 };
 
 /** A row's session on the agent's runner, through the directory. */
 export function archiveRunner(
-  runners: Pick<CheckoutCommandRunners, "child" | "remote">,
+  runners: CheckoutCommandRunners,
   row: ArchiveCheckoutAgent,
   placement: Placement
 ): Runner & Pick<RunnerComposition, "cleanupBudgetMs"> {
@@ -49,7 +50,8 @@ export async function withRepositorySource<T extends ArchiveCheckoutAgent>(
   const result = await pool.query<RepositoryArchiveState>(
     `SELECT COALESCE((runner_preparation->'source' ? 'repository') OR (runner_preparation->'source' ? 'session'), false) AS "repositorySource",
             COALESCE(runner_preparation->'pending' = 'true'::jsonb, false) AS "preparationPending",
-            COALESCE(runner_preparation #>> '{source,checkout,kind}' = 'new', false) AS "repositoryBranchCreated"
+            COALESCE(runner_preparation #>> '{source,checkout,kind}' = 'new', false) AS "repositoryBranchCreated",
+            archive_stop_hook_required AS "stopHookRequired"
        FROM agents WHERE id = $1`,
     [agent.id]
   );
@@ -58,6 +60,7 @@ export async function withRepositorySource<T extends ArchiveCheckoutAgent>(
     repositorySource: result.rows[0]?.repositorySource ?? false,
     preparationPending: result.rows[0]?.preparationPending ?? false,
     repositoryBranchCreated: result.rows[0]?.repositoryBranchCreated ?? false,
+    stopHookRequired: result.rows[0]?.stopHookRequired ?? true,
   };
 }
 
@@ -81,15 +84,13 @@ export function archiveObservation(
 export async function observeArchiveCheckout(
   pool: Pool,
   agent: ArchiveCheckoutAgent & Pick<AgentRecord, "placement">,
-  remote?: RemoteRunnerService,
-  child?: () => Runner | undefined
+  runners: CheckoutCommandRunners
 ): Promise<CheckoutObservation> {
   return borrowerAsMain(
     await observeOnRunner(
       pool,
       await withRepositorySource(pool, agent),
-      remote,
-      child
+      runners
     )
   );
 }
@@ -109,10 +110,9 @@ function borrowerAsMain(observed: CheckoutObservation): CheckoutObservation {
 async function observeOnRunner(
   pool: Pool,
   agent: ArchiveCheckoutAgent & Pick<AgentRecord, "placement">,
-  remote?: RemoteRunnerService,
-  child?: () => Runner | undefined
+  runners: CheckoutCommandRunners
 ): Promise<CheckoutObservation> {
-  const runner = archiveRunner({ child, remote }, agent, agent.placement);
+  const runner = archiveRunner(runners, agent, agent.placement);
   return archiveObservation(
     await runner.call("workspace.observe", {
       session: sessionFromWire(agent.id),

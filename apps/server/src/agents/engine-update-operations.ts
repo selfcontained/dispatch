@@ -2,7 +2,7 @@ import { clearEngineVersionCache } from "@dispatch/runner-protocol/engine-versio
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import {
-  localRunnerSettings,
+  defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
 } from "../runners/settings-namespace.js";
@@ -73,7 +73,7 @@ const OPERATION_KEY = "engine_update_operations";
 /** One transaction lock covers all engines, including shared brew/npm prefixes. */
 export function engineOperationStore(
   pool: Pool,
-  settings: RunnerSettings = localRunnerSettings
+  settings: RunnerSettings = defaultRunnerSettings()
 ): EngineOperationStore {
   const operationKey = namespaced(settings, OPERATION_KEY);
   return {

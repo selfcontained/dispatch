@@ -396,7 +396,7 @@ describe("recordEngineModels", () => {
   });
 
   it("manager learns a runner report through the same catalog path", async () => {
-    const { AgentManager } = await import("../src/agents/manager.js");
+    const { AgentManager } = await import("./helpers/agent-manager.js");
     const { placementForRunner } = await import("../src/runners/placement.js");
     const p = pool();
     const before = getAgentModelOptions("codex");
@@ -448,7 +448,7 @@ describe("recordEngineModels", () => {
   it.each(["local", "notification-runner"])(
     "keeps successful notification values and order on %s",
     async (runnerId) => {
-      const { AgentManager } = await import("../src/agents/manager.js");
+      const { AgentManager } = await import("./helpers/agent-manager.js");
       const { placementForRunner } =
         await import("../src/runners/placement.js");
       const { setLearnedAgentModels } =

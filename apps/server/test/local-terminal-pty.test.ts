@@ -97,7 +97,7 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
           cwd: state,
           worktreePath: null,
           workspacePath: workspace,
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
         }
       );
       const open = async () => {

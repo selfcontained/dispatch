@@ -57,9 +57,9 @@ it.each(cases.flatMap((name) => [[name, "child"]] as const))(
     try {
       const result = await runnerDirectory(
         mode === "child" ? { child: () => child.session } : {},
-        { ...row, launchCwd: row.cwd, placement: controllerPlacement }
+        { ...row, launchCwd: row.cwd, placement: controllerPlacement() }
       )
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call("checkout.access", {
           target: { session: sessionFromWire(row.id), checkout: "owned" },
           path: file,
@@ -94,9 +94,9 @@ it.each(["child"] as const)(
     await expect(
       runnerDirectory(mode === "child" ? { child: () => child.session } : {}, {
         ...row,
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
       })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call("checkout.access", {
           target: { session: sessionFromWire(row.id), checkout: "owned" },
           path: file,
@@ -132,9 +132,9 @@ it("falls back once after a real child loses an accepted access call", async () 
     );
     const pending = runnerDirectory(
       { child: () => lost.session },
-      { ...row, placement: controllerPlacement }
+      { ...row, placement: controllerPlacement() }
     )
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call(
         "checkout.access",
         {

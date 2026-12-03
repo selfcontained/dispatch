@@ -1,3 +1,5 @@
+import { supportsDirectory } from "../runners/directory.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import { runnerIdForPlacement } from "../runners/placement.js";
 import {
   readStoredModelCatalog,
@@ -20,7 +22,7 @@ import type { ProviderPlansReporter } from "../agents/provider-plans-reporter.js
 import type { UsageCallbacks } from "../shared/mcp/usage-tools.js";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
-import { controllerPlacement, enrolledRunnerId } from "../runners/placement.js";
+
 import {
   identityKey,
   PROJECT_IDENTITY_SQL,
@@ -90,7 +92,6 @@ async function checkoutContext(
   agent: NonNullable<Awaited<ReturnType<AgentManager["getAgent"]>>>,
   body: unknown
 ) {
-  const placement = enrolledRunnerId(agent.placement ?? controllerPlacement);
   const workspaceDir = sessionLaunchTarget(agent).directory;
   const ownerOnly = isOwnerReviewRequest(body);
   const roots = ownerOnly
@@ -98,7 +99,7 @@ async function checkoutContext(
     : await mcpCheckoutRoots(deps.agentManager, agent);
   const hasCheckout =
     !roots || Boolean(roots.checkoutRoot || roots.repositoryRoot);
-  const callerPlacement = agent.placement ?? controllerPlacement;
+  const callerPlacement = agent.placement ?? defaultRunnerPlacement();
   // The runner's machine-local paths never become host paths or keys.
   const repoRoot = identityKey(callerPlacement, roots?.repositoryRoot ?? null);
   // Like repoRoot: a runner's machine-local path is never a host path.
@@ -143,7 +144,8 @@ async function checkoutContext(
         personaFiles: persona.files,
         personaWrites: persona.writes,
       }),
-      toolsRoot: hasCheckout && placement ? workspaceDir : undefined,
+      toolsRoot:
+        hasCheckout && !worktreeRoot && !repoRoot ? workspaceDir : undefined,
       listSessionPersonas: hasCheckout,
       discoverRepoTools: ownerOnly
         ? async () => []
@@ -224,10 +226,13 @@ function buildCrudCallbacks(
   agent: AgentRecord
 ): CrudToolCallbacks {
   const callerFullAccess = agent.fullAccess === true;
-  const callerPlacement = agent.placement ?? controllerPlacement;
+  const callerPlacement = agent.placement ?? defaultRunnerPlacement();
   const personaScope: SavedPersonaScope = (target) =>
-    !sameRunner(callerPlacement, controllerPlacement) &&
-    sameRunner(callerPlacement, target.placement ?? controllerPlacement)
+    !supportsDirectory(
+      callerPlacement,
+      deps.agentManager.checkoutReadRunners()
+    ) &&
+    sameRunner(callerPlacement, target.placement ?? defaultRunnerPlacement())
       ? personaScopeFor({ manager: deps.agentManager, agent })
       : savedPersonaScope(deps.agentManager)(target);
 
@@ -239,7 +244,12 @@ function buildCrudCallbacks(
   // Saved repository targets belong to a project, never to its managed clone.
   async function callerProject(defaultDirectory?: boolean) {
     if (!defaultDirectory || !agent.projectId) return null;
-    if (!sameRunner(callerPlacement, controllerPlacement))
+    if (
+      !supportsDirectory(
+        callerPlacement,
+        deps.agentManager.checkoutReadRunners()
+      )
+    )
       return agent.projectId;
     if (agent.workspacePath) return null;
     const identity = await project(agent.projectId);
@@ -251,7 +261,7 @@ function buildCrudCallbacks(
     const placement =
       defaultDirectory || directory === agent.cwd
         ? callerPlacement
-        : controllerPlacement;
+        : defaultRunnerPlacement();
     const projectId = await callerProject(defaultDirectory);
     return {
       placement,
@@ -279,7 +289,7 @@ function buildCrudCallbacks(
     const projectId = await callerProject(defaultDirectory);
     return projectId &&
       sameRunner(
-        requestedRunnerPlacement(target) ?? controllerPlacement,
+        requestedRunnerPlacement(target) ?? defaultRunnerPlacement(),
         callerPlacement
       )
       ? {
@@ -427,10 +437,10 @@ export async function registerMcpRoutes(
         return reply.code(404).send({ error: "Agent not found." });
       }
 
-      const placement = enrolledRunnerId(
-        agent.placement ?? controllerPlacement
+      const placement = runnerIdForPlacement(
+        agent.placement ?? defaultRunnerPlacement()
       );
-      if (placement && !deps.agentManager.permitsRemoteAgentMcp(placement)) {
+      if (!deps.agentManager.permitsRunnerAgentMcp(placement)) {
         return reply
           .code(403)
           .send({ error: "The runner registration is no longer active." });
@@ -576,10 +586,10 @@ export async function registerMcpRoutes(
         return reply.code(404).send({ error: "Agent not found." });
       }
 
-      const placement = enrolledRunnerId(
-        agent.placement ?? controllerPlacement
+      const placement = runnerIdForPlacement(
+        agent.placement ?? defaultRunnerPlacement()
       );
-      if (placement && !deps.agentManager.permitsRemoteAgentMcp(placement)) {
+      if (!deps.agentManager.permitsRunnerAgentMcp(placement)) {
         return reply
           .code(403)
           .send({ error: "The runner registration is no longer active." });

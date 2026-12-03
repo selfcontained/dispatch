@@ -1,3 +1,4 @@
+import type { Placement } from "@dispatch/runner-protocol/contract";
 import {
   pathFromWire,
   RunnerCallError,
@@ -6,7 +7,7 @@ import {
   runnerDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import path from "node:path";
 
 import { errorMessage } from "../shared/lib/error-message.js";
@@ -35,8 +36,12 @@ export { MAX_INLINE_FIRST_TEXT_BYTES as MAX_PERSONA_PROMPT_BYTES } from "@dispat
 export const PERSONA_SIZE_WARNING_BYTES = 48 * 1024;
 
 /** Folder/project definitions use native semantics; session readers retain their own ports. */
-function folderFiles(root: string, runners: CheckoutCommandRunners) {
-  const runner = runnerDirectory(runners).for(controllerPlacement);
+function folderFiles(
+  root: string,
+  runners: CheckoutCommandRunners,
+  placement: Placement
+) {
+  const runner = runnerDirectory(runners).for(placement);
   const target = { path: pathFromWire(path.resolve(root)) };
   return {
     async list(dir: string) {
@@ -90,9 +95,10 @@ function folderFiles(root: string, runners: CheckoutCommandRunners) {
 export async function loadPersonas(
   repoRoot: string,
   warnings: string[],
-  runners: CheckoutCommandRunners
+  runners: CheckoutCommandRunners,
+  placement: Placement = defaultRunnerPlacement()
 ): Promise<PersonaDefinition[]> {
-  const files = folderFiles(repoRoot, runners);
+  const files = folderFiles(repoRoot, runners, placement);
   return loadCheckoutPersonas(files.list, files.read, warnings);
 }
 
@@ -143,9 +149,10 @@ export function mergePersonasWithWorktreePrecedence<
 export async function loadPersonaBySlug(
   repoRoot: string,
   slug: string,
-  runners: CheckoutCommandRunners
+  runners: CheckoutCommandRunners,
+  placement: Placement = defaultRunnerPlacement()
 ): Promise<PersonaDefinition | null> {
-  const files = folderFiles(repoRoot, runners);
+  const files = folderFiles(repoRoot, runners, placement);
   return loadPersonaFromCheckout(slug, async (filePath) => {
     try {
       return await files.read(filePath);

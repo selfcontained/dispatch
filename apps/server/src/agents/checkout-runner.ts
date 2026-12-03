@@ -16,7 +16,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { AgentError } from "./errors.js";
-import type { RemoteRunnerService } from "./remote/service.js";
+
 import type { AgentRecord } from "./types.js";
 import {
   agentComparisonBase,
@@ -28,24 +28,16 @@ import {
   type CheckoutCommandRunners,
   type CheckoutSession,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import { TEST_FILE_PATTERNS } from "@dispatch/runner-protocol";
 import { WorkspaceError } from "@dispatch/runner-protocol";
 
-/**
- * The runners an agent's checkout reads go through, or the remote service
- * accepted by older callers. Local reads always require the child transport.
- */
-export type CheckoutReadRunners =
-  | CheckoutCommandRunners
-  | RemoteRunnerService
-  | null
-  | undefined;
+/** The directory supplied by the application composition. */
+export type CheckoutReadRunners = CheckoutCommandRunners | null | undefined;
 type ReadAgent = ComparisonBaseAgent &
   Partial<Pick<AgentRecord, "id" | "placement">>;
 
 function readRunners(runners: CheckoutReadRunners): CheckoutCommandRunners {
-  if (runners && "call" in runners) return { remote: runners };
   return runners ?? {};
 }
 
@@ -57,7 +49,7 @@ export function sessionRunner(
   const session = {
     ...agent,
     id: agent.id ?? "",
-    placement: agent.placement ?? controllerPlacement,
+    placement: agent.placement ?? defaultRunnerPlacement(),
   } as CheckoutSession;
   const { directory, placement } = checkoutRunners(
     readRunners(runners),

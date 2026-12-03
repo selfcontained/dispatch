@@ -9,14 +9,15 @@ import {
   type Res,
   type Placement,
 } from "@dispatch/runner-protocol/contract";
-import { checkoutRunners, runnerDirectory } from "../runners/directory.js";
-import type { LocalRunner } from "../runners/local.js";
 import {
-  controllerPlacement,
-  enrolledRunnerId,
-  isOnEnrolledRunner,
-  sessionLocation,
-  placementForRunner,
+  checkoutRunners,
+  runnerDirectory,
+  supportsDirectory,
+} from "../runners/directory.js";
+
+import {
+  defaultRunnerPlacement,
+  isOnRunner,
   placementFromRow,
   runnerIdForPlacement,
 } from "../runners/placement.js";
@@ -163,7 +164,6 @@ import {
 import { repositoryRecord } from "../runners/repository-identity.js";
 import { WORKTREE_LOCAL_CONFIG_FILES } from "./worktree-local-config-files.js";
 import {
-  parseRepository,
   parseRepositoryTarget,
   projectRepositoryUrl,
 } from "./remote/repository.js";
@@ -171,8 +171,7 @@ import {
   RunnerResumeRefused,
   RunnerRevoked,
   RunnerUpdateFenced,
-  type RemoteRunnerService,
-} from "./remote/service.js";
+} from "../runners/management.js";
 import { isStopDeferred } from "./acp/runtime.js";
 import {
   RunnerHostRecycler,
@@ -182,7 +181,7 @@ import {
 import { RunnerForceSessions } from "./remote/force-sessions.js";
 import type { HeldLaunch, RunnerUpdateHolds } from "./remote/update-hold.js";
 import type { RunnerResumeAgent } from "../update-recovery/resume-receipt.js";
-import { dispatchMcpUrl } from "./acp/mcp-url.js";
+
 import {
   INTERRUPTED_BY_RESTART,
   STOPPED_ON_REQUEST,
@@ -472,7 +471,7 @@ function asWorktreeError(error: unknown): never {
 
 type PendingAgentStop = {
   agent_id: string;
-  runner_id: string | null;
+  runner_id: string;
   launch_id: string | null;
   force: boolean;
 };
@@ -544,7 +543,7 @@ export class AgentManager {
   }
   private readonly logger: FastifyBaseLogger;
   private readonly config: AppConfig;
-  private readonly remote?: RemoteRunnerService;
+  private directory: import("../runners/directory.js").CheckoutDirectory;
   private readonly holds?: RunnerUpdateHolds;
   private readonly recoveredLaunchWaitMs: number;
   private readonly recoveredLaunchPollMs: number;
@@ -600,7 +599,7 @@ export class AgentManager {
     /** Tests inject a fake runtime; the server takes the configured one. */
     options: {
       runtime?: AgentRuntime;
-      remote?: RemoteRunnerService;
+      runners?: import("../runners/directory.js").CheckoutDirectory;
       /** Runner update holds; absent, nothing is ever held. */
       holds?: RunnerUpdateHolds;
       /** How long a launch recovered at startup waits for its runner. */
@@ -615,7 +614,7 @@ export class AgentManager {
     });
     this.logger = logger;
     this.config = config;
-    this.remote = options.remote;
+    this.directory = options.runners ?? runnerDirectory({});
     this.holds = options.holds;
     this.recoveredLaunchWaitMs = options.recoveredLaunchWaitMs ?? 10 * 60_000;
     this.recoveredLaunchPollMs = options.recoveredLaunchPollMs ?? 1_000;
@@ -647,8 +646,7 @@ export class AgentManager {
         classifySteering: options.classifySteering,
         sessionOwner,
         // Read when used: the child is attached after construction.
-        localRunner: () => this.localRunnerChild(),
-        remote: this.remote,
+        runners: this.directory,
         holds: this.holds,
         remoteInbox,
         preparePromptFiles: (id, images, text) =>
@@ -664,7 +662,7 @@ export class AgentManager {
               [id]
             )
           ).rows[0];
-          return row ? sessionLocation(placementFromRow(row)) : null;
+          return row ? runnerIdForPlacement(placementFromRow(row)) : null;
         },
         recordLaunch: async (id, launchId) => {
           await pool.query(
@@ -805,10 +803,11 @@ export class AgentManager {
   /** Bounded wait for a recovered launch's runner to reconnect. */
   private async waitForRunner(agentId: string): Promise<void> {
     const agent = await this.getAgent(agentId);
-    const placement = agent ? sessionLocation(agent.placement) : null;
-    if (!placement || !this.remote) return;
+    const placement = agent ? runnerIdForPlacement(agent.placement) : null;
+    if (!agent) return;
+    const runner = this.directory.for(agent.placement);
     const deadline = Date.now() + this.recoveredLaunchWaitMs;
-    while (!this.remote.available(placement) && Date.now() < deadline)
+    while (runner.connection.state !== "ready" && Date.now() < deadline)
       await new Promise((resolve) =>
         setTimeout(resolve, this.recoveredLaunchPollMs)
       );
@@ -818,7 +817,7 @@ export class AgentManager {
   async isUpdateHeld(id: string): Promise<boolean> {
     if (!this.holds) return false;
     const agent = await this.getAgent(id);
-    return this.holds.isHeld(agent && enrolledRunnerId(agent.placement));
+    return this.holds.isHeld(agent && runnerIdForPlacement(agent.placement));
   }
 
   /** Register a callback told, coalesced, whenever an agent's stream changed. */
@@ -1297,15 +1296,13 @@ export class AgentManager {
   }> {
     const groups = new Map<
       string,
-      { placement: ReturnType<typeof sessionLocation>; ids: string[] }
+      { placement: ReturnType<typeof runnerIdForPlacement>; ids: string[] }
     >();
     let runningAgentCount = 0;
     for (const agent of await this.listAgents()) {
       if (!["creating", "running", "stopping"].includes(agent.status)) continue;
       runningAgentCount++;
-      const placement = sessionLocation(agent.placement);
-      if (!placement && !sameRunner(agent.placement, controllerPlacement))
-        continue;
+      const placement = runnerIdForPlacement(agent.placement);
       const key = JSON.stringify(placement);
       let group = groups.get(key);
       if (!group) {
@@ -1576,10 +1573,7 @@ export class AgentManager {
         pending.push(row.id);
         continue;
       }
-      if (
-        !enrolledRunnerId(placementFromRow(row)) &&
-        this.runtime.inspectNativeHost
-      ) {
+      if (this.runtime.inspectNativeHost) {
         try {
           const host = await this.runtime.inspectNativeHost(row.id);
           this.logger.info({ host }, "Observed native host during recovery");
@@ -1713,22 +1707,15 @@ export class AgentManager {
     this.diffStatsRefresher = refresher;
   }
 
-  private localRunnerChild: () => LocalRunner | undefined = () => undefined;
-
-  /**
-   * The local runner child, once started: checkout reads and local hosts'
-   * attaches and reads go through it.
-   */
-  attachLocalRunner(child: () => LocalRunner | undefined): void {
-    this.localRunnerChild = child;
+  /** Bind a directory supplied by the composition; no implementation escapes it. */
+  attachRunnerDirectory(
+    directory: import("../runners/directory.js").CheckoutDirectory
+  ): void {
+    this.directory = directory;
   }
 
-  /** The runners an agent's checkout reads and commands go through. */
-  checkoutReadRunners() {
-    return {
-      remote: this.remote ?? undefined,
-      child: this.localRunnerChild,
-    };
+  checkoutReadRunners(): import("../runners/directory.js").CheckoutDirectory {
+    return this.directory;
   }
 
   /**
@@ -2102,10 +2089,7 @@ export class AgentManager {
     use: ComparisonUse
   ): Promise<string | null> {
     let launch: RunnerRepository["checkout"] | null = null;
-    if (
-      enrolledRunnerId(agent.placement ?? controllerPlacement) &&
-      !agent.workspacePath
-    ) {
+    if (!agent.workspacePath) {
       const { rows } = await this.pool.query<{
         runner_repository: RunnerRepository | null;
       }>(
@@ -2489,7 +2473,7 @@ export class AgentManager {
           ? parent
           : await this.getAgent(input.launchedByAgentId);
       if (!by) throw new AgentError("Launching agent not found.", 404);
-      if (sessionLocation(by.placement)) {
+      if (!supportsDirectory(by.placement, this.directory)) {
         input.placement = by.placement;
         folder = input.launcherFolder;
         input.cwd = by.cwd;
@@ -2499,8 +2483,9 @@ export class AgentManager {
       checkoutOwner?.placement ??
       input.placement ??
       parent?.placement ??
-      controllerPlacement;
-    let location = sessionLocation(placement);
+      defaultRunnerPlacement();
+    const location = runnerIdForPlacement(placement);
+    const directorySource = supportsDirectory(placement, this.directory);
     // The launcher's folder is its session's, a child's or not; a template's
     // own checkout (it names a repository) is not (T36).
     const launcherId = input.launchedByAgentId ?? input.parentAgentId;
@@ -2513,7 +2498,7 @@ export class AgentManager {
         : null;
     // Repository-source Local launches share the same session binding model
     // as enrolled launches. Plain directory receipts stay on the native path.
-    const localOwner = !location
+    const localOwner = directorySource
       ? (checkoutOwner ??
         (input.launcherFolder === undefined &&
         launcher &&
@@ -2533,7 +2518,7 @@ export class AgentManager {
         "session" in localOwnerPreparation.source)
     );
     if (
-      (location || localSessionSource) &&
+      (!directorySource || localSessionSource) &&
       launcher &&
       folder === undefined &&
       sameRunner(placement, launcher.placement)
@@ -2541,8 +2526,6 @@ export class AgentManager {
       checkoutOwner ??= launcher;
       // An independent agent belongs to its folder's project.
       if (!input.parentAgentId) input.projectId = checkoutOwner.projectId;
-      const parentLocation = sessionLocation(placement);
-      if (parentLocation) location = parentLocation;
       input.cwd = checkoutOwner.cwd;
     }
     // The named folder, resolved on that runner as its account with main's
@@ -2554,7 +2537,12 @@ export class AgentManager {
     // A launch that names a repository and no project joins that
     // repository's project, as a local folder joins the project it matches;
     // a named folder joins its checkout's repository's project (D8).
-    if (location && !input.projectId && !input.parentAgentId && !checkoutOwner)
+    if (
+      !directorySource &&
+      !input.projectId &&
+      !input.parentAgentId &&
+      !checkoutOwner
+    )
       input.projectId =
         (await this.repositoryProject(
           launcherDirectory
@@ -2576,14 +2564,14 @@ export class AgentManager {
 
       // A direct project launch starts at the project root. Children keep
       // the folder selected by the parent launch.
-      if (!location && !input.parentAgentId && projectRoot) {
+      if (directorySource && !input.parentAgentId && projectRoot) {
         input.cwd = projectRoot;
       }
     }
     const repositorySource =
       localSessionSource ||
       Boolean(
-        !location &&
+        directorySource &&
         input.projectId &&
         projectRepository &&
         !projectRoot &&
@@ -2594,8 +2582,8 @@ export class AgentManager {
     // Membership inherited from a parent (including no project) and
     // explicit/template selections remain authoritative.
     let directory: LaunchDirectory | null | undefined =
-      location || repositorySource ? null : undefined;
-    if (!location && unscoped) {
+      !directorySource || repositorySource ? null : undefined;
+    if (directorySource && unscoped) {
       const projects = (
         await this.pool.query(
           'SELECT id, name, repo_root AS "repoRoot", extra_roots AS "extraRoots" FROM projects'
@@ -2644,6 +2632,7 @@ export class AgentManager {
     return {
       placement,
       location,
+      directorySource,
       directory,
       launcherDirectory,
       projectRoot,
@@ -2674,30 +2663,33 @@ export class AgentManager {
     {
       placement,
       location,
+      directorySource,
       checkoutOwner,
       projectRepository,
       repositorySource,
       launcherDirectory,
     }: Awaited<ReturnType<AgentManager["resolveCreateTarget"]>>
   ) {
-    const remote = this.remote;
+    const runner = this.directory.for(placement);
     const held = Boolean(
       location &&
       this.holds?.isHeld(location) &&
-      remote?.lastConnectionEpoch(location) !== undefined &&
-      remote.permitsAgentMcp(location)
+      runner.connection.epoch > 0 &&
+      this.directory.permitsAgentMcp(location)
     );
     const projectSource = Boolean(
-      (location || repositorySource) && !checkoutOwner && !launcherDirectory
+      (!directorySource || repositorySource) &&
+      !checkoutOwner &&
+      !launcherDirectory
     );
     const borrowed = Boolean(
-      (location || repositorySource) &&
+      (!directorySource || repositorySource) &&
       checkoutOwner &&
       input.useWorktree === false
     );
     const admission = admitLaunch({
       phase: "manager",
-      remote: location !== null || repositorySource,
+      repositoryWorkspace: !directorySource || repositorySource,
       input: checkoutOwner
         ? { ...input, repository: undefined }
         : projectSource
@@ -2712,8 +2704,8 @@ export class AgentManager {
             }
           : input,
       available:
-        !location ||
-        ((remote?.available(location) || held) &&
+        directorySource ||
+        ((runner.connection.state === "ready" || held) &&
           this.config.agentRuntime === "acp"),
     });
     if (!admission.ok)
@@ -2748,6 +2740,7 @@ export class AgentManager {
       directory: resolvedDirectory,
       launcherDirectory,
       location,
+      directorySource,
       placement,
       projectRoot,
       projectRepository,
@@ -2767,7 +2760,7 @@ export class AgentManager {
         await resolvePersona(
           // An agent's launch from its session reads that checkout, as main
           // reads the folder.
-          checkoutOwner && location && input.launchedByAgentId
+          checkoutOwner && input.launchedByAgentId
             ? personaScopeFor({ manager: this, agent: checkoutOwner })
             : launchPersonaScope(this, {
                 placement,
@@ -2802,7 +2795,7 @@ export class AgentManager {
       input.useWorktree = false;
     const sourceCheckout =
       checkoutOwner &&
-      (location || repositorySource) &&
+      (!directorySource || repositorySource) &&
       input.useWorktree !== false &&
       input.pullRequest
         ? await runnerDirectory(this.checkoutReadRunners(), checkoutOwner)
@@ -2858,11 +2851,11 @@ export class AgentManager {
         }
       : {
           ...(checkoutOwner &&
-            (location || repositorySource) && {
+            (!directorySource || repositorySource) && {
               defaultBranch: defaultCheckoutBranch,
             }),
           ...(origin &&
-            (location || repositorySource) && {
+            (!directorySource || repositorySource) && {
               repository: async () => origin,
               pullRequestHead,
               ...(checkoutOwner && { forkPullRequests: false }),
@@ -2896,7 +2889,7 @@ export class AgentManager {
       // The request a local launch from that folder records, prepared on
       // the child's own session before its host starts.
       preparation = localPreparation(launcherDirectory, worktree);
-    } else if (checkoutOwner && (location || repositorySource)) {
+    } else if (checkoutOwner && (!directorySource || repositorySource)) {
       preparation = {
         source: { session: sessionFromWire(checkoutOwner.id) },
         ...(worktree && { worktree: runnerWorktree(worktree) }),
@@ -2905,7 +2898,7 @@ export class AgentManager {
       };
     } else if (
       origin &&
-      (location || repositorySource) &&
+      (!directorySource || repositorySource) &&
       !borrowed &&
       (p.checkout || projectSource || input.projectId)
     ) {
@@ -3100,7 +3093,9 @@ export class AgentManager {
         // Prepared by the local runner, which binds the session to it.
         const workspace = opts.directory
           ? await prepareLocalWorkspace(
-              this.localRunnerChild(),
+              this.directory
+                .bind(await this.getRequiredAgent(id))
+                .for((await this.getRequiredAgent(id)).placement),
               id,
               opts.directory,
               opts.worktree,
@@ -3109,7 +3104,7 @@ export class AgentManager {
           : null;
         if (workspace) await this.storePreparedWorkspace(id, workspace);
         const agent = await this.getRequiredAgent(id);
-        const runnerId = enrolledRunnerId(agent.placement);
+        const runnerId = runnerIdForPlacement(agent.placement);
         let runnerPrepared = false;
         if (opts.preparation && !(runnerId && this.holds?.isHeld(runnerId))) {
           try {
@@ -3347,7 +3342,7 @@ export class AgentManager {
       jobRunId: string | undefined;
     }
   ): Promise<boolean> {
-    const runnerId = enrolledRunnerId(agent.placement);
+    const runnerId = runnerIdForPlacement(agent.placement);
     if (!runnerId || !this.holds?.isHeld(runnerId)) return false;
     const held = await this.holds.holdLaunch(runnerId, {
       agentId: agent.id,
@@ -3403,7 +3398,7 @@ export class AgentManager {
     step: () => Promise<T>,
     kind: "stop" | "other" = "other"
   ): Promise<T> {
-    const runnerId = enrolledRunnerId(agent.placement);
+    const runnerId = runnerIdForPlacement(agent.placement);
     for (;;) {
       try {
         return await step();
@@ -3660,20 +3655,16 @@ export class AgentManager {
         "could not record the agent's system prompt"
       );
     }
-    const placement = sessionLocation(agent.placement) ?? undefined;
+    const placement = runnerIdForPlacement(agent.placement) ?? undefined;
     this.streamRecorder.setCwd(agent.id, agentStreamDirectory(agent));
     // Rows a previous host left open (a crash mid-turn) settle first, so the
     // feed never shows a turn that can no longer finish.
     await this.streamRecorder.reconcile(agent.id);
-    const remoteMcpOrigin = placement
-      ? this.remote?.originFor(placement)
-      : undefined;
-    const mcpUrl = placement
-      ? remoteMcpOrigin &&
-        (opts.jobRunId
-          ? `${remoteMcpOrigin}/api/mcp/jobs/${opts.jobRunId}/${agent.id}`
-          : `${remoteMcpOrigin}/api/mcp/${agent.id}`)
-      : dispatchMcpUrl(this.config, agent.id, opts.jobRunId);
+    const mcpUrl = this.directory.mcpUrl(
+      agent.placement,
+      agent.id,
+      opts.jobRunId
+    );
     const recordedBinding = (
       await this.pool.query<{ runner_preparation: RecordedPreparation | null }>(
         "SELECT runner_preparation FROM agents WHERE id = $1",
@@ -3682,8 +3673,7 @@ export class AgentManager {
     ).rows[0];
     const binding =
       recordedBinding?.runner_preparation &&
-      (placement ||
-        "repository" in recordedBinding.runner_preparation.source ||
+      ("repository" in recordedBinding.runner_preparation.source ||
         "session" in recordedBinding.runner_preparation.source)
         ? recordedBinding
         : undefined;
@@ -3691,8 +3681,9 @@ export class AgentManager {
       agent,
       Boolean(binding?.runner_preparation)
     );
-    const onWorkspaceProgress =
-      placement && opts.recordWorkspaceProgress ? steps.onEvent : undefined;
+    const onWorkspaceProgress = opts.recordWorkspaceProgress
+      ? steps.onEvent
+      : undefined;
     try {
       if (opts.recycle && !opts.recycle.mayStart())
         throw new RecycleSuperseded();
@@ -3758,12 +3749,11 @@ export class AgentManager {
           },
         }),
         resumeSessionId: opts.resumeSessionId,
-        ...(placement &&
-          opts.launchId && {
-            launchId: opts.launchId,
-            beforeLaunchReconcile: () => this.assertLifecycleCurrent(agent),
-            ...(opts.recycle?.drain && { requireResume: true }),
-          }),
+        ...(opts.launchId && {
+          launchId: opts.launchId,
+          beforeLaunchReconcile: () => this.assertLifecycleCurrent(agent),
+          ...(opts.recycle?.drain && { requireResume: true }),
+        }),
       });
     } finally {
       await steps.settled();
@@ -3885,12 +3875,12 @@ export class AgentManager {
     try {
       // A stopped host must never be adopted as the result of Start.
       await this.retryPendingStop(id);
-      if (!enrolledRunnerId(agent.placement) && !agent.worktreePath) {
+      if (!agent.worktreePath) {
         // A worktree launch a restart interrupted: the local runner finishes
         // it from its receipt or from the request the row recorded.
         const recorded = await this.localPreparation(id);
-        if (recorded) {
-          const child = this.localRunnerChild();
+        if (recorded && "directory" in recorded.source) {
+          const child = this.directory.bind(agent).for(agent.placement);
           const progress = this.workspaceProgress(id, agent.type);
           const workspace = await resumeLocalWorkspace(child, id, progress)
             .then(
@@ -3976,7 +3966,7 @@ export class AgentManager {
       const result = await this.serializeLifecycle(id, async () => {
         const agent = await this.getRequiredAgent(id);
         if (agent.status === "running") {
-          const runner = enrolledRunnerId(agent.placement);
+          const runner = runnerIdForPlacement(agent.placement);
           if (runner && this.holds?.isHeld(runner)) {
             heldRunner = runner;
             return agent;
@@ -4067,7 +4057,7 @@ export class AgentManager {
   /** Reattach a session a runner retains; only an agent placed on it. */
   async attachRunnerSession(runnerId: string, agentId: string): Promise<void> {
     const agent = await this.getAgent(agentId);
-    if (!agent || !isOnEnrolledRunner(agent.placement, runnerId)) return;
+    if (!agent || !isOnRunner(agent.placement, runnerId)) return;
     this.streamRecorder.setCwd(agentId, agentStreamDirectory(agent));
     await this.runtime.attach(agentId);
   }
@@ -4142,7 +4132,7 @@ export class AgentManager {
           return { id, host };
         });
     }
-    const selectedRunner = enrolledRunnerId(placementForRunner(runnerId));
+    const selectedRunner = runnerId;
     const { rows } = await this.pool.query<{ id: string }>(
       `SELECT id FROM agents
         WHERE status IN ('running', 'creating', 'stopping', 'archiving')
@@ -4195,7 +4185,7 @@ export class AgentManager {
       if (
         agent?.status !== "running" ||
         !agent.cliSessionId ||
-        !isOnEnrolledRunner(agent.placement, runnerId) ||
+        !isOnRunner(agent.placement, runnerId) ||
         this.stoppingOrArchiving.has(id)
       )
         return;
@@ -4307,7 +4297,7 @@ export class AgentManager {
     return (
       agent?.status === "running" &&
       !this.stoppingOrArchiving.has(entry.id) &&
-      isOnEnrolledRunner(agent.placement, runnerId) &&
+      isOnRunner(agent.placement, runnerId) &&
       Boolean(agent.cliSessionId) &&
       // A resume never moves the row's ID, so the receipt's stays good. Claude
       // and Codex can open a new session when a resume fails, but this launch
@@ -4374,7 +4364,7 @@ export class AgentManager {
     };
     const eligible = () => !this.stoppingOrArchiving.has(id);
     const targetOnline = () => {
-      const advert = this.remote?.selfUpdate(update.runnerId)?.advert;
+      const advert = this.directory.selfUpdate(update.runnerId)?.advert;
       return (
         advert?.revision === update.revision &&
         advert.installedSha256 === update.sha256
@@ -4402,10 +4392,10 @@ export class AgentManager {
         const agent = await this.getAgent(id);
         if (agent?.status !== "running") return defer("agent_not_running");
         if (!agent.cliSessionId) return defer("missing_cli_session");
-        if (!isOnEnrolledRunner(agent.placement, update.runnerId))
+        if (!isOnRunner(agent.placement, update.runnerId))
           return defer("placement_changed");
-        const location = sessionLocation(agent.placement);
-        if (!location || !this.remote?.available(location))
+        const location = runnerIdForPlacement(agent.placement);
+        if (this.directory.for(agent.placement).connection.state !== "ready")
           return defer("runner_unavailable");
 
         // There is no engine-side wait token for Dispatch children. A live
@@ -4464,8 +4454,8 @@ export class AgentManager {
     input: StopAgentInput
   ): Promise<AgentRecord> {
     let agent = await this.getRequiredAgent(id);
-    const location = sessionLocation(agent.placement);
-    const runnerId = enrolledRunnerId(agent.placement);
+    const location = runnerIdForPlacement(agent.placement);
+    const runnerId = runnerIdForPlacement(agent.placement);
     const guard = runnerId && this.holds ? agent.status : undefined;
     await this.cancelSchedules?.(id).catch((err) =>
       this.logger.warn(
@@ -4512,8 +4502,7 @@ export class AgentManager {
     if (
       runnerId &&
       this.holds &&
-      location &&
-      this.remote?.available(location)
+      this.directory.for(agent.placement).connection.state === "ready"
     ) {
       await this.holds.wait(runnerId, "stop");
       agent = await this.getRequiredAgent(id);
@@ -4558,7 +4547,7 @@ export class AgentManager {
          ON CONFLICT (agent_id) DO UPDATE SET
            runner_id = EXCLUDED.runner_id, launch_id = EXCLUDED.launch_id,
            force = EXCLUDED.force RETURNING launch_id`,
-        [id, location, force]
+        [id, runnerIdForPlacement(agent.placement), force]
       );
       const launchId = result.rows[0]?.launch_id;
       this.streamRecorder.beginStop(id);
@@ -4749,8 +4738,7 @@ export class AgentManager {
       observation = await observeArchiveCheckout(
         this.pool,
         agent,
-        this.remote,
-        this.localRunnerChild
+        this.directory
       );
     } catch {
       throw new CheckoutStatusUnavailable();
@@ -4807,8 +4795,8 @@ export class AgentManager {
   async reconcileAgentStatuses(): Promise<AgentRecord[]> {
     this.retryStopsOnReconnect();
     const changed = await this.reconciler.reconcileAgentStatuses();
-    if (this.remote?.connectedRunnerIds?.().length)
-      await this.reconciler.cleanupOrphanedHosts("enrolled");
+    const ready = await this.directory.readyRunnerIds();
+    if (ready.length) await this.reconciler.cleanupOrphanedHosts(ready);
     void this.retryRunnerCleanup().catch((err) =>
       this.logger.warn({ err }, "Could not retry runner cleanup")
     );
@@ -4840,16 +4828,14 @@ export class AgentManager {
         const { id, mode } = agent;
         try {
           const archive = archiveRunner(
-            { child: this.localRunnerChild, remote: this.remote },
+            this.directory,
             agent,
             placementFromRow(agent)
           );
-          if (enrolledRunnerId(placementFromRow(agent)) && !this.remote)
-            continue;
+          if (archive.connection.state !== "ready") continue;
           await this.runtime.stop(id, true);
           await this.streamRecorder.settleStopped(id);
-          if (enrolledRunnerId(placementFromRow(agent)))
-            await this.runtime.clearRemoteState?.(id);
+          await this.runtime.clearDeliveryState?.(id);
           const outcome = await archiveCheckout(
             this.pool,
             this.logger,
@@ -4867,7 +4853,7 @@ export class AgentManager {
             ...(retainMetadata && { checkoutPending: true }),
           });
           if (outcome.kind === "pending") continue;
-          if (!retainMetadata) await this.runtime.clearRemoteState?.(id);
+          if (!retainMetadata) await this.runtime.clearDeliveryState?.(id);
           await this.pool.query(
             `UPDATE agents SET runner_cleanup_pending = false, archive_cleanup_mode = NULL, archive_checkout_state = NULL,
              runner_preparation = runner_preparation - 'pending' WHERE id = $1`,
@@ -4885,8 +4871,8 @@ export class AgentManager {
     }
   }
 
-  permitsRemoteAgentMcp(runnerId: string): boolean {
-    return this.remote?.permitsAgentMcp(runnerId) ?? false;
+  permitsRunnerAgentMcp(runnerId: string): boolean {
+    return this.directory.permitsAgentMcp(runnerId);
   }
 
   readRepoManifest(agent: AgentRecord) {
@@ -5076,8 +5062,7 @@ export class AgentManager {
       pool: this.pool,
       logger: this.logger,
       runtime: this.runtime,
-      remote: this.remote,
-      localRunnerChild: () => this.localRunnerChild(),
+      runners: this.directory,
       diffStatsRefresher: this.diffStatsRefresher,
       getAgent: (id) => this.getAgent(id),
       getRequiredAgent: (id) => this.getRequiredAgent(id),
@@ -5095,7 +5080,7 @@ export class AgentManager {
         ),
       ...(this.holds && {
         waitForRunner: async (agent: AgentRecord) => {
-          const runnerId = enrolledRunnerId(agent.placement);
+          const runnerId = runnerIdForPlacement(agent.placement);
           if (!runnerId || !this.holds!.isHeld(runnerId)) return true;
           await this.holds!.wait(runnerId, "stop");
           const current = await this.getAgent(agent.id);

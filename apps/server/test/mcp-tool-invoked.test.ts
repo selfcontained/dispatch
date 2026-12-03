@@ -60,7 +60,7 @@ function nativeCatalog(root: string) {
 const AGENT = {
   id: "agt_tool_blip",
   cwd: "/tmp",
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
   type: "claude" as const,
   role: "agent" as const,
   persona: null,

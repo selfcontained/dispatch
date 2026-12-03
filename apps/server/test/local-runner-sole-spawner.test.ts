@@ -24,7 +24,7 @@ import {
   sessionFromWire,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { requestLocalSession } from "../src/runners/local.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";

@@ -39,7 +39,7 @@ it("pins the independent worktree probe when common-directory probing fails", as
     expect(await resolveRepoRoot(repo).catch(() => null)).toBeNull();
     expect(
       await runnerDirectory(testCheckoutRunners())
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call("git.roots", { target: { path: pathFromWire(repo) } })
     ).toEqual({ repositoryRoot: null, checkoutRoot: null });
     expect(
@@ -124,7 +124,7 @@ it("pins main's independent root results for repository, worktree, plain and mis
       );
       expect(
         await runnerDirectory(testCheckoutRunners())
-          .for(controllerPlacement)
+          .for(controllerPlacement())
           .call("git.roots", { target: { path: pathFromWire(cwd) } })
       ).toEqual({ repositoryRoot, checkoutRoot });
       const defaults = await checkoutWorkload.run(

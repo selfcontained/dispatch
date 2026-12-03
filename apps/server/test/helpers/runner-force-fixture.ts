@@ -28,12 +28,12 @@ import {
   type JournalEntry,
 } from "@dispatch/runner-client/host-framing";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
-import { AgentManager } from "../../src/agents/manager.js";
+import { AgentManager } from "./agent-manager.js";
 import {
   RunnerUnavailable,
   type RemoteRunnerService,
   type RunnerUpdateEvent,
-} from "../../src/agents/remote/service.js";
+} from "../../src/runners/enrolled/service.js";
 import {
   RunnerUpdateCoordinator,
   type RunnerUpdateRecord,

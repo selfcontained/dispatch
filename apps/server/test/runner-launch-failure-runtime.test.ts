@@ -18,9 +18,9 @@ import {
 } from "@dispatch/runner-client/host-framing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { launchFailureOf } from "../src/agents/launch-failure.js";
-import { RunnerAcknowledgementLost } from "../src/agents/remote/service.js";
+import { RunnerAcknowledgementLost } from "../src/runners/enrolled/service.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";

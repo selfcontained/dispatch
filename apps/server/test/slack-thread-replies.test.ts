@@ -11,7 +11,7 @@ import { QuestionAlerts } from "../src/notifications/question-alerts.js";
 import { notifyForm } from "../src/notifications/notify-form.js";
 import { SlackNotifier } from "../src/notifications/slack.js";
 import { PNG_BYTES } from "./helpers/file-bytes.js";
-import type { AgentRecord } from "../src/agents/manager.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
 import {
   SlackDeliveryUnknownError,
   SlackRetryError,

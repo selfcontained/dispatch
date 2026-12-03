@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../../src/runners/placement.js";
 import {
   enrolledTarget,
   seedEnrolledProject,
@@ -28,7 +29,7 @@ import {
   vi,
 } from "vitest";
 
-import type { RemoteRunnerService } from "../../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
 import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
@@ -64,13 +65,13 @@ vi.mock(
 );
 
 const { AgentManager: HostAgentManager } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager);
 type Manager = InstanceType<typeof AgentManager>;
-const { deleteAgentDirect } = await import("../../src/agents/archive.js");
+const { deleteAgentDirect } = await import("../helpers/archive.js");
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { RunnerUpdateFenced } =
-  await import("../../src/agents/remote/service.js");
+  await import("../../src/runners/enrolled/service.js");
 const { RunnerUpdateHolds, fileRunnerHoldStore } =
   await import("../../src/agents/remote/update-hold.js");
 
@@ -988,7 +989,7 @@ describe("launches on a runner held for an update", () => {
       runner: "r1",
     });
     expect((await manager.getAgent(local.id))?.placement).toEqual({
-      runner: "local",
+      runner: defaultRunnerId(),
     });
     await holds.begin("r1", ATTEMPT);
     expect(await manager.isUpdateHeld(held.id)).toBe(true);

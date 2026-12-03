@@ -58,7 +58,7 @@ it.each(cases)(
     );
     const raw = await inferRepositoryUrl(cwd).catch(() => null);
     const answer = await runnerDirectory(testCheckoutRunners())
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("git.origin", { path: cwd });
     expect(answer.url).toBe(raw === null ? null : projectRepositoryUrl(raw));
     expect(answer.url).toBe(expected);

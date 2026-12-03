@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
-import { archiveCheckout, type ArchiveRunner } from "../src/agents/archive.js";
+import { archiveCheckout, type ArchiveRunner } from "./helpers/archive.js";
 import type { ArchiveOutcome } from "../src/agents/archive-policy.js";
 import type { WorktreeCleanupMode } from "../src/agents/types.js";
 

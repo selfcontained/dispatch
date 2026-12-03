@@ -19,7 +19,7 @@ import {
   runnerDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import {
   pathFromWire,
   displayPath,
@@ -56,7 +56,7 @@ export async function resolveProjectRoot(
       ? `${process.cwd()}${path.sep}${expanded}`
       : expanded;
   const result = await runnerDirectory(runners)
-    .for(controllerPlacement)
+    .for(defaultRunnerPlacement())
     .call("path.resolve", { path: absolute, git: false, projectRoot: true });
   if (result.projectRootError !== undefined) {
     let message = result.projectRootError;
@@ -121,9 +121,12 @@ async function readProjectIcon(
   const runners = agents?.checkoutReadRunners() ?? {};
   if (project.repoRoot) {
     const folder = resolveTilde(project.repoRoot);
-    return readCheckoutIcon(runnerDirectory(runners).for(controllerPlacement), {
-      path: pathFromWire(folder),
-    });
+    return readCheckoutIcon(
+      runnerDirectory(runners).for(defaultRunnerPlacement()),
+      {
+        path: pathFromWire(folder),
+      }
+    );
   }
   if (!agents || !project.id) return null;
   const newest = (

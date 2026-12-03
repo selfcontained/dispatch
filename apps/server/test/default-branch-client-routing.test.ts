@@ -42,11 +42,11 @@ const row: CheckoutSession = {
   cwd: launch,
   worktreePath: null,
   workspacePath: moved,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 };
 const session = sessionFromWire(row.id);
 const local = (child?: Runner, agent = row) =>
-  runnerDirectory({ child: () => child }, agent).for(controllerPlacement);
+  runnerDirectory({ child: () => child }, agent).for(controllerPlacement());
 
 it("resolves session launch/current/moved selectors through the explicit runner core", async () => {
   const runner = local(testCheckoutRunners(row).child!()!);

@@ -381,7 +381,7 @@ it("the enrolled adapter sends an ambiguous reset only once", async () => {
       message: "fixture lost reply",
     });
   });
-  const local = { call: vi.fn() };
+  const local = { call: vi.fn(), settings: { runnerId: "local" } };
   const usage = createRunnerUsage(
     scopedEngineCalls(local as never, { callEngine } as never, {
       runnerId: "fixture-runner",

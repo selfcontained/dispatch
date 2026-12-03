@@ -72,3 +72,6 @@ export class RunnerIdentities {
     await this.load(pool);
   }
 }
+
+/** The process composition loads this before starting any runner or request writer. */
+export const runnerIdentities = new RunnerIdentities();

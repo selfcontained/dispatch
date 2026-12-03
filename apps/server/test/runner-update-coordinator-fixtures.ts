@@ -16,15 +16,15 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-client/host-framing";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import { enrolledUpdates } from "../../../packages/runner/src/workload/agents/remote/update-operations.js";
 import { serveOperationSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { frameWriter } from "@dispatch/runner-client/v1/node";
 import {
   RemoteRunnerService,
   RunnerUnavailable,
-} from "../src/agents/remote/service.js";
+} from "../src/runners/enrolled/service.js";
 import { UpdateAdmission } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
 import {
   createRunnerUpdateAgent,

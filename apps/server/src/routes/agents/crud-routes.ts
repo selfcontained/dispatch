@@ -1,10 +1,7 @@
+import { supportsDirectory } from "../../runners/directory.js";
 import { requestedRunnerPlacement } from "../../runners/saved-location.js";
 import { admitLaunch } from "../../agents/launch-admission.js";
-import { sameRunner } from "@dispatch/runner-protocol/contract";
-import {
-  controllerPlacement,
-  runnerIdForPlacement,
-} from "../../runners/placement.js";
+
 import { isCheckoutStateId } from "@dispatch/runner-protocol";
 import { TaskError } from "../../tasks/service.js";
 import { validateAgentEffort } from "../../shared/agent-effort.js";
@@ -23,7 +20,6 @@ import { getWorktreeLocation } from "../../worktree-location-settings.js";
 import {
   type CreateAgentBody,
   type StartupFileUpload,
-  MAX_STARTUP_FILE_COUNT,
   validateStartupLinks,
   parseCreateAgentRequest,
   parseOptionalBooleanField,
@@ -235,7 +231,10 @@ export async function registerAgentCrudRoutes(
     }
     const projectTarget =
       requestedPlacement &&
-      !sameRunner(requestedPlacement, controllerPlacement);
+      !supportsDirectory(
+        requestedPlacement,
+        deps.agentManager.checkoutReadRunners()
+      );
     if (projectTarget) {
       if (body.cwd)
         return reply

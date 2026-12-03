@@ -10,7 +10,7 @@ import {
   readAgentStats,
   readAgentView,
   inspectAgentCheckout,
-} from "../src/agents/checkout-runner.js";
+} from "./helpers/checkout-runner.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -35,7 +35,7 @@ import {
   executeArchive,
   deleteAgentDirect,
   type ArchiveDeps,
-} from "../src/agents/archive.js";
+} from "./helpers/archive.js";
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -182,7 +182,7 @@ async function fixture(
     id: String(session),
     type: "codex",
     status: "stopped",
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     cwd: options.interrupt ? "" : checkout,
     worktreePath: options.interrupt ? null : checkout,
     worktreeBranch: "feature/archive",
@@ -232,9 +232,8 @@ async function fixture(
       events.push("discard");
       await child.session.call("session.discard", { session });
     }),
-    clearRemoteState: vi.fn(async () => {
+    clearDeliveryState: vi.fn(async () => {
       events.push("clear-state");
-      await rm(path.join(hosts, agent.id), { recursive: true, force: true });
     }),
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -339,7 +338,9 @@ it.each(["clean", "dirty", "committed", "force", "cascade", "retry"])(
       expect(f.callbacks.onComplete).toHaveBeenCalledWith([f.agent.id]);
     }
     expect(f.deleted()).toBe(true);
-    expect(await readFile(f.hookLog, "utf8")).toBe("stop\narchive\n");
+    expect(await readFile(f.hookLog, "utf8")).toBe(
+      state === "cascade" ? "archive\n" : "stop\narchive\n"
+    );
     expect(f.runtime.discard).not.toHaveBeenCalled();
     expect(f.events.indexOf("clear-state")).toBeGreaterThan(
       f.events.indexOf("stop")
@@ -509,13 +510,13 @@ it("launches, compares, reviews and archives against master without an explicit 
   const f = await fixture({ defaultBranch: "master", pickBranches: true });
   f.agent.baseBranch = null;
   const runners = { child: () => f.child.session };
-  const selected = runnerDirectory(runners, f.agent).for(controllerPlacement);
+  const selected = runnerDirectory(runners, f.agent).for(controllerPlacement());
   expect(
     await selected.call("git.defaultBranch", { target: { session: f.session } })
   ).toEqual({ branch: "master", currentBranch: "feature/archive" });
   await expect(
     runnerDirectory({}, f.agent)
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("git.defaultBranch", { target: { session: f.session } })
   ).rejects.toMatchObject({ code: "unavailable" });
   await expect(

@@ -1,4 +1,4 @@
-import { RunnerCapabilityUnavailable } from "../agents/remote/service.js";
+import { RunnerCapabilityUnavailable } from "../runners/errors.js";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import {
   parseRepoToolFile,

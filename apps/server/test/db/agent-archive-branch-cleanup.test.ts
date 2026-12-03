@@ -95,7 +95,7 @@ vi.mock(
 );
 
 const { AgentManager: HostAgentManager, AgentError } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const { withTestWorkspaceRunner } =
   await import("../helpers/test-workspace-runner.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager, {

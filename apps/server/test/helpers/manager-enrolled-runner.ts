@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import type { Pool } from "pg";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import type { RemoteRunnerService } from "../../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
 import { placementForRunner } from "../../src/runners/placement.js";
 
 export const enrolledProject = "manager-runner-fixture";

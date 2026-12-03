@@ -1,5 +1,5 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
@@ -48,7 +48,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
     const agent = {
       id: "root-pin",
       cwd,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       worktreePath: null,
       workspacePath: null,
     };
@@ -68,7 +68,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
     });
     expect(
       await runnerDirectory(testCheckoutRunners())
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call("git.roots", { target: { path: pathFromWire(cwd) } })
     ).toEqual({ repositoryRoot, checkoutRoot });
   };
@@ -113,7 +113,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
       cwd: repo,
       worktreePath: worktree,
       workspacePath: source,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     } as never,
     { kind: "roots" }
   );

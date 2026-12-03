@@ -187,7 +187,16 @@
         "FAKE_ACP_ENGINE": "claude"
       },
       "pathPrefix": ["/opt/golden/prefix-bin"],
-      "resumeSessionId": null
+      "resumeSessionId": null,
+      "sessionPolicy": {
+        "version": 1,
+        "durableProjectionRequired": false,
+        "journalPrompts": false,
+        "contiguousJournal": false,
+        "replayBeforeInput": false,
+        "recoverAcknowledgements": false,
+        "validateFrames": false
+      }
     }
   }
 }

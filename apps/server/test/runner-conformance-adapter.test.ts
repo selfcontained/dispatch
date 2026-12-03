@@ -39,7 +39,7 @@ it("matches the adapter lane's baseline", async () => {
     cwd: checkout,
     worktreePath: null,
     workspacePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   };
   const child = startTestLocalRunner(path.join(root, "state"));
   await child.ready();

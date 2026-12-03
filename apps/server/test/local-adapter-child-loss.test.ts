@@ -57,7 +57,7 @@ const row = (workspacePath: string | null = null) => ({
   cwd: repo,
   worktreePath: null,
   workspacePath,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 });
 
 const adapter = (
@@ -65,7 +65,7 @@ const adapter = (
   workspacePath: string | null = null
 ) =>
   runnerDirectory({ child: runner }, row(workspacePath)).for(
-    controllerPlacement
+    controllerPlacement()
   );
 
 /** An answer as the caller sees it; `computedAt` is when, not what. */
@@ -417,10 +417,10 @@ describe("workspace.release whose reply is lost", () => {
         cwd: repo,
         worktreePath: worktree,
         workspacePath: null,
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
       }
     )
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("workspace.release", {
         session: sessionFromWire(owned),
         deleteBranch: false,

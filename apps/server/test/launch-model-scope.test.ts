@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   resolveSavedTarget,
   targetPlacement,
@@ -16,7 +17,7 @@ import {
   vi,
 } from "vitest";
 
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import type { AppConfig } from "../src/config.js";
 import { JobService } from "../src/jobs/service.js";
 import {
@@ -148,7 +149,10 @@ function taskService() {
 }
 
 const createAgent = vi.fn(async () => ({ id: "agt_scope" }));
-const agentManager = { createAgent } as unknown as AgentManager;
+const agentManager = {
+  createAgent,
+  checkoutReadRunners: () => testCheckoutRunners(),
+} as unknown as AgentManager;
 
 let seq = 0;
 type Caller = (cwd: string, model: string) => Promise<unknown>;

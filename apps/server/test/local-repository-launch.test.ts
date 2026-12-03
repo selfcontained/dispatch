@@ -1,3 +1,4 @@
+import { managerFixture } from "./helpers/agent-manager.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import {
   normalizeSavedDirectory,
   storedLocation,
 } from "../src/runners/saved-location.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import {
   controllerPlacement,
   placementForRunner,
@@ -16,14 +17,14 @@ import {
 import {
   archiveRunner,
   withRepositorySource,
-} from "../src/agents/archive-checkout.js";
+} from "./helpers/archive-checkout.js";
 import { prepareRecordedWorkspace } from "../src/agents/workspace-launch.js";
 
 it.each(["local", "runner_fixture"])(
   "retains dependency diagnostics in %s startup progress",
   async (runner) => {
     const recordStartupStep = vi.fn().mockResolvedValue(null);
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       launchContextRecorder: { recordStartupStep },
       setSetupPhase: vi.fn().mockResolvedValue(undefined),
       logger: { warn: vi.fn() },
@@ -60,7 +61,7 @@ it("records a Local repository-only project as a repository-source preparation w
   const resolveLaunchPath = vi.fn(() => {
     throw new Error("must not resolve a folder");
   });
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     config: { agentRuntime: "acp" },
     pool: {
       query: vi.fn().mockResolvedValue({
@@ -95,7 +96,7 @@ it("records a Local repository-only project as a repository-source preparation w
     expect(insertAgentRecord).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
-      controllerPlacement,
+      controllerPlacement(),
       {
         url: "https://github.com/org/repo",
         checkout: { kind: "new", branch: "feature/local", base: "main" },
@@ -130,7 +131,7 @@ it("replays the recorded repository request through the same local runner protoc
         : [{ runner_preparation: { ...request, pending: true } }],
     })),
   };
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     pool,
   });
   const replay = await manager.localPreparation("repo");
@@ -162,7 +163,7 @@ it("replays the recorded repository request through the same local runner protoc
   const runner = archiveRunner(
     { child: () => child },
     agent,
-    controllerPlacement
+    controllerPlacement()
   );
   call.mockResolvedValue({ removed: true });
   await runner.call("workspace.release", {
@@ -191,13 +192,13 @@ it("releases a prepared checkout if archive deleted the row while preparation wa
         }
       : { removed: true }
   );
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     pool: { query: vi.fn().mockResolvedValue({ rows: [], rowCount: 0 }) },
     checkoutReadRunners: () => ({ child: () => ({ call }) }),
   });
   await expect(
     manager.prepareRunnerWorkspace(
-      { id: "archived", cwd: "", placement: controllerPlacement },
+      { id: "archived", cwd: "", placement: controllerPlacement() },
       {
         source: {
           repository: "https://github.com/org/repo",
@@ -231,7 +232,7 @@ it("keeps a saved Local repository project pathless and leaves folder-backed tar
   ).toBe("");
   expect(savedLaunchTarget({ ...repository, useWorktree: true })).toEqual({
     cwd: "",
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     projectId: "repo",
     repository: {},
   });
@@ -242,13 +243,13 @@ it("keeps a saved Local repository project pathless and leaves folder-backed tar
   });
   expect(savedLaunchTarget({ ...folder, useWorktree: true })).toEqual({
     cwd: "/existing",
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   });
 });
 
 it("does not begin a repository preparation after archive has claimed the row", async () => {
   const prepareRunnerWorkspace = vi.fn();
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     preparingRepositories: new Set(),
     serializeLifecycle: (_id, action) => action(),
     getRequiredAgent: async () => ({ status: "archiving" }),
@@ -274,7 +275,7 @@ it("does not begin a repository preparation after archive has claimed the row", 
 });
 
 it("waits for in-flight repository preparation before claiming archive", async () => {
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     preparingRepositories: new Set(["repo"]),
     lifecycleOperations: new Map(),
     stoppingOrArchiving: new Map(),
@@ -308,7 +309,7 @@ it.each(["child", "independent", "review", "descendant"] as const)(
       cwd: "/managed/feature",
       worktreePath: "/managed/feature",
       projectId: "project",
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       role: "standard",
       fullAccess: false,
     };
@@ -321,7 +322,7 @@ it.each(["child", "independent", "review", "descendant"] as const)(
       originalCwd: cwd,
       checkout: null,
     }));
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       config: { agentRuntime: "acp" },
       getAgent: vi.fn(async () => parent),
       pool: {
@@ -371,7 +372,7 @@ it.each(["child", "independent", "review", "descendant"] as const)(
       expect(insertAgentRecord).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ projectId: "project" }),
-        controllerPlacement,
+        controllerPlacement(),
         null,
         expect.objectContaining({ source: { session: parent.id } }),
         parent.id,
@@ -394,9 +395,9 @@ it("leaves a Local external-folder launcher on the existing directory preparatio
     id: "agt_external",
     cwd: "/external",
     projectId: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   };
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     getAgent: vi.fn(async () => parent),
     pool: {
       query: vi.fn(async () => ({
@@ -428,12 +429,12 @@ it.each([undefined, "/other"])(
       id: "owner",
       cwd: "/managed",
       projectId: null,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     };
     const query = vi.fn(async () => ({
       rows: [{ runner_preparation: { source: { repository: "/origin.git" } } }],
     }));
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       getAgent: async () => parent,
       pool: { query },
     });

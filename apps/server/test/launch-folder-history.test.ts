@@ -46,7 +46,7 @@ async function setup(remote = false) {
       getAgent: async (id: string) => ({
         placement:
           id === "controller"
-            ? controllerPlacement
+            ? controllerPlacement()
             : placementForRunner("fixture"),
       }),
     },

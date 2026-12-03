@@ -6,15 +6,15 @@ import {
 } from "../agents/remote/update-coordinator.js";
 import {
   RunnerRequestError,
-  type RemoteRunnerService,
-} from "../agents/remote/service.js";
+  type RunnerAdministration,
+} from "../runners/management.js";
 
 type RunnerRouteDeps = {
   directory?: Pick<
     import("../runners/directory.js").CheckoutDirectory,
     "managementList"
   >;
-  runners?: RemoteRunnerService;
+  runners?: RunnerAdministration;
   updates?: RunnerUpdateCoordinator;
   /** What each runner last reported: engines, plugins, GitHub. */
   snapshots?: Pick<

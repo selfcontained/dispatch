@@ -25,7 +25,7 @@ import {
   executeArchive,
   deleteAgentDirect,
   type ArchiveDeps,
-} from "../src/agents/archive.js";
+} from "./helpers/archive.js";
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -127,7 +127,7 @@ else {
     id: String(session),
     type: "codex",
     status: "stopped",
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     cwd: options.interrupt ? "" : checkout,
     worktreePath: options.interrupt ? null : checkout,
     worktreeBranch: options.interrupt ? null : branch,
@@ -204,9 +204,8 @@ else {
       events.push("discard");
       await child.session.call("session.discard", { session });
     }),
-    clearRemoteState: vi.fn(async () => {
+    clearDeliveryState: vi.fn(async () => {
       events.push("clear-state");
-      await rm(path.join(hosts, agent.id), { recursive: true, force: true });
     }),
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };

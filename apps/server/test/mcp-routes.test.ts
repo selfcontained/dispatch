@@ -12,7 +12,7 @@ import {
 } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 
-import { RunnerCapabilityUnavailable } from "../src/agents/remote/service.js";
+import { RunnerCapabilityUnavailable } from "../src/runners/enrolled/service.js";
 import { personaScopeFor } from "./helpers/persona-scope.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { handleMcpRequest } from "../src/shared/mcp/server.js";
@@ -69,7 +69,7 @@ function createMockDeps() {
           "This runner version does not support checkout commands."
         );
       }),
-      permitsRemoteAgentMcp: vi.fn(() => false),
+      permitsRunnerAgentMcp: vi.fn(() => true),
       // Persona authoring reaches the caller's checkout through its runner.
       checkoutReadRunners: vi.fn(() => ({})),
       getAgent: vi.fn(async () => ({
@@ -157,7 +157,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  deps.agentManager.permitsRemoteAgentMcp.mockReturnValue(false);
+  deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(true);
   deps.agentManager.inspectCheckout.mockResolvedValue({
     kind: "roots",
     checkoutRoot: "/repo",
@@ -361,7 +361,7 @@ describe("runner-scoped manifests", () => {
     "explains why a listed runner tool cannot execute (session credential: %s)",
     async (credential) => {
       const reason = /runner version does not support checkout commands/i;
-      deps.agentManager.permitsRemoteAgentMcp.mockReturnValue(true);
+      deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(true);
       deps.getBearerToken.mockReturnValue(credential ? "bearer-token" : "");
       deps.agentManager.getAgent.mockResolvedValue({
         ...(await deps.agentManager.getAgent()),
@@ -405,7 +405,7 @@ describe("runner-scoped manifests", () => {
   );
 
   it("keeps identical remote paths separate and reads edits on the next request", async () => {
-    deps.agentManager.permitsRemoteAgentMcp.mockReturnValue(true);
+    deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(true);
     const agent = await deps.agentManager.getAgent();
     const manifests = new Map([
       ["/srv/alpha", "alpha"],
@@ -636,13 +636,14 @@ it("denies agent MCP after the agent's runner registration is revoked", async ()
     cwd: "/srv/old",
     placement: placementForRunner("rnr_old"),
   });
+  deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(false);
   const response = await app.inject({
     method: "POST",
     url: "/api/mcp/agt_test1",
     payload: {},
   });
   expect(response.statusCode).toBe(403);
-  expect(deps.agentManager.permitsRemoteAgentMcp).toHaveBeenCalledWith(
+  expect(deps.agentManager.permitsRunnerAgentMcp).toHaveBeenCalledWith(
     "rnr_old"
   );
   expect(deps.jobService.getActiveRunForAgent).not.toHaveBeenCalled();
@@ -695,7 +696,7 @@ describe("implicit MCP saved-project defaults", () => {
         cwd: "/managed/cache/checkout",
       };
       deps.agentManager.getAgent.mockResolvedValue(agent);
-      deps.agentManager.permitsRemoteAgentMcp.mockReturnValue(true);
+      deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(true);
       vi.mocked(deps.pool.query).mockImplementation(
         async (sql) =>
           ({

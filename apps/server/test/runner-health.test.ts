@@ -8,7 +8,7 @@ import {
   cpuPercentage,
   runnerHealthSampler,
 } from "../../../packages/runner/src/health.js";
-import { RemoteRunnerService } from "../src/agents/remote/service.js";
+import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { parseRunnerHealth } from "@dispatch/runner-protocol";
 
 describe("runner health samples", () => {

@@ -40,11 +40,8 @@ import type {
 } from "../notifications/slack.js";
 import {
   createLineageIndex,
-  delegationChain,
-  formatDelegationChain,
   isFamily,
   relationTo,
-  sanitizeAgentNameForPrompt,
   type AgentRelation,
 } from "../agents/lineage.js";
 import {
@@ -78,7 +75,7 @@ import {
 } from "../runners/saved-location.js";
 import { resolvePersona } from "../personas/resolve.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import {
   PROJECT_IDENTITY_SQL,
   SESSION_REPOSITORY_SQL,
@@ -230,7 +227,7 @@ async function addressableAgents<
     }
     // The same repository key (D5, D8) the sender's own scope came from.
     const aKey = await repositoryKey({
-      placement: a.placement ?? controllerPlacement,
+      placement: a.placement ?? defaultRunnerPlacement(),
       moved: Boolean(a.workspacePath),
       repositoryRoot: () =>
         // agent cwd not in a git repo — skip
@@ -447,7 +444,7 @@ async function handleLaunchAgent(
     explicitPlacement ??
     (templateTarget
       ? targetPlacement(templateTarget)
-      : (parent.placement ?? controllerPlacement));
+      : (parent.placement ?? defaultRunnerPlacement()));
   const selectedPersona = input.persona
     ? await resolvePersona(
         cwd === parentCwd

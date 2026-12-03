@@ -3,16 +3,16 @@ import {
   RunnerCallError,
   pathFromWire,
   displayPath,
-  sameRunner,
   type Placement,
   type Res,
 } from "@dispatch/runner-protocol/contract";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import {
   runnerDirectory,
+  supportsDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 
 type SessionCheckout = {
   agent: AgentRecord;
@@ -31,8 +31,14 @@ type FolderOrProject =
       cwd: string;
       source: "catalog" | "workspace";
       runners: () => CheckoutCommandRunners;
+      placement: Placement;
     }
-  | { kind: "project"; repoRoot: string; runners: () => CheckoutCommandRunners }
+  | {
+      kind: "project";
+      repoRoot: string;
+      runners: () => CheckoutCommandRunners;
+      placement: Placement;
+    }
   | { kind: "builtins" };
 
 export type PersonaScope =
@@ -61,6 +67,7 @@ export type RepositoryOf =
 
 function folderOrProject(
   target: {
+    placement?: Placement;
     cwd?: string;
     projectRoot?: string;
     source?: "catalog" | "workspace";
@@ -73,9 +80,15 @@ function folderOrProject(
       cwd: target.cwd,
       source: target.source ?? "catalog",
       runners,
+      placement: target.placement ?? defaultRunnerPlacement(),
     };
   return target.projectRoot
-    ? { kind: "project", repoRoot: target.projectRoot, runners }
+    ? {
+        kind: "project",
+        repoRoot: target.projectRoot,
+        runners,
+        placement: target.placement ?? defaultRunnerPlacement(),
+      }
     : { kind: "builtins" };
 }
 
@@ -113,7 +126,7 @@ export function launchPersonaScope(
 ): PersonaScope {
   const { repository: of } = target;
   if (
-    sameRunner(target.placement, controllerPlacement) &&
+    supportsDirectory(target.placement, manager.checkoutReadRunners()) &&
     (target.cwd || target.projectRoot || !of)
   )
     return folderOrProject(target, () => manager.checkoutReadRunners());
@@ -151,7 +164,7 @@ export function savedPersonaScope(
 ): SavedPersonaScope {
   return ({ cwd, projectRoot, placement, repository }) =>
     launchPersonaScope(manager, {
-      placement: placement ?? controllerPlacement,
+      placement: placement ?? defaultRunnerPlacement(),
       cwd,
       projectRoot,
       repository,
@@ -161,10 +174,11 @@ export function savedPersonaScope(
 /** Main's independent checkout probe, used before a persona session exists. */
 export async function personaCheckoutRoot(
   cwd: string,
-  runners: CheckoutCommandRunners
+  runners: CheckoutCommandRunners,
+  placement: Placement = defaultRunnerPlacement()
 ): Promise<string | null> {
   const reply = await runnerDirectory(runners)
-    .for(controllerPlacement)
+    .for(placement)
     .call("git.roots", {
       target: { path: pathFromWire(path.resolve(cwd)) },
       checkoutOnly: true,

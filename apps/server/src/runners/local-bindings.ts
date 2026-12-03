@@ -90,7 +90,7 @@ export async function readLocalBindings(
        FROM agents
       WHERE (deleted_at IS NULL OR runner_cleanup_pending) AND runner_id = $1
       ORDER BY created_at, id`,
-    [runnerIdToWire(LOCAL_RUNNER_ID)]
+    [runnerIdToWire(LOCAL_RUNNER_ID())]
   );
   return rows.flatMap((row) => bindingFromRow(row) ?? []);
 }

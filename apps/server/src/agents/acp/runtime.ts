@@ -15,13 +15,11 @@ import {
   type Res,
   operations,
 } from "@dispatch/runner-protocol/contract";
-import type { LocalSessionRunner } from "../../runners/local.js";
-import { sessionRunnerDirectory } from "../../runners/directory.js";
+
 import { sessionHostChannel } from "../../runners/session.js";
 import {
-  controllerPlacement,
-  runnerIdForPlacement,
-  placementForEnrolledId,
+  defaultRunnerId,
+  placementForRunner,
 } from "../../runners/placement.js";
 
 import type { FastifyBaseLogger } from "fastify";
@@ -55,16 +53,14 @@ import {
   RunnerHostGone,
   RunnerUpdateFenced,
   RunnerAcknowledgementLost,
-  type RemoteRunnerService,
-} from "../remote/service.js";
+} from "../../runners/errors.js";
 import type { RunnerUpdateHolds } from "../remote/update-hold.js";
 import type { RemoteEventInbox } from "../remote/event-inbox.js";
 import {
-  createHostSessionClient,
   type HostSessionClient,
   type HostQuiesceLease,
   isUpdateAcknowledgementLost,
-} from "../../runners/enrolled/host-session-client.js";
+} from "../../runners/session-client.js";
 import { type JournalEntry } from "@dispatch/runner-protocol/host";
 
 /** The engine's ACP handshake can take a while on a cold adapter. */
@@ -410,13 +406,7 @@ export type AcpRuntimeDeps = {
     images: PromptImage[],
     text: string
   ) => Promise<{ images: PromptImage[]; text: string }>;
-  remote?: Pick<RemoteRunnerService, "available" | "call" | "openStream"> &
-    Partial<Pick<RemoteRunnerService, "connectionEpoch">>;
-  /**
-   * The app's local runner child, once started: local hosts are attached,
-   * checked and read through it.
-   */
-  localRunner?: () => LocalSessionRunner | undefined;
+  runners: import("../../runners/directory.js").CheckoutDirectory;
   /** How often a lost launch reply polls for the runner to return. */
   launchRetryPollMs?: number;
   /** Runner update holds: new work for a held runner waits in the queue. */
@@ -469,16 +459,18 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   const listeners = new Set<RuntimeEventListener>();
 
   const placementOf = async (agentId: string) =>
-    deps.placement?.(agentId) ?? null;
-  const sessionDirectory = sessionRunnerDirectory(
-    { child: deps.localRunner, remote: deps.remote },
-    { timeoutMs: LAUNCH_TIMEOUT_MS, pollMs: LAUNCH_EXIT_POLL_MS }
-  );
+    (await deps.placement?.(agentId)) ?? defaultRunnerId();
+  const sessionDirectory = deps.runners.sessions({
+    timeoutMs: LAUNCH_TIMEOUT_MS,
+    pollMs: LAUNCH_EXIT_POLL_MS,
+    clearControllerState: (agentId) =>
+      removeHostState(config.agentStateRoot, agentId),
+  });
   const sessionRunnerAt = (placement?: string | null) =>
-    sessionDirectory.for(placementForEnrolledId(placement));
+    sessionDirectory.for(placementForRunner(placement ?? defaultRunnerId()));
 
-  const controllerId = runnerIdForPlacement(controllerPlacement);
-  const runnerIdAt = (placement?: string | null) => placement ?? controllerId;
+  const runnerIdAt = (placement?: string | null) =>
+    placement ?? defaultRunnerId();
 
   /** An update holds new work for this host's runner. */
   const held = (entry: Live) =>
@@ -506,7 +498,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   ): Promise<SessionResult> {
     const runnerId = runnerIdAt(placement);
     for (;;) {
-      if (placement && !deps.remote?.available(placement))
+      const runner = sessionRunnerAt(placement);
+      if (!runner.queuesOperations && runner.connection.state !== "ready")
         throw new RunnerUnavailable(
           "The runner is disconnected or unavailable."
         );
@@ -547,7 +540,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         const hold = deps.holds?.current(runnerIdAt(placement));
         if (
           !(error instanceof RunnerAcknowledgementLost) ||
-          !placement ||
           operation.launch.launchId === undefined ||
           !hold ||
           attempt >= MAX_LAUNCH_RECONCILES
@@ -555,10 +547,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           throw error;
         const deadline = Date.parse(hold.expiresAt);
         const pollMs = deps.launchRetryPollMs ?? 250;
-        while (!deps.remote?.available(placement) && Date.now() < deadline)
+        while (
+          sessionRunnerAt(placement).connection.state !== "ready" &&
+          Date.now() < deadline
+        )
           await new Promise((resolve) => setTimeout(resolve, pollMs));
         await beforeReconcile?.();
-        if (!deps.remote?.available(placement)) throw error;
+        if (sessionRunnerAt(placement).connection.state !== "ready")
+          throw error;
         logger.info(
           {
             agentId: operation.agentId,
@@ -1070,11 +1066,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     const existing = live.get(agentId);
     if (existing) return existing;
     const placement = await placementOf(agentId);
-    if (placement) await deps.recoverRemoteEvent?.(agentId);
+    await deps.recoverRemoteEvent?.(agentId);
     const cursor = await deps.hostSeq(agentId);
     const entry: Live = {
       agentId,
-      inbox: placement ? deps.remoteInbox : undefined,
+      inbox: undefined,
       runnerId: runnerIdAt(placement),
       client: null as unknown as HostSessionClient,
       commands: [],
@@ -1099,12 +1095,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     // A replacement replays the old host's exit; that ends no held work.
     const replaced = recycleHolds.get(agentId);
     if (replaced?.forced && replaced.restarting) replaced.entry = entry;
-    entry.client = createHostSessionClient({
+    entry.client = sessionDirectory.client({
       agentId,
       openSocket: async () => {
-        if (placement) await entry.events;
+        await entry.events;
         // No await before the request: it goes over exactly this connection.
-        const epoch = deps.remote?.connectionEpoch?.(entry.runnerId);
+        const epoch = sessionRunnerAt(placement).connection.epoch;
         const { channel } = await requestSession(placement, {
           kind: "attach",
           agentId,
@@ -1127,6 +1123,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       onPermissions: (requests) =>
         emit(agentId, entry, { type: "permissions", agentId, requests }, 0),
       onWelcome: (welcome) => {
+        entry.inbox = entry.client.sessionPolicy.durableProjectionRequired
+          ? deps.remoteInbox
+          : undefined;
         const changed = Boolean(
           welcome.journalId &&
           entry.journalId &&
@@ -1754,7 +1753,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         request,
         beforeLaunchReconcile
       ).catch(async (error: unknown) => {
-        if (!placement || error instanceof RunnerHostGone)
+        if (sessionRunnerAt(placement).launchFailureIsHostFailure(error))
           throw await launchFailed(input.agentId, error);
         // Unchanged, but saying which part of the runner's report it proves
         // stale, if any (a lost acknowledgement proves nothing).
@@ -1824,7 +1823,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       const current = live.get(agentId);
       if (current) return current.client.canReuseAttachment();
       const placement = await placementOf(agentId);
-      if (placement && !deps.remote?.available(placement)) return false;
+      if (
+        !sessionRunnerAt(placement).queuesOperations &&
+        sessionRunnerAt(placement).connection.state !== "ready"
+      )
+        return false;
       if (recycleHolds.get(agentId)?.restarting) return false;
       if (!(await runtime.isAlive(agentId))) return false;
       try {
@@ -1872,9 +1875,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       // still reconnecting. Attach before the first send, sharing any replay
       // already under way. This path never retries a submitted prompt.
       const delivery = (async () => {
-        const placement = deps.remote ? await placementOf(agentId) : null;
+        const placement = await placementOf(agentId);
         // Across a held update the runner may be between supervisors.
-        if (!pending && placement) await deps.holds?.wait(placement);
+        if (!pending) await deps.holds?.wait(placement);
         const host = await (pending ?? connect(agentId, ATTACH_TIMEOUT_MS));
         if (live.get(agentId) !== host)
           throw new Error(
@@ -2058,20 +2061,19 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         await heldSessionRequest(
           placement,
           { kind: "stop", agentId, force, expectedLaunchId },
-          () => {
-            if (placement) return;
-            // Native shutdown writes to the existing channel before the
-            // supervisor's grace period starts. The enrolled supervisor
-            // owns shutdown and the queue stays connected until it answers.
-            detach();
-            if (entry?.client.isConnected()) {
-              try {
-                entry.client.shutdown(force);
-              } catch {
-                // The connection closed during shutdown.
-              }
-            }
-          }
+          () =>
+            sessionRunnerAt(placement).beforeStop({
+              detach,
+              shutdown: () => {
+                if (entry?.client.isConnected()) {
+                  try {
+                    entry.client.shutdown(force);
+                  } catch {
+                    /* Closed during shutdown. */
+                  }
+                }
+              },
+            })
         );
         detach();
       } catch (error) {
@@ -2099,9 +2101,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     },
 
     async inspectNativeHost(agentId) {
-      const { state } = await sessionRunnerAt(null).call("session.alive", {
-        session: sessionFromWire(agentId),
-      });
+      const { state } = await sessionRunnerAt(await placementOf(agentId)).call(
+        "session.alive",
+        {
+          session: sessionFromWire(agentId),
+        }
+      );
       const process = { sessionHandle: agentId, processState: state };
       const entry = live.get(agentId);
       const welcome =
@@ -2136,10 +2141,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
 
     async stopIdleHostForRecovery(agentId) {
       if (runtime.isBusy(agentId)) return false;
-      const client = createHostSessionClient({
+      const client = sessionDirectory.client({
         agentId,
         openSocket: async () => {
-          const { channel } = await requestSession(null, {
+          const { channel } = await requestSession(await placementOf(agentId), {
             kind: "attach",
             agentId,
           });
@@ -2165,7 +2170,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         // The child waits for it to exit and never signals it (served while
         // the runner is frozen for an update's probation).
         try {
-          await sessionRunnerAt(null).call(
+          await sessionRunnerAt(await placementOf(agentId)).call(
             "session.stop",
             {
               session: sessionFromWire(agentId),
@@ -2207,7 +2212,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     },
 
     async listRunnerSessions(runnerId) {
-      if (!deps.remote?.available(runnerId)) return undefined;
+      if (sessionRunnerAt(runnerId).connection.state !== "ready")
+        return undefined;
       return runtime.listSessions!(runnerId);
     },
 
@@ -2224,7 +2230,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         let list = lists.get(key);
         if (!list) {
           list = runtime.listSessions!(placement).catch((error) => {
-            if (placement && isSessionUnavailable(error)) return undefined;
+            if (isSessionUnavailable(error)) return undefined;
             throw error;
           });
           lists.set(key, list);
@@ -2241,10 +2247,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     },
 
     async listHosted() {
-      const inventory = await runtime.listSessions!(null);
-      return (inventory?.sessions ?? [])
-        .filter((entry) => entry.state === "live")
-        .map((entry) => sessionToWire(entry.session))
+      return (await sessionDirectory.writerSessions())
+        .map(sessionToWire)
         .filter((id) => id.startsWith("agt_"));
     },
 
@@ -2269,8 +2273,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
 
     readLogTail,
 
-    async clearRemoteState(agentId) {
-      await removeHostState(config.agentStateRoot, agentId);
+    async clearDeliveryState(agentId) {
+      const placement = await placementOf(agentId);
+      await sessionRunnerAt(placement).clearControllerState(agentId);
     },
 
     async discard(agentId) {
@@ -2282,7 +2287,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         live.delete(agentId);
         entry.client.close();
       }
-      if (placement) await removeHostState(config.agentStateRoot, agentId);
+      await sessionRunnerAt(placement).clearControllerState(agentId);
     },
   };
   return runtime;

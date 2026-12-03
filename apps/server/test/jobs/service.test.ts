@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   describe,
   it,
@@ -14,7 +15,7 @@ import { placementForRunner } from "../../src/runners/placement.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "../db/setup.js";
 import { JobService, WebhookNotFoundError } from "../../src/jobs/service.js";
 import { JobStore } from "../../src/jobs/store.js";
-import type { AgentManager } from "../../src/agents/manager.js";
+import type { AgentManager } from "../helpers/agent-manager.js";
 import {
   forgetLearnedAgentModels,
   setAgentModelAvailability,
@@ -35,6 +36,7 @@ const mockLog = {
 } as unknown as import("fastify").FastifyBaseLogger;
 
 const mockAgentManager = {
+  checkoutReadRunners: () => testCheckoutRunners(),
   getLastEngineActivity: vi.fn(),
   hasOpenTurn: vi.fn(() => true),
   stopAgent: vi.fn(),

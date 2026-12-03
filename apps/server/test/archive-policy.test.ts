@@ -16,14 +16,14 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { finishCheckout, type ArchiveDeps } from "../src/agents/archive.js";
+import { finishCheckout, type ArchiveDeps } from "./helpers/archive.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { observeGitCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import {
   controllerPlacement,
   placementForRunner,
 } from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 
 let fixture: string;
@@ -143,7 +143,7 @@ function fixtureRunner(
     warn: vi.fn(),
     info: vi.fn(),
   } as unknown as FastifyBaseLogger;
-  const runtime = { clearRemoteState: vi.fn() };
+  const runtime = { clearDeliveryState: vi.fn() };
   const child = {
     call,
     connection: {
@@ -163,7 +163,7 @@ function fixtureRunner(
     worktreeBranch: "feature",
     baseBranch: "main",
     placement:
-      kind === "local" ? controllerPlacement : placementForRunner("fixture"),
+      kind === "local" ? controllerPlacement() : placementForRunner("fixture"),
   } as AgentRecord;
   const deps = {
     pool,
@@ -199,7 +199,7 @@ describe.each(["local", "runner"] as const)(
           op: "session.retire",
           input: { session: "agent-fixture" },
         });
-        expect(f.runtime.clearRemoteState).toHaveBeenCalledWith(
+        expect(f.runtime.clearDeliveryState).toHaveBeenCalledWith(
           "agent-fixture"
         );
       }
@@ -255,7 +255,7 @@ describe.each(["local", "runner"] as const)(
           "session.retire",
         ]);
         expect(f.calls.at(-1)?.input.checkoutPending).toBe(true);
-        expect(f.runtime.clearRemoteState).not.toHaveBeenCalled();
+        expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
       }
     );
     it.each([
@@ -296,7 +296,7 @@ describe.each(["local", "runner"] as const)(
       const f = fixtureRunner(kind, { retireError: "unavailable" });
       expect(await f.run("force")).toBe(true);
       expect(existsSync(checkout)).toBe(false);
-      expect(f.runtime.clearRemoteState).not.toHaveBeenCalled();
+      expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
     });
     it.each([false, true])(
       "does not release before the host is stopped (ready=%s)",

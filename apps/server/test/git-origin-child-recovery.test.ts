@@ -26,7 +26,7 @@ it("git.origin reads identically when a real child dies during its Git command",
   try {
     await readyRecoveryChild(healthy);
     const expected = await runnerDirectory({ child: () => healthy.session })
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call(op, request);
     interrupted = await recoveryChild(
       root,
@@ -37,7 +37,7 @@ it("git.origin reads identically when a real child dies during its Git command",
     const childPid = interrupted.current()!.pid;
     const child = interrupted;
     const pending = runnerDirectory({ child: () => child.session })
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call(op, request, { signal: AbortSignal.timeout(5_000) });
     await vi.waitFor(
       async () => expect(await readFile(marker, "utf8")).toMatch(/^\d+$/),
@@ -47,7 +47,7 @@ it("git.origin reads identically when a real child dies during its Git command",
     await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
     await expect(
       runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never)
     ).rejects.toMatchObject({ code: "unavailable" });
     await interrupted.stop();
@@ -60,7 +60,7 @@ it("git.origin reads identically when a real child dies during its Git command",
     );
     expect(
       await runnerDirectory({ child: () => interrupted!.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never)
     ).toEqual(expected);
   } finally {

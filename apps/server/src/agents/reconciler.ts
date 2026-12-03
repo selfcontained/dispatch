@@ -1,15 +1,12 @@
+import { runnerIdForPlacement } from "../runners/placement.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 
 import type { DiagnosticsRecorder } from "../diagnostics.js";
 
-import { sessionToWire, sameRunner } from "@dispatch/runner-protocol/contract";
-import {
-  sessionLocation,
-  placementFromRow,
-  controllerPlacement,
-} from "../runners/placement.js";
-import { RunnerRevoked } from "./remote/service.js";
+import { sessionToWire } from "@dispatch/runner-protocol/contract";
+import { placementFromRow } from "../runners/placement.js";
+import { RunnerRevoked } from "../runners/management.js";
 import type { AgentRuntime } from "./runtime.js";
 import type { AgentRecord, AgentStatus } from "./types.js";
 
@@ -71,13 +68,13 @@ export type Reconciler = {
    * Stop hosts whose DB records say the agent is in a terminal state.
    * No-op when the runtime has no processes.
    */
-  cleanupOrphanedHosts(scope?: "all" | "enrolled"): Promise<void>;
+  cleanupOrphanedHosts(runnerIds?: readonly string[]): Promise<void>;
 };
 
 export function createReconciler(deps: ReconcilerDeps): Reconciler {
   return {
     reconcileAgentStatuses: () => reconcileAgentStatuses(deps),
-    cleanupOrphanedHosts: (scope = "all") => cleanupOrphanedHosts(deps, scope),
+    cleanupOrphanedHosts: (runnerIds) => cleanupOrphanedHosts(deps, runnerIds),
   };
 }
 
@@ -246,7 +243,7 @@ async function reconcileAgentStatuses(
 
 async function cleanupOrphanedHosts(
   deps: ReconcilerDeps,
-  scope: "all" | "enrolled"
+  runnerIds?: readonly string[]
 ): Promise<void> {
   const { pool, logger, runtime } = deps;
   const listSessions = runtime.listSessions?.bind(runtime);
@@ -270,12 +267,8 @@ async function cleanupOrphanedHosts(
   >();
   for (const row of rows) {
     const owner = placementFromRow(row);
-    const placement = sessionLocation(owner);
-    if (
-      !placement &&
-      (scope === "enrolled" || !sameRunner(owner, controllerPlacement))
-    )
-      continue;
+    const placement = runnerIdForPlacement(owner);
+    if (runnerIds && !runnerIds.includes(runnerIdForPlacement(owner))) continue;
     const key = JSON.stringify(placement);
     let group = groups.get(key);
     if (!group) {

@@ -68,11 +68,14 @@ it("backs up to main and upgrades again with old and new placements intact", asy
   }
 
   await runMigrations(getTestDatabaseUrl());
+  const builtin = (
+    await pool.query("SELECT id FROM runner_registrations WHERE built_in")
+  ).rows[0].id;
   expect(
     (await pool.query("SELECT id, runner_id, cwd FROM agents ORDER BY id")).rows
   ).toEqual([
     { id: "enrolled", runner_id: "rnr_example", cwd: "/srv/session" },
-    { id: "main_new", runner_id: "local", cwd: "/tmp/from-main" },
-    { id: "pre_local", runner_id: "local", cwd: "/tmp/moved" },
+    { id: "main_new", runner_id: builtin, cwd: "/tmp/from-main" },
+    { id: "pre_local", runner_id: builtin, cwd: "/tmp/moved" },
   ]);
 });

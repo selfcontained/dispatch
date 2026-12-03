@@ -174,7 +174,16 @@
         "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\"]}"
       },
       "pathPrefix": ["/opt/golden/prefix-bin"],
-      "resumeSessionId": null
+      "resumeSessionId": null,
+      "sessionPolicy": {
+        "version": 1,
+        "durableProjectionRequired": false,
+        "journalPrompts": false,
+        "contiguousJournal": false,
+        "replayBeforeInput": false,
+        "recoverAcknowledgements": false,
+        "validateFrames": false
+      }
     },
     "dispatch-instructions.md": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed."
   }

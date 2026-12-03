@@ -69,7 +69,7 @@ describe("GET /api/v1/events", () => {
     const context = "PRIVATE_CONTEXT_SENTINEL".repeat(4000);
     const agent = {
       id: "reviewer",
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       agentArgs: [
         "--dispatch-persona-context",
         context,

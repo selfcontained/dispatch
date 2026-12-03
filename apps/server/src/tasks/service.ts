@@ -1,11 +1,11 @@
-import { sameRunner } from "@dispatch/runner-protocol/contract";
+import type { Placement } from "@dispatch/runner-protocol/contract";
+
 import {
-  controllerPlacement,
+  defaultRunnerPlacement,
   runnerIdForPlacement,
 } from "../runners/placement.js";
 import {
   resolveSavedTarget,
-  storedLocation,
   savedLaunchTarget,
   targetPlacement,
 } from "../runners/saved-location.js";
@@ -941,12 +941,12 @@ export class TaskService {
         );
     if (templateIds.length === 0)
       return validateAgentModel(agentType, model, { models: null });
-    const targets = new Map<string, typeof controllerPlacement>();
+    const targets = new Map<string, Placement>();
     for (const id of templateIds) {
       const template = await this.deps.getTemplate(id);
       const placement = template
         ? targetPlacement(template)
-        : controllerPlacement;
+        : defaultRunnerPlacement();
       targets.set(runnerIdForPlacement(placement), placement);
     }
     let rejection: unknown;

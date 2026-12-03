@@ -18,7 +18,7 @@ import {
   RunnerHostGone,
   RunnerUnavailable,
   RunnerUpdateFenced,
-} from "../src/agents/remote/service.js";
+} from "../src/runners/enrolled/service.js";
 
 const session = sessionFromWire("agt_session");
 const launch = { session, launchId: "same-attempt" } as never;
@@ -43,7 +43,7 @@ it("selects the carrier once while keeping session requests and empty launch ack
     },
     watch
   );
-  const local = directory.for(controllerPlacement),
+  const local = directory.for(controllerPlacement()),
     remote = directory.for(placementForRunner("r1"));
   let observation: SessionLaunchObservation | undefined;
   expect(
@@ -80,7 +80,7 @@ it("keeps fast Local stop uncertainty separate from the native updater's bounded
   const runner = sessionRunnerDirectory(
     { child: () => ({ call }) as never },
     watch
-  ).for(controllerPlacement);
+  ).for(controllerPlacement());
   await expect(
     runner.call("session.stop", { session, force: false })
   ).rejects.toBeInstanceOf(RunnerAcknowledgementLost);
@@ -115,11 +115,11 @@ it("preserves Local host-failure log formatting without changing raw log calls o
   );
   const request = { session, lines: 20 };
   expect(
-    await directory.for(controllerPlacement).call("session.logs", request)
+    await directory.for(controllerPlacement()).call("session.logs", request)
   ).toEqual({ text: "  details\n" });
   expect(
     await directory
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("session.logs", request, { hostLog: true })
   ).toEqual({ text: "\n\nHost log (last 20 lines):\ndetails" });
   expect(
@@ -130,15 +130,15 @@ it("preserves Local host-failure log formatting without changing raw log calls o
   call.mockRejectedValue(new Error("cannot read log"));
   expect(
     await directory
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("session.logs", request, { hostLog: true })
   ).toEqual({ text: "" });
   await expect(
-    directory.for(controllerPlacement).call("session.logs", request)
+    directory.for(controllerPlacement()).call("session.logs", request)
   ).rejects.toThrow("cannot read log");
 });
 
-for (const placement of [controllerPlacement, placementForRunner("r1")]) {
+for (const placement of [controllerPlacement(), placementForRunner("r1")]) {
   it.each([
     ["host_gone", RunnerHostGone],
     ["unavailable", RunnerUnavailable],
@@ -167,7 +167,7 @@ for (const placement of [controllerPlacement, placementForRunner("r1")]) {
 
 it("distinguishes a disabled remote service from a restarting Local child", async () => {
   const directory = sessionRunnerDirectory({}, watch);
-  const local = directory.for(controllerPlacement),
+  const local = directory.for(controllerPlacement()),
     remote = directory.for(placementForRunner("r1"));
   expect(local.enabled).toBe(true);
   expect(remote.enabled).toBe(false);
@@ -179,7 +179,7 @@ it("distinguishes a disabled remote service from a restarting Local child", asyn
   ).rejects.toBeInstanceOf(RunnerUnavailable);
 });
 
-it.each([controllerPlacement, placementForRunner("r1")])(
+it.each([controllerPlacement(), placementForRunner("r1")])(
   "adapts the selected session channel for HostClient (%j)",
   async (placement) => {
     const raw = new PassThrough();

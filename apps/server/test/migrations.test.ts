@@ -75,6 +75,19 @@ describe("block_reactions uniqueness migration", () => {
 
 /** Rewinds task migrations, which depend on projects and agents, so older eras can replay. */
 async function dropTasks(): Promise<void> {
+  await pool.query("DROP TABLE IF EXISTS runner_selection");
+  await pool.query(
+    "DROP FUNCTION IF EXISTS preserve_runner_built_in() CASCADE"
+  );
+  await pool.query(
+    "DROP FUNCTION IF EXISTS fill_legacy_job_run_location() CASCADE"
+  );
+  await pool.query(
+    "ALTER TABLE agents DROP COLUMN IF EXISTS archive_stop_hook_required"
+  );
+  await pool.query(
+    "DELETE FROM pgmigrations WHERE name = '0074_runner_identity'"
+  );
   await pool.query(
     "ALTER TABLE agents DROP COLUMN requested_model, DROP COLUMN requested_effort"
   );

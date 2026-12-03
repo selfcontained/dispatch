@@ -1,5 +1,7 @@
+import type { Placement } from "@dispatch/runner-protocol/contract";
+import { defaultRunnerId } from "../runners/placement.js";
 import {
-  controllerPlacement,
+  defaultRunnerPlacement,
   runnerIdForPlacement,
 } from "../runners/placement.js";
 
@@ -76,7 +78,7 @@ export function readStoredModelCatalog(
   catalogRead?.(runnerId, agentType, model);
   return result;
 }
-export function readStoredAgentModelCatalog(runnerId = "local") {
+export function readStoredAgentModelCatalog(runnerId = defaultRunnerId()) {
   const result = {
     models: agentModelCatalog(runnerId),
     defaults: agentModelDefaults(runnerId),
@@ -86,7 +88,7 @@ export function readStoredAgentModelCatalog(runnerId = "local") {
 }
 
 export function agentModelDefaults(
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): Partial<Record<AgentType, string>> {
   return Object.fromEntries(catalogFor(runnerId).defaults);
 }
@@ -158,7 +160,7 @@ export function setLearnedAgentModels(
   agentType: AgentType,
   options: readonly AgentModelOption[],
   defaultModel?: string,
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): void {
   const { learned, defaults: learnedDefaults } = catalogFor(runnerId);
   if (options.length === 0) return;
@@ -178,7 +180,7 @@ export function forgetLearnedAgentModels(): void {
 
 export function getLearnedAgentModels(
   agentType: AgentType,
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] | undefined {
   return catalogFor(runnerId).learned.get(agentType);
 }
@@ -266,7 +268,7 @@ export function agentModelAvailability(): Partial<
 /** The catalog less what is turned off: what can be newly chosen. */
 export function selectableAgentModels(
   agentType: AgentType,
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] {
   const { disabled } = modelChoicesForRunner(runnerId, agentType);
   const options = getAgentModelOptions(agentType, runnerId);
@@ -277,7 +279,7 @@ export function selectableAgentModels(
 
 export function getAgentModelOptions(
   agentType: AgentType,
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): readonly AgentModelOption[] {
   return (
     catalogFor(runnerId).learned.get(agentType) ??
@@ -288,7 +290,7 @@ export function getAgentModelOptions(
 
 /** The catalog the pickers read: learned lists over the seed, per type. */
 export function agentModelCatalog(
-  runnerId = "local"
+  runnerId = defaultRunnerId()
 ): Partial<Record<AgentType, readonly AgentModelOption[]>> {
   const catalog: Partial<Record<AgentType, readonly AgentModelOption[]>> = {
     ...AGENT_MODEL_OPTIONS,
@@ -393,11 +395,11 @@ export function onModelCatalogValidation(
  * catalog is authoritative, keeping stored effort metadata.
  */
 export async function modelScopeFor(
-  placement: typeof controllerPlacement | undefined,
+  placement: Placement | undefined,
   agentType: AgentType,
   request: ModelValidationRequest = {}
 ): Promise<ModelScope> {
-  const runnerId = runnerIdForPlacement(placement ?? controllerPlacement);
+  const runnerId = runnerIdForPlacement(placement ?? defaultRunnerPlacement());
   if (catalogValidation) await catalogValidation(runnerId, agentType, request);
   const catalog = readStoredModelCatalog(runnerId, agentType);
   if (getLearnedAgentModels(agentType, runnerId) === undefined)

@@ -1,3 +1,4 @@
+import { managerFixture } from "./helpers/agent-manager.js";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import type { RepositoryCheckout } from "@dispatch/runner-protocol";
 import { execFileSync } from "node:child_process";
@@ -13,7 +14,7 @@ import {
   toRunnerCheckout,
   type CheckoutIntent,
 } from "../src/agents/checkout-intent.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "../src/runners/directory.js";
 import {
@@ -21,7 +22,7 @@ import {
   placementForRunner,
 } from "../src/runners/placement.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
-import { readAgentView } from "../src/agents/checkout-runner.js";
+import { readAgentView } from "./helpers/checkout-runner.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";
 import { listLocalRemoteBranches } from "../../../packages/runner/src/workload/agents/local-workspace-probes.js";
 import { createGitWorktree } from "../../../packages/runner/src/workload/shared/git/worktree.js";
@@ -178,7 +179,7 @@ it.each([
             const { branch, currentBranch } = await runnerDirectory(
               testCheckoutRunners()
             )
-              .for(controllerPlacement)
+              .for(controllerPlacement())
               .call("git.defaultBranch", {
                 target: { path: pathFromWire(cwd) },
               });
@@ -290,7 +291,7 @@ it("defaults a native Create Agent request to its Git default trunk", async () =
         throw prepared;
       }
     );
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       config: { agentRuntime: "acp" },
       pool: { query: vi.fn().mockResolvedValue({ rows: [] }) },
       localRunner: {
@@ -332,7 +333,7 @@ describe("pull request intent", () => {
       const head = { url: origin, branch: "topic" };
       const call = vi.fn(async () => head);
       const prepared = new Error("lookup complete");
-      const manager = Object.assign(Object.create(AgentManager.prototype), {
+      const manager = managerFixture({
         remote: { call },
         async prepareCreateInputs(
           _input: unknown,

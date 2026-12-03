@@ -25,7 +25,7 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-client/host-framing";
-import { hostReconnectDisposition } from "../src/agents/acp/runtime.js";
+import { hostReconnectDisposition } from "./helpers/acp-runtime.js";
 
 const agentId = "agt_mode_test";
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };

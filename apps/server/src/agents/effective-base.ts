@@ -1,3 +1,4 @@
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import type { RunnerRepository } from "@dispatch/runner-protocol";
 import {
   pathFromWire,
@@ -5,9 +6,10 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
+  supportsDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement, enrolledRunnerId } from "../runners/placement.js";
+
 import {
   recordedDiffDirectory,
   type WorkspaceTargetAgent,
@@ -45,13 +47,15 @@ export async function agentComparisonBase(
   runners: CheckoutCommandRunners = {}
 ): Promise<string | null> {
   if (agent.workspacePath) return agent.workspaceBaseBranch ?? null;
-  const isRunner =
-    enrolledRunnerId(agent.placement ?? controllerPlacement) !== undefined;
+  const folders = supportsDirectory(
+    agent.placement ?? defaultRunnerPlacement(),
+    runners
+  );
   // Existing-branch launches compare against the opened branch, including PR
   // heads. Older runner rows may only have that branch in the checkout plan.
   const existingBranch =
     launch?.kind === "branch" || launch?.kind === "pr" ? launch.branch : null;
-  const storedBase = !isRunner || existingBranch ? agent.baseBranch : null;
+  const storedBase = folders || existingBranch ? agent.baseBranch : null;
   const launchBase =
     launch?.kind === "new" ? launch.base : (storedBase ?? existingBranch);
   if (launchBase) return launchBase;
@@ -62,12 +66,12 @@ export async function agentComparisonBase(
       : Boolean(agent.worktreePath || agent.gitContext?.isWorktree);
   // New runner launches have a known default in launch.base when available.
   // For older or unresolved launches the runner has the checkout's recorded base.
-  const cwd = managed && !isRunner ? recordedDiffDirectory(agent) : null;
+  const cwd = managed && folders ? recordedDiffDirectory(agent) : null;
   if (!cwd) return null;
   // Main's chain: the repository's default, the checkout's current branch,
   // with no invented branch when neither is known. Probes never fail the read.
   const { branch, currentBranch } = await runnerDirectory(runners)
-    .for(agent.placement ?? controllerPlacement)
+    .for(agent.placement ?? defaultRunnerPlacement())
     .call("git.defaultBranch", { target: { path: pathFromWire(cwd) } })
     .catch(() => ({ branch: null, currentBranch: null }));
   return branch ?? currentBranch ?? null;

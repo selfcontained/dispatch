@@ -1,5 +1,6 @@
+import { defaultRunnerId } from "../runners/placement.js";
 import {
-  localRunnerSettings,
+  defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
 } from "../runners/settings-namespace.js";
@@ -18,7 +19,6 @@ import {
   modelChoicesForRunner,
   getReportedModelHistory,
   setReportedModelHistory,
-  getAgentModelOptions,
   getLearnedAgentModels,
   setAgentModelAvailability,
   type AgentModelAvailability,
@@ -131,8 +131,8 @@ function strings(value: unknown): string[] {
 export async function loadModelAvailability(
   pool: Pool,
   catalog: { runnerId: string; settings: RunnerSettings } = {
-    runnerId: "local",
-    settings: localRunnerSettings,
+    runnerId: defaultRunnerId(),
+    settings: defaultRunnerSettings(),
   }
 ): Promise<void> {
   rememberCatalogRunner(catalog.runnerId, catalog.settings);
@@ -189,8 +189,8 @@ export async function prepareListedModels(
   agentType: AgentType,
   ids: readonly string[],
   catalog: { runnerId: string; settings: RunnerSettings } = {
-    runnerId: "local",
-    settings: localRunnerSettings,
+    runnerId: defaultRunnerId(),
+    settings: defaultRunnerSettings(),
   }
 ): Promise<{
   changed: boolean;
@@ -274,8 +274,8 @@ export function recordListedModels(
   agentType: AgentType,
   ids: readonly string[],
   catalog: { runnerId: string; settings: RunnerSettings } = {
-    runnerId: "local",
-    settings: localRunnerSettings,
+    runnerId: defaultRunnerId(),
+    settings: defaultRunnerSettings(),
   }
 ): Promise<boolean> {
   return commitModelChanges(pool, async (client) => {

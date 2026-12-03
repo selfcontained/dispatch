@@ -6,7 +6,8 @@ import {
   type WorkspaceTargetAgent,
 } from "../agents/workspace-target.js";
 import {
-  controllerPlacement,
+  isBuiltInRunner,
+  defaultRunnerPlacement,
   placementForRunner,
   runnerIdForPlacement,
 } from "./placement.js";
@@ -31,9 +32,9 @@ export function sessionFolderLocation(
   agent: { placement?: Placement; projectId?: string | null },
   path: string
 ): Location {
-  const placement = agent.placement ?? controllerPlacement;
+  const placement = agent.placement ?? defaultRunnerPlacement();
   const runner = runnerIdForPlacement(placement);
-  return sameRunner(placement, controllerPlacement)
+  return isBuiltInRunner(placement)
     ? { runner, path }
     : { runner, projectId: agent.projectId ?? null };
 }
@@ -56,7 +57,7 @@ export function sessionLaunchTarget(
 export function targetPlacement(target: SavedTarget): Placement {
   const runner = target[storedLocation]?.runner;
   return runner === undefined
-    ? controllerPlacement
+    ? defaultRunnerPlacement()
     : placementForRunner(runner);
 }
 
@@ -67,7 +68,7 @@ export function defaultSavedTarget<T extends SavedTarget & { runner?: string }>(
   caller: { cwd: string; projectId?: string | null; placement?: Placement },
   defaultDirectory?: boolean
 ): T {
-  const callerPlacement = caller.placement ?? controllerPlacement;
+  const callerPlacement = caller.placement ?? defaultRunnerPlacement();
   const placement =
     input.runner !== undefined
       ? placementForRunner(input.runner)
@@ -75,10 +76,8 @@ export function defaultSavedTarget<T extends SavedTarget & { runner?: string }>(
         ? callerPlacement
         : targetPlacement(input);
   const inheritProject = defaultDirectory
-    ? !sameRunner(placement, controllerPlacement) ||
-      !sameRunner(callerPlacement, controllerPlacement)
-    : !sameRunner(placement, controllerPlacement) &&
-      sameRunner(placement, callerPlacement);
+    ? !isBuiltInRunner(placement) || !isBuiltInRunner(callerPlacement)
+    : !isBuiltInRunner(placement) && sameRunner(placement, callerPlacement);
   return {
     ...input,
     runner: runnerIdForPlacement(placement),
@@ -109,7 +108,7 @@ export function resolveSavedTarget(
         : targetPlacement({ directory });
   const runner = runnerIdForPlacement(placement);
   if (
-    sameRunner(placement, controllerPlacement) &&
+    isBuiltInRunner(placement) &&
     !(options.projectId && !options.projectRoot && directory === "")
   ) {
     const path = resolveLaunchLocation(options.projectRoot ?? directory);
@@ -127,10 +126,7 @@ export function savedLaunchTarget(
 ) {
   const placement = targetPlacement(target);
   const location = target[storedLocation];
-  if (
-    sameRunner(placement, controllerPlacement) &&
-    !(location && "projectId" in location)
-  )
+  if (isBuiltInRunner(placement) && !(location && "projectId" in location))
     return {
       placement,
       cwd: location && "path" in location ? location.path : target.directory,
@@ -158,7 +154,7 @@ export function normalizeSavedDirectory(
     typeof location === "string"
       ? placementForRunner(location)
       : targetPlacement({ directory, [storedLocation]: location });
-  return sameRunner(placement, controllerPlacement) &&
+  return isBuiltInRunner(placement) &&
     !(typeof location === "object" && "projectId" in location)
     ? resolveLaunchLocation(directory)
     : "";

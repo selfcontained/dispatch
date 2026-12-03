@@ -1,7 +1,7 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { personaCatalog } from "../src/personas/catalog.js";
 import { randomUUID } from "node:crypto";
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import { JobStore } from "../src/jobs/store.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

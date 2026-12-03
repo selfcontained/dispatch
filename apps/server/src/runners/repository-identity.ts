@@ -16,7 +16,7 @@
 import { sameRunner, type Placement } from "@dispatch/runner-protocol/contract";
 
 import { projectRepositoryUrl } from "../agents/remote/repository.js";
-import { controllerPlacement } from "./placement.js";
+import { isBuiltInRunner } from "./placement.js";
 
 /** A project's stored identity (`projects.repo_root`, `projects.repository`). */
 export type ProjectIdentity = {
@@ -32,7 +32,7 @@ export function identityKey(
   placement: Placement,
   root: string | null
 ): string | null {
-  return sameRunner(placement, controllerPlacement) ? root : null;
+  return isBuiltInRunner(placement) ? root : null;
 }
 
 /** D8: the primary root's path key when the project has a folder, else its repository. */
@@ -70,7 +70,7 @@ export function sessionRepositoryKey(url: string | null): string | null {
 export async function repositoryKey(
   session: RepositorySession
 ): Promise<string | null> {
-  const local = sameRunner(session.placement, controllerPlacement);
+  const local = isBuiltInRunner(session.placement);
   if (local && session.moved) return session.repositoryRoot();
   const project = await session.project();
   if (local)
@@ -117,8 +117,7 @@ export function repositoryRecord<T extends { url: string }>(
   placement: Placement,
   repository: T | null
 ): T | (T & { identityKey: string | null }) | null {
-  if (!repository || sameRunner(placement, controllerPlacement))
-    return repository;
+  if (!repository || isBuiltInRunner(placement)) return repository;
   return { ...repository, identityKey: sessionRepositoryKey(repository.url) };
 }
 
@@ -134,7 +133,7 @@ export const HISTORY_IDENTITY_SQL = `(
       ELSE COALESCE(a.launch_cwd, a.git_context->>'repoRoot', a.cwd) END AS history_identity
   FROM agents a
   LEFT JOIN projects p ON p.id = a.project_id
-  WHERE a.runner_id = 'local'
+  WHERE EXISTS (SELECT 1 FROM runner_registrations identity WHERE identity.id = a.runner_id AND identity.built_in)
   UNION ALL
   SELECT a.*, CASE WHEN p.id IS NOT NULL
       THEN COALESCE(p.repo_root, p.repository)
@@ -142,7 +141,7 @@ export const HISTORY_IDENTITY_SQL = `(
   FROM agents a
   LEFT JOIN projects p ON p.id = a.project_id
   LEFT JOIN agents owner ON owner.id = COALESCE(a.runner_worktree_owner, a.id)
-  WHERE a.runner_id <> 'local'
+  WHERE NOT EXISTS (SELECT 1 FROM runner_registrations identity WHERE identity.id = a.runner_id AND identity.built_in)
 )`;
 
 /** History presentation data; local response objects retain main's shape. */
@@ -150,5 +149,5 @@ export function historyProjectFields(
   placement: Placement,
   project: string | null
 ): { project?: string | null } {
-  return sameRunner(placement, controllerPlacement) ? {} : { project };
+  return isBuiltInRunner(placement) ? {} : { project };
 }

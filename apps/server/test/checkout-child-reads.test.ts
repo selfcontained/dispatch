@@ -34,7 +34,7 @@ import {
   readAgentView,
   sessionRunner,
   target,
-} from "../src/agents/checkout-runner.js";
+} from "./helpers/checkout-runner.js";
 import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";
 import { controllerPlacement } from "../src/runners/placement.js";
@@ -79,7 +79,7 @@ const agent = (id: string, extra: Partial<AgentRecord> = {}) =>
     worktreePath: null,
     workspacePath: null,
     baseBranch: "main",
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     gitContext: null,
     ...extra,
   }) as AgentRecord;
@@ -497,7 +497,7 @@ describe("checkout reads through the local runner child", () => {
 
   describe("a folder before any session exists (T15c)", () => {
     const local = (child: Runner | undefined) =>
-      runnerDirectory({ child: () => child }).for(controllerPlacement);
+      runnerDirectory({ child: () => child }).for(controllerPlacement());
     let folder: string;
     beforeAll(async () => {
       folder = temp("child-reads-icon-");

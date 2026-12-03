@@ -241,6 +241,7 @@ esac
       providerPlans,
     });
     const agentManager = {
+      permitsRunnerAgentMcp: () => true,
       getAgent: async (id: string) => ({
         id,
         cwd: process.cwd(),
@@ -506,6 +507,7 @@ it("agent and runner usage routes share scoped reports, reset envelopes and UUID
     providerPlans: localPlans,
     redeemCodexReset: redeem,
     agentManager: {
+      permitsRunnerAgentMcp: () => true,
       getAgent: async (id: string) => (id === "missing" ? null : { id }),
     },
     usageForAgent: async () => scoped,

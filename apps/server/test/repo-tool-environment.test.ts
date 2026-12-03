@@ -115,7 +115,7 @@ describe("repo command environment", () => {
         {
           id: "agt_probe",
           cwd: root,
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
         } as AgentRecord,
         logger,
         testCheckoutRunners({ id: "agt_probe", cwd: root })
@@ -218,7 +218,7 @@ describe("repo command environment", () => {
         {
           id: "agt_path",
           cwd: root,
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
           worktreePath: null,
           workspacePath: null,
         } as AgentRecord,

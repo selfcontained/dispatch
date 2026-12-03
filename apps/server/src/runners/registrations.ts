@@ -274,7 +274,7 @@ export class RunnerRegistry {
   async active(): Promise<Registration[]> {
     const { rows } = await this.pool.query<Row>(
       `SELECT * FROM runner_registrations
-        WHERE NOT built_in AND revoked_at IS NULL AND cert_fingerprint IS NOT NULL`
+        WHERE NOT built_in AND enabled AND revoked_at IS NULL AND cert_fingerprint IS NOT NULL`
     );
     return rows.map(registration);
   }
@@ -290,7 +290,7 @@ export class RunnerRegistry {
   async hasActive() {
     await this.pruneExpired();
     const { rows } = await this.pool.query(
-      `SELECT 1 FROM runner_registrations WHERE NOT built_in AND revoked_at IS NULL LIMIT 1`
+      `SELECT 1 FROM runner_registrations WHERE NOT built_in AND enabled AND revoked_at IS NULL LIMIT 1`
     );
     return rows.length > 0;
   }

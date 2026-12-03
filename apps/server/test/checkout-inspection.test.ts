@@ -33,14 +33,14 @@ import {
   inspectAgentCheckout,
   readAgentStats,
   readAgentView,
-} from "../src/agents/checkout-runner.js";
+} from "./helpers/checkout-runner.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import type { DiffResponse } from "@dispatch/shared";
 import {
   archiveObservation,
   archiveRunner,
-} from "../src/agents/archive-checkout.js";
+} from "./helpers/archive-checkout.js";
 import {
   controllerPlacement,
   placementForRunner,
@@ -51,8 +51,8 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
-import { archiveCheckout } from "../src/agents/archive.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import { archiveCheckout } from "./helpers/archive.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 
 let scratch: string;
 let cli: string;
@@ -711,7 +711,7 @@ async function localSession(row: {
   return archiveRunner(
     { child: () => child },
     { ...row, cwd: repo },
-    controllerPlacement
+    controllerPlacement()
   );
 }
 

@@ -1776,7 +1776,8 @@ describe("createMcpHandlers", () => {
       expect(loadPersonaBySlug).toHaveBeenLastCalledWith(
         "/template-repo",
         "builder",
-        expect.objectContaining({ child: expect.any(Function) })
+        expect.objectContaining({ child: expect.any(Function) }),
+        { runner: "local" }
       );
       expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/template-repo", persona: "builder" })

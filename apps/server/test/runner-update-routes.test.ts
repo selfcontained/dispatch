@@ -150,7 +150,7 @@ describe("runner update routes", () => {
 describe("runner management routes", () => {
   it("renames through the runner service and passes its refusals on", async () => {
     const { RunnerRequestError } =
-      await import("../src/agents/remote/service.js");
+      await import("../src/runners/enrolled/service.js");
     const rename = vi.fn(async (_id: string, name: unknown) => {
       if (name === "taken")
         throw new RunnerRequestError(

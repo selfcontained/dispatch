@@ -8,18 +8,13 @@ import {
 import type { AgentType } from "../shared/agent-types.js";
 import { identityKey } from "../runners/repository-identity.js";
 import type { AgentManager } from "../agents/manager.js";
-import {
-  sameRunner,
-  pathFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+import { pathFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { TemplateService } from "../templates/service.js";
 import type { TaskService } from "../tasks/service.js";
 import type { CheckoutDirectory } from "../runners/directory.js";
 import {
-  controllerPlacement,
   placementForRunner,
   runnerIdForPlacement,
 } from "../runners/placement.js";
@@ -33,6 +28,7 @@ type Target = {
   revision: string;
   name: string;
   id: string;
+  isDefault: boolean;
   location: {
     folders: boolean;
     repositories: boolean;
@@ -135,6 +131,7 @@ export async function registerLaunchTargetRoutes(
             )
             .digest("hex"),
           id: entry.id,
+          isDefault: entry.isDefault,
           name: entry.name,
           status: "status" in entry ? entry.status : "online",
           engineScope: { runnerId: entry.id },
@@ -240,7 +237,9 @@ export async function registerLaunchTargetRoutes(
           (target) =>
             target.status === "online" && target.location.repositorySearchUrl
         )
-        .sort((a, b) => Number(b.id === "local") - Number(a.id === "local"));
+        .sort(
+          (a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault))
+        );
       for (const target of candidates) {
         try {
           const runner = deps.runners.for(placementForRunner(target.id));
@@ -433,14 +432,7 @@ export async function registerLaunchTargetRoutes(
     };
     const p = await project(request, q.projectId);
     const requestedDirectory = p ? (p.repoRoot ?? "") : (q.directory ?? "");
-    const directory =
-      target.location.folders &&
-      !sameRunner(
-        targetPlacement({ directory: requestedDirectory }),
-        controllerPlacement
-      )
-        ? ""
-        : requestedDirectory;
+    const directory = requestedDirectory;
     const settings = await read<{ enabledAgentTypes: string[] }>(
       request,
       "/api/v1/app/settings/agent-types"

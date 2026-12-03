@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../src/runners/placement.js";
 import { resolveSavedTarget } from "../src/runners/saved-location.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { readRepositoryRoot } from "./helpers/task-scope.js";
@@ -1369,7 +1370,10 @@ describe("triggers", () => {
       );
       const saved = template({
         id: TEMPLATE_ID,
-        ...resolveSavedTarget("", { runner, projectId }),
+        ...resolveSavedTarget("", {
+          runner: runner === "local" ? defaultRunnerId() : runner,
+          projectId,
+        }),
         useWorktree: true,
         baseBranch: "main",
         branchName: "feature/task-repository",
@@ -1391,7 +1395,11 @@ describe("triggers", () => {
       });
       const ready = await columnId("ready");
       await service.updateColumn(ready, {
-        trigger: { templateId: TEMPLATE_ID, assign: false, runner },
+        trigger: {
+          templateId: TEMPLATE_ID,
+          assign: false,
+          runner: runner === "local" ? defaultRunnerId() : runner,
+        },
       });
       const task = await service.createTask(
         { projectId, title: "Launch from repository task" },
@@ -1405,7 +1413,9 @@ describe("triggers", () => {
           expect.objectContaining({
             cwd: "",
             projectId,
-            placement: placementForRunner(runner),
+            placement: placementForRunner(
+              runner === "local" ? defaultRunnerId() : runner
+            ),
             templateId: TEMPLATE_ID,
             useWorktree: true,
             baseBranch: "main",
@@ -1420,9 +1430,15 @@ describe("triggers", () => {
     async (runner) => {
       const ready = await columnId("ready");
       const saved = await service.updateColumn(ready, {
-        trigger: { templateId: TEMPLATE_ID, assign: false, runner },
+        trigger: {
+          templateId: TEMPLATE_ID,
+          assign: false,
+          runner: runner === "local" ? defaultRunnerId() : runner,
+        },
       });
-      expect(saved.trigger?.location).toEqual({ runner });
+      expect(saved.trigger?.location).toEqual({
+        runner: runner === "local" ? defaultRunnerId() : runner,
+      });
       const task = await service.createTask(
         { projectId, title: "Own runner" },
         USER
@@ -1447,7 +1463,7 @@ describe("triggers", () => {
           assign: false,
           fireOnCreate: false,
           directory: "/obsolete-directory",
-          location: { runner: "local", path: "/obsolete-path" },
+          location: { runner: defaultRunnerId(), path: "/obsolete-path" },
         }),
       ]
     );
@@ -1461,7 +1477,7 @@ describe("triggers", () => {
       trigger: { templateId: TEMPLATE_ID, assign: false },
     });
     expect(saved.trigger).not.toHaveProperty("directory");
-    expect(saved.trigger?.location).toEqual({ runner: "local" });
+    expect(saved.trigger?.location).toEqual({ runner: defaultRunnerId() });
   });
 
   it("a new untargeted trigger follows its template after the template directory changes", async () => {

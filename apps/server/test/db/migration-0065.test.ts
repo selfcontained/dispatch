@@ -37,6 +37,9 @@ it.each([52, 65])(
     await seed(pool, "local", "/tmp/folder");
     await seed(pool, "other", "/tmp/other", "project");
     await runMigrations(databaseUrl);
+    const builtin = (
+      await pool.query("SELECT id FROM runner_registrations WHERE built_in")
+    ).rows[0].id;
 
     for (const table of ["templates", "jobs", "job_runs"]) {
       const directory =
@@ -50,11 +53,11 @@ it.each([52, 65])(
       ).toEqual([
         {
           directory: "/tmp/folder",
-          location: { runner: "local", path: "/tmp/folder" },
+          location: { runner: builtin, path: "/tmp/folder" },
         },
         {
           directory: "/tmp/other",
-          location: { runner: "local", path: "/tmp/other" },
+          location: { runner: builtin, path: "/tmp/other" },
         },
       ]);
     }
@@ -71,8 +74,14 @@ it.each([52, 65])(
         )
       ).rows
     ).toEqual([
-      { directory: "/tmp/moved", location: null },
-      { directory: "/tmp/new", location: null },
+      {
+        directory: "/tmp/moved",
+        location: { runner: builtin, path: "/tmp/moved" },
+      },
+      {
+        directory: "/tmp/new",
+        location: { runner: builtin, path: "/tmp/new" },
+      },
     ]);
   }
 );

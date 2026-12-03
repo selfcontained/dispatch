@@ -21,8 +21,8 @@ import {
   it,
 } from "vitest";
 
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
-import type { AgentManager } from "../src/agents/manager.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,

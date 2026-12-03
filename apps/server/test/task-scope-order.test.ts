@@ -19,7 +19,7 @@ const agent = (cwd: string) => ({
   cwd,
   worktreePath: null,
   baseBranch: null,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 });
 it("resolves local repository identity before project lookup and subsequent events", async () => {
   const order: string[] = [];

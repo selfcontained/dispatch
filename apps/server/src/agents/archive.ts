@@ -1,4 +1,3 @@
-import { enrolledRunnerId, controllerPlacement } from "../runners/placement.js";
 import type { AgentArchivePreview } from "@dispatch/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
@@ -23,7 +22,7 @@ import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import type { RemoteRunnerService } from "./remote/service.js";
+
 import { resolveArchiveHooks, runLifecycleHook } from "./lifecycle-hooks.js";
 import {
   AgentError,
@@ -42,9 +41,7 @@ export type ArchiveDeps = {
   pool: Pool;
   logger: FastifyBaseLogger;
   runtime: AgentRuntime;
-  remote?: RemoteRunnerService;
-  /** The local runner child serves stop hooks and release for bound checkouts. */
-  localRunnerChild?: () => Runner | undefined;
+  runners: import("../runners/directory.js").CheckoutDirectory;
   diffStatsRefresher: { clear(agentId: string): void } | null;
   getAgent: (id: string) => Promise<AgentRecord | null>;
   getRequiredAgent: (id: string) => Promise<AgentRecord>;
@@ -119,10 +116,7 @@ async function skipArchiveHook(
 
 /** Read the effects of the target and its cascade without running a hook. */
 export async function previewArchive(
-  deps: Pick<
-    ArchiveDeps,
-    "pool" | "getRequiredAgent" | "remote" | "localRunnerChild"
-  >,
+  deps: Pick<ArchiveDeps, "pool" | "getRequiredAgent" | "runners">,
   id: string,
   readStatus: (
     agent: AgentRecord
@@ -135,10 +129,7 @@ export async function previewArchive(
   const pending = [target];
   for (const agent of pending) {
     if (!(await skipArchiveHook(pool, agent)))
-      for await (const { hook } of resolveArchiveHooks(agent, {
-        remote: deps.remote,
-        child: deps.localRunnerChild,
-      })) {
+      for await (const { hook } of resolveArchiveHooks(agent, deps.runners)) {
         if (hook.description) cleanupDescriptions.add(hook.description);
       }
     for (const childId of await getChildAgentIds(pool, agent.id)) {
@@ -243,11 +234,7 @@ export async function finishCheckout(
   const checkoutAgent = await withRepositorySource(deps.pool, agent);
   const hooks = { durations, onCleanupStart };
   // Release on the runner that owns the binding. An offline release stays pending.
-  const runner = archiveRunner(
-    { child: deps.localRunnerChild, remote: deps.remote },
-    checkoutAgent,
-    agent.placement
-  );
+  const runner = archiveRunner(deps.runners, checkoutAgent, agent.placement);
   const outcome = await archiveCheckout(
     deps.pool,
     deps.logger,
@@ -266,7 +253,7 @@ export async function finishCheckout(
         session: sessionFromWire(agent.id),
         ...(retainMetadata && { checkoutPending: true }),
       });
-      if (!retainMetadata) await deps.runtime?.clearRemoteState?.(agent.id);
+      if (!retainMetadata) await deps.runtime?.clearDeliveryState?.(agent.id);
     } catch (err) {
       deps.logger.warn(
         { err, agentId: agent.id },
@@ -287,7 +274,7 @@ export async function beginArchive(
 
   const result = await pool.query(
     `UPDATE agents
-     SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = NULL, updated_at = NOW()
+     SET status = 'archiving', archive_stop_hook_required = status <> 'stopped', archive_phase = 'stopping', archive_cleanup_mode = $2, archive_checkout_state = NULL, updated_at = NOW()
      WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
      RETURNING id`,
     [id, cleanupWorktree]
@@ -329,6 +316,7 @@ export async function executeArchive(
     try {
       if ((await deps.waitForRunner?.(agent)) === false) return;
       if (
+        source.stopHookRequired &&
         !(
           source.repositorySource &&
           source.preparationPending &&
@@ -339,10 +327,7 @@ export async function executeArchive(
           "stop",
           agent,
           logger,
-          {
-            remote: deps.remote,
-            child: deps.localRunnerChild,
-          },
+          deps.runners,
           deps.whileFenced && ((request) => deps.whileFenced!(agent, request))
         ).catch((err) => {
           if (err instanceof LifecycleSuperseded) throw err;
@@ -356,8 +341,7 @@ export async function executeArchive(
       await deps.settleStream(id);
       // The state directory holds the launch file with the MCP token; the
       // stream is already in the database.
-      if (enrolledRunnerId(agent.placement ?? controllerPlacement))
-        await runtime.clearRemoteState?.(id);
+      await runtime.clearDeliveryState?.(id);
       stopped = true;
     } catch (err) {
       if (err instanceof LifecycleSuperseded) return;
@@ -374,8 +358,7 @@ export async function executeArchive(
         agent,
         logger,
         {
-          remote: deps.remote,
-          child: deps.localRunnerChild,
+          ...deps.runners,
           recordArchivePhase: (phase) => deps.setArchivePhase(id, phase),
         },
         deps.whileFenced && ((request) => deps.whileFenced!(agent, request))
@@ -486,7 +469,7 @@ export async function deleteAgentDirect(
   const claim = async () => {
     const result = await pool.query(
       `UPDATE agents
-       SET status = 'archiving', archive_phase = 'stopping', archive_cleanup_mode = $2, updated_at = NOW()
+       SET status = 'archiving', archive_stop_hook_required = status <> 'stopped', archive_phase = 'stopping', archive_cleanup_mode = $2, updated_at = NOW()
        WHERE id = $1 AND deleted_at IS NULL AND status != 'archiving'
        RETURNING id`,
       [id, mode]
@@ -503,11 +486,7 @@ export async function deleteAgentDirect(
   }
 
   let stopped = false;
-  if (
-    agent.status !== "stopped" ||
-    enrolledRunnerId(agent.placement ?? controllerPlacement) ||
-    source.repositorySource
-  ) {
+  if (agent.status !== "stopped") {
     const t = Date.now();
     // Not stopAgent: it writes `stopping`/`stopped`, releasing the claim above
     // and letting a fresh archive take this agent mid-teardown.
@@ -524,10 +503,7 @@ export async function deleteAgentDirect(
           "stop",
           agent,
           logger,
-          {
-            remote: deps.remote,
-            child: deps.localRunnerChild,
-          },
+          deps.runners,
           deps.whileFenced &&
             ((request) =>
               deps.whileFenced!({ ...agent, status: "archiving" }, request))
@@ -543,8 +519,7 @@ export async function deleteAgentDirect(
       await deps.settleStream(id);
       // The state directory holds the launch file with the MCP token; the
       // stream is already in the database.
-      if (enrolledRunnerId(agent.placement ?? controllerPlacement))
-        await runtime.clearRemoteState?.(id);
+      await runtime.clearDeliveryState?.(id);
       stopped = true;
     } catch (err) {
       if (err instanceof LifecycleSuperseded) return [];
@@ -574,8 +549,7 @@ export async function deleteAgentDirect(
         agent,
         logger,
         {
-          remote: deps.remote,
-          child: deps.localRunnerChild,
+          ...deps.runners,
           recordArchivePhase: (phase) => deps.setArchivePhase(id, phase),
         },
         deps.whileFenced &&

@@ -51,7 +51,7 @@ afterEach(async () => {
 });
 
 const adapter = () =>
-  runnerDirectory({ child: () => child.session }).for(controllerPlacement);
+  runnerDirectory({ child: () => child.session }).for(controllerPlacement());
 
 /** A folder's native read (persona folders): it opens what it finds. */
 const nativeRead = (path: string, signal?: AbortSignal) =>
@@ -135,7 +135,7 @@ it("a read a frozen child refuses (fenced) is made here, as before", async () =>
   } as unknown as Runner;
 
   const read = runnerDirectory({ child: () => fenced })
-    .for(controllerPlacement)
+    .for(controllerPlacement())
     .call("checkout.read", {
       target: { path: pathFromWire(root) },
       path: "a.md",
@@ -151,7 +151,7 @@ it("bounds a FIFO writer when an absent runner never opens its reader", async ()
   execFileSync("mkfifo", [fifo]);
   await expect(
     runnerDirectory({})
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("checkout.read", {
         target: { path: pathFromWire(root) },
         path: "absent-reader.fifo",

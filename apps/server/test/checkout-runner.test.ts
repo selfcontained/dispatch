@@ -12,7 +12,7 @@ import {
   type Req,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { RemoteRunnerService } from "../src/agents/remote/service.js";
+import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { checkoutRunners } from "../src/runners/directory.js";
 import {
   controllerPlacement,
@@ -22,7 +22,7 @@ import {
 const agent = {
   id: "agt_123",
   cwd: "/checkout",
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
   worktreePath: null,
   workspacePath: null,
 };

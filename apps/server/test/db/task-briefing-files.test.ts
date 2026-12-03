@@ -36,7 +36,7 @@ vi.mock(
 );
 
 const { AgentManager: HostAgentManager } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager);
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { TemplateService } = await import("../../src/templates/service.js");

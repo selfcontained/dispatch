@@ -1,7 +1,7 @@
+import { runnerIdentities } from "./identity.js";
 import {
   localRunnerSettings,
   enrolledRunnerSettings,
-  type RunnerSettings,
 } from "./settings-namespace.js";
 import type {
   EngineScope,
@@ -10,7 +10,6 @@ import type {
 import {
   RunnerCallError,
   runnerIdToWire,
-  type CallOptions,
   type Req,
   type Res,
   type Runner,
@@ -239,7 +238,10 @@ export function startLocalRunnerProcess(options: {
   onReady?: () => void;
   /** The child's argv; default this executable's own `local-runner` mode. */
   command?: string[];
-}): LocalRunnerProcess {
+}): LocalRunnerProcess | undefined {
+  const registration = runnerIdentities.builtIn();
+  if (!registration || !registration.enabled || registration.revoked)
+    return undefined;
   const { log } = options;
   const importBindings = async (child: LaunchedRunner) => {
     if (!options.bindings) return;
@@ -266,10 +268,10 @@ export function startLocalRunnerProcess(options: {
       log.warn({ pid: child.pid, err }, "Local runner binding import failed");
     }
   };
-  const runnerId = runnerIdToWire(LOCAL_RUNNER_ID);
+  const runnerId = runnerIdToWire(LOCAL_RUNNER_ID());
   const runner = new LocalRunnerSession({
     description: {
-      runnerId: LOCAL_RUNNER_ID,
+      runnerId: LOCAL_RUNNER_ID(),
       displayName: "Local",
       build: {
         version: options.build.version,
@@ -378,7 +380,7 @@ export function startLocalRunnerProcess(options: {
 
 /** The adapter owns target routing and disconnected-inventory presentation. */
 export function scopedEngineCalls(
-  local: RunnerEngineCalls,
+  local: RunnerEngineCalls | undefined,
   remote:
     | {
         callEngine<K extends EngineHostCallName>(
@@ -397,7 +399,7 @@ export function scopedEngineCalls(
   scope: EngineScope,
   liveInventory = false
 ): RunnerEngineCalls {
-  if (scope.runnerId === local.settings.runnerId) return local;
+  if (local && scope.runnerId === local.settings.runnerId) return local;
   const runnerId = scope.runnerId;
   return {
     settings: enrolledRunnerSettings(runnerId),

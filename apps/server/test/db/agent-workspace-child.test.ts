@@ -53,7 +53,7 @@ vi.mock(
   }
 );
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager } = await import("../helpers/agent-manager.js");
 const { resolveWorkspace } = await import("../helpers/main-workspace.js");
 const { checkoutWorkload, workspaceWorkload } =
   await import("../helpers/checkout-workload.js");

@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../../src/runners/placement.js";
 import { attachedHost } from "../runner-update-hold-fixtures.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -18,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
-import { AgentManager } from "../../src/agents/manager.js";
+import { AgentManager } from "../helpers/agent-manager.js";
 import {
   localRunnerFor,
   stopLocalRunners,
@@ -29,7 +30,7 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-client/host-framing";
-import type { RemoteRunnerService } from "../../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -371,7 +372,7 @@ async function fixture({ periodicRescan = false } = {}) {
           cwd,
           options.parent ?? null,
           options.local ? cwd : null,
-          options.local ? "local" : "r1",
+          options.local ? defaultRunnerId() : "r1",
         ]
       );
       expect((await manager.startAgent(id)).status).toBe("running");

@@ -71,7 +71,7 @@ vi.mock(
 );
 
 const { AgentManager: BaseManager } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const { withTestWorkspaceRunner } =
   await import("../helpers/test-workspace-runner.js");
 const AgentManager = withTestWorkspaceRunner(BaseManager);
@@ -353,7 +353,7 @@ describe("set_workspace parity", () => {
     );
     const remote = {
       call,
-    } as unknown as import("../../src/agents/remote/service.js").RemoteRunnerService;
+    } as unknown as import("../../src/runners/enrolled/service.js").RemoteRunnerService;
     const runnerManager = new BaseManager(pool, noopLogger, inertConfig, {
       remote,
     });

@@ -34,8 +34,23 @@ it("preserves staging identities, saved targets and counts and supports main rol
   await pool.query(
     "INSERT INTO runner_snapshots(runner_id,kind,value) VALUES ('local','health','{}'),('rnr_ubu','health','{}')"
   );
+  await pool.query(
+    "INSERT INTO projects(id,name,repo_root,color) VALUES ('migration-project','Migration','/a','#336699')"
+  );
+  for (const [id, location] of [
+    ["local", { runner: "local", path: "/a" }],
+    ["legacy", { path: "/legacy" }],
+    ["remote", { runner: "rnr_ubu" }],
+    ["inherited", undefined],
+  ] as const) {
+    await pool.query(
+      "INSERT INTO task_columns(id,project_id,key,name,position,trigger) VALUES ($1,'migration-project',$1,$1,0,$2)",
+      [id, { templateId: "local", ...(location && { location }) }]
+    );
+  }
   const tables = [
     "agents",
+    "task_columns",
     "templates",
     "jobs",
     "job_runs",
@@ -89,6 +104,18 @@ it("preserves staging identities, saved targets and counts and supports main rol
       { location: { runner: "rnr_ubu", projectId: "p" } },
     ]);
   }
+  expect(
+    (
+      await pool.query(
+        "SELECT id,trigger->'location' AS location FROM task_columns ORDER BY id"
+      )
+    ).rows
+  ).toEqual([
+    { id: "inherited", location: null },
+    { id: "legacy", location: { runner: identity.id, path: "/legacy" } },
+    { id: "local", location: { runner: identity.id, path: "/a" } },
+    { id: "remote", location: { runner: "rnr_ubu" } },
+  ]);
   await expect(
     pool.query("UPDATE runner_registrations SET built_in=false WHERE id=$1", [
       identity.id,

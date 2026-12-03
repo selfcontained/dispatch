@@ -25,7 +25,7 @@ import { removeHostState } from "../../src/files/session-directories.js";
 import { runCommand } from "../../src/shared/lib/run-command.js";
 import { startTestLocalRunner } from "../helpers/local-runner-child.js";
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager } = await import("../helpers/agent-manager.js");
 
 const noopLogger = {
   info: () => {},
@@ -95,9 +95,7 @@ function manager() {
     attach: vi.fn(async () => false),
     isAlive: vi.fn(async () => false),
     // As the ACP runtime clears a stopped host's state.
-    clearRemoteState: vi.fn((agentId: string) =>
-      removeHostState(state, agentId)
-    ),
+    clearDeliveryState: vi.fn(async () => {}),
   } as AgentRuntime;
   const instance = new AgentManager(
     pool,

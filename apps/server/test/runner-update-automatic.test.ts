@@ -4,7 +4,7 @@ import {
   UPDATE_TIMING,
   type RunnerUpdateRecord,
 } from "../src/agents/remote/update-coordinator.js";
-import type { RunnerUpdateEvent } from "../src/agents/remote/service.js";
+import type { RunnerUpdateEvent } from "../src/runners/enrolled/service.js";
 import { identity, target } from "./runner-update-fixtures.js";
 
 const build = (version: string) => ({ version, revision: target.revision });

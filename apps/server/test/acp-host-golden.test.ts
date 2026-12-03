@@ -31,7 +31,7 @@ import {
 } from "@dispatch/runner/host/host-command";
 import { HOST_FILES } from "@dispatch/runner-client/host-framing";
 import type { PromptSource } from "../src/agents/acp/prompt-source.js";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import type { DriverEvent } from "@dispatch/runner/host/driver";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import {

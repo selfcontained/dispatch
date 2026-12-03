@@ -31,7 +31,7 @@ import {
   RunnerRequestError,
   RunnerUnavailable,
   RunnerRevoked,
-} from "../src/agents/remote/service.js";
+} from "../src/runners/enrolled/service.js";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,

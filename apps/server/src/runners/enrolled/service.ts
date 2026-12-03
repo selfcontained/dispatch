@@ -1,12 +1,12 @@
 import {
   attachAuthenticatedRunner,
   type OperationPeer,
-} from "../../runners/enrolled/operation-peer.js";
-import { withSessionPeer } from "../../runners/enrolled/connection.js";
+} from "./operation-peer.js";
+import { withSessionPeer } from "./connection.js";
 import {
   openOperationChannel,
   type OperationConnection,
-} from "../../runners/enrolled/connection.js";
+} from "./connection.js";
 import type { SessionFileSource } from "../../files/session-file-blob.js";
 import {
   runnerIdFromWire,
@@ -25,17 +25,17 @@ import {
   type EngineInventoryEntry,
   type EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
-import { projectRepositoryUrl } from "./repository.js";
+import { projectRepositoryUrl } from "../../agents/remote/repository.js";
 import { X509Certificate } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { connect as connectTcp, isIP, type Socket } from "node:net";
-import { advertisedHost } from "./advertised-host.js";
-export { advertisedHost } from "./advertised-host.js";
+import { advertisedHost } from "../../agents/remote/advertised-host.js";
+export { advertisedHost } from "../../agents/remote/advertised-host.js";
 import { Writable } from "node:stream";
 import { createServer, type Server, type TLSSocket } from "node:tls";
-import { receiveEnrollmentRequest } from "../../runners/enrolled/enrollment.js";
-import { RunnerUnavailable } from "./errors.js";
+import { receiveEnrollmentRequest } from "./enrollment.js";
+import { RunnerUnavailable } from "../../agents/remote/errors.js";
 import type { Pool } from "pg";
 import type { FastifyBaseLogger } from "fastify";
 import {
@@ -61,22 +61,22 @@ import {
   formatHost,
   pairingCommand,
   validRunnerName,
-} from "./enrollment-commands.js";
+} from "../../agents/remote/enrollment-commands.js";
 import {
   ConnectRequestInvalid,
   PairingRejected,
   RunnerNameTaken,
   RunnerRegistry,
   type Registration,
-} from "../../runners/registrations.js";
+} from "../registrations.js";
 import { resolveRunnerUpdatePath } from "@dispatch/runner-protocol/update-format";
-import { publicKeyPin } from "./certificate-authority.js";
+import { publicKeyPin } from "../../agents/remote/certificate-authority.js";
 export {
   RunnerUnavailable,
   RunnerHostGone,
   RunnerUpdateFenced,
   RunnerAcknowledgementLost,
-} from "./errors.js";
+} from "../../agents/remote/errors.js";
 
 export type EnrollmentOptions = {
   registry: RunnerRegistry;
@@ -115,29 +115,18 @@ export type RunnerSummary = {
   actions?: Array<"rename" | "revoke">;
 };
 
-export class RunnerCapabilityUnavailable extends Error {}
-
-/**
- * A resume opened another session and its host was stopped. The host saved
- * that session, so launching again would be refused the same way.
- */
-export class RunnerResumeRefused extends Error {}
-
-export class RunnerRevoked extends RunnerUnavailable {
-  static readonly reason =
-    "The runner registration was revoked. Dispatch no longer has access to this session.";
-  constructor() {
-    super(RunnerRevoked.reason);
-  }
-}
-export class RunnerRequestError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
+export {
+  RunnerCapabilityUnavailable,
+  RunnerResumeRefused,
+  RunnerRevoked,
+  RunnerRequestError,
+} from "../errors.js";
+import {
+  RunnerCapabilityUnavailable,
+  RunnerResumeRefused,
+  RunnerRevoked,
+  RunnerRequestError,
+} from "../errors.js";
 
 type Gate = {
   /** Runner component of placements: the registration id (or legacy id). */

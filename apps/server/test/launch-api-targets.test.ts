@@ -9,7 +9,7 @@ it("keeps a runner PR URL accepted through the create API", async () => {
   const createAgent = vi.fn(async () => ({ id: "fixture-agent" }));
   await registerAgentCrudRoutes(app, {
     pool: { query: async () => ({ rows: [] }) },
-    agentManager: { createAgent },
+    agentManager: { createAgent, checkoutReadRunners: () => ({}) },
     withStreamFlag: (agent: unknown) => agent,
     publishUiEvent: vi.fn(),
     handleAgentError: (_reply: unknown, error: unknown) => {

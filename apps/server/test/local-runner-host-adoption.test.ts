@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { DriverEvent } from "@dispatch/runner/host/driver";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
 import { readLocalSession } from "../src/runners/local.js";
@@ -315,7 +315,7 @@ describe("local hosts tracked by the runner child", () => {
       script,
       `
       import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
-      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "../src/agents/acp/runtime.ts")).href)};
+      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
       const runner = startTestLocalRunner(${JSON.stringify(stateRoot)});
       await runner.ready();
       const runtime = createAcpRuntime({

@@ -24,7 +24,7 @@ import {
   iconTarget,
   readAgentIcon,
 } from "../src/agents/checkout-icon.js";
-import { sessionRunner } from "../src/agents/checkout-runner.js";
+import { sessionRunner } from "./helpers/checkout-runner.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { detectRepoIcon } from "../../../packages/runner/src/workload/shared/repo-icon.js";
 
@@ -182,7 +182,7 @@ describe("agent icon through the runner", () => {
         cwd: worktree,
         worktreePath: worktree,
         workspacePath: null,
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         launchCwd: dir,
       };
       // The route's base directory for this agent, as main computes it.

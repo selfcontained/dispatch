@@ -1554,7 +1554,7 @@ describe("runner session supervision", () => {
           parentAgentId: agentId,
           fullAccess: false,
         }),
-        permitsRemoteAgentMcp: () => active,
+        permitsRunnerAgentMcp: () => active,
       },
       jobService: { getActiveRunForAgent: async () => null },
       templateService: { addTemplate },

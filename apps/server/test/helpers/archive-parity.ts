@@ -36,7 +36,7 @@ import {
   controllerPlacement,
   placementForRunner,
 } from "../../src/runners/placement.js";
-import type { ArchiveDeps } from "../../src/agents/archive.js";
+import type { ArchiveDeps } from "./archive.js";
 import type {
   AgentRecord,
   WorktreeCleanupMode,
@@ -307,7 +307,7 @@ export async function archiveParityHarness() {
         placement:
           kind === "runner"
             ? placementForRunner("parity-runner")
-            : controllerPlacement,
+            : controllerPlacement(),
         cwd: dir,
         worktreePath: dir,
         worktreeBranch: branch,
@@ -356,7 +356,7 @@ export async function archiveParityHarness() {
           stop: async () => {
             await runner.call("session.stop", { session, force: true });
           },
-          clearRemoteState: async () => {},
+          clearDeliveryState: async () => {},
         },
         ...(kind === "runner"
           ? { remote }

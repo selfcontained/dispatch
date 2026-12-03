@@ -1,3 +1,4 @@
+import { managerFixture } from "./helpers/agent-manager.js";
 import {
   chmod,
   mkdir,
@@ -13,7 +14,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { admitLaunch } from "../src/agents/launch-admission.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import { resolvePath } from "./helpers/workspace-paths.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 import {
@@ -108,21 +109,22 @@ async function checkAdmission(
   input = {
     ...input,
     placement:
-      input.cwd === folder ? controllerPlacement : placementForRunner("test"),
+      input.cwd === folder ? controllerPlacement() : placementForRunner("test"),
   };
   const owner = {
     id: ownerId,
     cwd: flags.ownerCwd ?? input.cwd,
     placement:
       (flags.ownerCwd ?? input.cwd) === folder
-        ? controllerPlacement
+        ? controllerPlacement()
         : placementForRunner("test"),
     projectId,
     fullAccess: false,
   };
-  const manager = Object.assign(Object.create(AgentManager.prototype), {
+  const manager = managerFixture({
     getAgent: vi.fn(async (id) => (id === owner.id ? owner : null)),
     remote: {
+      connectionEpoch: () => ((flags.available ?? true) ? 1 : undefined),
       available: () => flags.available ?? true,
     },
     config: { agentRuntime: "acp" },
@@ -376,9 +378,10 @@ describe("launch_agent's folder from a runner caller (D7)", () => {
       fullAccess: false,
     };
     const admitted = new Error("admitted");
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       getAgent: vi.fn(async (id) => (id === ownerId ? launcher : null)),
       remote: {
+        connectionEpoch: () => 1,
         available: () => true,
         isManagedWorkspace: () => true,
         supportsPreparedLaunch: () => true,

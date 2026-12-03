@@ -1,9 +1,6 @@
 import { placementForRunner } from "../src/runners/placement.js";
 import { describe, expect, it, vi } from "vitest";
-import {
-  readAgentStats,
-  readAgentView,
-} from "../src/agents/checkout-runner.js";
+import { readAgentStats, readAgentView } from "./helpers/checkout-runner.js";
 import {
   agentComparisonBase,
   type ComparisonBaseAgent,
@@ -11,7 +8,7 @@ import {
   type LaunchCheckout,
 } from "../src/agents/effective-base.js";
 import { recordedDiffDirectory as agentDiffPath } from "../src/agents/workspace-target.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 
 const LOCAL = {
   cwd: "/repo/.dispatch/worktrees/a",

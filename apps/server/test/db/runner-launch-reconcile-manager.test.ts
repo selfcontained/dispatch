@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../../src/runners/placement.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   enrolledTarget,
@@ -32,7 +33,7 @@ import {
   vi,
 } from "vitest";
 
-import type { RemoteRunnerService } from "../../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
 import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
@@ -68,11 +69,11 @@ vi.mock(
 );
 
 const { AgentManager: HostAgentManager } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager);
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { RunnerUpdateFenced, RunnerUnavailable } =
-  await import("../../src/agents/remote/service.js");
+  await import("../../src/runners/enrolled/service.js");
 const { RunnerUpdateHolds, fileRunnerHoldStore } =
   await import("../../src/agents/remote/update-hold.js");
 
@@ -222,7 +223,7 @@ afterEach(async () => {
 });
 
 describe("launch IDs", () => {
-  it("sends one ID per runner attempt, keeps it while held, and none for a local agent", async () => {
+  it("sends one ID per attempt on every runner and keeps it while held", async () => {
     const holds = await openHolds();
     const runtime = spyRuntime();
     const manager = managerOn(holds, runtime);
@@ -238,9 +239,7 @@ describe("launch IDs", () => {
     expect(launchIdsFor(runtime, other.id)).toHaveLength(1);
     expect(launchIdsFor(runtime, other.id)[0]).toMatch(UUID);
     expect(launchesFor(runtime, local.id)).toHaveLength(1);
-    expect(launchesFor(runtime, local.id)[0]![0]).not.toHaveProperty(
-      "launchId"
-    );
+    expect(launchIdsFor(runtime, local.id)[0]).toMatch(UUID);
 
     await holds.release("r1", ATTEMPT, "committed");
     await work.get(holds)!.settled();
@@ -363,12 +362,15 @@ describe("a launch released before a controller restart", () => {
     });
     const polledAgain = Promise.withResolvers<void>();
     let polls = 0;
-    vi.mocked(remote.available).mockImplementation(() => {
-      if (++polls === 2) polledAgain.resolve();
-      return peer.online;
-    });
+    const polling = vi
+      .spyOn(remote, "connectionEpoch")
+      .mockImplementation(() => {
+        if (++polls === 2) polledAgain.resolve();
+        return peer.online ? 1 : undefined;
+      });
     holds.start();
     await polledAgain.promise;
+    polling.mockRestore();
     expect(launchesFor(runtime, agent.id)).toHaveLength(0);
     peer.online = true;
     await work.get(holds)!.settled();
@@ -490,7 +492,7 @@ describe("durable agent stop", () => {
       expect(restarted.retryStop).toHaveBeenCalledExactlyOnceWith(
         agent.id,
         true,
-        target,
+        target ?? defaultRunnerId(),
         ATTEMPT
       );
       expect(restarted.stop).not.toHaveBeenCalled();

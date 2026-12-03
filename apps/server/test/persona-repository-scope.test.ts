@@ -92,13 +92,14 @@ describe("launchPersonaScope (D7)", () => {
   it("reads a folder only on the controller's runner, as main", () => {
     expect(
       launchPersonaScope(manager, {
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         cwd: "/work",
         repository: "https://example.com/o/r",
         source: "workspace",
       })
     ).toEqual({
       kind: "folder",
+      placement: { runner: "local" },
       cwd: "/work",
       source: "workspace",
       runners: expect.any(Function),
@@ -113,7 +114,7 @@ describe("launchPersonaScope (D7)", () => {
       checkoutReadRunners: vi.fn(() => ({ child: () => ({ call }) })),
     } as never;
     const scope = launchPersonaScope(runners, {
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       cwd: "",
       repository: async () => "https://github.com/o/r",
     });
@@ -132,7 +133,7 @@ describe("launchPersonaScope (D7)", () => {
     for (const target of [{ cwd: "/work" }, { projectRoot: "/project" }])
       expect(
         launchPersonaScope(manager, {
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
           repository: "https://example.com/o/r",
           ...target,
         }).kind

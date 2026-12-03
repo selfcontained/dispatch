@@ -13,9 +13,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PromptImage } from "../src/agents/acp/prompt-source.js";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { scriptedHost } from "./runner-update-hold-fixtures.js";
-import { RunnerUpdateFenced } from "../src/agents/remote/service.js";
+import { RunnerUpdateFenced } from "../src/runners/enrolled/service.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,

@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../src/runners/placement.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
 
@@ -161,7 +162,7 @@ describe("runner control API", () => {
     expect(listed.json()).toMatchObject({
       runners: [
         {
-          id: "local",
+          id: defaultRunnerId(),
           name: "Local",
           status: "online",
           health: expect.objectContaining({

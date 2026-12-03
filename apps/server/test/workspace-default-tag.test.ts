@@ -26,7 +26,7 @@ it("preserves main's shorthand lookup when main is a tag and feature is the only
     );
     git("tag", "main");
     const runner = runnerDirectory(testCheckoutRunners()).for(
-      controllerPlacement
+      controllerPlacement()
     );
     const result = await runner.call("git.defaultBranch", {
       target: { path: pathFromWire(dir) },

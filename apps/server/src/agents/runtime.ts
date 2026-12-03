@@ -233,7 +233,7 @@ export type AgentRuntime = {
   /** Remove the agent's state directory (archive). */
   discard(agentId: string): Promise<void>;
   /** Clear Dispatch-side delivery state after stopping a remote host. */
-  clearRemoteState?(agentId: string): Promise<void>;
+  clearDeliveryState?(agentId: string): Promise<void>;
 };
 
 export function createAgentRuntime(
@@ -247,10 +247,9 @@ export function createAgentRuntime(
     | "remoteInbox"
     | "recoverRemoteEvent"
     | "classifySteering"
-    | "remote"
+    | "runners"
     | "holds"
     | "placement"
-    | "localRunner"
     | "recordLaunch"
     | "sessionOwner"
   >

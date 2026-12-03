@@ -1,3 +1,4 @@
+import { managerFixture } from "./helpers/agent-manager.js";
 import { expect, it } from "vitest";
 import { repositoryRecord } from "../src/runners/repository-identity.js";
 import {
@@ -10,8 +11,8 @@ it("preserves main local repository object and serialized bytes", () => {
     url: "https://EXAMPLE.com:443/org/../repo.git",
     checkout: { kind: "default" },
   };
-  expect(repositoryRecord(controllerPlacement, raw)).toBe(raw);
-  expect(JSON.stringify(repositoryRecord(controllerPlacement, raw))).toBe(
+  expect(repositoryRecord(controllerPlacement(), raw)).toBe(raw);
+  expect(JSON.stringify(repositoryRecord(controllerPlacement(), raw))).toBe(
     JSON.stringify(raw)
   );
 });
@@ -37,12 +38,12 @@ it.each([
 ])(
   "writes identity at the actual manager insert boundary for %s",
   async (runner, key) => {
-    const { AgentManager } = await import("../src/agents/manager.js");
+    const { AgentManager } = await import("./helpers/agent-manager.js");
     const { vi } = await import("vitest");
     const query = vi.fn(async (_sql: string, _params: unknown[]) => ({
       rows: [],
     }));
-    const manager = Object.assign(Object.create(AgentManager.prototype), {
+    const manager = managerFixture({
       pool: { query },
     });
     const repository = {

@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { AgentManager } from "../agents/manager.js";
 import type { StreamService } from "../chat/service.js";
 import type { loadConfig } from "../config.js";
-import type { LocalRunnerFence } from "../runners/local.js";
+import type { RunnerWriterFence } from "../runners/lifecycle.js";
 import { resolveConfiguredPath } from "../shared/lib/resolve-tilde.js";
 import { stateDir, statePath } from "../state-dir.js";
 import {
@@ -35,7 +35,7 @@ export function createUpdateRecoveryRuntime(deps: {
   stopWriters(): Promise<void>;
   shutdown(code: number): Promise<void>;
   /** The local runner child, once started (none in processes that run none). */
-  localRunner?: () => LocalRunnerFence | undefined;
+  runnerWriters?: () => RunnerWriterFence | undefined;
   env?: NodeJS.ProcessEnv;
 }) {
   const {
@@ -132,7 +132,7 @@ export function createUpdateRecoveryRuntime(deps: {
     }
     // Busy checks read through the child: one that is unavailable or does
     // not answer could be writing, so it defers like a busy one.
-    const runner = deps.localRunner?.();
+    const runner = deps.runnerWriters?.();
     if (runner) {
       const activity = await runner.activity();
       if (activity !== "idle")
@@ -188,21 +188,21 @@ export function createUpdateRecoveryRuntime(deps: {
         agentId,
       }));
     },
-    runnerFence: deps.localRunner && {
+    runnerFence: deps.runnerWriters && {
       freeze: async () => {
-        const runner = deps.localRunner?.();
+        const runner = deps.runnerWriters?.();
         if (!runner) throw new Error("The local runner is not running");
         await runner.freeze();
       },
-      thaw: async () => deps.localRunner?.()?.thaw(),
+      thaw: async () => deps.runnerWriters?.()?.thaw(),
     },
     probeDatabase: () => probeDatabase(pool),
     boundary: async () => {
       const liveHosts = await agentManager.listHostedAgentIds();
       // A fresh answer from the frozen child; anything else is not an empty
       // list, so the boundary reports a live writer.
-      if (deps.localRunner) {
-        const runner = deps.localRunner();
+      if (deps.runnerWriters) {
+        const runner = deps.runnerWriters();
         try {
           if (!runner) throw new Error("The local runner is not running");
           const sessions = await runner.frozenSessions();
@@ -274,7 +274,7 @@ export function createUpdateRecoveryRuntime(deps: {
       }
     },
     /** The local runner starts frozen in probation, until the commit's restart. */
-    localRunnerStartsFrozen(): boolean {
+    writersStartFrozen(): boolean {
       return maintenance.mode === "probation";
     },
     async restoreAgents() {

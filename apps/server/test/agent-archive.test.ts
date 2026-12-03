@@ -5,8 +5,8 @@ import {
   beginArchive,
   executeArchive,
   deleteAgentDirect,
-} from "../src/agents/archive.js";
-import type { ArchiveDeps } from "../src/agents/archive.js";
+} from "./helpers/archive.js";
+import type { ArchiveDeps } from "./helpers/archive.js";
 import { AgentError } from "../src/agents/errors.js";
 import {
   createInertRuntime,
@@ -121,7 +121,7 @@ const makeAgent = (
   type: "claude",
   role: "standard",
   status: "stopped",
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
   cwd: "/tmp",
   worktreePath: null,
   worktreeBranch: null,
@@ -154,7 +154,7 @@ const makeRuntime = (overrides: Partial<AgentRuntime> = {}): AgentRuntime => ({
   ...createInertRuntime(),
   stop: vi.fn().mockResolvedValue(undefined),
   discard: vi.fn().mockResolvedValue(undefined),
-  clearRemoteState: vi.fn().mockResolvedValue(undefined),
+  clearDeliveryState: vi.fn().mockResolvedValue(undefined),
   ...overrides,
 });
 
@@ -642,7 +642,7 @@ describe("executeArchive", () => {
       expect(runtime.stop).toHaveBeenCalledWith("a1", true);
       expect(settleStream).toHaveBeenCalledWith("a1");
       expect(runtime.discard).not.toHaveBeenCalled();
-      expect(runtime.clearRemoteState).toHaveBeenCalledWith("a1");
+      expect(runtime.clearDeliveryState).toHaveBeenCalledWith("a1");
     });
 
     it("continues the archive when stopping the host fails", async () => {
@@ -682,7 +682,7 @@ describe("executeArchive", () => {
         "stop",
         agent,
         expect.anything(),
-        { remote: undefined, child: deps.localRunnerChild },
+        expect.objectContaining({ for: expect.any(Function) }),
         undefined
       );
     });
@@ -1474,14 +1474,14 @@ describe("deleteAgentDirect", () => {
     expect(runtime.stop).toHaveBeenCalledWith("a1", true);
     expect(deps.settleStream).toHaveBeenCalledWith("a1");
     expect(runtime.discard).not.toHaveBeenCalled();
-    expect(runtime.clearRemoteState).toHaveBeenCalledWith("a1");
+    expect(runtime.clearDeliveryState).toHaveBeenCalledWith("a1");
     expect(runLifecycleHook).toHaveBeenCalled();
     const statuses = pool.query.mock.calls
       .map(([sql]: [string]) => sql)
       .filter((sql: unknown) => typeof sql === "string");
-    expect(statuses.some((sql: string) => sql.includes("'stopped'"))).toBe(
-      false
-    );
+    expect(
+      statuses.some((sql: string) => /SET\s+status\s*=\s*'stopped'/i.test(sql))
+    ).toBe(false);
   });
 
   it("continues deletion even if the host teardown fails", async () => {
@@ -1673,4 +1673,71 @@ it("archives an offline managed session with pending cleanup recorded in the sam
     ["remote", true]
   );
   expect(onComplete).toHaveBeenCalledWith(["remote"]);
+});
+
+describe("stop hooks across stop and archive", () => {
+  it.each([
+    ["built-in", false],
+    ["built-in", true],
+    ["enrolled", false],
+    ["enrolled", true],
+  ] as const)(
+    "runs once for %s (stopped first=%s)",
+    async (kind, stoppedFirst) => {
+      vi.mocked(runLifecycleHook).mockClear();
+      const placement =
+        kind === "built-in"
+          ? controllerPlacement()
+          : placementForRunner("enrolled-fixture");
+      const agent = makeAgent("once", { status: "running", placement });
+      let hookRequired = true;
+      const pool = makePool(async (sql) => {
+        if (isArchiveClaim(sql)) {
+          hookRequired = agent.status !== "stopped";
+          agent.status = "archiving";
+          return { rows: [{ id: agent.id }], rowCount: 1 };
+        }
+        if (String(sql).includes('AS "repositorySource"'))
+          return {
+            rows: [
+              {
+                repositorySource: false,
+                preparationPending: false,
+                repositoryBranchCreated: false,
+                stopHookRequired: hookRequired,
+              },
+            ],
+            rowCount: 1,
+          };
+        return { rows: [], rowCount: 0 };
+      });
+      const deps = makeDeps({
+        pool: pool as never,
+        getRequiredAgent: vi.fn(async () => agent),
+        getAgent: vi.fn(async () => agent),
+      });
+      if (kind === "enrolled") {
+        const child = deps.localRunnerChild!()!;
+        deps.remote = {
+          call: async (_id: string, op: any, input: any) =>
+            child.call(op, input),
+          available: () => true,
+        } as never;
+      }
+      if (stoppedFirst) {
+        await runLifecycleHook("stop", agent, deps.logger, {});
+        agent.status = "stopped";
+      }
+      await beginArchive(deps, agent.id);
+      const callbacks = makeCallbacks();
+      await executeArchive(deps, agent.id, callbacks);
+      expect(callbacks.onError).not.toHaveBeenCalled();
+      expect(deps.runtime.stop).toHaveBeenCalledWith(agent.id, true);
+      expect(
+        vi
+          .mocked(runLifecycleHook)
+          .mock.calls.filter(([hook]) => hook === "stop")
+      ).toHaveLength(1);
+    }
+  );
 });

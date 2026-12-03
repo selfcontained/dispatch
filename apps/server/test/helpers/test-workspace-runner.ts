@@ -12,7 +12,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
 import { BindingStore } from "../../../../packages/runner/src/local/bindings.js";
-import type { AgentManager } from "../../src/agents/manager.js";
+import type { AgentManager } from "./agent-manager.js";
 import { checkoutWorkload } from "./checkout-workload.js";
 import { workspaceWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";

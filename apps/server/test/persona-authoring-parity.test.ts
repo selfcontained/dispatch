@@ -52,7 +52,7 @@ function checkoutFiles(root: string): PersonaFiles {
     cwd: root,
     worktreePath: null,
     workspacePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   } as never;
   return sessionPersonaFiles(
     {

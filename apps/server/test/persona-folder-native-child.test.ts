@@ -51,12 +51,12 @@ it.each(["checkout.list", "checkout.read"] as const)(
         { wait: true, signal: AbortSignal.timeout(5000) }
       );
       const expected = await runnerDirectory({ child: () => healthy.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never);
 
       await expect(
         runnerDirectory({})
-          .for(controllerPlacement)
+          .for(controllerPlacement())
           .call(op, request as never)
       ).rejects.toMatchObject({ code: "unavailable" });
 
@@ -74,7 +74,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       const child = interrupted;
       const sent = vi.spyOn(child.session, "call");
       const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never, { signal: AbortSignal.timeout(5000) });
       await vi.waitFor(
         async () => expect(await readFile(marker, "utf8")).toBe(op + "\n"),
@@ -93,7 +93,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       );
       expect(
         await runnerDirectory({ child: () => interrupted!.session })
-          .for(controllerPlacement)
+          .for(controllerPlacement())
           .call(op, request as never)
       ).toEqual(expected);
 
@@ -179,7 +179,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
             };
       let settled = false;
       const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never)
         .finally(() => {
           settled = true;
@@ -247,7 +247,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
               maxBytes: null,
             };
       const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request as never, { signal: controller.signal });
       const rejected = expect(pending).rejects.toMatchObject({
         code: "cancelled",
@@ -284,7 +284,7 @@ it("preserves a FIFO's bytes while the child's read waits for its writer", async
       { wait: true, signal: AbortSignal.timeout(5000) }
     );
     const pending = runnerDirectory({ child: () => child.session })
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("checkout.read", {
         target: { path: pathFromWire(root) },
         path: "a.md",

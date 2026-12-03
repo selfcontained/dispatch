@@ -11,12 +11,12 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
   RunnerUpdateFenced,
-} from "../src/agents/remote/service.js";
+} from "../src/runners/enrolled/service.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,

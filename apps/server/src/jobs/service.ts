@@ -1,5 +1,6 @@
+import { defaultRunnerId } from "../runners/placement.js";
 import {
-  controllerPlacement,
+  defaultRunnerPlacement,
   runnerIdForPlacement,
 } from "../runners/placement.js";
 import {
@@ -8,7 +9,11 @@ import {
   sameRunner,
 } from "@dispatch/runner-protocol/contract";
 import path from "node:path";
-import { runnerDirectory } from "../runners/directory.js";
+import {
+  runnerDirectory,
+  supportsDirectory,
+  type CheckoutCommandRunners,
+} from "../runners/directory.js";
 import {
   PROJECT_IDENTITY_SQL,
   repositoryKey,
@@ -61,11 +66,7 @@ import {
   type JobWithLatestRun,
   type RunJobResult,
 } from "./store.js";
-import {
-  TemplateStore,
-  substituteArgs,
-  type TemplateRecord,
-} from "../templates/store.js";
+import { TemplateStore, substituteArgs } from "../templates/store.js";
 import { templateWorktreeConfig } from "../templates/worktree-config.js";
 import { assertAccessCeiling } from "../shared/access-ceiling.js";
 import {
@@ -170,7 +171,7 @@ export class JobService {
   async getJobByName(
     directory: string,
     name: string,
-    runner = "local"
+    runner = defaultRunnerId()
   ): Promise<JobRecord | null> {
     return this.store.getJobByDirectoryAndName(directory, name, runner);
   }
@@ -712,7 +713,11 @@ export class JobService {
   ): Promise<JobRecord> {
     input = {
       ...input,
-      directory: normalizeJobDirectory(input.directory, input),
+      directory: normalizeJobDirectory(
+        input.directory,
+        input,
+        this.agentManager.checkoutReadRunners()
+      ),
     };
     if (input.agentType === "opencode") input = { ...input, fullAccess: true };
     assertAccessCeiling(input.fullAccess ?? false, callerFullAccess);
@@ -895,7 +900,11 @@ export class JobService {
     const requestedDirectory =
       input.directory === undefined
         ? previousDirectory
-        : normalizeJobDirectory(input.directory, { ...input, projectId });
+        : normalizeJobDirectory(
+            input.directory,
+            { ...input, projectId },
+            this.agentManager.checkoutReadRunners()
+          );
     const previousTarget = backingTemplate ?? existing;
     const target = resolveSavedTarget(requestedDirectory, {
       ...input,
@@ -1660,12 +1669,13 @@ function normalizeNullableString(
 
 function normalizeJobDirectory(
   directory: string,
-  target: { runner?: string; projectId?: string | null }
+  target: { runner?: string; projectId?: string | null },
+  runners: CheckoutCommandRunners
 ): string {
   if (
-    !sameRunner(
-      requestedRunnerPlacement(target) ?? controllerPlacement,
-      controllerPlacement
+    !supportsDirectory(
+      requestedRunnerPlacement(target) ?? defaultRunnerPlacement(),
+      runners
     )
   )
     return "";

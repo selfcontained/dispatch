@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EngineManager } from "../src/agents/remote/engine-manager.js";
 
-import { RemoteRunnerService } from "../src/agents/remote/service.js";
+import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 
 const scope = { runnerId: "rnr_one" } as const;
 const claude: EngineInventoryEntry = {

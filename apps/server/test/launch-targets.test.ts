@@ -191,7 +191,7 @@ async function setup(
       getAgent: async (id: string) => ({
         id,
         placement: id.startsWith("controller")
-          ? controllerPlacement
+          ? controllerPlacement()
           : placementForRunner(id === "missing-target" ? "missing" : "fixture"),
         cwd: id.startsWith("controller") ? "/cwd" : "/srv/fixture/checkout",
         projectId: id === "unscoped" ? null : "project",
@@ -209,13 +209,13 @@ async function setup(
         connection,
         describe: () => ({
           capabilities: {
-            sources: sameRunner(placement, controllerPlacement)
+            sources: sameRunner(placement, controllerPlacement())
               ? localSources
               : runnerSources,
           },
         }),
         settings: {
-          modelReports: sameRunner(placement, controllerPlacement)
+          modelReports: sameRunner(placement, controllerPlacement())
             ? "availability"
             : "history",
         },
@@ -475,7 +475,7 @@ it("offers Local repository search and reads repository-only branches without a 
   expect(data.directory).toBe("");
   expect(data.defaults.baseBranch).toBe("");
   expect((await get(data.branchesUrl)).statusCode).toBe(200);
-  expect(branches).toHaveBeenCalledWith(controllerPlacement, "git.branches", {
+  expect(branches).toHaveBeenCalledWith(controllerPlacement(), "git.branches", {
     target: { repository: "https://github.com/fixture/repo" },
   });
 });
@@ -601,7 +601,12 @@ describe("project repository lookup", () => {
               status: options.remoteStatus ?? "online",
               repositoryPicker: true,
             },
-            { id: "local", name: "Local", repositoryPicker: true },
+            {
+              id: "local",
+              name: "Local",
+              repositoryPicker: true,
+              isDefault: true,
+            },
           ] as never,
         for: (placement) =>
           ({
@@ -611,7 +616,9 @@ describe("project repository lookup", () => {
             settings: {},
             call: (op: string) =>
               call(
-                sameRunner(placement, controllerPlacement) ? "local" : "remote",
+                sameRunner(placement, controllerPlacement())
+                  ? "local"
+                  : "remote",
                 op
               ),
           }) as never,
@@ -623,7 +630,7 @@ describe("project repository lookup", () => {
     return { response, call };
   }
 
-  it("prefers Local regardless of directory ordering", async () => {
+  it("prefers the selected default regardless of directory ordering", async () => {
     const { response, call } = await lookup();
     expect(response.statusCode).toBe(200);
     expect(response.json().repositories[0].name).toBe("local/repo");

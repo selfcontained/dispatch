@@ -33,7 +33,7 @@ import { workspaceHandlers } from "../../../../packages/runner/src/core/workspac
 import { createInertRuntime } from "../../src/agents/runtime.js";
 import type { AgentRuntime } from "../../src/agents/runtime.js";
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager } = await import("../helpers/agent-manager.js");
 const { checkoutWorkload, workspaceWorkload } =
   await import("../helpers/checkout-workload.js");
 

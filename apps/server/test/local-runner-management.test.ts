@@ -10,8 +10,8 @@ it("lists Local's management capabilities without enrollment, offline until the 
     id: "local",
     status: "offline",
     engineScope: { runnerId: "local" },
-    githubManagement: true,
-    engineManagement: true,
+    githubManagement: false,
+    engineManagement: false,
     repositoryPicker: true,
   });
   for (const key of [

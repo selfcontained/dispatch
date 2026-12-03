@@ -20,7 +20,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
-import { inspectAgentCheckout } from "../src/agents/checkout-runner.js";
+import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
@@ -40,7 +40,7 @@ const agent = (workspacePath: string | null = null) =>
     cwd: repo,
     worktreePath: null,
     workspacePath,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   }) as unknown as AgentRecord;
 
 /** Main: the agent's own folder, read in process. */

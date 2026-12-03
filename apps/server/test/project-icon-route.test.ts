@@ -13,8 +13,8 @@ import path from "node:path";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { AgentManager } from "../src/agents/manager.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   controllerPlacement,
@@ -377,7 +377,7 @@ describe("GET /api/v1/agents/:id/repo-icon: the icon cache key", () => {
       gitContext: null,
       baseBranch: null,
       projectId,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     });
     return id;
   }

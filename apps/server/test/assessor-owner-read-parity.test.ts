@@ -18,7 +18,7 @@ import {
   controllerPlacement,
   placementForRunner,
 } from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   ownedCheckoutFixture,
@@ -90,7 +90,7 @@ it.each(
     const placement =
       mode === "enrolled"
         ? placementForRunner("rnr_assessor")
-        : controllerPlacement;
+        : controllerPlacement();
     const remote = {
       call(
         _runner: string,
@@ -220,9 +220,9 @@ it("keeps main's consuming FIFO map instead of the old enrolled empty assessment
       cwd: home,
       worktreePath: null,
       workspacePath: null,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     }
-  ).for(controllerPlacement);
+  ).for(controllerPlacement());
   const target = {
     session: sessionFromWire("fifo"),
     checkout: "owned" as const,

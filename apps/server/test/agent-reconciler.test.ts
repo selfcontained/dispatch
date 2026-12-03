@@ -1,4 +1,4 @@
-import { RunnerRevoked } from "../src/agents/remote/service.js";
+import { RunnerRevoked } from "../src/runners/enrolled/service.js";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -503,9 +503,10 @@ describe("cleanupOrphanedHosts", () => {
     const runtime = makeRuntime({
       retryStop,
       listSessions: async (placement) => ({
-        sessions: placement
-          ? [host("agt_remote", "remote-launch")]
-          : [host("agt_local", "local-launch")],
+        sessions:
+          placement === enrolled
+            ? [host("agt_remote", "remote-launch")]
+            : [host("agt_local", "local-launch")],
       }),
     });
     const { reconciler, pool } = setup({
@@ -523,7 +524,7 @@ describe("cleanupOrphanedHosts", () => {
     expect(retryStop).toHaveBeenCalledWith(
       "agt_local",
       true,
-      null,
+      "local",
       "local-launch",
       true
     );

@@ -1,8 +1,9 @@
-import { sameRunner } from "@dispatch/runner-protocol/contract";
 import {
-  controllerPlacement,
-  runnerIdForPlacement,
+  defaultRunnerId,
+  defaultRunnerPlacement,
 } from "../runners/placement.js";
+import { sameRunner } from "@dispatch/runner-protocol/contract";
+import { runnerIdForPlacement } from "../runners/placement.js";
 import {
   resolveSavedTarget,
   savedLaunchTarget,
@@ -34,7 +35,6 @@ import {
 } from "../shared/agent-models.js";
 import {
   TemplateStore,
-  parseTemplateArgs,
   type AddTemplateInput,
   type TemplateRecord,
 } from "./store.js";
@@ -337,7 +337,7 @@ export class TemplateService {
   async getTemplateByName(
     directory: string,
     name: string,
-    runner = "local"
+    runner = defaultRunnerId()
   ): Promise<TemplateRecord | null> {
     return await this.store.getTemplateByDirectoryAndName(
       directory,
@@ -364,7 +364,7 @@ export class TemplateService {
           stored,
           input,
           input.directory && input.directory !== stored.directory
-            ? controllerPlacement
+            ? defaultRunnerPlacement()
             : targetPlacement(stored)
         )
       : null;
@@ -409,11 +409,7 @@ export class TemplateService {
     if (
       template.projectId &&
       input.directory &&
-      input.directory !== template.directory &&
-      sameRunner(
-        targetPlacement({ directory: input.directory }),
-        controllerPlacement
-      )
+      input.directory !== template.directory
     )
       throw new Error("Project template directory cannot be overridden.");
     const target =

@@ -9,7 +9,7 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "../src/runners/directory.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import {
   placementForRunner,
   controllerPlacement,
@@ -32,8 +32,8 @@ it("selects a workspace through the runner with main's directory, Git, and error
     cwd: home,
     workspacePath: null,
     worktreePath: null,
-    placement: controllerPlacement,
-  }).for(controllerPlacement);
+    placement: controllerPlacement(),
+  }).for(controllerPlacement());
   const select = (path: string) =>
     runner.call("workspace.select", {
       session: sessionFromWire(id),

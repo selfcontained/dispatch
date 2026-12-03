@@ -3,7 +3,6 @@ import {
   sessionFromWire,
   type CallName,
   type CallOptions,
-  type OpenName,
   type Req,
   type Res,
   type Runner,
@@ -24,7 +23,7 @@ import {
   RunnerUnavailable,
   RunnerUpdateFenced,
   type RemoteRunnerService,
-} from "../agents/remote/service.js";
+} from "./enrolled/service.js";
 
 export type SessionLaunchObservation = Awaited<
   ReturnType<typeof launchLocalSession>
@@ -46,16 +45,25 @@ export type SessionRunner = Omit<Runner, "call"> & {
   openStream: LocalSessionRunner["openStream"];
   /** Whether the transport service is configured (not whether its peer is online). */
   readonly enabled: boolean;
+  clearControllerState(agentId: string): Promise<void>;
+  beforeStop(callbacks: { detach(): void; shutdown(): void }): void;
+  readonly queuesOperations: boolean;
+  launchFailureIsHostFailure(error: unknown): boolean;
   readonly hostFrameLimit?: number;
 };
 type SessionChild = LocalSessionRunner &
   Partial<Pick<Runner, "describe" | "connection">>;
+export type RunnerSessionConnection = Omit<Runner, "call"> &
+  Pick<LocalSessionRunner, "call" | "openStream">;
+export type SessionTransport = SessionChild;
 export type SessionRunners = {
+  clearControllerState?: (agentId: string) => Promise<void>;
   child?: () => SessionChild | undefined;
   remote?: Pick<RemoteRunnerService, "available" | "call" | "openStream"> &
     Partial<
       Pick<
         RemoteRunnerService,
+        | "connectionEpoch"
         | "connectionEpoch"
         | "lastConnectionEpoch"
         | "onConnectionChange"
@@ -79,8 +87,21 @@ export function localSessionRunner(
     return current;
   };
   const runner: SessionRunner = {
-    describe: () => resolve?.()?.describe?.() ?? describe(),
+    describe,
     enabled: true,
+    get queuesOperations() {
+      return describe().capabilities.queuedOperations === true;
+    },
+    beforeStop({ detach, shutdown }) {
+      detach();
+      shutdown();
+    },
+    launchFailureIsHostFailure() {
+      return true;
+    },
+    async clearControllerState() {
+      /* This adapter owns its host state; retirement releases it. */
+    },
     connection: {
       get state() {
         return (
@@ -208,7 +229,8 @@ function sessionFailure(error: unknown): never {
 export function enrolledSessionRunner(
   service: SessionRunners["remote"],
   runnerId: string,
-  describe: () => RunnerDescription
+  describe: () => RunnerDescription,
+  clearControllerState: (agentId: string) => Promise<void> = async () => {}
 ): SessionRunner {
   const remote = () => {
     if (!service) throw new RunnerUnavailable("Remote runner is disabled.");
@@ -217,13 +239,25 @@ export function enrolledSessionRunner(
   const runner: SessionRunner = {
     describe,
     enabled: Boolean(service),
+    get queuesOperations() {
+      return describe().capabilities.queuedOperations === true;
+    },
+    beforeStop() {},
+    launchFailureIsHostFailure(error) {
+      return error instanceof RunnerHostGone;
+    },
+    clearControllerState,
     hostFrameLimit: 32 * 1024 * 1024,
     connection: {
       get state() {
         return service?.available(runnerId) ? "ready" : "unavailable";
       },
       get epoch() {
-        return service?.lastConnectionEpoch?.(runnerId) ?? 0;
+        return (
+          service?.connectionEpoch?.(runnerId) ??
+          service?.lastConnectionEpoch?.(runnerId) ??
+          0
+        );
       },
       onChange(listener) {
         return (

@@ -32,7 +32,7 @@ it.each([false, true])(
     try {
       await readyRecoveryChild(healthy);
       const expected = await runnerDirectory({ child: () => healthy.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request);
       expect(expected).toEqual({
         repositoryRoot: checkoutOnly ? null : repo,
@@ -47,7 +47,7 @@ it.each([false, true])(
       const childPid = interrupted.current()!.pid;
       const child = interrupted;
       const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement)
+        .for(controllerPlacement())
         .call(op, request, { signal: AbortSignal.timeout(5_000) });
       await vi.waitFor(
         async () => expect(await readFile(marker, "utf8")).toMatch(/^\d+$/),
@@ -57,7 +57,7 @@ it.each([false, true])(
       await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
       await expect(
         runnerDirectory({ child: () => child.session })
-          .for(controllerPlacement)
+          .for(controllerPlacement())
           .call(op, request as never)
       ).rejects.toMatchObject({ code: "unavailable" });
       await interrupted.stop();
@@ -70,7 +70,7 @@ it.each([false, true])(
       );
       expect(
         await runnerDirectory({ child: () => interrupted!.session })
-          .for(controllerPlacement)
+          .for(controllerPlacement())
           .call(op, request as never)
       ).toEqual(expected);
     } finally {

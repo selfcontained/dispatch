@@ -1,6 +1,8 @@
-import { pathFromWire, sameRunner } from "@dispatch/runner-protocol/contract";
+import { supportsDirectory } from "../runners/directory.js";
+import type { Placement } from "@dispatch/runner-protocol/contract";
+import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { listPersonas } from "../personas/resolve.js";
@@ -105,10 +107,15 @@ const PERSONAS_REQUIRED_ERROR =
 
 async function resolveOptionalWorktreeRoot(
   cwd: string,
-  manager: Pick<AgentManager, "checkoutReadRunners">
+  manager: Pick<AgentManager, "checkoutReadRunners">,
+  placement: Placement
 ): Promise<string | null> {
   try {
-    return await personaCheckoutRoot(cwd, manager.checkoutReadRunners());
+    return await personaCheckoutRoot(
+      cwd,
+      manager.checkoutReadRunners(),
+      placement
+    );
   } catch {
     return null;
   }
@@ -161,10 +168,12 @@ export async function registerPersonaRoutes(
       const project = projectId ? await deps.projects.get(projectId) : null;
       if (projectId && !project)
         return reply.code(404).send({ error: "Project not found." });
-      const placement = requestedRunnerPlacement(query) ?? controllerPlacement;
+      const placement =
+        requestedRunnerPlacement(query) ?? defaultRunnerPlacement();
       const worktreeRoot =
-        cwd && sameRunner(placement, controllerPlacement)
-          ? await resolveOptionalWorktreeRoot(cwd, deps.agentManager)
+        cwd &&
+        supportsDirectory(placement, deps.agentManager.checkoutReadRunners())
+          ? await resolveOptionalWorktreeRoot(cwd, deps.agentManager, placement)
           : null;
       const { personas, warnings, refreshing, updatedAt } = await listPersonas(
         launchPersonaScope(deps.agentManager, {
@@ -184,7 +193,7 @@ export async function registerPersonaRoutes(
         ? await hasCodeowners({
             access: (file) =>
               runnerDirectory(deps.agentManager.checkoutReadRunners())
-                .for(controllerPlacement)
+                .for(placement)
                 .call("checkout.access", {
                   target: { path: pathFromWire(worktreeRoot) },
                   path: file,

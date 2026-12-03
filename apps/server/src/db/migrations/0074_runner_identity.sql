@@ -45,6 +45,11 @@ BEGIN
   EXECUTE format('ALTER TABLE agents ALTER COLUMN runner_id SET DEFAULT %L', built_in_id);
   UPDATE pending_agent_stops SET runner_id = built_in_id WHERE runner_id IS NULL OR runner_id = 'local';
   UPDATE runner_snapshots SET runner_id = built_in_id WHERE runner_id = 'local';
+  -- A missing trigger location inherits its template; an explicit legacy target
+  -- named the built-in runner, independently of the current default selection.
+  UPDATE task_columns SET trigger = jsonb_set(trigger, '{location,runner}', to_jsonb(built_in_id))
+    WHERE jsonb_typeof(trigger->'location') = 'object'
+      AND (trigger->'location'->>'runner' IS NULL OR trigger->'location'->>'runner' = 'local');
   UPDATE templates SET location = CASE
     WHEN location IS NULL THEN jsonb_build_object('runner', built_in_id, 'path', directory)
     ELSE jsonb_set(location, '{runner}', to_jsonb(built_in_id)) END
@@ -101,3 +106,6 @@ $$;
 CREATE TRIGGER job_runs_legacy_location_insert BEFORE INSERT ON job_runs
   FOR EACH ROW EXECUTE FUNCTION fill_legacy_job_run_location();
 ALTER TABLE job_runs ALTER COLUMN location SET NOT NULL;
+
+-- Preserve the pre-claim stop state across asynchronous archive execution.
+ALTER TABLE agents ADD COLUMN archive_stop_hook_required boolean NOT NULL DEFAULT true;

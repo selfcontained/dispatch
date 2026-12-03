@@ -1,3 +1,4 @@
+import { runnerIdentities } from "../../src/runners/identity.js";
 /**
  * Test database helpers.
  *
@@ -58,6 +59,12 @@ export async function teardownTestDb(): Promise<void> {
  */
 export async function runTestMigrations(): Promise<void> {
   await runMigrations(testDatabaseUrl);
+  const identityPool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+  try {
+    await runnerIdentities.load(identityPool);
+  } finally {
+    await identityPool.end();
+  }
 }
 
 /**

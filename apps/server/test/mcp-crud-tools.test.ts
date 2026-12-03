@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../src/runners/placement.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -275,7 +276,7 @@ describe("MCP CRUD tools", () => {
         ).rows[0];
         expect(stored).toEqual({
           directory: "",
-          location: { runner: "local", projectId: id },
+          location: { runner: defaultRunnerId(), projectId: id },
         });
       }
     );
@@ -320,7 +321,10 @@ describe("MCP CRUD tools", () => {
               [own.id]
             )
           ).rows[0]
-        ).toEqual({ directory: "", location: { runner: "local", projectId } });
+        ).toEqual({
+          directory: "",
+          location: { runner: defaultRunnerId(), projectId },
+        });
         const other = await create("other", { projectId: otherId });
         expect(other.id).toBeTruthy();
         const listed = JSON.parse(
@@ -355,7 +359,7 @@ describe("MCP CRUD tools", () => {
           ).rows[0]
         ).toEqual({
           directory: "/tmp",
-          location: { runner: "local", path: "/tmp" },
+          location: { runner: defaultRunnerId(), path: "/tmp" },
         });
       }
     );

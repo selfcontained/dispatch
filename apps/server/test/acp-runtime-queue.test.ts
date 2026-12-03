@@ -27,7 +27,7 @@ import {
   COMBINE_MAX_CHARS,
   COMBINE_MAX_PROMPTS,
   createAcpRuntime,
-} from "../src/agents/acp/runtime.js";
+} from "./helpers/acp-runtime.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";
 
 const logger = {

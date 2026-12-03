@@ -60,7 +60,7 @@ function harness(grace = 60_000) {
         cwd: "/tmp",
         worktreePath: null,
         workspacePath,
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
       }
     );
   };

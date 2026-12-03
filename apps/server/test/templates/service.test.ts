@@ -1,3 +1,4 @@
+import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";
 import { beforeEach as beforeKnownCatalog } from "vitest";
 beforeKnownCatalog(teachKnownSeedCatalogs);
@@ -80,7 +81,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(buildTemplate());
@@ -98,7 +102,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
 
@@ -123,7 +130,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
 
@@ -150,7 +160,10 @@ describe("TemplateService.launchTemplate", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -180,7 +193,10 @@ describe("TemplateService.launchTemplate without a saved prompt", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -247,7 +263,10 @@ describe("TemplateService.launchTemplate model resolution", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(template);
@@ -349,7 +368,7 @@ it("duplicates persona and project configuration through the existing creation v
   const createAgent = vi.fn();
   const service = new TemplateService(
     {} as never,
-    { createAgent } as never,
+    { createAgent, checkoutReadRunners: () => testCheckoutRunners() } as never,
     { info: vi.fn() } as never
   );
   const source = buildTemplate({
@@ -397,6 +416,7 @@ it("duplicates persona and project configuration through the existing creation v
     expect(resolve).toHaveBeenCalledWith(
       {
         kind: "folder",
+        placement: { runner: "local" },
         cwd: source.directory,
         source: "catalog",
         runners: expect.any(Function),
@@ -421,7 +441,10 @@ describe("template launch effort", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -441,7 +464,10 @@ describe("template launch effort", () => {
     const createAgent = vi.fn(async () => buildAgent());
     const service = new TemplateService(
       {} as never,
-      { createAgent } as never,
+      {
+        createAgent,
+        checkoutReadRunners: () => testCheckoutRunners(),
+      } as never,
       { info: vi.fn() } as never
     );
     vi.spyOn(service.store, "getTemplate").mockResolvedValue(
@@ -499,7 +525,7 @@ it("launches a saved Local repository-only template by project without a folder"
   const createAgent = vi.fn(async () => buildAgent());
   const service = new TemplateService(
     {} as never,
-    { createAgent } as never,
+    { createAgent, checkoutReadRunners: () => testCheckoutRunners() } as never,
     { info: vi.fn() } as never
   );
   vi.spyOn(service.store, "getTemplate").mockResolvedValue({

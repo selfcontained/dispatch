@@ -47,8 +47,8 @@ type SharedRequest = {
 
 type ManagerRequest = {
   phase: "manager";
-  remote: boolean;
-  /** Runner values come from enrollment and the peer's ready flags. */
+  repositoryWorkspace: boolean;
+  /** Runner availability comes from the selected directory connection. */
   available: boolean;
   input: BindingIntent & {
     initialFiles?: readonly unknown[];
@@ -179,8 +179,9 @@ export function admitLaunch(
       return { ok: true, owner, parentId: input.parentAgentId };
     }
     case "manager": {
-      const { remote, input, available } = request;
-      if (!remote) return { ok: true, useWorktree: input.useWorktree };
+      const { repositoryWorkspace, input, available } = request;
+      if (!repositoryWorkspace)
+        return { ok: true, useWorktree: input.useWorktree };
       let repository: RepositoryTarget | undefined;
       if (input.repository !== undefined) {
         try {

@@ -1,8 +1,9 @@
+import { defaultRunnerPlacement } from "./placement.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import type { LaunchAgentInput } from "../shared/mcp/agent-launch-tools.js";
 import { runnerDirectory } from "./directory.js";
-import { controllerPlacement, placementForRunner } from "./placement.js";
+import { placementForRunner } from "./placement.js";
 
 /** Thin discovery from the same directory as the launch-target UI. */
 export async function listLaunchRunners(
@@ -27,7 +28,7 @@ export async function listLaunchRunners(
                 agent.status === "running" ||
                 agent.status === "stopping") &&
               sameRunner(
-                agent.placement ?? controllerPlacement,
+                agent.placement ?? defaultRunnerPlacement(),
                 placementForRunner(entry.id)
               )
           ).length,
@@ -67,7 +68,7 @@ export async function resolveMcpRunnerTarget(
   const placement = placementForRunner(input.runner);
   const crossRunner = !sameRunner(
     placement,
-    parent.placement ?? controllerPlacement
+    parent.placement ?? defaultRunnerPlacement()
   );
   // Folder overrides are interpreted on the caller's runner by the existing
   // launch path; reject rather than let that override the requested placement.

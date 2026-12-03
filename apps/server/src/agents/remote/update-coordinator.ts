@@ -24,9 +24,9 @@ import {
 } from "@dispatch/runner-protocol";
 import {
   RunnerRequestError,
-  type RemoteRunnerService,
+  type RunnerAdministration,
   type RunnerUpdateEvent,
-} from "./service.js";
+} from "../../runners/management.js";
 import type { RunnerHoldOutcome, RunnerUpdateHolds } from "./update-hold.js";
 import { privateStateFile } from "./update-state-file.js";
 import { compareRunnerVersions } from "@dispatch/runner-protocol/update-format";
@@ -306,7 +306,7 @@ export class RunnerUpdateIneligible extends RunnerRequestError {
 }
 
 type CoordinatorService = Pick<
-  RemoteRunnerService,
+  RunnerAdministration,
   | "activateUpdate"
   | "automaticUpdates"
   | "setAutomaticUpdates"

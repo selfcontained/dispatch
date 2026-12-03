@@ -1,3 +1,5 @@
+import { runnerIdForPlacement } from "../../src/runners/placement.js";
+import { defaultRunnerId } from "../../src/runners/placement.js";
 import {
   classifyStartError,
   withLaunchFailure,
@@ -47,7 +49,7 @@ import {
   managerEnrolledRunner,
 } from "../helpers/manager-enrolled-runner.js";
 import { placementForRunner } from "../../src/runners/placement.js";
-import type { RemoteRunnerService } from "../../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 import type {
@@ -90,7 +92,7 @@ const {
   LAUNCH_CONTEXT_RESOLVE_TIMEOUT_MS,
   LAUNCH_CONTEXT_WRITE_TIMEOUT_MS,
   UPDATE_RESUME_MESSAGE,
-} = await import("../../src/agents/manager.js");
+} = await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager, {
   recordedArchiveFixture: true,
 });
@@ -1358,8 +1360,8 @@ describe("AgentManager", () => {
         remote,
       });
       await pool.query(
-        "INSERT INTO agents(id,name,cwd,status,project_id,runner_id) VALUES ('placement-parent','Parent','/tmp','running',$1,'local')",
-        [target.projectId]
+        "INSERT INTO agents(id,name,cwd,status,project_id,runner_id) VALUES ('placement-parent','Parent','/tmp','running',$1,$2)",
+        [target.projectId, defaultRunnerId()]
       );
       const child = await manager.createAgent({
         name: "Child",
@@ -1392,7 +1394,7 @@ describe("AgentManager", () => {
         manager.createAgent({
           name: "Back",
           cwd: "/missing/remote-only-checkout",
-          placement: placementForRunner("local"),
+          placement: placementForRunner(defaultRunnerId()),
           parentAgentId: "placement-parent",
           launchedByAgentId: "placement-parent",
           useWorktree: false,
@@ -2124,7 +2126,7 @@ describe("AgentManager", () => {
         expect(stale).toHaveBeenCalledWith({
           kind,
           engine: failed!.type,
-          runnerId: "local",
+          runnerId: defaultRunnerId(),
           detail: expect.any(String),
         });
         const { rows } = await pool.query(
@@ -2132,7 +2134,7 @@ describe("AgentManager", () => {
         );
         expect(rows.at(-1)?.state.startup).toMatchObject({
           failed: message,
-          failure: { kind, engine: failed!.type, runnerId: "local" },
+          failure: { kind, engine: failed!.type, runnerId: defaultRunnerId() },
         });
       }
     );
@@ -3457,7 +3459,7 @@ describe("AgentManager", () => {
         expect(stale).toHaveBeenCalledWith({
           kind: "signed_out",
           engine: agent.type,
-          runnerId: "local",
+          runnerId: defaultRunnerId(),
           detail: "authentication_required",
         })
       );
@@ -5148,7 +5150,7 @@ describe("AgentManager", () => {
       expect(runtime.retryStop).toHaveBeenCalledExactlyOnceWith(
         agent.id,
         true,
-        null,
+        runnerIdForPlacement(agent.placement),
         launchId,
         true
       );

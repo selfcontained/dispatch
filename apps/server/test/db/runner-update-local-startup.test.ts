@@ -15,7 +15,7 @@ afterEach(async () => {
   await teardownTestDb();
 });
 
-it("starts the child before migrations without awaiting its readiness", async () => {
+it("starts the child after identity migration without awaiting its readiness", async () => {
   await setupTestDb();
   root = mkdtempSync(join(tmpdir(), "dispatch-startup-"));
   vi.stubEnv("DATABASE_URL", getTestDatabaseUrl());
@@ -30,7 +30,7 @@ it("starts the child before migrations without awaiting its readiness", async ()
   const spawn = vi.spyOn(local, "startLocalRunnerProcess");
   const migrate = migration.runMigrations;
   vi.spyOn(migration, "runMigrations").mockImplementation(async (...args) => {
-    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn).not.toHaveBeenCalled();
     await migrate(...args);
   });
   const server = await import("../../src/server.js");
@@ -38,7 +38,7 @@ it("starts the child before migrations without awaiting its readiness", async ()
   await server.initializeApp({
     reconcileState: false,
     // A living child that never sends ready: startup must still finish.
-    localRunner: { command: ["bun", "-e", "setInterval(() => {}, 1000)"] },
+    superviseRunners: { command: ["bun", "-e", "setInterval(() => {}, 1000)"] },
   });
   expect(spawn).toHaveBeenCalledOnce();
 });

@@ -148,7 +148,7 @@ it.each(cases)("%s answers as main", async (_, steps) => {
   const expected = await mainDetectDefaultBranch(dir);
   expect(await detectDefaultBranch(dir)).toBe(expected);
   const runner = runnerDirectory(testCheckoutRunners()).for(
-    controllerPlacement
+    controllerPlacement()
   );
   expect(
     (

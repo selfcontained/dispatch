@@ -1,3 +1,4 @@
+import { JOURNALED_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
@@ -41,7 +42,7 @@ import {
 } from "@dispatch/runner-client/host-framing";
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import type { DriverEvent } from "@dispatch/runner/host/driver";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { preparePromptContext } from "@dispatch/runner/host/host-env";
 import {
   HostClient,
@@ -50,7 +51,7 @@ import {
 } from "@dispatch/runner-client/host-client";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
-import { RunnerUnavailable } from "../src/agents/remote/service.js";
+import { RunnerUnavailable } from "../src/runners/enrolled/service.js";
 import { RunnerUpdateHolds } from "../src/agents/remote/update-hold.js";
 import { buildSystemPrompt } from "../src/agents/acp/system-prompt.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
@@ -212,7 +213,6 @@ describe("host client construction", () => {
         expect(Object.keys(client.deps)).toEqual([
           "validSource",
           "agentId",
-          "remote",
           "openSocket",
           ...(recovery ? [] : ["reconnectError", "onReady", "updateDeadline"]),
           "logger",
@@ -225,7 +225,6 @@ describe("host client construction", () => {
         ]);
         expect(client.deps.validSource).toBe(isPromptSource);
         expect(client.deps.agentId).toBe(id);
-        expect(client.deps.remote).toBe(mode === "enrolled");
         expect(client.deps.logger).toBe(logger);
         expect(client.deps.fromSeq()).toBe(
           recovery ? Number.MAX_SAFE_INTEGER : 17
@@ -1179,7 +1178,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     writeFileSync(
       controller,
       `
-      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "../src/agents/acp/runtime.ts")).href)};
+      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
       import {sessionFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
       const child = sessionFor(${JSON.stringify(child.endpoint())});
       await child.call("runner.describe", {}, {wait:true, signal:AbortSignal.timeout(5000)});
@@ -1765,6 +1764,7 @@ mock.module("node:fs/promises", () => ({
     const folder = mkdtempSync(path.join(cwd, "update-"));
     const id = "agt_update_ack";
     const input = launchFor(id, folder);
+    input.sessionPolicy = { ...JOURNALED_HOST_SESSION_POLICY };
     input.fullAccess = false;
     const hostAdapter = adapter ?? {
       bin: "bun",

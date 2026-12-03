@@ -1,3 +1,5 @@
+import { createHostSessionClient } from "./session-client.js";
+import { runnerIdentities } from "./identity.js";
 import { localEngineCalls, scopedEngineCalls } from "./local.js";
 import { engineScopeForRunner } from "./placement.js";
 import type { RunnerEngineCalls } from "./engine-calls.js";
@@ -30,15 +32,16 @@ import {
   type RunnerDescription,
   type Runners,
 } from "@dispatch/runner-protocol/contract";
-import type { RemoteRunnerService } from "../agents/remote/service.js";
-import { controllerPlacement, LOCAL_RUNNER_ID } from "./placement.js";
+import type { RemoteRunnerService } from "./enrolled/service.js";
+import { LOCAL_RUNNER_ID } from "./placement.js";
 import { typedTerminal } from "../terminal/typed.js";
 import { createLocalCheckoutRunner, type CheckoutSession } from "./local.js";
 export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
 import type { RunnerSnapshots } from "./snapshots.js";
 
-export type CheckoutCommandRunners = {
+export type RunnerDirectoryPorts = {
+  controllerMcpUrl?: (agentId: string, jobRunId?: string) => string;
   remote?: RemoteRunnerService;
   /** The local runner child, once the app has started it. */
   child?: () => Runner | undefined;
@@ -48,6 +51,8 @@ export type CheckoutCommandRunners = {
    */
   snapshots?: Pick<RunnerSnapshots, "get">;
 };
+
+export type CheckoutCommandRunners = RunnerDirectoryPorts | CheckoutDirectory;
 
 /** What the composition supplies with each runner, by its own rules. */
 export type RunnerComposition = {
@@ -62,10 +67,24 @@ export type RunnerComposition = {
 };
 
 export interface CheckoutDirectory extends Runners {
+  bind(agent: CheckoutSession): CheckoutDirectory;
+  sessions(options: {
+    timeoutMs: number;
+    pollMs: number;
+    clearControllerState?: (id: string) => Promise<void>;
+  }): ReturnType<typeof sessionRunnerDirectory>;
+  permitsAgentMcp(runnerId: string): boolean;
+  mcpUrl(
+    placement: Placement,
+    agentId: string,
+    jobRunId?: string
+  ): string | undefined;
+  selfUpdate(runnerId: string): ReturnType<RemoteRunnerService["selfUpdate"]>;
+  readyRunnerIds(): Promise<string[]>;
   engines(runnerId: string, liveInventory?: boolean): RunnerEngineCalls;
   managementList(includeCleared?: boolean): Promise<
     Array<
-      import("../agents/remote/service.js").RunnerSummary & {
+      import("./enrolled/service.js").RunnerSummary & {
         isDefault: boolean;
         builtIn: boolean;
         capabilities: {
@@ -83,22 +102,28 @@ export interface CheckoutDirectory extends Runners {
   for(placement: Placement): Runner & RunnerComposition;
 }
 
-const localDescription: RunnerDescription = {
-  runnerId: LOCAL_RUNNER_ID,
-  displayName: "Local",
-  builtIn: true,
-  build: { version: "" },
-  protocol: RUNNER_WIRE_VERSION,
-  engines: [],
-  capabilities: {
-    sources: { directory: true, repository: true, defaultBaseBranch: "" },
-    repositoryPicker: true,
-    revoke: false,
-    rename: false,
-    ideOpen: true,
-    updateMode: "with-dispatch",
-  },
-};
+function localDescription(): RunnerDescription {
+  const identity = runnerIdentities.builtIn();
+  if (!identity) throw new Error("The built-in runner is not registered.");
+  return {
+    runnerId: LOCAL_RUNNER_ID(),
+    displayName: identity.name,
+    builtIn: identity.builtIn,
+    build: { version: "" },
+    protocol: RUNNER_WIRE_VERSION,
+    engines: [],
+    capabilities: {
+      sources: { directory: true, repository: true, defaultBaseBranch: "" },
+      repositoryPicker: true,
+      revoke: false,
+      rename: false,
+      ideOpen: true,
+      browserScreencast: true,
+      queuedOperations: true,
+      updateMode: "with-dispatch",
+    },
+  };
+}
 
 export function checkoutRunners(
   runners: CheckoutCommandRunners,
@@ -118,9 +143,11 @@ export function checkoutRunners(
  * (`checkoutRunners`); runner-scoped operations, such as GitHub reads, do not.
  */
 export function runnerDirectory(
-  { remote, child, snapshots }: CheckoutCommandRunners,
+  input: CheckoutCommandRunners,
   agent?: CheckoutSession
 ): CheckoutDirectory {
+  if ("for" in input) return agent ? input.bind(agent) : input;
+  const { remote, child, snapshots, controllerMcpUrl } = input;
   const healthCache = new Map<
     string,
     {
@@ -133,9 +160,58 @@ export function runnerDirectory(
     { revision: string; at: number; pending?: Promise<void> }
   >();
   return {
+    bind(selectedAgent) {
+      return runnerDirectory(input, selectedAgent);
+    },
+    sessions(options) {
+      return sessionRunnerDirectory(
+        {
+          remote,
+          child: child as SessionRunners["child"],
+          clearControllerState: options.clearControllerState,
+        },
+        options
+      );
+    },
+    permitsAgentMcp(id) {
+      const identity = runnerIdentities.current.runners.find(
+        (runner) => runner.id === id
+      );
+      if (identity && (!identity.enabled || identity.revoked)) return false;
+      return identity?.builtIn ? true : (remote?.permitsAgentMcp(id) ?? false);
+    },
+    mcpUrl(placement, agentId, jobRunId) {
+      const id = runnerIdToWire(placementRunner(placement));
+      if (runnerIdentities.builtIn()?.id === id)
+        return controllerMcpUrl?.(agentId, jobRunId);
+      const origin = remote?.originFor(id);
+      return (
+        origin &&
+        (jobRunId
+          ? `${origin}/api/mcp/jobs/${jobRunId}/${agentId}`
+          : `${origin}/api/mcp/${agentId}`)
+      );
+    },
+    selfUpdate(id) {
+      return remote?.selfUpdate(id);
+    },
+    async readyRunnerIds() {
+      return (await this.list())
+        .filter(
+          ({ placement }) => this.for(placement).connection.state === "ready"
+        )
+        .map(({ placement }) => runnerIdToWire(placementRunner(placement)));
+    },
     engines(runnerId, liveInventory = false) {
       return scopedEngineCalls(
-        localEngineCalls(() => child?.()),
+        runnerIdentities.builtIn()
+          ? localEngineCalls(() =>
+              runnerIdentities.builtIn()?.enabled &&
+              !runnerIdentities.builtIn()?.revoked
+                ? child?.()
+                : undefined
+            )
+          : undefined,
         remote,
         engineScopeForRunner(runnerId),
         liveInventory
@@ -144,9 +220,19 @@ export function runnerDirectory(
     for(selected: Placement): Runner & RunnerComposition {
       const boundAgent =
         agent && samePlacement(selected, agent.placement) ? agent : undefined;
-      if (samePlacement(selected, controllerPlacement))
+      if (
+        runnerIdentities.builtIn()?.id ===
+        runnerIdToWire(placementRunner(selected))
+      )
         return Object.assign(
-          createLocalCheckoutRunner(boundAgent, localDescription, child?.()),
+          createLocalCheckoutRunner(
+            boundAgent,
+            localDescription(),
+            runnerIdentities.builtIn()?.enabled &&
+              !runnerIdentities.builtIn()?.revoked
+              ? child?.()
+              : undefined
+          ),
           {
             settings: localRunnerSettings,
             manifestMaxBytes: null,
@@ -182,35 +268,53 @@ export function runnerDirectory(
       );
     },
     async managementList(includeCleared = false) {
+      const builtin = runnerIdentities.builtIn();
       const entries = [
-        {
-          id: runnerIdToWire(LOCAL_RUNNER_ID),
-          isDefault: true,
-          status:
-            "offline" as import("../agents/remote/service.js").RunnerStatus,
-          name: "Local",
-          engineScope: { runnerId: runnerIdToWire(LOCAL_RUNNER_ID) },
-          launchFields: {},
-          engineManagement: true as const,
-          engineCapabilities: true as const,
-          githubManagement: true as const,
-          repositoryPicker: true as const,
-        },
+        ...(builtin
+          ? [
+              {
+                id: builtin.id,
+                isDefault: false,
+                status: builtin.revoked
+                  ? ("revoked" as const)
+                  : ("offline" as const),
+                name: builtin.name,
+                engineScope: { runnerId: builtin.id },
+                launchFields: { runner: builtin.id },
+                engineManagement: true as const,
+                engineCapabilities: true as const,
+                githubManagement: true as const,
+                repositoryPicker: true as const,
+              },
+            ]
+          : []),
         ...((await remote?.list(includeCleared)) ?? []).map((runner) => ({
           ...runner,
           isDefault: false,
           engineScope: { runnerId: runner.id },
           launchFields: { runner: runner.id },
         })),
-      ];
+      ]
+        .map((entry) => ({
+          ...entry,
+          isDefault: entry.id === runnerIdentities.current.defaultRunnerId,
+        }))
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
       return Promise.all(
         entries.map(async (raw) => {
-          const description = this.for(
-            placementOf(runnerIdFromWire(raw.id))
-          ).describe();
+          const runner = this.for(placementOf(runnerIdFromWire(raw.id)));
+          const description = runner.describe();
           const advertised = description.capabilities;
           const entry = {
             ...raw,
+            engineManagement:
+              runner.connection.state === "ready" && raw.engineManagement,
+            engineCapabilities:
+              runner.connection.state === "ready"
+                ? raw.engineCapabilities
+                : undefined,
+            githubManagement:
+              runner.connection.state === "ready" && raw.githubManagement,
             builtIn: description.builtIn ?? false,
             capabilities: {
               revoke: raw.status !== "revoked" && (advertised.revoke ?? true),
@@ -226,7 +330,6 @@ export function runnerDirectory(
           };
           if (entry.status === "pending" || entry.status === "revoked")
             return entry;
-          const runner = this.for(placementOf(runnerIdFromWire(entry.id)));
           if (snapshots) {
             const reported = snapshots.get<RunnerHealthReport>(
               entry.id,
@@ -289,14 +392,15 @@ export function runnerDirectory(
       );
     },
     list() {
-      return [localDescription, ...(remote?.runnerDescriptions?.() ?? [])].map(
-        (description) => ({
-          description,
-          placement: placementOf(description.runnerId),
-        })
-      );
+      return [
+        ...(runnerIdentities.builtIn() ? [localDescription()] : []),
+        ...(remote?.runnerDescriptions?.() ?? []),
+      ].map((description) => ({
+        description,
+        placement: placementOf(description.runnerId),
+      }));
     },
-    defaultPlacement: () => controllerPlacement,
+    defaultPlacement: () => runnerIdentities.defaultPlacement(),
   } satisfies CheckoutDirectory;
 }
 
@@ -329,14 +433,35 @@ export async function refreshRunnerHealth(
 
 /** Session operations select their carrier once; lifecycle callers use one Runner. */
 export function sessionRunnerDirectory(
-  { child, remote }: SessionRunners,
+  { child, remote, clearControllerState }: SessionRunners,
   launchWatch: { timeoutMs: number; pollMs: number }
 ) {
-  const local = localSessionRunner(child, () => localDescription, launchWatch);
+  const local = localSessionRunner(
+    () =>
+      runnerIdentities.builtIn()?.enabled &&
+      !runnerIdentities.builtIn()?.revoked
+        ? child?.()
+        : undefined,
+    () => localDescription(),
+    launchWatch
+  );
   const enrolled = new Map<string, SessionRunner>();
   return {
+    client: createHostSessionClient,
+    async writerSessions() {
+      const identity = runnerIdentities.builtIn();
+      if (!identity || !identity.enabled || identity.revoked) return [];
+      const result = await local.call("session.list", { owner: null });
+      return result.sessions
+        .filter((entry) => entry.state === "live")
+        .map((entry) => entry.session);
+    },
     for(placement: Placement): SessionRunner {
-      if (samePlacement(placement, controllerPlacement)) return local;
+      if (
+        runnerIdentities.builtIn()?.id ===
+        runnerIdToWire(placementRunner(placement))
+      )
+        return local;
       const id = runnerIdToWire(placementRunner(placement));
       let runner = enrolled.get(id);
       if (!runner) {
@@ -347,10 +472,14 @@ export function sessionRunnerDirectory(
             remote
               ?.runnerDescriptions?.()
               .find((entry) => runnerIdToWire(entry.runnerId) === id) ?? {
-              ...localDescription,
+              build: { version: "" },
+              protocol: RUNNER_WIRE_VERSION,
+              engines: [],
+              capabilities: {},
               runnerId: placementRunner(placement),
               displayName: id,
-            }
+            },
+          clearControllerState
         );
         enrolled.set(id, runner);
       }
@@ -378,5 +507,22 @@ export function terminalBackendFor(
 export function defaultEngineScope(runners: CheckoutCommandRunners) {
   return engineScopeForRunner(
     runnerIdToWire(placementRunner(runnerDirectory(runners).defaultPlacement()))
+  );
+}
+
+export async function loadRunnerDirectory(
+  pool: import("pg").Pool
+): Promise<void> {
+  await runnerIdentities.load(pool);
+}
+
+/** Whether this runner advertises arbitrary folder sources. */
+export function supportsDirectory(
+  placement: Placement,
+  runners: CheckoutCommandRunners = {}
+): boolean {
+  return (
+    runnerDirectory(runners).for(placement).describe().capabilities.sources
+      ?.directory === true
   );
 }

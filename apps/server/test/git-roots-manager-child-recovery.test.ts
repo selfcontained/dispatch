@@ -6,7 +6,7 @@ import {
   killRecoveryProcess,
   stopBlockedGit,
 } from "./helpers/child-recovery.js";
-import { AgentManager } from "../src/agents/manager.js";
+import { AgentManager } from "./helpers/agent-manager.js";
 import {
   sessionFromWire,
   pathFromWire,
@@ -25,7 +25,7 @@ it("manager roots read identically when a bound child dies during its Git comman
   const agent = {
     id: "root-recovery",
     cwd: repo,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     workspacePath: null,
     worktreePath: null,
   };

@@ -47,7 +47,7 @@ const reply = (over: Partial<Res<"path.resolve">>): Res<"path.resolve"> => ({
 function local(child?: Partial<Runner>) {
   return runnerDirectory({
     child: child ? () => child as Runner : undefined,
-  }).for(controllerPlacement);
+  }).for(controllerPlacement());
 }
 
 describe("path.resolve on the local runner", () => {

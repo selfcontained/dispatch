@@ -172,7 +172,7 @@ it("lists a folderless project's branches through Local and enrolled workload pa
   expect(existsSync(path.join(hosts, "repositories"))).toBe(false);
   const scope = launchPersonaScope(
     { checkoutReadRunners: () => ({ child: () => child.session }) },
-    { placement: controllerPlacement, repository }
+    { placement: controllerPlacement(), repository }
   );
   expect(scope.kind).toBe("repository");
   if (scope.kind !== "repository") throw new Error("Expected repository scope");

@@ -22,7 +22,7 @@ import type {
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 import { QuestionAlerts } from "../src/notifications/question-alerts.js";
 import { notifyForm } from "../src/notifications/notify-form.js";
-import type { AgentRecord } from "../src/agents/manager.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
 
 const A = "agt_slack_asker";
 const binding: SlackBinding = {

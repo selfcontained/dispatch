@@ -30,7 +30,7 @@ import { AgentError } from "../../src/agents/errors.js";
 import { handleAgentError } from "../../src/server/http-helpers.js";
 
 const { AgentManager: BaseManager } =
-  await import("../../src/agents/manager.js");
+  await import("../helpers/agent-manager.js");
 const { withTestWorkspaceRunner } =
   await import("../helpers/test-workspace-runner.js");
 const AgentManager = withTestWorkspaceRunner(BaseManager);

@@ -74,7 +74,11 @@ export function createEnrolledCheckoutRunner(
           : "ready";
       },
       get epoch() {
-        return service?.lastConnectionEpoch?.(runnerId) ?? 0;
+        return (
+          service?.connectionEpoch?.(runnerId) ??
+          service?.lastConnectionEpoch?.(runnerId) ??
+          0
+        );
       },
       onChange(listener) {
         return (

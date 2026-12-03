@@ -10,7 +10,7 @@ import {
 import { createEnrolledCheckoutRunner } from "../src/runners/enrolled/checkout.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import { controllerPlacement } from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 
 it("asks a ready local child for the verbatim roots path", async () => {
   const call = vi.fn(async () => ({
@@ -19,7 +19,7 @@ it("asks a ready local child for the verbatim roots path", async () => {
   }));
   const child = { call, connection: { state: "ready" } } as unknown as Runner;
   const runner = runnerDirectory({ child: () => child }).for(
-    controllerPlacement
+    controllerPlacement()
   );
   expect(
     await runner.call("git.roots", {
@@ -43,7 +43,7 @@ it("does not substitute a local answer for a child's operation error", async () 
   const child = { call, connection: { state: "ready" } } as unknown as Runner;
   await expect(
     runnerDirectory({ child: () => child })
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("git.roots", { target: { path: pathFromWire("/path") } })
   ).rejects.toBe(error);
   expect(call).toHaveBeenCalledTimes(1);
@@ -104,7 +104,7 @@ it.each(["starting", "unavailable"] as const)(
     });
     const child = { call, connection: { state } } as unknown as Runner;
     const runner = runnerDirectory({ child: () => child }).for(
-      controllerPlacement
+      controllerPlacement()
     );
     await expect(
       runner.call("git.roots", {
@@ -126,7 +126,7 @@ it.each(["unavailable", "unknown_outcome"] as const)(
     });
     const child = { call, connection: { state: "ready" } } as unknown as Runner;
     const runner = runnerDirectory({ child: () => child }).for(
-      controllerPlacement
+      controllerPlacement()
     );
     await expect(
       runner.call("git.roots", {
@@ -152,10 +152,10 @@ it.each(["unavailable", "unknown_outcome"] as const)(
       cwd: "/missing/git-roots-fixture",
       worktreePath: null,
       workspacePath: null,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     };
     const runner = runnerDirectory({ child: () => child }, actor).for(
-      controllerPlacement
+      controllerPlacement()
     );
     await expect(
       runner.call("git.roots", {
@@ -171,7 +171,7 @@ it.each(["unavailable", "unknown_outcome"] as const)(
 );
 
 it("manager roots use git.roots for an enrolled session and retain reply bytes", async () => {
-  const { AgentManager } = await import("../src/agents/manager.js");
+  const { AgentManager } = await import("./helpers/agent-manager.js");
   const { placementForRunner } = await import("../src/runners/placement.js");
   const call = vi.fn(async () => ({
     checkoutRoot: "/runner/worktree",
@@ -217,7 +217,7 @@ it("forwards checkoutOnly to a healthy local child without changing its target",
   };
   expect(
     await runnerDirectory({ child: () => child })
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("git.roots", request)
   ).toEqual({ repositoryRoot: null, checkoutRoot: "/work" });
   expect(call).toHaveBeenCalledExactlyOnceWith("git.roots", request, {

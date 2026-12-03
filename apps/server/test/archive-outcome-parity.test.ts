@@ -8,7 +8,7 @@ import {
   beginArchive,
   executeArchive,
   deleteAgentDirect,
-} from "../src/agents/archive.js";
+} from "./helpers/archive.js";
 import { registerAgentCrudRoutes } from "../src/routes/agents/crud-routes.js";
 import { createMcpHandlers } from "../src/server/mcp-handlers.js";
 import {

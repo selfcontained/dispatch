@@ -18,8 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { AgentRecord } from "../src/agents/manager.js";
-import { inspectAgentCheckout } from "../src/agents/checkout-runner.js";
+import type { AgentRecord } from "./helpers/agent-manager.js";
+import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
 import { JobService } from "../src/jobs/service.js";
 import { controllerPlacement } from "../src/runners/placement.js";
 import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
@@ -66,7 +66,7 @@ function localAgent(cwd: string, extra: Partial<AgentRecord> = {}) {
     cwd,
     workspacePath: null,
     worktreePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
     projectId: null,
     ...extra,
   } as unknown as AgentRecord;
@@ -247,7 +247,7 @@ it("keeps main's worktree repository key when a partial task record has no launc
       worktreePath: null,
       workspacePath: workspace,
       baseBranch: null,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
     },
     scope
   );

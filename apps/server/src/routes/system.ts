@@ -7,7 +7,7 @@ import {
   runnerDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import { projectRepositoryUrl } from "../agents/remote/repository.js";
 import {
   isAllowedSlackLinkOrigin,
@@ -25,7 +25,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 
 import { deleteSetting, getSetting, setSetting } from "../db/settings.js";
-import { JobService } from "../jobs/service.js";
+
 import {
   AGENT_TYPES,
   getEnabledAgentTypes,
@@ -89,6 +89,10 @@ const ModelAvailabilityBodySchema = z.union([
 
 type SystemRouteDeps = {
   runners?: CheckoutCommandRunners;
+  defaultEngines?: () => {
+    engineCalls: EngineCalls;
+    engineUpdates: EngineUpdateOperations;
+  };
   engineCalls?: EngineCalls;
   runnerEngines?: (runnerId: string) => {
     engineCalls: EngineCalls;
@@ -187,13 +191,16 @@ export async function registerSystemRoutes(
   });
 
   const engines = deps.engineCalls ?? unavailableEngineCalls;
-  const engineUpdates =
-    deps.engineUpdates ??
-    new EngineUpdateOperations(engineOperationStore(deps.pool), {
-      ...engineUpdatePort(engines),
-      onError: (error) =>
-        deps.appLog.error({ err: error }, "Engine update persistence failed"),
-    });
+  let fallbackUpdates = deps.engineUpdates;
+  const defaultUpdates = () =>
+    (fallbackUpdates ??= new EngineUpdateOperations(
+      engineOperationStore(deps.pool),
+      {
+        ...engineUpdatePort(engines),
+        onError: (error) =>
+          deps.appLog.error({ err: error }, "Engine update persistence failed"),
+      }
+    ));
   const mountEngineRoutes = (
     prefix: string,
     resolve: (request: FastifyRequest) => {
@@ -233,10 +240,14 @@ export async function registerSystemRoutes(
       }
     });
   };
-  mountEngineRoutes("/api/v1/system", () => ({
-    engineCalls: engines,
-    engineUpdates,
-  }));
+  mountEngineRoutes(
+    "/api/v1/system",
+    () =>
+      deps.defaultEngines?.() ?? {
+        engineCalls: engines,
+        engineUpdates: defaultUpdates(),
+      }
+  );
   if (deps.runnerEngines)
     mountEngineRoutes("/api/v1/runners/:runnerId", (request) =>
       deps.runnerEngines!((request.params as { runnerId: string }).runnerId)
@@ -248,7 +259,7 @@ export async function registerSystemRoutes(
   }));
 
   const launchFolderRunner = () =>
-    runnerDirectory(deps.runners ?? {}).for(controllerPlacement);
+    runnerDirectory(deps.runners ?? {}).for(defaultRunnerPlacement());
 
   app.get("/api/v1/system/path-info", async (request, reply) => {
     const query = request.query as { path?: unknown };

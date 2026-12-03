@@ -57,11 +57,11 @@ const row = (worktreePath: string | null = null) => ({
   cwd: repo,
   worktreePath,
   workspacePath: null,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 });
 const adapter = (worktreePath: string | null = null) =>
   runnerDirectory({ child: () => local.runner }, row(worktreePath)).for(
-    controllerPlacement
+    controllerPlacement()
   );
 
 const outcome = (run: () => Promise<unknown>) =>

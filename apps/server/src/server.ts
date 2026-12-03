@@ -1,3 +1,4 @@
+import { dispatchMcpUrl } from "./agents/acp/mcp-url.js";
 import {
   sameRunner,
   sessionFromWire,
@@ -8,24 +9,15 @@ import {
 } from "@dispatch/runner-protocol/engine-management";
 import { launchPersonaScope } from "./personas/persona-scope.js";
 import { localLaunchSettings } from "./agents/acp/launch-env.js";
-import {
-  controllerPlacement,
-  enrolledRunnerId,
-  placementForEnrolledId,
-  runnerIdForPlacement,
-} from "./runners/placement.js";
+import { runnerIdForPlacement, defaultRunnerId } from "./runners/placement.js";
 import {
   refreshRunnerHealth,
   runnerDirectory,
   defaultEngineScope,
+  loadRunnerDirectory,
 } from "./runners/directory.js";
-import {
-  engineScopeForRunner,
-  localRunnerOf,
-  startLocalRunnerProcess,
-  type LocalRunnerProcess,
-} from "./runners/local.js";
-import { readLocalBindings } from "./runners/local-bindings.js";
+import { createRunnerLifecycle } from "./runners/lifecycle.js";
+import { engineScopeForRunner } from "./runners/placement.js";
 import { embeddedBuild } from "./agents/build-identity.js";
 import { CheckoutObservers } from "./agents/checkout-observers.js";
 import { readAgentStats } from "./agents/checkout-runner.js";
@@ -146,7 +138,7 @@ import { registerTemplateRoutes } from "./routes/templates.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { registerStreamRoutes } from "./routes/streams.js";
 import { StreamService, type TaskStreamRoot } from "./chat/service.js";
-import { configuredRunner } from "./agents/remote/service.js";
+import { createManagedRunnerDirectory } from "./runners/management.js";
 import {
   fileRunnerHoldStore,
   RunnerUpdateHolds,
@@ -268,20 +260,28 @@ const runnerSnapshots = new RunnerSnapshots(pool, app.log);
 const serviceResourcesProbePool = createServiceResourcesProbePool(config);
 const routingSettings = new RoutingSettings(pool);
 const steeringDecisions = new SteeringDecisions(pool, routingSettings);
-const remoteRunner = configuredRunner({
-  pool,
-  host: config.listenHosts?.[0] ?? config.host,
-  apiPort: config.port,
-  apiTls: Boolean(config.tls),
-  logger: app.log,
-  // authToken is resolved at startup; read it per request.
-  validAgentToken: (token, agentId) =>
-    validateAgentMcpToken(config.authToken, token, agentId),
-  validJobToken: (token, runId, agentId) =>
-    validateJobMcpToken(config.authToken, token, runId, agentId),
-});
+const { directory: appRunners, management: runnerManagement } =
+  createManagedRunnerDirectory(
+    {
+      pool,
+      host: config.listenHosts?.[0] ?? config.host,
+      apiPort: config.port,
+      apiTls: Boolean(config.tls),
+      logger: app.log,
+      // authToken is resolved at startup; read it per request.
+      validAgentToken: (token, agentId) =>
+        validateAgentMcpToken(config.authToken, token, agentId),
+      validJobToken: (token, runId, agentId) =>
+        validateJobMcpToken(config.authToken, token, runId, agentId),
+    },
+    {
+      child: () => runnerLifecycle.connection(),
+      controllerMcpUrl: (id, runId) => dispatchMcpUrl(config, id, runId),
+      snapshots: runnerSnapshots,
+    }
+  );
 // Runner update holds: nothing is held until an update coordinator begins one.
-const runnerHolds = remoteRunner
+const runnerHolds = runnerManagement
   ? new RunnerUpdateHolds({
       store: fileRunnerHoldStore(
         process.env.DISPATCH_RUNNER_HOLDS_PATH ??
@@ -292,16 +292,16 @@ const runnerHolds = remoteRunner
     })
   : undefined;
 const agentManager = new AgentManager(pool, app.log, config, {
-  remote: remoteRunner,
+  runners: appRunners,
   holds: runnerHolds,
   classifySteering: steeringDecisions.classify,
 });
 // Set with the routes that serve it; the coordinator reads it per request.
 let runnerUpdateArtifacts: RunnerArtifactSource | undefined;
 const runnerUpdates =
-  remoteRunner && runnerHolds
+  runnerManagement && runnerHolds
     ? new RunnerUpdateCoordinator({
-        service: remoteRunner,
+        service: runnerManagement,
         holds: runnerHolds,
         agents: agentManager,
         store: fileRunnerUpdateStore(
@@ -450,10 +450,7 @@ const updateCheckTracker = new SubsystemTracker({
 });
 /** The runner that reads GitHub for an agent: its enrolled runner, else local. */
 const githubRunnerFor = (runnerId: string | null) =>
-  runnerDirectory({
-    remote: remoteRunner,
-    child: () => localRunnerOf(localRunnerProcess),
-  }).for(placementForEnrolledId(runnerId));
+  appRunners.for(placementForRunner(runnerId ?? defaultRunnerId()));
 const mergeRiskGitHub = createMergeRiskGitHubSource(githubRunnerFor);
 const mergeRiskAssessor = new MergeRiskAssessor({
   pool,
@@ -462,7 +459,10 @@ const mergeRiskAssessor = new MergeRiskAssessor({
     const agent = await agentManager.getAgent(id);
     if (
       !agent ||
-      !sameRunner(agent.placement, placementForEnrolledId(runnerId))
+      !sameRunner(
+        agent.placement,
+        placementForRunner(runnerId ?? defaultRunnerId())
+      )
     )
       return null;
     const runner = runnerDirectory(
@@ -496,7 +496,7 @@ const pullRequests = new PullRequestRefresher({
   listAgents: async () =>
     (await agentManager.listAgents()).map((agent) => ({
       id: agent.id,
-      runnerId: enrolledRunnerId(agent.placement) ?? null,
+      runnerId: runnerIdForPlacement(agent.placement) ?? null,
     })),
   read: createRunnerPullRequestReader(githubRunnerFor),
   publish: (event) => uiEventBroker.publish(event),
@@ -513,9 +513,9 @@ const pullRequests = new PullRequestRefresher({
   },
   warn: (error) => app.log.warn({ err: error }, "PR status refresh failed"),
 });
-remoteRunner?.onConnectionChange((id) => {
+runnerManagement?.onConnectionChange((id) => {
   pullRequests.invalidateRunner(id);
-  if (remoteRunner.connectionEpoch(id) !== undefined)
+  if (runnerManagement.connectionEpoch(id) !== undefined)
     agentManager.retryStopsOnReconnect();
 });
 const diffStatsRefresher = new DiffStatsRefresher({
@@ -591,12 +591,7 @@ function withStreamFlag<T extends AgentRecord>(
   return agentForClient(
     agent,
     streamManager.hasStream(agent.id),
-    runnerDirectory({
-      remote: remoteRunner,
-      child: () => localRunnerOf(localRunnerProcess),
-    })
-      .for(agent.placement)
-      .describe().capabilities.ideOpen ?? false
+    appRunners.for(agent.placement).describe().capabilities.ideOpen ?? false
   );
 }
 
@@ -838,13 +833,7 @@ agentManager.attachScheduleCancellation((id) =>
 agentManager.attachSecretCleanup((id) => streamService.deleteAgentSecrets(id));
 agentManager.attachLaunchContextRecorder(streamService);
 agentManager.attachRunnerReports(
-  runnerReports(runnerSnapshots, () =>
-    runnerDirectory({
-      remote: remoteRunner,
-      child: () => localRunnerOf(localRunnerProcess),
-      snapshots: runnerSnapshots,
-    }).managementList()
-  )
+  runnerReports(runnerSnapshots, () => appRunners.managementList())
 );
 agentManager.attachTurnBlocks({
   responseStarted: (input) => streamService.recordResponseStarted(input),
@@ -973,7 +962,7 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
   version: packageVersion,
   log: app.log,
   shutdown,
-  localRunner: () => localRunnerProcess,
+  runnerWriters: () => runnerLifecycle.writers,
   stopWriters: async () => {
     jobService.stopAllSchedulers();
     agentLifecycleRuntime.stopReconcileLoop();
@@ -1207,17 +1196,11 @@ async function registerRoutes() {
   });
 
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
-    runnerDirectory({
-      remote: remoteRunner,
-      child: () => localRunnerOf(localRunnerProcess),
-    }).engines(snapshotRunnerId(scope), liveInventory);
+    appRunners.engines(snapshotRunnerId(scope), liveInventory);
   const catalogRefresh = new ModelCatalogRefresh({
     pool,
     resolve(runnerId, engine) {
-      const runner = runnerDirectory({
-        remote: remoteRunner,
-        child: () => localRunnerOf(localRunnerProcess),
-      }).for(placementForRunner(runnerId));
+      const runner = appRunners.for(placementForRunner(runnerId));
       return {
         settings: runner.settings,
         online: runner.connection.state === "ready",
@@ -1254,6 +1237,11 @@ async function registerRoutes() {
         catalogRefresh.invalidate(calls.settings.runnerId, engine);
       }
     );
+  const defaultReportListeners = new Set<
+    Parameters<
+      ReturnType<typeof createRunnerUsage>["providerPlans"]["onReport"]
+    >[0]
+  >();
   const stopUsageReports: Array<() => void> = [];
   const usageCoordinators = new Map<
     string,
@@ -1266,16 +1254,50 @@ async function registerRoutes() {
       usage = createRunnerUsage(calls);
       usageCoordinators.set(key, usage);
       stopUsageReports.push(
-        usage.providerPlans.onReport(() => usageWatches.evaluate())
+        usage.providerPlans.onReport((report) => {
+          usageWatches.evaluate();
+          if (
+            calls.settings.runnerId ===
+            defaultEngineScope(agentManager.checkoutReadRunners()).runnerId
+          )
+            for (const listener of defaultReportListeners) {
+              try {
+                void Promise.resolve(listener(report)).catch(() => undefined);
+              } catch {
+                /* A subscriber cannot break a report. */
+              }
+            }
+        })
       );
     }
     return usage;
   }
   const usageForRunner = (runnerId: string) =>
     usageForCalls(engineCalls(engineScopeForRunner(runnerId)));
-  const { providerPlans, redeemCodexReset } = usageForRunner(
-    runnerIdForPlacement(controllerPlacement)
-  );
+  const defaultUsage = () =>
+    usageForRunner(
+      defaultEngineScope(agentManager.checkoutReadRunners()).runnerId
+    );
+  const providerPlans: ReturnType<typeof createRunnerUsage>["providerPlans"] =
+    Object.assign(
+      (request?: { force?: boolean }) => defaultUsage().providerPlans(request),
+      {
+        invalidate: () => defaultUsage().providerPlans.invalidate(),
+        onReport: (
+          listener: Parameters<
+            ReturnType<typeof createRunnerUsage>["providerPlans"]["onReport"]
+          >[0]
+        ) => {
+          defaultReportListeners.add(listener);
+          return () => {
+            defaultReportListeners.delete(listener);
+          };
+        },
+      }
+    );
+  const redeemCodexReset: ReturnType<
+    typeof createRunnerUsage
+  >["redeemCodexReset"] = (key) => defaultUsage().redeemCodexReset(key);
   const usageForAgent = async (id: string) => {
     const agent = await agentManager.getAgent(id);
     if (!agent) throw new Error("Agent not found.");
@@ -1360,20 +1382,15 @@ async function registerRoutes() {
   });
 
   await registerScheduledMessageRoutes(app, scheduledMessages);
-  // The local placement's engines: the runner child, else this same port in
-  // process while the child is away (R3). One login tracker per process, so
-  // main's sign-in routes and the engine-management routes never diverge.
-  const engineUpdates = new EngineUpdateOperations(
-    modelUpdateStore(engineCalls(engineScopeForRunner("local"))),
-    {
-      ...engineUpdatePort(engineCalls(engineScopeForRunner("local"))),
-      onError: (error) =>
-        app.log.error({ err: error }, "Engine update persistence failed"),
-    }
-  );
-  const updateCoordinators = new Map<string, EngineUpdateOperations>([
-    [engineScopeKey(engineScopeForRunner("local")), engineUpdates],
-  ]);
+  const defaultCalls: import("./runners/engine-calls.js").EngineCalls = {
+    call: (op, request, options) =>
+      engineCalls(defaultEngineScope(agentManager.checkoutReadRunners())).call(
+        op,
+        request,
+        options
+      ),
+  };
+  const updateCoordinators = new Map<string, EngineUpdateOperations>();
   const updatesFor = (scope: EngineScope) => {
     const key = engineScopeKey(scope);
     let coordinator = updateCoordinators.get(key);
@@ -1391,10 +1408,7 @@ async function registerRoutes() {
     return coordinator;
   };
   await registerSystemRoutes(app, {
-    runners: {
-      remote: remoteRunner,
-      child: () => localRunnerOf(localRunnerProcess),
-    },
+    runners: appRunners,
     runnerEngines: (runnerId) => {
       const scope = engineScopeForRunner(runnerId);
       return {
@@ -1402,9 +1416,17 @@ async function registerRoutes() {
         engineUpdates: updatesFor(scope),
       };
     },
-    engineCalls: engineCalls(engineScopeForRunner("local")),
-    engineUpdates,
-    runnerBranches: remoteRunner?.listRepositoryBranches.bind(remoteRunner),
+    defaultEngines: () => {
+      const scope = defaultEngineScope(agentManager.checkoutReadRunners());
+      return {
+        engineCalls: engineCalls(scope),
+        engineUpdates: updatesFor(scope),
+      };
+    },
+    runnerBranches: (id, { repository }) =>
+      appRunners
+        .for(placementForRunner(id))
+        .call("git.branches", { target: { repository } }),
     publishModelsChanged: (agentType) =>
       uiEventBroker.publish({ type: "agent_models.changed", agentType }),
     slackAnswers,
@@ -1446,10 +1468,9 @@ async function registerRoutes() {
     engineActions: {
       calls: engineCalls,
       inventoryRevision: (scope) => {
-        const runner = runnerDirectory({
-          remote: remoteRunner,
-          child: () => localRunnerOf(localRunnerProcess),
-        }).for(placementForRunner(engineCalls(scope).settings.runnerId));
+        const runner = appRunners.for(
+          placementForRunner(engineCalls(scope).settings.runnerId)
+        );
         return JSON.stringify([
           runner.connection.state,
           runner.connection.epoch,
@@ -1485,32 +1506,32 @@ async function registerRoutes() {
       )
       .catch(() => undefined);
   };
-  const stopInventoryConnections = remoteRunner?.onConnectionChange((id) => {
-    engineManager.invalidateInventory(engineScopeForRunner(id));
-    refreshSnapshot(id);
-  });
-  const stopInventoryPushes = remoteRunner?.onInventory((id, entries) =>
+  const stopInventoryConnections = runnerManagement?.onConnectionChange(
+    (id) => {
+      engineManager.invalidateInventory(engineScopeForRunner(id));
+      refreshSnapshot(id);
+    }
+  );
+  const stopInventoryPushes = runnerManagement?.onInventory((id, entries) =>
     runnerSnapshots.set(id, "engines", entries)
   );
-  // Enrolled runners push their health; Local's is read on this cadence.
-  const refreshLocalHealth = () =>
-    void refreshRunnerHealth(
-      snapshotRunners.for(placementForRunner("local")),
-      "local",
-      runnerSnapshots
-    ).catch(() => undefined);
-  const healthInterval = setInterval(refreshLocalHealth, 30_000);
-  localRunnerConnected = () => {
-    refreshLocalHealth();
-    refreshSnapshot("local");
-  };
-  healthInterval.unref?.();
   const refreshOnline = async () => {
-    refreshLocalHealth();
-    refreshSnapshot("local");
-    for (const runner of (await remoteRunner?.list()) ?? [])
-      if (runner.status === "online") refreshSnapshot(runner.id);
+    for (const { placement, description } of await snapshotRunners.list()) {
+      const runner = snapshotRunners.for(placement);
+      if (runner.connection.state !== "ready") continue;
+      const id = runnerIdForPlacement(placement);
+      refreshSnapshot(id);
+      void refreshRunnerHealth(runner, id, runnerSnapshots).catch(
+        () => undefined
+      );
+    }
   };
+  const healthInterval = setInterval(
+    () => void refreshOnline().catch(() => undefined),
+    30_000
+  );
+  runnerConnectionChanged = () => void refreshOnline().catch(() => undefined);
+  healthInterval.unref?.();
   const firstSnapshot = setTimeout(
     () => void refreshOnline().catch(() => undefined),
     0
@@ -1585,7 +1606,7 @@ async function registerRoutes() {
     runnerPlugins: (runnerId) =>
       runnerPluginChecker(engineCalls(engineScopeForRunner(runnerId))),
     pool,
-    plugins: runnerPluginChecker(engineCalls(engineScopeForRunner("local"))),
+    plugins: runnerPluginChecker(defaultCalls),
   });
 
   await registerBrainRoutes(app, {
@@ -1748,29 +1769,22 @@ async function registerRoutes() {
     runnerDirectory(agentManager.checkoutReadRunners()),
     githubAccounts
   );
-  if (remoteRunner) {
+  if (runnerManagement) {
     registerRunnerInstaller(app, {
-      runners: remoteRunner,
+      runners: runnerManagement,
       artifacts: runnerArtifacts,
       build: { revision: gitSha, version: packageVersion },
     });
   }
   await registerLaunchTargetRoutes(app, {
     agents: agentManager,
-    runners: runnerDirectory({
-      remote: remoteRunner,
-      child: () => localRunnerOf(localRunnerProcess),
-      snapshots: runnerSnapshots,
-    }),
+    runners: appRunners,
     templates: templateService,
     tasks: taskService,
   });
   await registerRunnerRoutes(app, {
-    directory: runnerDirectory({
-      ...agentManager.checkoutReadRunners(),
-      snapshots: runnerSnapshots,
-    }),
-    runners: remoteRunner,
+    directory: appRunners,
+    runners: runnerManagement,
     updates: runnerUpdates,
     snapshots: runnerSnapshots,
   });
@@ -1793,14 +1807,14 @@ let routesRegistered = false;
 
 // Spawn/attach the child early, but its database callbacks need this build's
 // schema. A failed initialization leaves them parked; startup itself fails.
-const localRunnerDatabaseReady = Promise.withResolvers<void>();
+const runnerDatabaseReady = Promise.withResolvers<void>();
 let repositoryBackfillPending = false;
 
 /** Startup probes use the child after both its socket and the schema are ready. */
 function backfillRepositoriesWhenReady() {
   if (
     !repositoryBackfillPending ||
-    localRunnerOf(localRunnerProcess)?.connection.state !== "ready"
+    runnerLifecycle.connection()?.connection.state !== "ready"
   )
     return;
   repositoryBackfillPending = false;
@@ -1823,13 +1837,11 @@ export async function initializeApp(options?: {
    * of this executable's own `local-runner` mode (an embedding without
    * `start`, such as a test harness).
    */
-  localRunner?: { command: string[] };
+  superviseRunners?: { command?: string[] };
 }): Promise<typeof app> {
   catalogSpecs = options?.catalogSpecs ?? [];
   // Read before the database is touched: invalid probation fails closed.
   await updateRecoveryRuntime.loadProbation();
-  if (options?.localRunner && !localRunnerProcess)
-    startLocalRunnerChild(options.localRunner.command);
   await agentManager.maintainServerLogs();
   await waitForDatabase();
   const shouldRunMigrations =
@@ -1840,18 +1852,21 @@ export async function initializeApp(options?: {
     await runMigrations();
     repositoryBackfillPending = true;
   }
-  localRunnerDatabaseReady.resolve();
+  await loadRunnerDirectory(pool);
+  if (options?.superviseRunners)
+    startRunnerSupervision(options.superviseRunners.command);
+  runnerDatabaseReady.resolve();
   await runnerSnapshots.load();
   backfillRepositoriesWhenReady();
   config.authToken = await getOrCreateAuthToken(pool);
   // Enrolled runners reconnect before agents are restored and reconciled.
   try {
-    await remoteRunner?.startEnrolled();
+    await runnerManagement?.start();
   } catch (error) {
     app.log.error({ err: error }, "Runner listener failed to start");
   }
   // The model lists engines published in earlier sessions, for the pickers.
-  const catalogRunners = runnerDirectory({ remote: remoteRunner });
+  const catalogRunners = appRunners;
   for (const { placement } of await catalogRunners.list()) {
     const runnerId = runnerIdForPlacement(placement);
     const { settings } = catalogRunners.for(placement);
@@ -1938,33 +1953,27 @@ export async function closeApp(): Promise<void> {
 let closeAdditionalListeners: (() => Promise<void>) | undefined;
 let stopLocalTlsWatch: (() => void) | undefined;
 
-let localRunnerProcess: LocalRunnerProcess | undefined;
-/** Refreshes Local's snapshot when its process comes up, like any runner's connect. */
-let localRunnerConnected: (() => void) | undefined;
+const runnerLifecycle = createRunnerLifecycle({
+  pool,
+  stateRoot: config.agentStateRoot,
+  filesRoot: config.filesRoot,
+  launchEnvironment: JSON.stringify(localLaunchSettings(config)),
+  build: embeddedBuild,
+  log: app.log,
+  databaseReady: () => runnerDatabaseReady.promise,
+});
+let runnerConnectionChanged: (() => void) | undefined;
 
-/** Start and attach this app's local runner child; it prepares local launches. */
-function startLocalRunnerChild(command?: string[]) {
-  localRunnerProcess = startLocalRunnerProcess({
-    stateRoot: config.agentStateRoot,
-    filesRoot: config.filesRoot,
-    launchEnvironment: JSON.stringify(localLaunchSettings(config)),
-    build: embeddedBuild,
-    log: app.log,
-    frozen: updateRecoveryRuntime.localRunnerStartsFrozen(),
-    bindings: async () => {
-      await localRunnerDatabaseReady.promise;
-      return readLocalBindings(pool);
-    },
+function startRunnerSupervision(command?: string[]) {
+  runnerLifecycle.start({
+    command,
+    frozen: updateRecoveryRuntime.writersStartFrozen(),
     onReady: () => {
-      void localRunnerDatabaseReady.promise.then(() => {
-        agentManager.retryStopsOnReconnect();
-        backfillRepositoriesWhenReady();
-        localRunnerConnected?.();
-      });
+      agentManager.retryStopsOnReconnect();
+      backfillRepositoriesWhenReady();
+      runnerConnectionChanged?.();
     },
-    ...(command && { command }),
   });
-  agentManager.attachLocalRunner(() => localRunnerOf(localRunnerProcess));
 }
 
 export async function start() {
@@ -1973,8 +1982,8 @@ export async function start() {
   await updateRecoveryRuntime.loadProbation();
   // Before agents are restored, probation included. Never awaited: the app
   // starts and works as before whether or not the child comes up.
-  startLocalRunnerChild();
   await initializeApp({
+    superviseRunners: {},
     catalogSpecs: config.agentRuntime === "acp" ? CLI_AGENT_TYPES : [],
   });
 
@@ -2048,7 +2057,7 @@ async function cleanupAppResources(): Promise<void> {
   }
   shuttingDown = true;
   checkoutObservers.close();
-  remoteRunner?.close();
+  runnerManagement?.close();
   runnerUpdates?.close();
   runnerHolds?.close();
   const stage = async (name: string, close: () => Promise<unknown>) => {
@@ -2101,8 +2110,7 @@ async function cleanupAppResources(): Promise<void> {
   await stage("database", () => pool.end().catch(() => null));
   await stage("http", () => app.close().catch(() => null));
   // Closes the lifeline; detached hosts are untouched.
-  await stage("local-runner", async () => localRunnerProcess?.stop());
-  localRunnerProcess = undefined;
+  await stage("runner-writers", () => runnerLifecycle.stop());
 }
 
 async function shutdown(code: number): Promise<void> {

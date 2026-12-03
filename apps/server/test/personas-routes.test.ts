@@ -130,6 +130,7 @@ describe("GET /api/v1/personas", () => {
     expect(listPersonas).toHaveBeenCalledWith(
       {
         kind: "folder",
+        placement: { runner: "local" },
         cwd: "/tmp",
         source: "workspace",
         runners: expect.any(Function),
@@ -162,6 +163,7 @@ describe("GET /api/v1/personas", () => {
     expect(listPersonas).toHaveBeenCalledWith(
       {
         kind: "folder",
+        placement: { runner: "local" },
         cwd: "/tmp",
         source: "catalog",
         runners: expect.any(Function),

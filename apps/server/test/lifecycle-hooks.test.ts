@@ -5,7 +5,7 @@ import {
   executeArchive,
   previewArchive,
   type ArchiveDeps,
-} from "../src/agents/archive.js";
+} from "./helpers/archive.js";
 import { execFileSync, spawn } from "node:child_process";
 import { realpathSync, renameSync } from "node:fs";
 import {
@@ -30,7 +30,7 @@ import {
 
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook as runHook } from "../src/agents/lifecycle-hooks.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
   controllerPlacement,
@@ -106,7 +106,7 @@ describe("runLifecycleHook", () => {
       const dir = selection === "launch" ? root : checkout.workspacePath;
       await repoWithStopHook(dir);
       const runners = testCheckoutRunners(checkout);
-      const agent = { ...checkout, placement: controllerPlacement };
+      const agent = { ...checkout, placement: controllerPlacement() };
       const target = {
         checkout: selection,
         path: ".dispatch/tools.json",
@@ -173,7 +173,7 @@ describe("runLifecycleHook", () => {
         "stop",
         {
           id: "agt_hook",
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
           cwd: launch,
           worktreePath: launch,
           workspacePath: null,
@@ -216,7 +216,7 @@ describe("runLifecycleHook", () => {
       "stop",
       {
         id: "agt_hook",
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         cwd: launch,
         worktreePath: launch,
         workspacePath: moved,
@@ -247,7 +247,7 @@ describe("runLifecycleHook", () => {
       "stop",
       {
         id: "agt_hook",
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         cwd: launch,
         worktreePath: null,
         workspacePath: null,
@@ -283,7 +283,7 @@ describe("runLifecycleHook", () => {
   function localArchiveAgent(): AgentRecord {
     return {
       id: "agt_hook",
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       cwd: root,
       worktreePath: null,
       workspacePath: null,
@@ -522,7 +522,7 @@ describe("runLifecycleHook", () => {
       {
         id: "agt_hook",
         cwd: worktree,
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         launchCwd: launch,
         worktreePath: worktree,
       } as AgentRecord,
@@ -548,7 +548,7 @@ describe("runLifecycleHook", () => {
         {
           id: "fixture",
           cwd: root,
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
         } as AgentRecord,
         logger,
         nativeRunners
@@ -614,7 +614,7 @@ describe("runLifecycleHook", () => {
         logger: { ...logger, error: vi.fn() },
         getRequiredAgent: async () => agent,
         getAgent: async () => agent,
-        runtime: { stop: vi.fn(), clearRemoteState: vi.fn() },
+        runtime: { stop: vi.fn(), clearDeliveryState: vi.fn() },
         beginStopStream: vi.fn(),
         settleStream: vi.fn(),
         setArchivePhase: vi.fn(),
@@ -725,7 +725,7 @@ describe("runLifecycleHook", () => {
         "parent",
         {
           id: "parent",
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
           cwd: plain,
         } as AgentRecord,
       ],
@@ -733,7 +733,7 @@ describe("runLifecycleHook", () => {
         "child",
         {
           id: "child",
-          placement: controllerPlacement,
+          placement: controllerPlacement(),
           cwd: plain,
           worktreePath: plain,
           launchCwd: configured,
@@ -879,7 +879,7 @@ it("runs a retained launch folder's archive hook only through the real child and
     worktreePath: worktree,
     launchCwd: launch,
     workspacePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   } as AgentRecord;
   try {
     await readyRecoveryChild(child);

@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../src/runners/placement.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { readLocalBindings } from "../src/runners/local-bindings.js";
 import { streamHelper } from "./helpers/stream-helper.js";
@@ -278,7 +279,7 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
         id,
         index ? runnerCwd : checkout,
         path.join(root, id),
-        index ? runnerId : "local",
+        index ? runnerId : defaultRunnerId(),
         projectId,
       ]
     );
@@ -628,7 +629,7 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
   const triggerTemplateId = triggerTemplates.rows[0]!.id;
   for (const [label, location] of [
     ["offline", { runner: "offline-trigger-fixture" }],
-    ["controller", { runner: "local" }],
+    ["controller", { runner: defaultRunnerId() }],
     ["defaults", {}],
   ] as const) {
     await call(

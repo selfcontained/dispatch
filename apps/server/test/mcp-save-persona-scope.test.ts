@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../src/runners/placement.js";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -15,7 +16,7 @@ import {
   vi,
 } from "vitest";
 
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { JobService } from "../src/jobs/service.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
@@ -187,10 +188,12 @@ beforeAll(async () => {
       fullAccess: false,
       worktreePath: null,
       workspacePath: null,
-      placement: placementForRunner(caller.cwd === HOME ? "rnr_test" : "local"),
+      placement: placementForRunner(
+        caller.cwd === HOME ? "rnr_test" : defaultRunnerId()
+      ),
       ...caller,
     }),
-    permitsRemoteAgentMcp: () => true,
+    permitsRunnerAgentMcp: () => true,
     readRepoManifest: async () => null,
     inspectCheckout,
     createAgent,
@@ -341,7 +344,7 @@ it.each(["job", "template"])(
       const name = `${runner}-${kind}`;
       const reply = await call(`create_${kind}`, {
         name,
-        runner,
+        runner: runner === "local" ? defaultRunnerId() : runner,
         prompt: "Work.",
       });
       expect(reply.error, reply.text).toBe(false);
@@ -358,8 +361,14 @@ it.each(["job", "template"])(
           directory,
           location:
             runner === "local"
-              ? { runner, path: directory }
-              : { runner, projectId },
+              ? {
+                  runner: runner === "local" ? defaultRunnerId() : runner,
+                  path: directory,
+                }
+              : {
+                  runner: runner === "local" ? defaultRunnerId() : runner,
+                  projectId,
+                },
         },
       ]);
     }

@@ -56,13 +56,13 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
     const row = fixture.rows.find((r) => r.name === name)!;
     const agent = {
       ...row,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       launchCwd: row.cwd,
     };
     const runner = runnerDirectory(
       mode === "child" ? { child: () => child.session } : {},
       agent
-    ).for(controllerPlacement);
+    ).for(controllerPlacement());
     const read = async (checkout: "current" | "launch") =>
       ownerEvidence(
         await runner
@@ -221,13 +221,13 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
     const row = fixture.rows.find((r) => r.name === name)!;
     const agent = {
       ...row,
-      placement: controllerPlacement,
+      placement: controllerPlacement(),
       launchCwd: row.cwd,
     };
     const runner = runnerDirectory(
       mode === "child" ? { child: () => child.session } : {},
       agent
-    ).for(controllerPlacement);
+    ).for(controllerPlacement());
     const calls = vi.spyOn(child.session, "call");
     try {
       const result = await runner
@@ -294,11 +294,11 @@ it("keeps the child binding authoritative when the controller records a differen
     cwd: home,
     worktreePath: null,
     workspacePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   };
   try {
     const result = await runnerDirectory({ child: () => child.session }, agent)
-      .for(controllerPlacement)
+      .for(controllerPlacement())
       .call("checkout.read", {
         target: { session: sessionFromWire(id), checkout: "owned" },
         path: ".agents/owners.json",

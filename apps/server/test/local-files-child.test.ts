@@ -101,7 +101,7 @@ const row = {
   cwd: "",
   worktreePath: null,
   workspacePath: null,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 };
 
 function runner(child?: Runner) {

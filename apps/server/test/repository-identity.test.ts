@@ -35,8 +35,8 @@ const runner = placementForRunner("rnr_identity");
 
 describe("repository identity (D5, D8)", () => {
   it("a controller root is its own key; another runner's root is not a key", () => {
-    expect(identityKey(controllerPlacement, "/srv/repo")).toBe("/srv/repo");
-    expect(identityKey(controllerPlacement, null)).toBeNull();
+    expect(identityKey(controllerPlacement(), "/srv/repo")).toBe("/srv/repo");
+    expect(identityKey(controllerPlacement(), null)).toBeNull();
     expect(identityKey(runner, "/home/runner/repo")).toBeNull();
   });
 
@@ -47,7 +47,7 @@ describe("repository identity (D5, D8)", () => {
     }));
     await expect(
       repositoryKey({
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         repositoryRoot: async () => "/srv/repo",
         project,
       })
@@ -55,7 +55,7 @@ describe("repository identity (D5, D8)", () => {
     // A local folder with no repository has no key, even in a project (main).
     await expect(
       repositoryKey({
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         repositoryRoot: async () => null,
         project,
       })
@@ -65,7 +65,7 @@ describe("repository identity (D5, D8)", () => {
 
   it("shares a repository-only project's key on Local and runners without reading clone paths", async () => {
     const repositoryRoot = vi.fn(async () => "/managed/repositories/hash/repo");
-    for (const placement of [controllerPlacement, runner]) {
+    for (const placement of [controllerPlacement(), runner]) {
       expect(
         await repositoryKey({
           placement,
@@ -87,7 +87,7 @@ describe("repository identity (D5, D8)", () => {
     }));
     expect(
       await repositoryKey({
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         moved: true,
         repositoryRoot: async () => "/moved/repo",
         project,
@@ -167,7 +167,7 @@ describe("repository identity (D5, D8)", () => {
     const repository = vi.fn();
     await expect(
       repositoryKey({
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         repositoryRoot: async () => null,
         project: async () => null,
         repository,
@@ -314,7 +314,7 @@ describe("loop handoff on a runner", () => {
       chainId: null,
       chainIteration: 1,
       config: resolveSavedTarget("", {
-        runner: placement === controllerPlacement ? "local" : "rnr_identity",
+        runner: placement === controllerPlacement() ? "local" : "rnr_identity",
         projectId: project ? "prj_r" : undefined,
       }),
     });
@@ -338,7 +338,7 @@ describe("loop handoff on a runner", () => {
       handoffKey(
         { repoRoot: null, repository: "https://github.com/o/r" },
         null,
-        controllerPlacement
+        controllerPlacement()
       )
     ).resolves.toBe("https://github.com/o/r");
   });
@@ -394,7 +394,7 @@ describe("icon cache key for a runner agent with no project", () => {
     await expect(
       iconCacheKey({ query } as never, {
         ...agent(null),
-        placement: controllerPlacement,
+        placement: controllerPlacement(),
         cwd: "/srv/repo/sub",
         launchCwd: "/srv/repo",
       })

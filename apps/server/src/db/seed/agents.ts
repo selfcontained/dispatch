@@ -1,9 +1,5 @@
 import type { PoolClient } from "pg";
 
-import {
-  controllerPlacement,
-  runnerIdForPlacement,
-} from "../../runners/placement.js";
 import { seedNow } from "./constants.js";
 
 type AgentStatus =
@@ -44,6 +40,12 @@ function ago(now: Date, minutes: number): Date {
 }
 
 export async function seedAgents(client: PoolClient): Promise<void> {
+  const selection = await client.query<{ default_runner_id: string | null }>(
+    "SELECT default_runner_id FROM runner_selection WHERE id=1"
+  );
+  const runnerId = selection.rows[0]?.default_runner_id;
+  if (!runnerId)
+    throw new Error("Select a default runner before seeding demo agents.");
   const now = seedNow();
   const demoCwd = "/tmp/dispatch-demo";
 
@@ -107,7 +109,7 @@ export async function seedAgents(client: PoolClient): Promise<void> {
         agent.worktreeBranch ?? null,
         agent.baseBranch ?? null,
         created,
-        runnerIdForPlacement(controllerPlacement),
+        runnerId,
       ]
     );
   }

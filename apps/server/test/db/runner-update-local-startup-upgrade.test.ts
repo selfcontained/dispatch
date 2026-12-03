@@ -17,7 +17,7 @@ afterEach(async () => {
   await teardownTestDb();
 });
 
-it("imports main-era live rows when the child is ready before upgrade migrations", async () => {
+it("imports main-era live rows only after the opaque runner identity has migrated", async () => {
   const pool = await setupTestDb();
   root = mkdtempSync(join(tmpdir(), "dispatch-startup-upgrade-"));
   vi.stubEnv("DATABASE_URL", getTestDatabaseUrl());
@@ -48,7 +48,7 @@ it("imports main-era live rows when the child is ready before upgrade migrations
   let migrated = false;
   const readTimes: boolean[] = [];
   const stopTimes: boolean[] = [];
-  const { AgentManager } = await import("../../src/agents/manager.js");
+  const { AgentManager } = await import("../helpers/agent-manager.js");
   vi.spyOn(AgentManager.prototype, "retryStopsOnReconnect").mockImplementation(
     () => {
       stopTimes.push(migrated);
@@ -77,9 +77,8 @@ it("imports main-era live rows when the child is ready before upgrade migrations
   );
   const migrate = migration.runMigrations;
   vi.spyOn(migration, "runMigrations").mockImplementation(async (...args) => {
-    // Force the real child's import and healthy callbacks to run while
-    // the database is still at main's schema, independent of machine speed.
-    await Promise.all([requested.promise, healthy.promise]);
+    expect(readTimes).toEqual([]);
+    expect(stopTimes).toEqual([]);
     await migrate(...args);
     migrated = true;
   });
@@ -88,7 +87,7 @@ it("imports main-era live rows when the child is ready before upgrade migrations
 
   await server.initializeApp({
     reconcileState: false,
-    localRunner: {
+    superviseRunners: {
       command: [
         "bun",
         fileURLToPath(

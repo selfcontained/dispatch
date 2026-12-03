@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readAgentView } from "../src/agents/checkout-runner.js";
+import { readAgentView } from "./helpers/checkout-runner.js";
 import { registerAgentWorkspaceRoutes } from "../src/routes/agents/workspace-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 

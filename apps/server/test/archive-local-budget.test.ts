@@ -11,7 +11,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { archiveCheckout } from "../src/agents/archive.js";
+import { archiveCheckout } from "./helpers/archive.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { runnerDirectory } from "../src/runners/directory.js";
 import {
@@ -39,7 +39,7 @@ const agent = () => ({
   worktreeBranch: "budget-branch",
   baseBranch: "main",
   workspacePath: null,
-  placement: controllerPlacement,
+  placement: controllerPlacement(),
 });
 
 /**
@@ -79,7 +79,7 @@ function archive(child: Runner, mode: "force" | "auto" = "force") {
     query: async () => ({ rows: [], rowCount: 0 }),
   } as unknown as Pool;
   const runner = runnerDirectory({ child: () => child }, agent()).for(
-    controllerPlacement
+    controllerPlacement()
   );
   return {
     logger,
@@ -175,7 +175,7 @@ it.each(["auto", "force"] as const)(
 it("gives an enrolled runner no cleanup budget: its transport bounds it", () => {
   const enrolled = runnerDirectory({}).for(placementForRunner("enrolled-1"));
   expect(enrolled.cleanupBudgetMs).toBeUndefined();
-  expect(runnerDirectory({}).for(controllerPlacement).cleanupBudgetMs).toBe(
+  expect(runnerDirectory({}).for(controllerPlacement()).cleanupBudgetMs).toBe(
     60_000
   );
 });

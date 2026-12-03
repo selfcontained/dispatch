@@ -139,7 +139,7 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     const app = await serverModule.initializeApp({
       runMigrations: false,
       reconcileState: false,
-      localRunner: {
+      superviseRunners: {
         command: [
           process.versions.bun ? process.execPath : "bun",
           fileURLToPath(

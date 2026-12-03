@@ -32,7 +32,7 @@ afterEach(async () => {
 const log = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
 async function runtimeWith(
-  localRunner: LocalRunnerFence | undefined,
+  runnerWriters: LocalRunnerFence | undefined,
   env: NodeJS.ProcessEnv = {},
   order: string[] = []
 ) {
@@ -68,7 +68,7 @@ async function runtimeWith(
     log: log() as never,
     stopWriters,
     shutdown,
-    localRunner: () => localRunner,
+    runnerWriters: () => runnerWriters,
     env: {
       DISPATCH_RECOVERY_PROBATION_FILE: path.join(root, "probation.json"),
       ...env,
@@ -229,11 +229,11 @@ describe("probation start", () => {
     });
     await probation.runtime.loadProbation();
     expect(probation.runtime.maintenance.mode).toBe("probation");
-    expect(probation.runtime.localRunnerStartsFrozen()).toBe(true);
+    expect(probation.runtime.writersStartFrozen()).toBe(true);
 
     const normal = await runtimeWith(recordingRunner());
     await normal.runtime.loadProbation();
-    expect(normal.runtime.localRunnerStartsFrozen()).toBe(false);
+    expect(normal.runtime.writersStartFrozen()).toBe(false);
   });
 });
 

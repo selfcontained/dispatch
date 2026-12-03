@@ -1,9 +1,10 @@
+import { defaultRunnerId } from "../runners/placement.js";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 
 import {
-  localRunnerSettings,
+  defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
 } from "../runners/settings-namespace.js";
@@ -22,7 +23,7 @@ import {
 import type { Res } from "@dispatch/runner-protocol/contract";
 
 /** The settings key an engine's learned list lives under. */
-const settingKey = (agentType: AgentType, settings = localRunnerSettings) =>
+const settingKey = (agentType: AgentType, settings = defaultRunnerSettings()) =>
   namespaced(settings, `agent_models:${agentType}`);
 
 /** Durable ordering and ages, separate from main's catalog bytes. */
@@ -81,8 +82,8 @@ export {
 /** At boot: what earlier sessions taught, so the pickers are right before any engine runs again. */
 export async function loadLearnedAgentModels(
   pool: Pool,
-  runnerId = "local",
-  settings: RunnerSettings = localRunnerSettings
+  runnerId = defaultRunnerId(),
+  settings: RunnerSettings = defaultRunnerSettings()
 ): Promise<void> {
   for (const agentType of AGENT_TYPES) {
     const raw = await getSetting(pool, settingKey(agentType, settings));
@@ -129,8 +130,8 @@ export async function recordEngineModels(
   options: readonly SessionConfigOption[],
   learnCatalog = true,
   catalog: { runnerId: string; settings: RunnerSettings } = {
-    runnerId: "local",
-    settings: localRunnerSettings,
+    runnerId: defaultRunnerId(),
+    settings: defaultRunnerSettings(),
   }
 ): Promise<{ modelChanged: boolean; modelsChanged: boolean }> {
   const report = modelOptionOf(options);

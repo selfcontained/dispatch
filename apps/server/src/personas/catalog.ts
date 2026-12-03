@@ -1,10 +1,11 @@
+import type { Placement } from "@dispatch/runner-protocol/contract";
 import path from "node:path";
 import { displayPath, pathFromWire } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
-import { controllerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/placement.js";
 import type { DefaultBranchFilesReply } from "@dispatch/runner-protocol";
 import {
   loadPersonas,
@@ -79,9 +80,10 @@ export class PersonaCatalogCache {
   async get(
     cwd: string,
     waitForRefresh: boolean,
-    runners: CheckoutCommandRunners
+    runners: CheckoutCommandRunners,
+    placement: Placement = defaultRunnerPlacement()
   ): Promise<PersonaCatalog> {
-    const runner = runnerDirectory(runners).for(controllerPlacement);
+    const runner = runnerDirectory(runners).for(placement);
     const target = { path: pathFromWire(path.resolve(cwd)) };
     const files = await runner.call("checkout.defaultFiles", {
       target,

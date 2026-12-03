@@ -1,3 +1,4 @@
+import { defaultRunnerId } from "../runners/placement.js";
 import type { Effort } from "@dispatch/shared";
 import { randomUUID } from "node:crypto";
 import {
@@ -155,10 +156,10 @@ export class TemplateStore {
   async getTemplateByDirectoryAndName(
     directory: string,
     name: string,
-    runner = "local"
+    runner = defaultRunnerId()
   ): Promise<TemplateRecord | null> {
     const result = await this.pool.query(
-      `SELECT ${this.columns()} FROM templates WHERE directory = $1 AND name = $2 AND COALESCE(location->>'runner', 'local') = $3`,
+      `SELECT ${this.columns()} FROM templates WHERE directory = $1 AND name = $2 AND location->>'runner' = $3`,
       [
         directory === "" ? "" : normalizeSavedDirectory(directory, runner),
         name,

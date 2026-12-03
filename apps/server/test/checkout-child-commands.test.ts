@@ -52,7 +52,7 @@ const agent = (id: string, cwd = repo) =>
     cwd,
     worktreePath: null,
     workspacePath: null,
-    placement: controllerPlacement,
+    placement: controllerPlacement(),
   }) as AgentRecord;
 const runners = { child: (): Runner => session };
 const tools = {

@@ -126,14 +126,16 @@ describe("engine-management routes", () => {
     });
     expect(agent.runnerId).toBe("runner-42");
     expect(
-      agentForClient({ ...storedAgent, placement: controllerPlacement }, false)
-        .engineScope
+      agentForClient(
+        { ...storedAgent, placement: controllerPlacement() },
+        false
+      ).engineScope
     ).toEqual({ runnerId: "local" });
     // Open in IDE is offered only for a checkout on this machine.
     expect(agent.ideOpen).toBe(false);
     expect(
       agentForClient(
-        { ...storedAgent, placement: controllerPlacement },
+        { ...storedAgent, placement: controllerPlacement() },
         false,
         true
       ).ideOpen

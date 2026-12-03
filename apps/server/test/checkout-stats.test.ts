@@ -2,9 +2,9 @@ import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { placementForRunner } from "../src/runners/placement.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { readAgentStats } from "../src/agents/checkout-runner.js";
+import { readAgentStats } from "./helpers/checkout-runner.js";
 import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
-import type { RemoteRunnerService } from "../src/agents/remote/service.js";
+import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { runCommand } from "../../../packages/runner/src/workload/shared/lib/run-command.js";
 
 vi.mock("../../../packages/runner/src/workload/shared/lib/run-command.js");
