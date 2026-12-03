@@ -268,6 +268,8 @@ function CreateAgentDialogContent({
                       onChange={form.setCreateCwd}
                       history={form.cwdHistory}
                       historyUrl={form.historyUrl}
+                      pathInfoUrl={form.pathInfoUrl}
+                      pathCompletionsUrl={form.pathCompletionsUrl}
                       removableHistory={form.removableCwdHistory}
                       historyMetadata={form.cwdHistoryMetadata}
                       onRemoveHistory={form.removeCwdHistory}

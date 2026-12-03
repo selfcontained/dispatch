@@ -233,6 +233,10 @@ export function AddJobFlow({
                   }}
                 >
                   <PathInput
+                    pathInfoUrl={target.launch.target?.pathInfoUrl ?? ""}
+                    pathCompletionsUrl={
+                      target.launch.target?.pathCompletionsUrl ?? ""
+                    }
                     value={directory}
                     onChange={setDirectory}
                     placeholder="~/code/project"

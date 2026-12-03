@@ -55,6 +55,7 @@ type CwdPathInfo = {
 };
 
 type ValidatedCwd = CwdPathInfo & {
+  probeUrl: string | undefined;
   cwd: string;
 };
 
@@ -355,19 +356,24 @@ export function useCreateAgentForm({
   const handlePathInfoChange = useCallback(
     (info: CwdPathInfo | null) => {
       const nextValidatedCwd = info
-        ? { cwd: createCwd.trim(), isGitRepo: info.isGitRepo }
+        ? {
+            cwd: createCwd.trim(),
+            isGitRepo: info.isGitRepo,
+            probeUrl: launch.target?.pathInfoUrl,
+          }
         : null;
       validatedCwdRef.current = nextValidatedCwd;
       setValidatedCwd(nextValidatedCwd);
     },
-    [createCwd]
+    [createCwd, launch.target?.pathInfoUrl]
   );
 
   useEffect(() => {
-    if (!createProjectId || projectRepository) return;
+    if (!createProjectId || projectRepository || !launch.target?.pathInfoUrl)
+      return;
     const controller = new AbortController();
     void api<CwdPathInfo>(
-      `/api/v1/system/path-info?path=${encodeURIComponent(createCwd.trim())}`,
+      `${launch.target.pathInfoUrl}${launch.target.pathInfoUrl.includes("?") ? "&" : "?"}path=${encodeURIComponent(createCwd.trim())}`,
       { signal: controller.signal }
     )
       .then((info) => {
@@ -377,11 +383,19 @@ export function useCreateAgentForm({
         if (!controller.signal.aborted) handlePathInfoChange(null);
       });
     return () => controller.abort();
-  }, [createProjectId, createCwd, handlePathInfoChange, projectRepository]);
+  }, [
+    createProjectId,
+    createCwd,
+    handlePathInfoChange,
+    projectRepository,
+    launch.target?.pathInfoUrl,
+  ]);
   const currentCwd = createCwd.trim();
   const worktreeAvailable =
     Boolean(projectRepository) ||
-    (validatedCwd?.cwd === currentCwd && validatedCwd.isGitRepo);
+    (validatedCwd?.cwd === currentCwd &&
+      validatedCwd.probeUrl === launch.target?.pathInfoUrl &&
+      validatedCwd.isGitRepo);
 
   const handleStartupPaste = useCallback(
     (event: ClipboardEvent<HTMLElement>) => {
@@ -433,7 +447,9 @@ export function useCreateAgentForm({
         const latestPathInfo = validatedCwdRef.current;
         const submitUseWorktree =
           (Boolean(projectRepository) ||
-            (latestPathInfo?.cwd === cwd && latestPathInfo.isGitRepo)) &&
+            (latestPathInfo?.cwd === cwd &&
+              latestPathInfo.probeUrl === launch.target?.pathInfoUrl &&
+              latestPathInfo.isGitRepo)) &&
           createUseWorktree;
         const submitCreateNewBranch = submitUseWorktree && createNewBranch;
         const contextInitialPrompt =
@@ -510,6 +526,7 @@ export function useCreateAgentForm({
       createBaseBranch,
       explicitBaseBranch,
       launch.target?.launchFields,
+      launch.target?.pathInfoUrl,
       targetData.defaultBaseBranch,
       projectRepository,
       locationReady,
@@ -600,6 +617,8 @@ export function useCreateAgentForm({
     setCreateNewBranch,
     cwdHistory,
     historyUrl,
+    pathInfoUrl: launch.target?.pathInfoUrl ?? "",
+    pathCompletionsUrl: launch.target?.pathCompletionsUrl ?? "",
     removableCwdHistory,
     cwdHistoryMetadata,
     removeCwdHistory,

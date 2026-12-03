@@ -94,6 +94,9 @@ function mount(
               }),
             },
             dataUrl: "/fixture/controller",
+            pathInfoUrl: "/api/v1/system/path-info?runner=fixture-default",
+            pathCompletionsUrl:
+              "/api/v1/system/path-completions?runner=fixture-default",
             branchesUrl: "/fixture/controller/branches",
             defaultBaseBranch: "main",
             launchFields: {},
@@ -245,6 +248,7 @@ it.each(types)(
     const project = await screen.findByRole("combobox", {
       name: "Choose project",
     });
+    await waitFor(() => expect(project).toHaveProperty("disabled", false));
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(
       project.parentElement?.previousElementSibling?.getAttribute("aria-label")
@@ -1126,6 +1130,12 @@ it("asks before a close throws away typed context", async () => {
     setOpen
   );
   await screen.findByRole("checkbox", { name: /Start in full access mode/ });
+  await waitFor(() =>
+    expect(screen.getByTestId("create-agent-with-context")).toHaveProperty(
+      "disabled",
+      false
+    )
+  );
   fireEvent.click(screen.getByTestId("create-agent-with-context"));
   fireEvent.change(await screen.findByTestId("create-agent-initial-prompt"), {
     target: { value: "Fix the flaky test" },
@@ -1167,6 +1177,12 @@ it("closes at once when no context was entered", async () => {
     setOpen
   );
   await screen.findByRole("checkbox", { name: /Start in full access mode/ });
+  await waitFor(() =>
+    expect(screen.getByTestId("create-agent-with-context")).toHaveProperty(
+      "disabled",
+      false
+    )
+  );
   fireEvent.click(screen.getByTestId("create-agent-with-context"));
   fireEvent.change(await screen.findByTestId("create-agent-initial-prompt"), {
     target: { value: "   " },

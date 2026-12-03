@@ -160,6 +160,8 @@ export async function registerLaunchTargetRoutes(
     engineSettingsUrl: `/settings/runners?${query({ runner: target.id })}`,
     branchesUrl: `${ROOT}/${target.key}/branches`,
     historyUrl: `${ROOT}/${target.key}/history`,
+    pathInfoUrl: `/api/v1/system/path-info?${query({ runner: target.id })}`,
+    pathCompletionsUrl: `/api/v1/system/path-completions?${query({ runner: target.id })}`,
     defaultBaseBranch: target.sources.defaultBaseBranch,
     launchFields: fields(target),
     selectionFields: { runner: target.id },

@@ -8,6 +8,7 @@ import {
   type CheckoutCommandRunners,
 } from "../runners/directory.js";
 import { defaultRunnerPlacement } from "../runners/placement.js";
+import { requestedRunnerPlacement } from "../runners/saved-location.js";
 import { projectRepositoryUrl } from "../agents/remote/repository.js";
 import {
   isAllowedSlackLinkOrigin,
@@ -258,18 +259,27 @@ export async function registerSystemRoutes(
     availability: agentModelAvailability(),
   }));
 
-  const launchFolderRunner = () =>
-    runnerDirectory(deps.runners ?? {}).for(defaultRunnerPlacement());
+  const launchFolderRunner = (query: { runner?: unknown } = {}) => {
+    let placement;
+    try {
+      placement = requestedRunnerPlacement(query);
+    } catch (error) {
+      throw Object.assign(error as Error, { statusCode: 400 });
+    }
+    return runnerDirectory(deps.runners ?? {}).for(
+      placement ?? defaultRunnerPlacement()
+    );
+  };
 
   app.get("/api/v1/system/path-info", async (request, reply) => {
-    const query = request.query as { path?: unknown };
+    const query = request.query as { path?: unknown; runner?: unknown };
     if (typeof query?.path !== "string" || !query.path.trim()) {
       return reply
         .code(400)
         .send({ error: "path query parameter is required." });
     }
     const { exists, isDirectory, isGitRepo, privacyRestricted, resolvedPath } =
-      await launchFolderRunner().call("path.resolve", {
+      await launchFolderRunner(query).call("path.resolve", {
         path: query.path.trim(),
         automatic: true,
       });
@@ -283,13 +293,13 @@ export async function registerSystemRoutes(
   });
 
   app.get("/api/v1/system/path-completions", async (request, reply) => {
-    const query = request.query as { prefix?: unknown };
+    const query = request.query as { prefix?: unknown; runner?: unknown };
     if (typeof query?.prefix !== "string" || !query.prefix.trim()) {
       return reply
         .code(400)
         .send({ error: "prefix query parameter is required." });
     }
-    return launchFolderRunner().call("path.complete", {
+    return launchFolderRunner(query).call("path.complete", {
       prefix: query.prefix.trim(),
       limit: 20,
     });

@@ -314,6 +314,14 @@ export function TemplateConfigFields({
             }
           >
             <PathInput
+              pathInfoUrl={
+                target ? (target.launch.target?.pathInfoUrl ?? "") : undefined
+              }
+              pathCompletionsUrl={
+                target
+                  ? (target.launch.target?.pathCompletionsUrl ?? "")
+                  : undefined
+              }
               value={directory}
               onChange={onDirectoryChange}
               placeholder="/path/to/repo"

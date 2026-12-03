@@ -313,6 +313,10 @@ export function SettingsTab({
                 }
               >
                 <PathInput
+                  pathInfoUrl={target.launch.target?.pathInfoUrl ?? ""}
+                  pathCompletionsUrl={
+                    target.launch.target?.pathCompletionsUrl ?? ""
+                  }
                   id={`settings-directory-${job.id}`}
                   value={directory}
                   onChange={(directory) =>

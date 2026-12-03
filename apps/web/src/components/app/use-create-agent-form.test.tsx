@@ -105,6 +105,9 @@ async function setup(overrides: SetupOverrides = {}) {
   // yielding macrotasks — react-query v5 notifies via setTimeout(0), not
   // microtasks.
   await act(async () => {});
+  await waitFor(() =>
+    expect(view.result.current.launch.list.isPending).toBe(false)
+  );
   return { ...view, onCreated };
 }
 
@@ -161,6 +164,8 @@ const controller = {
   status: "online",
   location: { folders: true },
   dataUrl: "/fixture/controller",
+  pathInfoUrl: "/api/v1/system/path-info?runner=fixture-default",
+  pathCompletionsUrl: "/api/v1/system/path-completions?runner=fixture-default",
   launchFields: {},
   selectionFields: { runner: "controller" },
 };
@@ -1121,6 +1126,9 @@ describe("worktree checkbox state vs. cwd repo-ness", () => {
 
   it("marks worktrees available only after the current cwd is confirmed as a repo", async () => {
     const { result } = await setup();
+    await waitFor(() =>
+      expect(result.current.pathInfoUrl).toContain("runner=fixture-default")
+    );
     act(() => result.current.handlePathInfoChange(REPO_INFO));
 
     expect(result.current.worktreeAvailable).toBe(true);

@@ -28,6 +28,8 @@ export type LaunchTarget = {
   dataUrl: string;
   engineSettingsUrl?: string;
   historyUrl?: string;
+  pathInfoUrl?: string;
+  pathCompletionsUrl?: string;
   branchesUrl: string;
   defaultBaseBranch: string;
   launchFields: LaunchFields;
