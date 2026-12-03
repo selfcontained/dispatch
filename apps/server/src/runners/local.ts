@@ -240,8 +240,7 @@ export function startLocalRunnerProcess(options: {
   command?: string[];
 }): LocalRunnerProcess | undefined {
   const registration = runnerIdentities.builtIn();
-  if (!registration || !registration.enabled || registration.revoked)
-    return undefined;
+  if (!registration) return undefined;
   const { log } = options;
   const importBindings = async (child: LaunchedRunner) => {
     if (!options.bindings) return;

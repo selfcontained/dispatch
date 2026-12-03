@@ -42,6 +42,15 @@ const machineExports = new Set([
 // Capabilities are limited to the resources Dispatch owns in each location.
 export const ownMachineCapabilities = new Map([
   [
+    server + "runners/lifecycle.ts",
+    new Map([
+      [
+        "fs/promises",
+        "Fail-closed inventory of controller-owned native host records without a supervising runner",
+      ],
+    ]),
+  ],
+  [
     server + "chat/secret-files.ts",
     new Map([
       [

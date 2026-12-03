@@ -1,7 +1,6 @@
 -- One identity namespace for every runner; transport-only enrollment data is optional.
 ALTER TABLE runner_registrations
   ADD COLUMN built_in boolean NOT NULL DEFAULT false,
-  ADD COLUMN enabled boolean NOT NULL DEFAULT true,
   ALTER COLUMN endpoint_host DROP NOT NULL;
 ALTER TABLE runner_registrations
   ADD CONSTRAINT runner_registration_endpoint_required

@@ -7,7 +7,7 @@ import { identityKey } from "../src/runners/repository-identity.js";
 
 const original = runnerIdentities.current;
 async function identities(
-  rows: Array<{ id: string; builtIn?: boolean; enabled?: boolean }>,
+  rows: Array<{ id: string; builtIn?: boolean }>,
   selected: string | null
 ) {
   await runnerIdentities.load({
@@ -16,7 +16,6 @@ async function identities(
         id: row.id,
         name: row.id,
         built_in: row.builtIn ?? false,
-        enabled: row.enabled ?? true,
         revoked_at: null,
         default_runner_id: selected,
       })),
@@ -40,25 +39,6 @@ it("an installation without a built-in runner can select and describe another ru
   expect(
     identityKey(placementForRunner("runner-opaque"), "/workspace")
   ).toBeNull();
-  expect(
-    await directory.sessions({ timeoutMs: 100, pollMs: 1 }).writerSessions()
-  ).toEqual([]);
-});
-
-it("a disabled built-in registration does not expose its supervised connection", async () => {
-  await identities(
-    [{ id: "builtin-opaque", builtIn: true, enabled: false }],
-    "builtin-opaque"
-  );
-  const directory = runnerDirectory({
-    child: () => {
-      throw new Error("disabled child accessed");
-    },
-  });
-  expect(
-    directory.for(placementForRunner("builtin-opaque")).connection.state
-  ).toBe("unavailable");
-  expect(directory.permitsAgentMcp("builtin-opaque")).toBe(false);
   expect(
     await directory.sessions({ timeoutMs: 100, pollMs: 1 }).writerSessions()
   ).toEqual([]);

@@ -70,12 +70,11 @@ it("preserves staging identities, saved targets and counts and supports main rol
   expect(await counts()).toEqual(before);
   const identity = (
     await pool.query(
-      "SELECT id,endpoint_host,enabled FROM runner_registrations WHERE built_in"
+      "SELECT id,endpoint_host FROM runner_registrations WHERE built_in"
     )
   ).rows[0];
   expect(identity.id).toMatch(/^[a-f0-9-]{36}$/);
   expect(identity.endpoint_host).toBeNull();
-  expect(identity.enabled).toBe(true);
   expect(
     (await pool.query("SELECT runner_id FROM agents ORDER BY id")).rows
   ).toEqual([{ runner_id: identity.id }, { runner_id: "rnr_ubu" }]);

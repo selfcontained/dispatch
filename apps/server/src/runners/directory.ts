@@ -177,7 +177,7 @@ export function runnerDirectory(
       const identity = runnerIdentities.current.runners.find(
         (runner) => runner.id === id
       );
-      if (identity && (!identity.enabled || identity.revoked)) return false;
+      if (identity?.revoked) return false;
       return identity?.builtIn ? true : (remote?.permitsAgentMcp(id) ?? false);
     },
     mcpUrl(placement, agentId, jobRunId) {
@@ -205,12 +205,7 @@ export function runnerDirectory(
     engines(runnerId, liveInventory = false) {
       return scopedEngineCalls(
         runnerIdentities.builtIn()
-          ? localEngineCalls(() =>
-              runnerIdentities.builtIn()?.enabled &&
-              !runnerIdentities.builtIn()?.revoked
-                ? child?.()
-                : undefined
-            )
+          ? localEngineCalls(() => child?.())
           : undefined,
         remote,
         engineScopeForRunner(runnerId),
@@ -225,14 +220,7 @@ export function runnerDirectory(
         runnerIdToWire(placementRunner(selected))
       )
         return Object.assign(
-          createLocalCheckoutRunner(
-            boundAgent,
-            localDescription(),
-            runnerIdentities.builtIn()?.enabled &&
-              !runnerIdentities.builtIn()?.revoked
-              ? child?.()
-              : undefined
-          ),
+          createLocalCheckoutRunner(boundAgent, localDescription(), child?.()),
           {
             settings: localRunnerSettings,
             manifestMaxBytes: null,
@@ -437,11 +425,7 @@ export function sessionRunnerDirectory(
   launchWatch: { timeoutMs: number; pollMs: number }
 ) {
   const local = localSessionRunner(
-    () =>
-      runnerIdentities.builtIn()?.enabled &&
-      !runnerIdentities.builtIn()?.revoked
-        ? child?.()
-        : undefined,
+    () => child?.(),
     () => localDescription(),
     launchWatch
   );
@@ -450,7 +434,7 @@ export function sessionRunnerDirectory(
     client: createHostSessionClient,
     async writerSessions() {
       const identity = runnerIdentities.builtIn();
-      if (!identity || !identity.enabled || identity.revoked) return [];
+      if (!identity) return [];
       const result = await local.call("session.list", { owner: null });
       return result.sessions
         .filter((entry) => entry.state === "live")

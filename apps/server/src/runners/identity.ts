@@ -10,7 +10,6 @@ export type RunnerIdentity = {
   id: string;
   name: string;
   builtIn: boolean;
-  enabled: boolean;
   revoked: boolean;
 };
 export type RunnerIdentitySnapshot = {
@@ -32,18 +31,16 @@ export class RunnerIdentities {
       id: string;
       name: string;
       built_in: boolean;
-      enabled: boolean;
       revoked_at: Date | null;
       default_runner_id: string | null;
     }>(
-      "SELECT id,name,built_in,enabled,revoked_at,(SELECT default_runner_id FROM runner_selection WHERE id=1) AS default_runner_id FROM runner_registrations ORDER BY created_at,id"
+      "SELECT id,name,built_in,revoked_at,(SELECT default_runner_id FROM runner_selection WHERE id=1) AS default_runner_id FROM runner_registrations ORDER BY created_at,id"
     );
     this.snapshot = {
       runners: rows.map((row) => ({
         id: row.id,
         name: row.name,
         builtIn: row.built_in,
-        enabled: row.enabled,
         revoked: row.revoked_at !== null,
       })),
       defaultRunnerId: rows[0]?.default_runner_id ?? null,

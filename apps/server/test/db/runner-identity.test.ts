@@ -7,7 +7,7 @@ import { RunnerIdentities } from "../../src/runners/identity.js";
 import { runnerIdForPlacement } from "../../src/runners/placement.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 afterEach(teardownTestDb);
-it("keeps built-in identity separate from a moveable default and permits absent or disabled built-in", async () => {
+it("keeps built-in identity separate from a moveable default and permits absent built-in", async () => {
   const pool = await setupTestDb();
   await runTestMigrations();
   const identities = new RunnerIdentities();
@@ -19,16 +19,6 @@ it("keeps built-in identity separate from a moveable default and permits absent 
     "INSERT INTO runner_registrations(id,name,endpoint_host) VALUES('rnr_ubu','ubu','host')"
   );
   await identities.selectDefault(pool, "rnr_ubu");
-  expect(runnerIdForPlacement(identities.defaultPlacement())).toBe("rnr_ubu");
-  await pool.query(
-    "UPDATE runner_registrations SET enabled=false WHERE id=$1",
-    [builtin.id]
-  );
-  await identities.load(pool);
-  expect(identities.builtIn()).toMatchObject({
-    id: builtin.id,
-    enabled: false,
-  });
   expect(runnerIdForPlacement(identities.defaultPlacement())).toBe("rnr_ubu");
   await pool.query("DELETE FROM runner_registrations WHERE id=$1", [
     builtin.id,

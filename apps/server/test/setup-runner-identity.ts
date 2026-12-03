@@ -7,7 +7,6 @@ await runnerIdentities.load({
         id: "local",
         name: "Local",
         built_in: true,
-        enabled: true,
         revoked_at: null,
         default_runner_id: "local",
       },

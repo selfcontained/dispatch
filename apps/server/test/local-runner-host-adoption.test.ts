@@ -18,11 +18,22 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { DriverEvent } from "@dispatch/runner/host/driver";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
+import { createRunnerLifecycle } from "../src/runners/lifecycle.js";
+import { runnerIdentities } from "../src/runners/identity.js";
+import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
 import { readLocalSession } from "../src/runners/local.js";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import {
@@ -137,6 +148,24 @@ async function launchInApp(agentId: string) {
   return pid;
 }
 
+async function removeRunnerRegistrations() {
+  const original = runnerIdentities.current;
+  cleanups.push(async () => {
+    await runnerIdentities.load({
+      query: async () => ({
+        rows: original.runners.map((row) => ({
+          id: row.id,
+          name: row.name,
+          built_in: row.builtIn,
+          revoked_at: row.revoked ? new Date() : null,
+          default_runner_id: original.defaultRunnerId,
+        })),
+      }),
+    } as never);
+  });
+  await runnerIdentities.load({ query: async () => ({ rows: [] }) } as never);
+}
+
 function runtimeWith(child: () => TestLocalRunner["session"] | undefined) {
   const seen: Seen[] = [];
   const runtime: AgentRuntime = createAcpRuntime({
@@ -175,6 +204,84 @@ function child(options?: Parameters<typeof startTestLocalRunner>[1]) {
 }
 
 describe("local hosts tracked by the runner child", () => {
+  it("blocks recovery for a live native host without a runner row, preserving the writer", async () => {
+    const agentId = "agt_orphan_writer";
+    const pid = await launchInApp(agentId);
+    await removeRunnerRegistrations();
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const lifecycle = createRunnerLifecycle({
+      pool: {} as never,
+      stateRoot,
+      filesRoot: cwd,
+      build: { version: "1.0.0", revision: null },
+      log,
+      databaseReady: async () => {},
+    });
+    lifecycle.start({ frozen: false, onReady() {} });
+    expect(lifecycle.connection()).toBeUndefined();
+    expect(await lifecycle.writers.activity()).toBe("unavailable");
+    await expect(lifecycle.writers.freeze()).rejects.toThrow(agentId);
+    await expect(lifecycle.writers.frozenSessions()).rejects.toThrow(agentId);
+    expect(log.warn).toHaveBeenCalledWith(
+      {
+        err: expect.objectContaining({
+          message: expect.stringContaining(agentId),
+        }),
+      },
+      "Cannot establish runner writer inventory"
+    );
+    const stopWriters = vi.fn();
+    const recovery = createUpdateRecoveryRuntime({
+      pool: { query: async () => ({ rows: [{ count: 0 }] }) } as never,
+      agentManager: {
+        listAgents: async () => [],
+        recoveryHostActivity: async () => ({ busy: [], unattached: [] }),
+      } as never,
+      streamService: { inFlightDeliveryCount: 0 },
+      releaseRuntime: { hasActiveCreateJob: () => false },
+      config: { port: 12345, filesRoot: cwd, agentStateRoot: stateRoot },
+      serverDir: cwd,
+      version: "1.0.0",
+      log: logger,
+      stopWriters,
+      shutdown: async () => {},
+      runnerWriters: () => lifecycle.writers,
+      env: {
+        DISPATCH_RECOVERY_PROBATION_FILE: path.join(cwd, "probation.json"),
+      },
+    });
+    expect(
+      await recovery.maintenance.fence({
+        transactionId: "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11",
+      })
+    ).toMatchObject({
+      ok: false,
+      status: 409,
+      code: "BUSY",
+      reasons: [{ kind: "local-runner", detail: "unavailable" }],
+    });
+    expect(stopWriters).not.toHaveBeenCalled();
+    expect(pidAlive(pid)).toBe(true);
+    expect(hostProcesses(path.join(stateRoot, agentId))).toEqual([pid]);
+  }, 60_000);
+
+  it("permits an empty native inventory without a built-in registration", async () => {
+    await removeRunnerRegistrations();
+    const emptyRoot = mkdtempSync("/tmp/dispatch-no-native-");
+    cleanups.push(() => rmSync(emptyRoot, { recursive: true, force: true }));
+    const lifecycle = createRunnerLifecycle({
+      pool: {} as never,
+      stateRoot: emptyRoot,
+      filesRoot: cwd,
+      build: { version: "1.0.0", revision: null },
+      log: { info() {}, warn() {} },
+      databaseReady: async () => {},
+    });
+    expect(await lifecycle.writers.activity()).toBe("idle");
+    await expect(lifecycle.writers.freeze()).resolves.toBeUndefined();
+    expect(await lifecycle.writers.frozenSessions()).toBe(0);
+  });
+
   it("adopts a host the app started before the child existed: attach-only, one host", async () => {
     const agentId = "agt_adopt_live";
     const dir = path.join(stateRoot, agentId);
