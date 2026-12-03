@@ -1,3 +1,5 @@
+import { runnerIdentities } from "../../src/runners/identity.js";
+import { storedLocation } from "../../src/runners/saved-location.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";
 import { beforeEach as beforeKnownCatalog } from "vitest";
@@ -598,3 +600,54 @@ it("retains the saved access setting on a same-engine Antigravity template launc
       .fullAccess
   ).toBe(true);
 });
+
+it.each([null, "another-runner"])(
+  "retains an existing folder template placement with default %s",
+  async (nextDefault) => {
+    const original = runnerIdentities.current;
+    const builtin = runnerIdentities.builtIn()!.id;
+    const existing = buildTemplate(
+      resolveSavedTarget("/tmp/repo", { runner: builtin })
+    );
+    const service = new TemplateService(
+      {} as never,
+      {} as never,
+      { info: vi.fn() } as never
+    );
+    vi.spyOn(service.store, "getTemplate").mockResolvedValue(existing);
+    const update = vi
+      .spyOn(service.store, "updateTemplate")
+      .mockImplementation(async (_id, changes) => ({
+        ...existing,
+        ...changes,
+      }));
+    const load = async (selected: string | null) =>
+      runnerIdentities.load({
+        query: async () => ({
+          rows: original.runners.map((row) => ({
+            id: row.id,
+            name: row.name,
+            built_in: row.builtIn,
+            revoked_at: row.revoked ? new Date() : null,
+            default_runner_id: selected,
+          })),
+        }),
+      } as never);
+    try {
+      await load(nextDefault);
+      await service.updateTemplate(existing.id, {
+        directory: existing.directory,
+        description: "edited",
+      });
+      expect(update.mock.calls[0]?.[1]).toMatchObject({
+        directory: "/tmp/repo",
+      });
+      expect(update.mock.calls[0]?.[1][storedLocation]).toEqual({
+        runner: builtin,
+        path: "/tmp/repo",
+      });
+    } finally {
+      await load(original.defaultRunnerId);
+    }
+  }
+);

@@ -96,14 +96,13 @@ export function resolveSavedTarget(
     previous?: SavedTarget;
     projectId?: string | null;
     projectRoot?: string;
-    directorySupplied?: boolean;
   } = {}
 ): SavedTarget & { [storedLocation]: StoredLocation } {
   const previous = options.previous;
   const placement =
     options.runner !== undefined
       ? placementForRunner(options.runner)
-      : previous && !options.directorySupplied
+      : previous
         ? targetPlacement(previous)
         : targetPlacement({ directory });
   const runner = runnerIdForPlacement(placement);

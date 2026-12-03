@@ -896,20 +896,23 @@ export class JobService {
     const config: Parameters<JobStore["updateJobConfig"]>[1] = {};
     const name = input.name === undefined ? existing.name : input.name.trim();
     if (!name) throw new Error("Job name is required.");
+    const previousTarget = backingTemplate ?? existing;
+    const runner = runnerIdForPlacement(
+      requestedRunnerPlacement(input) ?? targetPlacement(previousTarget)
+    );
     const previousDirectory = backingTemplate?.directory ?? existing.directory;
     const requestedDirectory =
       input.directory === undefined
         ? previousDirectory
         : normalizeJobDirectory(
             input.directory,
-            { ...input, projectId },
+            { ...input, runner, projectId },
             this.agentManager.checkoutReadRunners()
           );
-    const previousTarget = backingTemplate ?? existing;
     const target = resolveSavedTarget(requestedDirectory, {
       ...input,
       previous: previousTarget,
-      directorySupplied: Boolean(input.directory),
+      runner,
       projectId,
       projectRoot: projectDirectory,
     });

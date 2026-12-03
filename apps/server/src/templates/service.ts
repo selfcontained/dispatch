@@ -209,7 +209,6 @@ export class TemplateService {
     const target = resolveSavedTarget(input.directory ?? existing.directory, {
       ...input,
       previous: existing,
-      directorySupplied: Boolean(input.directory),
       projectId,
       projectRoot,
     });

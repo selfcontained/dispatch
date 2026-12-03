@@ -253,11 +253,9 @@ export function AddJobFlow({
             <AgentPersonaSelect
               cwd={directory}
               endpoint={
-                target.byRepository
-                  ? projectId
-                    ? (target.data.data?.personasUrl ?? "")
-                    : ""
-                  : undefined
+                !target.byRepository || projectId
+                  ? (target.data.data?.personasUrl ?? "")
+                  : ""
               }
               value={persona}
               onChange={setPersona}

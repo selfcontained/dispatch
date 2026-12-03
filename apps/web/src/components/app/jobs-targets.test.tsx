@@ -87,12 +87,31 @@ function fixture(targets: object[], savedOnRunner = false) {
         effort: [],
         directory: "",
         branchesUrl: "/fixture/branches",
-        personasUrl: "/api/v1/personas?fixture",
+        personasUrl:
+          "/api/v1/personas?" +
+          new URLSearchParams({
+            runner: url.startsWith("/fixture/controller")
+              ? "controller"
+              : "fixture",
+            cwd: "/repo",
+            type: "task",
+          }),
         defaults: { baseBranch: "", preferenceKey: url },
       };
     if (url === "/api/v1/agent-models")
       return { models: { claude: [], codex: [] } };
-    if (url.startsWith("/api/v1/personas")) return { personas: [] };
+    if (url.startsWith("/api/v1/personas"))
+      return {
+        personas: url.includes("runner=controller")
+          ? [
+              {
+                slug: "folder-persona",
+                name: "Selected folder persona",
+                description: "On the selected runner",
+              },
+            ]
+          : [],
+      };
     if (url.startsWith("/api/v1/history/projects")) return { projects: [] };
     return {};
   });
@@ -282,7 +301,9 @@ it("creates a Local job from a repository-only project using the shared picker",
   // Its personas and branches come from the project target, not a folder.
   await waitFor(() =>
     expect(
-      request.mock.calls.some(([url]) => url === "/api/v1/personas?fixture")
+      request.mock.calls.some(([url]) =>
+        url.startsWith("/api/v1/personas?runner=controller&")
+      )
     ).toBe(true)
   );
   fireEvent.change(screen.getByLabelText("Name"), {
@@ -361,3 +382,76 @@ it("starts a new Local repository-only template at the repository's default bran
     baseBranch: "",
   });
 });
+
+it.each([
+  ["add", true],
+  ["add", false],
+  ["settings", true],
+  ["settings", false],
+] as const)(
+  "binds folder job personas when %s uses a different default present=%s",
+  async (form, hasDefault) => {
+    fixture([{ ...enrolled, isDefault: hasDefault }, controller]);
+    if (form === "add") {
+      mount(
+        <AddJobDialog open onOpenChange={vi.fn()}>
+          <AddJobFlow
+            onAddJob={vi.fn()}
+            isAdding={false}
+            enabledAgentTypes={["claude", "codex"]}
+          />
+        </AddJobDialog>
+      );
+      fireEvent.keyDown(await screen.findByTestId("create-agent-runner"), {
+        key: "Enter",
+      });
+      fireEvent.click(
+        await screen.findByRole("option", { name: /This computer/ })
+      );
+    } else {
+      mount(
+        <SettingsTab
+          job={
+            {
+              id: "job-folder",
+              templateId: "template-folder",
+              directory: "/repo",
+              name: "Folder job",
+              agentType: "codex",
+              prompt: "Work",
+              enabled: false,
+            } as Job
+          }
+          enabledAgentTypes={["claude", "codex"]}
+          onUpdateJob={vi.fn()}
+          onRemoveJob={vi.fn()}
+          isUpdating={false}
+          isRemoving={false}
+        />
+      );
+    }
+    await waitFor(() =>
+      expect(screen.getByTestId("create-agent-runner").textContent).toContain(
+        "This computer"
+      )
+    );
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(([url]) =>
+          url.startsWith("/api/v1/personas?runner=controller&")
+        )
+      ).toBe(true)
+    );
+    expect(
+      request.mock.calls.some(([url]) =>
+        url.startsWith("/api/v1/personas?cwd=")
+      )
+    ).toBe(false);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Persona" }), {
+      key: "Enter",
+    });
+    expect(
+      await screen.findByRole("option", { name: "Selected folder persona" })
+    ).toBeTruthy();
+  }
+);

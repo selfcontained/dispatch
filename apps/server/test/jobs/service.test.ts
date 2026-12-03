@@ -1,3 +1,4 @@
+import { runnerIdentities } from "../../src/runners/identity.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   describe,
@@ -797,6 +798,71 @@ describe("JobService", () => {
           expect.anything()
         );
       } finally {
+        await service.shutdown();
+      }
+    }
+  );
+
+  it.each([
+    [null, false],
+    ["another-runner", false],
+    [null, true],
+    ["another-runner", true],
+  ] as const)(
+    "preserves the saved folder runner on settings save with default %s and project %s",
+    async (nextDefault, hasProject) => {
+      const builtin = runnerIdentities.builtIn()!.id;
+      const original = runnerIdentities.current;
+      const service = new JobService(
+        pool,
+        mockAgentManager,
+        mockLog,
+        mockConfig
+      );
+      try {
+        if (hasProject)
+          await pool.query(
+            "INSERT INTO projects(id,name,repo_root) VALUES('saved-folder-project','Saved folder project','/tmp/saved-folder-default') ON CONFLICT(id) DO NOTHING"
+          );
+        const job = await service.addJob({
+          name: `saved-folder-${nextDefault ?? "none"}-${hasProject}`,
+          ...(hasProject && { projectId: "saved-folder-project" }),
+          directory: "/tmp/saved-folder-default",
+          runner: builtin,
+          prompt: "Keep the saved placement",
+        });
+        await runnerIdentities.load({
+          query: async () => ({
+            rows: original.runners.map((row) => ({
+              id: row.id,
+              name: row.name,
+              built_in: row.builtIn,
+              revoked_at: null,
+              default_runner_id: nextDefault,
+            })),
+          }),
+        } as never);
+        const saved = await service.updateJob({
+          jobId: job.id,
+          directory: job.directory,
+          schedule: "0 9 * * *",
+        });
+        expect(saved.directory).toBe(job.directory);
+        for (const [table, id] of [
+          ["jobs", job.id],
+          ["templates", job.templateId],
+        ]) {
+          const { rows } = await pool.query(
+            "SELECT location FROM " + table + " WHERE id=$1",
+            [id]
+          );
+          expect(rows[0].location).toEqual({
+            runner: builtin,
+            path: job.directory,
+          });
+        }
+      } finally {
+        await runnerIdentities.load(pool);
         await service.shutdown();
       }
     }
