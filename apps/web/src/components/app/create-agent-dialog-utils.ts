@@ -5,6 +5,7 @@ import { useAtom } from "jotai";
 import { type AgentType, isAgentType } from "@/lib/agent-types";
 import { api } from "@/lib/api";
 import {
+  createAgentEffortPrefAtom,
   createAgentModelPrefAtom,
   createPersonaPrefAtom,
   createBaseBranchPrefAtom,
@@ -222,7 +223,8 @@ export function useCwdHistory(historyUrl?: string) {
 export function useCreateAgentPrefs(
   cwd: string,
   agentType: AgentType,
-  baseBranchDefault = ""
+  baseBranchDefault = "",
+  selectedModel?: { model: string | null }
 ) {
   const trimmedCwd = cwd.trim();
   const [persona, setPersona] = useAtom(
@@ -255,6 +257,16 @@ export function useCreateAgentPrefs(
     [agentType, trimmedCwd]
   );
   const [model, setModel] = useAtom(modelAtom);
+  // The form may pin a model while a new runner/location preference loads.
+  const effortModel = selectedModel ? selectedModel.model : model;
+  const effortAtom = useMemo(
+    () =>
+      createAgentEffortPrefAtom(
+        `${agentType}:${trimmedCwd}:${effortModel ?? "default"}`
+      ),
+    [agentType, trimmedCwd, effortModel]
+  );
+  const [effort, setEffort] = useAtom(effortAtom);
 
   return {
     persona,
@@ -269,5 +281,7 @@ export function useCreateAgentPrefs(
     setCreateNewBranch,
     model,
     setModel,
+    effort,
+    setEffort,
   };
 }

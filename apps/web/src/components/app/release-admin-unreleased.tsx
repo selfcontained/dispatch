@@ -2,7 +2,6 @@ import { RefreshCw } from "lucide-react";
 import { cleanError, formatAgo } from "@/components/app/release-utils";
 import { IconButton } from "@/components/ui/icon-button";
 import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
-import { cn } from "@/lib/utils";
 import { LoadError } from "@/components/ui/async-boundary";
 import { SettingsGroup } from "@/components/app/settings-layout";
 import { Alert } from "@/components/ui/alert";
@@ -45,7 +44,7 @@ export function UnreleasedChanges({
             onClick={onRefresh}
             disabled={infoLoading}
           >
-            <RefreshCw className={cn(infoLoading && "animate-spin")} />
+            {infoLoading ? <Spinner /> : <RefreshCw />}
           </IconButton>
         </div>
       }

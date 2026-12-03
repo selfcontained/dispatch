@@ -15,6 +15,7 @@ import {
 import type { Agent } from "@/components/app/types";
 import type { AgentType } from "@/lib/agent-types";
 import {
+  createAgentEffortPrefAtom,
   createAgentModelPrefAtom,
   createAgentLocationPrefAtom,
   createPersonaPrefAtom,
@@ -239,6 +240,8 @@ afterEach(() => {
   createPersonaPrefAtom.setShouldRemove(() => true);
   createPersonaPrefAtom.setShouldRemove(null);
   for (const family of [
+    createAgentEffortPrefAtom,
+    createAgentModelPrefAtom,
     createBaseBranchPrefAtom,
     createFullAccessPrefAtom,
     createUseWorktreePrefAtom,
@@ -932,6 +935,103 @@ describe("handleSubmit", () => {
     expect(agentsPostJson().model).toBe("saved-model");
   });
 
+  describe("effort preference", () => {
+    beforeEach(() => {
+      queryClient.setQueryDefaults(["agent-models"], { staleTime: Infinity });
+      queryClient.setQueryData(["agent-models"], {
+        models: {
+          claude: [
+            {
+              id: "opus",
+              label: "Opus",
+              effort: [
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+              ],
+            },
+            {
+              id: "sonnet",
+              label: "Sonnet",
+              effort: [{ value: "low", name: "Low" }],
+            },
+          ],
+        },
+        defaults: { claude: "opus" },
+      });
+    });
+
+    it("recalls the last effort when the form reopens and submits it", async () => {
+      const first = await setup({ initialAgentType: "claude" });
+      act(() => first.result.current.setCreateEffort("high"));
+      first.unmount();
+
+      const reopened = await setup({ initialAgentType: "claude" });
+      expect(reopened.result.current.createEffort).toBe("high");
+      // Runner metadata, unlike the old local catalog, arrives separately.
+      await waitFor(() =>
+        expect(reopened.result.current.workloadEffort).toEqual(
+          expect.arrayContaining([expect.objectContaining({ value: "high" })])
+        )
+      );
+      await act(async () =>
+        reopened.result.current.handleSubmit(submitEvent())
+      );
+      expect(agentsPostJson().effort).toBe("high");
+    });
+
+    it("remembers effort per model", async () => {
+      const { result } = await setup({ initialAgentType: "claude" });
+      act(() => result.current.setCreateModel("opus"));
+      act(() => result.current.setCreateEffort("high"));
+      act(() => result.current.setCreateModel("sonnet"));
+      expect(result.current.createEffort).toBeNull();
+      act(() => result.current.setCreateEffort("low"));
+      act(() => result.current.setCreateModel("opus"));
+      expect(result.current.createEffort).toBe("high");
+      act(() => result.current.setCreateModel("sonnet"));
+      expect(result.current.createEffort).toBe("low");
+    });
+
+    it("does not submit an unvalidated remembered effort while runner metadata loads", async () => {
+      const fallback = apiMock.getMockImplementation()!;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      apiMock.mockImplementation(async (url, init) => {
+        if (url.startsWith("/fixture/controller?")) await pending;
+        return fallback(url, init);
+      });
+      jotaiStore.set(
+        createAgentEffortPrefAtom("claude:/repo/app:default"),
+        "xhigh"
+      );
+      const { result } = await setup({ initialAgentType: "claude" });
+      try {
+        await waitFor(() => expect(result.current.launch.target).toBeDefined());
+        expect(result.current.targetData.info).toBeUndefined();
+        await act(async () => result.current.handleSubmit(submitEvent()));
+        expect(agentsPostJson().effort).toBeUndefined();
+      } finally {
+        await act(async () => {
+          release();
+        });
+      }
+    });
+
+    it("resets a remembered effort the model no longer offers", async () => {
+      jotaiStore.set(
+        createAgentEffortPrefAtom("claude:/repo/app:default"),
+        "xhigh"
+      );
+      const { result } = await setup({ initialAgentType: "claude" });
+
+      await waitFor(() => expect(result.current.createEffort).toBeNull());
+      await act(async () => result.current.handleSubmit(submitEvent()));
+      expect(agentsPostJson().effort).toBeUndefined();
+    });
+  });
+
   it("records last-used values and hands the created agent to onCreated", async () => {
     const { result, onCreated } = await setup({
       initialAgentType: "codex",
@@ -1505,6 +1605,10 @@ it.each([controller, repositoryTarget])(
     expect(result.current.createModel).toBe("haiku");
     expect(result.current.createType).toBe("claude");
     expect(result.current.createEffort).toBe("high");
+    act(() => result.current.setCreateEffort("high"));
+    expect(
+      jotaiStore.get(createAgentEffortPrefAtom("claude:choice-b:haiku"))
+    ).toBe("high");
     await act(async () => result.current.handleSubmit(submitEvent()));
     expect(agentsPostJson()).toMatchObject({
       model: "haiku",

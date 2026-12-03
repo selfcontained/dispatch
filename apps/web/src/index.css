@@ -1456,7 +1456,19 @@ html[data-theme="matrix"] [role="button"] {
   }
 }
 
-/* Pause GPU-composited animations when the page is hidden to reduce energy */
+@keyframes dispatch-spinner-progress {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dispatch-spinner-arc {
+    animation: dispatch-spinner-progress 1s linear infinite;
+  }
+}
+
+/* Pause animations when the page is hidden to reduce energy */
 html[data-hidden] .dispatch-reconnect-scan {
   animation-play-state: paused;
   will-change: auto;
@@ -1468,7 +1480,7 @@ html[data-hidden] .dispatch-activity-bar {
   animation-play-state: paused;
   will-change: auto;
 }
-html[data-hidden] .animate-spin {
+html[data-hidden] .dispatch-spinner-arc {
   animation-play-state: paused;
 }
 html[data-hidden] .review-chase-ring::before {

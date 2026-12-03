@@ -241,6 +241,13 @@ export const createAgentModelPrefAtom = atomFamily((key: string) =>
   atomWithLocalStorage<string | null>(`dispatch:model:${key}`, null)
 );
 
+// Per-project, per-runtime, per-model effort preference for the Create Agent
+// dialog. Keyed by model because each model offers its own effort levels.
+// null means Default: leave effort to the agent's own settings.
+export const createAgentEffortPrefAtom = atomFamily((key: string) =>
+  atomWithLocalStorage<string | null>(`dispatch:effort:${key}`, null)
+);
+
 // Per-project, per-runtime model preference for the persona launcher.
 // Kept separate from the Create Agent preference so picking a heavier model
 // for reviewers doesn't change what new agents are created with.

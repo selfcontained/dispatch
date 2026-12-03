@@ -1,3 +1,4 @@
+import { Spinner } from "@/components/ui/spinner";
 import type {
   AgentUsageResponse,
   PlanLimitResets,
@@ -474,7 +475,7 @@ export function PlanLimits({
             aria-busy={busy}
             data-testid="usage-plans-refresh"
           >
-            <RefreshCw className={cn(busy && "animate-spin")} />
+            {busy ? <Spinner /> : <RefreshCw />}
             Refresh
           </Button>
         )}

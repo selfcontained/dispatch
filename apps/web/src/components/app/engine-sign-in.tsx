@@ -1,10 +1,11 @@
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 
 import type { EngineLogin, EngineLoginEngine } from "@dispatch/shared";
 
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { CommandBlock } from "@/components/ui/command-block";
 import { Input } from "@/components/ui/input";
 import { isLoginActive, useEngineLogin } from "@/hooks/use-engine-login";
@@ -143,7 +144,7 @@ export function EngineSignIn({
           role="status"
           className="flex items-center gap-2 text-body-sm text-muted-foreground"
         >
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <Spinner className="size-3.5" />
           {login?.status === "verifying"
             ? "Checking the code…"
             : "Starting the sign-in…"}
@@ -177,7 +178,7 @@ export function EngineSignIn({
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex items-center gap-2 text-label-sm text-muted-foreground">
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              <Spinner className="size-3" />
               Waiting for you to finish in the browser…
             </p>
             {cancel}

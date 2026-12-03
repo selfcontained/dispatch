@@ -1,17 +1,12 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { StreamEntry } from "@dispatch/shared";
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ArrowUp,
-  Loader2,
-} from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AutoHeight } from "./turn/auto-height";
 import { glassOverlay } from "@/lib/glass";
 import { Markdown } from "@/components/ui/markdown";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { AttachmentList } from "./chat-attachment-views";
 import type { FeedContext } from "./chat-entries";
 import { cn } from "@/lib/utils";
@@ -106,7 +101,7 @@ export function RequestContext({
         >
           {seekingLatest && !error ? (
             <>
-              <Loader2 className="animate-spin" />
+              <Spinner />
               Finding your last message…
             </>
           ) : error ? (
@@ -186,10 +181,7 @@ export function RequestContext({
             onClick={previous}
           >
             {busy ? (
-              <Loader2
-                className="animate-spin"
-                aria-label="Loading earlier messages"
-              />
+              <Spinner label="Loading earlier messages" />
             ) : (
               <ChevronLeft />
             )}

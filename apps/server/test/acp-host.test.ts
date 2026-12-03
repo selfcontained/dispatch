@@ -437,6 +437,20 @@ describe("agent host", () => {
       userMessage: true,
       conversation: { streamId: id, threadId },
     });
+    // Prompt settlement releases runtime waiters before its queued event
+    // listeners finish. The assertions below read the journal observer, so
+    // join that observer's final turn rather than using prompt completion.
+    let finalTurnStarted = false;
+    let resolveFinalTurn!: () => void;
+    const finalTurnObserved = new Promise<void>((resolve) => {
+      resolveFinalTurn = resolve;
+    });
+    const stopObserving = runtime.onEvent((agentId, event) => {
+      if (agentId !== id || event.type !== "turn") return;
+      if (event.state === "started")
+        finalTurnStarted = event.source?.chatMessageId === "message-3";
+      if (event.state === "settled" && finalTurnStarted) resolveFinalTurn();
+    });
     const text = (event: DriverEvent) =>
       event.type === "update" &&
       event.update.sessionUpdate === "agent_message_chunk" &&
@@ -465,6 +479,7 @@ describe("agent host", () => {
       await same.accepted;
       expect(firstSettled).toBe(false);
       await Promise.all([first.settled, same.settled, other.settled]);
+      await finalTurnObserved;
 
       const mine = seen.filter((s) => s.agentId === id).map((s) => s.event);
       const turns = mine.filter((e) => e.type === "turn");
@@ -504,6 +519,7 @@ describe("agent host", () => {
       );
       expect(otherReply).toBeGreaterThan(secondStart);
     } finally {
+      stopObserving();
       await runtime.stop(id, true);
     }
   }, 30_000);

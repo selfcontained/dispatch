@@ -116,7 +116,11 @@ export function useCreateAgentForm({
   };
   const [step, setStep] = useState<"config" | "context">("config");
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const [createEffort, setCreateEffort] = useState<Effort | null>(null);
+  const [effortChoice, setEffortChoice] = useState<{
+    agentType: AgentType;
+    model: string | null;
+    effort: Effort | null;
+  } | null>(null);
   const [modelChoice, setModelChoice] = useState<{
     agentType: AgentType;
     model: string | null;
@@ -203,10 +207,13 @@ export function useCreateAgentForm({
     setCreateNewBranch,
     model: savedModel,
     setModel: saveModel,
+    effort: savedEffort,
+    setEffort: saveEffort,
   } = useCreateAgentPrefs(
     targetData.data?.defaults.preferenceKey ?? createCwd,
     createType,
-    targetData.defaultBaseBranch
+    targetData.defaultBaseBranch,
+    modelChoice?.agentType === createType ? modelChoice : undefined
   );
   // Metadata can change the preference atom's default/key after an edit.
   // Keep an explicit choice owned by this opening until its location changes.
@@ -239,6 +246,17 @@ export function useCreateAgentForm({
       saveModel(model);
     },
     [createType, saveModel]
+  );
+  const hasExplicitEffort =
+    effortChoice?.agentType === createType &&
+    effortChoice.model === createModel;
+  const createEffort = hasExplicitEffort ? effortChoice!.effort : savedEffort;
+  const setCreateEffort = useCallback(
+    (effort: Effort | null) => {
+      setEffortChoice({ agentType: createType, model: createModel, effort });
+      saveEffort(effort);
+    },
+    [createType, createModel, saveEffort]
   );
   const createFullAccess = createType === "opencode" || savedCreateFullAccess;
   const engines = targetData.info?.engineOptions ?? [];
@@ -277,7 +295,11 @@ export function useCreateAgentForm({
       !workloadEffort.some((choice) => choice.value === createEffort)
     )
       setCreateEffort(null);
-  }, [createEffort, workloadEffort]);
+  }, [createEffort, workloadEffort, setCreateEffort]);
+  const effortAvailable =
+    createEffort !== null &&
+    (workloadEffort?.some((choice) => choice.value === createEffort) ??
+      hasExplicitEffort);
 
   useEffect(() => {
     if (!modelCatalogLoaded || modelOptions.length === 0) return;
@@ -316,7 +338,6 @@ export function useCreateAgentForm({
     if (!targetData.info && enabledAgentTypes.includes(createType)) return;
     if (agentTypes.includes(createType)) return;
     setCreateType(agentTypes[0] ?? "claude");
-    setCreateEffort(null);
   }, [createType, agentTypes, targetData.info, enabledAgentTypes]);
 
   useEffect(() => {
@@ -427,7 +448,7 @@ export function useCreateAgentForm({
           model: modelOptions.some((option) => option.id === createModel)
             ? createModel
             : undefined,
-          effort: createEffort ?? undefined,
+          effort: effortAvailable ? createEffort : undefined,
           fullAccess: createFullAccess,
           useWorktree: submitUseWorktree,
           createNewBranch: submitUseWorktree
@@ -499,6 +520,7 @@ export function useCreateAgentForm({
       createName,
       createModel,
       createEffort,
+      effortAvailable,
       createPersona,
       createNewBranch,
       createType,
@@ -541,10 +563,7 @@ export function useCreateAgentForm({
     createName,
     setCreateName,
     createType,
-    setCreateType: (type: AgentType) => {
-      setCreateType(type);
-      setCreateEffort(null);
-    },
+    setCreateType,
     createCwd,
     setCreateCwd: (value: string) => {
       folderEdited.current = true;
@@ -571,10 +590,7 @@ export function useCreateAgentForm({
     createModel,
     createEffort,
     setCreateEffort,
-    setCreateModel: (model: string | null) => {
-      setCreateModel(model);
-      setCreateEffort(null);
-    },
+    setCreateModel,
     modelOptions,
     defaultModel,
     modelCatalogLoading,
