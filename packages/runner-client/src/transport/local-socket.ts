@@ -80,7 +80,7 @@ export const socketHello = object({
   nonce: string,
   streamCredit: optional(literal(true)),
 });
-/** Cancel an outstanding cancellable operation on the enrolled connection. */
+/** Cancel an outstanding cancellable operation on either transport. */
 export const socketCancel = object({ id: integer, cancel: literal(true) });
 export const socketRequest = object({
   id: integer,
@@ -242,7 +242,7 @@ export function channelDuplex(toPeer: PassThrough, fromPeer: PassThrough) {
 }
 
 /** Repeatable mutations (for example session.stop) still have an uncertain outcome. */
-const enrolledReads: ReadonlySet<OpName> = new Set<OpName>([
+const repeatableReads: ReadonlySet<OpName> = new Set<OpName>([
   "runner.describe",
   "runner.health",
   "session.attach",
@@ -291,7 +291,7 @@ const enrolledReads: ReadonlySet<OpName> = new Set<OpName>([
 ]);
 
 /** Budgets count the encoded JSON, including escaped text and worker metadata. */
-function enrolledReplyBudget(op: string, input: unknown) {
+function operationReplyBudget(op: string, input: unknown) {
   const metadata = 16 * 1024;
   const spec = (operations as Record<string, OperationSpec>)[op];
   if (
@@ -367,7 +367,7 @@ export class LocalSocketConnection {
       socket,
       this.send,
       undefined,
-      enrolled ? CONNECTION_WINDOW : undefined
+      CONNECTION_WINDOW
     );
     this.streams.enable();
     socket.once("close", () => {
@@ -386,7 +386,7 @@ export class LocalSocketConnection {
   }
 
   private lostReply(pending: Pending, error: RunnerCallError) {
-    return this.enrolled && enrolledReads.has(pending.op as OpName)
+    return repeatableReads.has(pending.op as OpName)
       ? fail("unavailable", "The runner connection closed before it answered")
       : error;
   }
@@ -429,7 +429,7 @@ export class LocalSocketConnection {
           JSON.stringify({ nonce: endpoint.nonce, streamCredit: true }) + "\n"
         );
       });
-      jsonLines(socket, (frame) => {
+      wireFrames<unknown>(socket, (frame) => {
         if (connection) return connection.receive(frame);
         if (!acceptsStreams(frame))
           return refuse("The local runner sent no accept");
@@ -518,7 +518,7 @@ export class LocalSocketConnection {
               fail("failed", `Invalid ${pending.op} reply`)
             );
           }
-          if (this.enrolled && frame.workerReply) {
+          if (frame.workerReply) {
             if (!value || typeof value !== "object")
               return pending.reject(
                 fail("failed", `Invalid ${pending.op} reply`)
@@ -533,8 +533,7 @@ export class LocalSocketConnection {
           // A worker or transfer can fail while the enrolled connection is
           // healthy. Preserve that read failure instead of reporting a redial.
           if (
-            this.enrolled &&
-            enrolledReads.has(pending.op as OpName) &&
+            repeatableReads.has(pending.op as OpName) &&
             this.connected &&
             error instanceof RunnerCallError &&
             error.code !== "unavailable"
@@ -564,10 +563,7 @@ export class LocalSocketConnection {
   private settle(pending: Pending, value: unknown) {
     const spec = (operations as Record<string, OperationSpec>)[pending.op];
     if (!spec?.response.check(value)) {
-      if (
-        this.enrolled &&
-        (pending.op === "engine.list" || pending.op === "runner.health")
-      )
+      if (pending.op === "engine.list" || pending.op === "runner.health")
         this.socket.destroy();
       return pending.reject(fail("failed", `Invalid ${pending.op} reply`));
     }
@@ -599,7 +595,6 @@ export class LocalSocketConnection {
         this.streams.interrupt(replyStream(id), "cancelled");
         const spec = (operations as Record<string, OperationSpec>)[op];
         if (
-          !(this.enrolled || fileStream) ||
           !(
             fileStream ||
             spec?.cancellable ||
@@ -632,7 +627,7 @@ export class LocalSocketConnection {
       signal?.addEventListener("abort", abort, { once: true });
       this.pending.set(id, {
         op,
-        budget: this.enrolled ? enrolledReplyBudget(op, input) : Infinity,
+        budget: operationReplyBudget(op, input),
         onEvent,
         resolve: (value) => {
           done();
@@ -671,7 +666,7 @@ export class LocalSocketConnection {
     } = {}
   ): Promise<Res<K>> {
     const spec = operations[op] as OperationSpec;
-    if (this.enrolled && op === "checkout.exec") {
+    if (op === "checkout.exec") {
       return this.exec(
         input as Req<"checkout.exec">,
         opts.signal,
@@ -740,8 +735,28 @@ export class LocalSocketConnection {
         throw fail("invalid", "Invalid checkout command status.");
       // A handler that returned the strings directly uses the ordinary reply.
       // Streamed output is complete before the runner acknowledges its status.
-      if (!transfers || (!bytes.stdout.received && !bytes.stderr.received))
-        return result;
+      if (!transfers || (!bytes.stdout.received && !bytes.stderr.received)) {
+        // Inline and streamed replies use the same trimming/collection policy.
+        const out = new CommandOutput(input.maxOutput);
+        const err = new CommandOutput(input.maxOutput);
+        if (
+          !out.write(Buffer.from(result.stdout)) ||
+          !err.write(Buffer.from(result.stderr))
+        )
+          throw fail("too_large", "Command output exceeds its byte limit");
+        const stdout = out.finish(),
+          stderr = err.finish();
+        return {
+          ...result,
+          stdout: stdout.text,
+          stderr: stderr.text,
+          ...(input.maxOutput !== null && {
+            truncated: Boolean(
+              result.truncated || stdout.truncated || stderr.truncated
+            ),
+          }),
+        };
+      }
       if (
         this.streams.has(commandOutputStream(id, "stdout")) ||
         this.streams.has(commandOutputStream(id, "stderr"))
@@ -761,7 +776,10 @@ export class LocalSocketConnection {
         }),
       };
     } catch (error) {
-      if (overflow)
+      if (
+        overflow ||
+        (error instanceof RunnerCallError && error.code === "too_large")
+      )
         throw fail("too_large", "Command output exceeds its byte limit");
       throw error;
     } finally {

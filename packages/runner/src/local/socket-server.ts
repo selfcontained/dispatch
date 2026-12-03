@@ -23,7 +23,6 @@ import {
   commandOutputStream,
   downloadStream,
   INLINE_REPLY_BYTES,
-  jsonLines,
   replyStream,
   socketHello,
   socketCancel,
@@ -152,12 +151,7 @@ export function serveOperationSocket(
       flushed();
     }
   };
-  const streams = new FlowStreams(
-    socket,
-    send,
-    undefined,
-    endpoint.kind === "enrolled" ? CONNECTION_WINDOW : undefined
-  );
+  const streams = new FlowStreams(socket, send, undefined, CONNECTION_WINDOW);
   if (trusted) streams.enable();
   const expected = new Map<string, Expected>();
   socket.once("close", () => {
@@ -244,9 +238,7 @@ export function serveOperationSocket(
     }
   };
 
-  const readFrames =
-    endpoint.kind === "enrolled" ? wireFrames<unknown> : jsonLines;
-  readFrames(socket, (message) => {
+  wireFrames<unknown>(socket, (message) => {
     if (!trusted) {
       if (
         !socketHello.check(message) ||
@@ -302,10 +294,6 @@ export function serveOperationSocket(
       result: { value: Json } | { error: RunnerError },
       release?: () => void
     ) => {
-      if (endpoint.kind === "local") {
-        release?.();
-        release = undefined;
-      }
       if ("error" in result)
         return write({ id, ok: false, error: result.error }, release);
       const text = JSON.stringify(result.value);
@@ -371,9 +359,7 @@ export function serveOperationSocket(
       op === "files.get" &&
       (endpoint.kind === "enrolled" || message.fileStream === true);
     const command =
-      (endpoint.kind === "enrolled" &&
-        (spec?.cancellable || spec?.kind === "open")) ||
-      fileStream
+      spec?.cancellable || spec?.kind === "open" || fileStream
         ? new AbortController()
         : undefined;
     if (command) commands.set(id, command);

@@ -196,7 +196,7 @@ describe("a read whose child dies mid-call", () => {
       // The healthy answer is the child's: nothing ran here.
 
       const { answer, ms } = await interrupted(run);
-      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(answer).toEqual({ error: "unavailable" });
       expect(await outcome(run)).toEqual(healthy);
 
       expect(ms).toBeLessThan(NO_WAIT_MS);
@@ -216,7 +216,7 @@ describe("a read whose child dies mid-call", () => {
       // The healthy answer is the child's: nothing ran here.
 
       const { answer, ms } = await interrupted(run);
-      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(answer).toEqual({ error: "unavailable" });
       expect(await outcome(run)).toEqual(healthy);
 
       expect(ms).toBeLessThan(NO_WAIT_MS);
@@ -241,7 +241,7 @@ describe("a read whose child dies mid-call", () => {
       // The healthy answer is the child's: nothing ran here.
 
       const { answer, ms } = await interrupted(run);
-      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(answer).toEqual({ error: "unavailable" });
       expect(await outcome(run)).toEqual(healthy);
 
       expect(ms).toBeLessThan(NO_WAIT_MS);
@@ -259,7 +259,7 @@ describe("a read whose child dies mid-call", () => {
     const healthy = await outcome(run);
 
     const { answer, ms } = await interrupted(run);
-    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(answer).toEqual({ error: "unavailable" });
     expect(await outcome(run)).toEqual(healthy);
 
     expect(ms).toBeLessThan(NO_WAIT_MS);
@@ -284,7 +284,7 @@ describe("a read whose child dies mid-call", () => {
       expect(healthy).not.toHaveProperty("error");
 
       const { answer, ms } = await interrupted(run);
-      expect(answer).toEqual({ error: "unknown_outcome" });
+      expect(answer).toEqual({ error: "unavailable" });
       expect(await outcome(run)).toEqual(healthy);
 
       expect(ms).toBeLessThan(NO_WAIT_MS);
@@ -308,7 +308,7 @@ describe("a read whose child dies mid-call", () => {
     expect(JSON.stringify(healthy)).toContain("b.ts");
 
     const { answer } = await interrupted(run);
-    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(answer).toEqual({ error: "unavailable" });
     expect(await outcome(run)).toEqual(healthy);
     // Here, from the folder the row records: the one the child read.
 

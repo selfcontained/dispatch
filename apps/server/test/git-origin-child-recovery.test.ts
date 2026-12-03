@@ -44,7 +44,7 @@ it("git.origin reads identically when a real child dies during its Git command",
       { timeout: 5_000 }
     );
     kill(childPid);
-    await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+    await expect(pending).rejects.toMatchObject({ code: "unavailable" });
     await expect(
       runnerDirectory({ child: () => child.session })
         .for(controllerPlacement())

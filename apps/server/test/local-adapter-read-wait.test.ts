@@ -110,7 +110,7 @@ it("a stopped child that dies loses its connection without replay", async () => 
 
   process.kill(pid, "SIGKILL");
   stopped = undefined;
-  await expect(read).rejects.toMatchObject({ code: "unknown_outcome" });
+  await expect(read).rejects.toMatchObject({ code: "unavailable" });
 }, 30_000);
 
 it("cancelling a read at a stopped child rejects at once, with no read here", async () => {

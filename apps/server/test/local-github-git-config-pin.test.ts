@@ -187,7 +187,7 @@ it("reads the PR head once at a real child and uses the port once when the conne
     call.mockClear();
     // The fixture gh is the child's direct subprocess. Lose the connection mid-read.
     await writeFile(bin, '#!/bin/sh\nkill -KILL "$PPID"\n');
-    await expect(read()).rejects.toMatchObject({ code: "unknown_outcome" });
+    await expect(read()).rejects.toMatchObject({ code: "unavailable" });
     expect(call).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
   } finally {

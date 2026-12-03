@@ -112,7 +112,7 @@ it.each(["child"] as const)(
     });
   }
 );
-it("falls back once after a real child loses an accepted access call", async () => {
+it("reports an unavailable read without retry after a child loses an accepted access call", async () => {
   const row = fixture.rows[0]!,
     root = path.join(fixture.root, "lost-access"),
     marker = path.join(fixture.root, "access-accepted");
@@ -150,7 +150,7 @@ it("falls back once after a real child loses an accepted access call", async () 
     );
 
     process.kill(lost.current()!.pid, "SIGKILL");
-    await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+    await expect(pending).rejects.toMatchObject({ code: "unavailable" });
     expect(
       calls.mock.calls.filter(([op]) => op === "checkout.access")
     ).toHaveLength(1);

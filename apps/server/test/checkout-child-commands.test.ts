@@ -156,21 +156,20 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-it("reads a valid command manifest larger than 32 MiB through the connected local child", async () => {
+it("refuses an oversized command manifest through the connected child", async () => {
   const pathName = path.join(repo, tools.path);
   const content = " ".repeat(32 * 1024 * 1024) + JSON.stringify({ tools: [] });
   await writeFile(pathName, content);
   try {
-    const result = await session.call("checkout.read", {
-      target: { session: sessionOf(bound), checkout: "current" },
-      mode: "command-manifest",
-      encoding: "utf8",
-      maxBytes: null,
-      path: tools.path,
-    });
-    expect(result?.data.length).toBe(content.length);
-    expect(result?.data === content).toBe(true);
-    expect(result?.digest).toBeTruthy();
+    await expect(
+      session.call("checkout.read", {
+        target: { session: sessionOf(bound), checkout: "current" },
+        mode: "command-manifest",
+        encoding: "utf8",
+        maxBytes: null,
+        path: tools.path,
+      })
+    ).rejects.toMatchObject({ code: "too_large" });
   } finally {
     await manifest(repo, {});
   }

@@ -82,7 +82,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       );
 
       process.kill(child.current()!.pid, "SIGKILL");
-      await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+      await expect(pending).rejects.toMatchObject({ code: "unavailable" });
       await interrupted.stop();
       interrupted = startTestLocalRunner(join(root, "interrupted"));
       await interrupted.ready();
@@ -197,7 +197,7 @@ it.each(["checkout.list", "checkout.read"] as const)(
       // The child dies: its connection is lost and the read is made here once.
       process.kill(stopped, "SIGKILL");
       stopped = undefined;
-      await expect(pending).rejects.toMatchObject({ code: "unknown_outcome" });
+      await expect(pending).rejects.toMatchObject({ code: "unavailable" });
       expect(settled).toBe(true);
       expect(sent.mock.calls.filter((args) => args[0] === op)).toHaveLength(1);
       expect(sent.mock.calls.find((args) => args[0] === op)![2]).toMatchObject({

@@ -1,3 +1,4 @@
+import { stopSessionProcesses } from "../../../core/stop-processes.js";
 import { spawn } from "node:child_process";
 import {
   closeSync,
@@ -403,41 +404,42 @@ export function createSessionProcesses(
       }
     },
     async stop(identity: SessionIdentity, force: boolean) {
-      const wait = async (ms: number) => {
-        const deadline = performance.now() + ms;
-        while (alive(identity) && performance.now() < deadline) await delay(50);
-      };
-      if (!force) {
-        withHost(identity, (fd) => kernel.signal(fd, 15));
-        await wait(8_000);
-      }
-      if (alive(identity)) {
-        withHost(identity, (leader, leaderProc) => {
-          // Force-stop members of the detached session even if they removed
-          // their environment marker. Recheck the original leader through its
-          // descriptor after reading each candidate's session membership.
-          for (const entry of readdirSync("/proc")) {
-            if (!/^[1-9]\d*$/.test(entry)) continue;
-            const pid = Number(entry);
-            if (pid === identity.pid || pid === process.pid) continue;
-            withProcess(pid, (fd, proc) => {
-              const member = statProcess(proc);
-              const host = statProcess(leaderProc);
-              if (
-                member &&
-                !member.dead &&
-                member.session === identity.pid &&
-                host &&
-                !host.dead
-              )
-                kernel.signal(fd, 9);
+      await stopSessionProcesses(
+        {
+          alive: () => alive(identity),
+          terminate() {
+            withHost(identity, (fd) => {
+              kernel.signal(fd, 15);
             });
-          }
-          kernel.signal(leader, 9);
-        });
-        await wait(2_000);
-      }
-      if (alive(identity)) throw new Error("Guest agent host did not stop.");
+          },
+          kill() {
+            withHost(identity, (leader, leaderProc) => {
+              // Force-stop members of the detached session even if they removed
+              // their environment marker. Recheck the original leader through its
+              // descriptor after reading each candidate's session membership.
+              for (const entry of readdirSync("/proc")) {
+                if (!/^[1-9]\d*$/.test(entry)) continue;
+                const pid = Number(entry);
+                if (pid === identity.pid || pid === process.pid) continue;
+                withProcess(pid, (fd, proc) => {
+                  const member = statProcess(proc);
+                  const host = statProcess(leaderProc);
+                  if (
+                    member &&
+                    !member.dead &&
+                    member.session === identity.pid &&
+                    host &&
+                    !host.dead
+                  )
+                    kernel.signal(fd, 9);
+                });
+              }
+              kernel.signal(leader, 9);
+            });
+          },
+        },
+        force
+      );
     },
     cleanup(identity: SessionIdentity) {
       return identity.scope === scope

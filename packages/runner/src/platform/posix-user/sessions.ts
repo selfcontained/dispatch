@@ -33,6 +33,8 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { RunnerCallError, type Req } from "@dispatch/runner-protocol/contract";
+import { stopSessionProcesses } from "../../core/stop-processes.js";
+export { STOP_GRACE_MS } from "../../core/stop-processes.js";
 import type {
   HostRecord,
   PrivateStatePort,
@@ -53,9 +55,6 @@ export const POSIX_HOST_FILES = {
 /** This runner's launch records, one per session; older builds never read them. */
 export const POSIX_LAUNCHES_DIR = ".launches";
 
-/** How long a stop waits for the host to exit by itself, then after SIGTERM. */
-export const STOP_GRACE_MS = 8_000;
-const KILL_GRACE_MS = 2_000;
 const PS_TIMEOUT_MS = 2_000;
 
 /**
@@ -299,8 +298,6 @@ export async function inspectHostDir(
   return { state: "stale", pid: null };
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /**
  * Whether any process's command line is the host's for `dir`; null when
  * `ps` could not tell.
@@ -403,14 +400,18 @@ export function posixUserProcesses(
       const { dir } = identity;
       const pid = recordedPid(dir);
       if (pid === null || !(await isHostPid(pid, dir))) return;
-      const deadline = Date.now() + (force ? 0 : STOP_GRACE_MS);
-      while (Date.now() < deadline && pidAlive(pid)) await sleep(200);
-      if (await isHostPid(pid, dir)) {
-        signalGroup(pid, "SIGTERM");
-        const killAt = Date.now() + KILL_GRACE_MS;
-        while (Date.now() < killAt && pidAlive(pid)) await sleep(200);
-        if (await isHostPid(pid, dir)) signalGroup(pid, "SIGKILL");
-      }
+      await stopSessionProcesses(
+        {
+          alive: () => isHostPid(pid, dir),
+          async terminate() {
+            if (await isHostPid(pid, dir)) signalGroup(pid, "SIGTERM");
+          },
+          async kill() {
+            if (await isHostPid(pid, dir)) signalGroup(pid, "SIGKILL");
+          },
+        },
+        force
+      );
     },
     async cleanup(identity) {
       entry.ownership.cleanup(identity.marker);
