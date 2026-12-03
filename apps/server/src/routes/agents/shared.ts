@@ -5,7 +5,10 @@ import type { Pool } from "pg";
 import type WebSocket from "ws";
 
 import type { AgentManager, AgentRecord } from "../../agents/manager.js";
-import type { CodexResetOutcome } from "../../agents/provider-plans.js";
+import type {
+  CodexResetOutcome,
+  ProviderPlansRequest,
+} from "../../agents/provider-plans.js";
 import type { DiffStatsRefresher } from "../../agents/diff-stats-refresher.js";
 import type { StreamService } from "../../chat/service.js";
 import type { PublishUiEvent } from "../../server/ui-events.js";
@@ -51,9 +54,9 @@ export type AgentRouteDeps = {
    */
   chat: StreamService;
   /** Subscription plan usage; tests inject one so nothing reads a real login. */
-  providerPlans?: ((request?: {
-    force?: boolean;
-  }) => Promise<ProviderPlansResponse>) & { invalidate?: () => void };
+  providerPlans?: ((
+    request?: ProviderPlansRequest
+  ) => Promise<ProviderPlansResponse>) & { invalidate?: () => void };
   /** Spends a Codex limit reset; tests inject one so nothing reaches ChatGPT. */
   redeemCodexReset?: RedeemCodexReset;
   consumeCodexReset?: () => Promise<CodexResetOutcome>;

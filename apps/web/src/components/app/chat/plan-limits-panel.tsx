@@ -6,6 +6,7 @@ import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Hint } from "@/components/ui/tooltip";
+import { AGENT_TYPE_LABELS } from "@/lib/agent-types";
 import { cn } from "@/lib/utils";
 
 import {
@@ -17,13 +18,8 @@ import {
   resetsIn,
 } from "./composer-meta-format";
 
-const ENGINE_NAME: Record<ProviderPlan["engine"], string> = {
-  claude: "Claude",
-  codex: "Codex",
-  antigravity: "Antigravity",
-};
-
-const ENGINE_ICON: Record<ProviderPlan["engine"], string> = {
+/** Badge border/fill/text styles per engine icon container. */
+export const ENGINE_ICON: Record<string, string> = {
   codex: "border-engine-codex/line bg-engine-codex/tint text-engine-codex",
   claude: "border-engine-claude/line bg-engine-claude/tint text-engine-claude",
   antigravity:
@@ -558,7 +554,7 @@ export function PlanLimitsTableSkeleton({
                   className={cn("h-4 w-4", ENGINE_ICON[engine])}
                 />
                 <span className="truncate font-medium text-foreground">
-                  {ENGINE_NAME[engine]}
+                  {AGENT_TYPE_LABELS[engine]}
                 </span>
               </div>
               <div className="pl-[22px]">
@@ -639,7 +635,7 @@ export function PlanLimitsPanel({
                       )}
                     />
                     <span className="truncate font-medium text-foreground">
-                      {ENGINE_NAME[plan.engine]}
+                      {AGENT_TYPE_LABELS[plan.engine]}
                     </span>
                     <PlanStatusDot plan={plan} age={age} reported={reported} />
                   </div>
@@ -693,7 +689,7 @@ export function PlanLimitsPanel({
                   <IconButton
                     size="icon-sm"
                     variant="secondary"
-                    label={`${ENGINE_NAME[plan.engine]} ${cue}`}
+                    label={`${AGENT_TYPE_LABELS[plan.engine]} ${cue}`}
                     tooltip={cue}
                     aria-expanded={isOpen}
                     aria-controls={drawerId}

@@ -35,9 +35,9 @@ export type AntigravityStatusLineOptions = {
   command?: (bin: string, args: string[]) => { bin: string; args: string[] };
 };
 
-const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_SETTLE_MS = 1_000;
-const DEFAULT_AUTH_SETTLE_MS = 2_000;
+const DEFAULT_AUTH_SETTLE_MS = 4_000;
 const POLL_INTERVAL_MS = 50;
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -129,77 +129,6 @@ function defaultCommand(
       ? ["/usr/bin/script", "-q", "/dev/null", ...inner]
       : inner
   );
-}
-
-/**
- * Non-interactive sign-in check using `agy models`: returns `true` when signed in,
- * `false` when sign-in is required, or `null` when indeterminate.
- */
-export async function checkAntigravityAuth(
-  bin: string,
-  baseEnv?: NodeJS.ProcessEnv,
-  timeoutMs = 8_000
-): Promise<boolean | null> {
-  const owned = ownedEnvironment(childProcessEnv(baseEnv));
-  const env: NodeJS.ProcessEnv = {
-    ...owned.env,
-    ...ANTIGRAVITY_PROCESS_ENV,
-  };
-  const command = loginShellCommand([
-    "/usr/bin/env",
-    `AGY_CLI_DISABLE_AUTO_UPDATE=${ANTIGRAVITY_PROCESS_ENV.AGY_CLI_DISABLE_AUTO_UPDATE}`,
-    "/bin/sh",
-    "-c",
-    'PATH="$PATH:$1"; shift; exec "$0" "$@"',
-    bin,
-    path.dirname(bin),
-    "models",
-  ]);
-  let child: ChildProcess | null = null;
-  try {
-    return await new Promise<boolean | null>((resolve) => {
-      let output = "";
-      let finished = false;
-      const done = (result: boolean | null) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        resolve(result);
-      };
-      child = spawn(command.bin, command.args, {
-        env,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const read = (chunk: Buffer) => {
-        output = (output + chunk.toString("utf8")).slice(-8_192);
-      };
-      child.stdout?.on("data", read);
-      child.stderr?.on("data", read);
-      const timer = setTimeout(() => {
-        try {
-          if (child?.pid) process.kill(-child.pid, "SIGTERM");
-        } catch {}
-        done(null);
-      }, timeoutMs);
-      timer.unref?.();
-      child.on("error", () => done(null));
-      child.on("close", (code) => {
-        if (code === 0) done(true);
-        else if (/please sign in to view available models/i.test(output))
-          done(false);
-        else done(null);
-      });
-    });
-  } finally {
-    try {
-      if (child && (child as ChildProcess).pid)
-        process.kill(-(child as ChildProcess).pid!, "SIGTERM");
-    } catch {}
-    try {
-      killOwnedProcesses(owned.marker);
-    } catch {}
-  }
 }
 
 function isComplete(status: AntigravityStatusLine): boolean {

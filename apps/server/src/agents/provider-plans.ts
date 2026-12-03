@@ -13,7 +13,6 @@ import type {
   ProviderPlansResponse,
 } from "@dispatch/shared";
 import {
-  checkAntigravityAuth,
   probeAntigravityStatusLine,
   type AntigravityStatusLine,
 } from "./antigravity-statusline.js";
@@ -48,15 +47,22 @@ export type ProviderPlanOptions = {
   fetchUsage?: typeof fetch;
   /** Claude Code's login as it sits in the macOS Keychain. */
   readKeychain?: () => Promise<string>;
-  /** Configured Antigravity CLI path (or null when disabled/missing). */
+  /** Configured Antigravity CLI path (or null when missing/unconfigured). */
   antigravityBin?: string | null;
+  /** Whether Antigravity is currently enabled in Settings; defaults to true when omitted. */
+  antigravityEnabled?: () => boolean | Promise<boolean>;
+  /** Cache TTL for Antigravity probes (default 15 minutes). */
+  antigravityCacheMs?: number;
+  /** Minimum interval between explicit Antigravity refreshes (default 60 seconds). */
+  antigravityForceFloorMs?: number;
+  /** Short wait budget on a cold/forced Antigravity probe before returning (default 1,000ms). */
+  antigravityBudgetMs?: number;
+  /** Budget on an explicit user Refresh click (default 4,000ms). */
+  antigravityForceBudgetMs?: number;
+  /** Called only when an asynchronous background Antigravity refresh updates the report. */
+  onBackgroundReport?: (report: ProviderPlansResponse) => unknown;
   /** Test seam: probe Antigravity's status-line payload. */
   probeAntigravity?: (bin: string) => Promise<AntigravityStatusLine | null>;
-  /** Test seam: verify Antigravity sign-in before probing status-line. */
-  antigravitySignedIn?: (
-    bin: string,
-    env: NodeJS.ProcessEnv
-  ) => Promise<boolean | null>;
   /** Told why a refresh failed. Never given a token or a provider body. */
   log?: { warn: (fields: Record<string, unknown>, message: string) => void };
 };
@@ -161,20 +167,46 @@ function antigravityWindowRank(key: string): number {
   return group * 10 + span;
 }
 
+const ANTIGRAVITY_NOT_ENABLED = "Antigravity is not enabled in Settings.";
+const ANTIGRAVITY_NOT_INSTALLED =
+  "Antigravity is not installed on this machine.";
+const ANTIGRAVITY_NOT_SIGNED_IN =
+  "Antigravity is not signed in on this machine.";
+const ANTIGRAVITY_REFRESH_FAILED = "Could not refresh Antigravity plan usage.";
+
+const DEFAULT_ANTIGRAVITY_CACHE_MS = 15 * 60_000;
+const DEFAULT_ANTIGRAVITY_FORCE_FLOOR_MS = 60_000;
+const DEFAULT_ANTIGRAVITY_BUDGET_MS = 1_000;
+const DEFAULT_ANTIGRAVITY_FORCE_BUDGET_MS = 4_000;
+
+type AntigravityLoadOutcome = {
+  plan: ProviderPlan;
+  /** True only when disabled/missing/signed-out so prior cached windows clear. */
+  clearPrevious: boolean;
+  /** True when fresh quota windows were read cleanly. */
+  ok: boolean;
+};
+
+function antigravityUnavailable(
+  unavailableReason: string,
+  plan: string | null = null
+): ProviderPlan {
+  return {
+    engine: "antigravity",
+    plan,
+    observedAt: null,
+    windows: [],
+    unavailableReason,
+  };
+}
+
 /** Antigravity's subscription quota from `agy`'s status-line hook. */
 export function parseAntigravityStatusLinePlan(
   status: AntigravityStatusLine | null,
-  observedAt: string | null,
-  options?: { signedIn?: boolean | null }
+  observedAt: string | null
 ): ProviderPlan {
   if (!status) {
-    return {
-      engine: "antigravity",
-      plan: null,
-      observedAt: null,
-      windows: [],
-      unavailableReason: "Could not read Antigravity plan usage.",
-    };
+    return antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED);
   }
   const quotaEntries = Object.entries(status.quota).sort(([a], [b]) => {
     const diff = antigravityWindowRank(a) - antigravityWindowRank(b);
@@ -185,22 +217,7 @@ export function parseAntigravityStatusLinePlan(
     !status.email &&
     quotaEntries.length === 0
   ) {
-    if (options?.signedIn === true || options?.signedIn === null) {
-      return {
-        engine: "antigravity",
-        plan: null,
-        observedAt: null,
-        windows: [],
-        unavailableReason: "Could not refresh Antigravity plan usage.",
-      };
-    }
-    return {
-      engine: "antigravity",
-      plan: null,
-      observedAt: null,
-      windows: [],
-      unavailableReason: "Antigravity is not signed in on this machine.",
-    };
+    return antigravityUnavailable(ANTIGRAVITY_NOT_SIGNED_IN);
   }
   const windows: PlanWindow[] = [];
   for (const [key, bucket] of quotaEntries) {
@@ -210,13 +227,7 @@ export function parseAntigravityStatusLinePlan(
     if (item) windows.push(item);
   }
   if (windows.length === 0) {
-    return {
-      engine: "antigravity",
-      plan: status.planTier,
-      observedAt: null,
-      windows: [],
-      unavailableReason: NO_ANTIGRAVITY_REPORT,
-    };
+    return antigravityUnavailable(NO_ANTIGRAVITY_REPORT, status.planTier);
   }
   return {
     engine: "antigravity",
@@ -227,50 +238,44 @@ export function parseAntigravityStatusLinePlan(
   };
 }
 
-async function loadAntigravityPlan(
+async function isAntigravityEnabled(
+  options: ProviderPlanOptions
+): Promise<boolean> {
+  if (!options.antigravityEnabled) return true;
+  return Boolean(await options.antigravityEnabled());
+}
+
+async function loadAntigravityOutcome(
   options: ProviderPlanOptions,
   env: NodeJS.ProcessEnv,
   homeDir: string,
   now: Date
-): Promise<ProviderPlan> {
-  if (options.antigravityBin === null) {
-    return {
-      engine: "antigravity",
-      plan: null,
-      observedAt: null,
-      windows: [],
-      unavailableReason: "Antigravity is not installed on this machine.",
-    };
-  }
-  const agyEnv = env.HOME ? env : { ...env, HOME: homeDir };
-  const bin = options.probeAntigravity
-    ? (options.antigravityBin ?? "agy")
-    : await findEngineBin(options.antigravityBin ?? "agy", agyEnv);
-  if (!bin) {
-    return {
-      engine: "antigravity",
-      plan: null,
-      observedAt: null,
-      windows: [],
-      unavailableReason: "Antigravity is not installed on this machine.",
-    };
-  }
+): Promise<AntigravityLoadOutcome> {
   try {
-    let signedIn: boolean | null | undefined;
-    if (options.antigravitySignedIn || !options.probeAntigravity) {
-      signedIn = await (options.antigravitySignedIn ?? checkAntigravityAuth)(
-        bin,
-        agyEnv
-      );
-      if (signedIn === false) {
-        return {
-          engine: "antigravity",
-          plan: null,
-          observedAt: null,
-          windows: [],
-          unavailableReason: "Antigravity is not signed in on this machine.",
-        };
-      }
+    if (!(await isAntigravityEnabled(options))) {
+      return {
+        plan: antigravityUnavailable(ANTIGRAVITY_NOT_ENABLED),
+        clearPrevious: true,
+        ok: false,
+      };
+    }
+    if (options.antigravityBin === null) {
+      return {
+        plan: antigravityUnavailable(ANTIGRAVITY_NOT_INSTALLED),
+        clearPrevious: true,
+        ok: false,
+      };
+    }
+    const agyEnv = env.HOME ? env : { ...env, HOME: homeDir };
+    const bin = options.probeAntigravity
+      ? (options.antigravityBin ?? "agy")
+      : await findEngineBin(options.antigravityBin ?? "agy", agyEnv);
+    if (!bin) {
+      return {
+        plan: antigravityUnavailable(ANTIGRAVITY_NOT_INSTALLED),
+        clearPrevious: true,
+        ok: false,
+      };
     }
     const status = options.probeAntigravity
       ? await options.probeAntigravity(bin)
@@ -278,24 +283,71 @@ async function loadAntigravityPlan(
           bin,
           env: agyEnv,
           now,
-          ...(signedIn === true ? { authSettleMs: 8_000 } : {}),
         });
-    return parseAntigravityStatusLinePlan(status, now.toISOString(), {
-      signedIn,
-    });
+    const plan = parseAntigravityStatusLinePlan(status, now.toISOString());
+    const clearPrevious =
+      Boolean(status) &&
+      status!.agentState === "authenticating" &&
+      !status!.email &&
+      Object.keys(status!.quota).length === 0;
+    return {
+      plan,
+      clearPrevious,
+      ok: !plan.unavailableReason && plan.windows.length > 0,
+    };
   } catch (error) {
     options.log?.warn(
       { err: error instanceof Error ? error.message : String(error) },
       "could not refresh Antigravity plan usage"
     );
     return {
-      engine: "antigravity",
-      plan: null,
-      observedAt: null,
-      windows: [],
-      unavailableReason: "Could not refresh Antigravity plan usage.",
+      plan: antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
+      clearPrevious: false,
+      ok: false,
     };
   }
+}
+
+async function raceWithBudget<T>(
+  promise: Promise<T>,
+  budgetMs: number,
+  onTimeout: () => T
+): Promise<{ timedOut: boolean; value: T }> {
+  if (budgetMs <= 0) {
+    return { timedOut: true, value: onTimeout() };
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<{ timedOut: true; value: T }>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ timedOut: true, value: onTimeout() }),
+      budgetMs
+    );
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ timedOut: false as const, value })),
+      timeout,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function mergePreviousPlan(
+  previous: ProviderPlan | undefined,
+  plan: ProviderPlan,
+  clearPrevious = false
+): ProviderPlan {
+  if (
+    !clearPrevious &&
+    previous &&
+    plan.unavailableReason &&
+    observationTime(previous.observedAt) > observationTime(plan.observedAt)
+  ) {
+    return { ...previous, unavailableReason: plan.unavailableReason };
+  }
+  return plan;
 }
 
 /** Claude's utilization, as the OAuth endpoint returns it or `.claude.json` caches it. */
@@ -1056,52 +1108,240 @@ export async function loadProviderPlans(
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? os.homedir();
-  const [claude, codex, antigravity] = await Promise.all([
+  const budgetMs = options.antigravityBudgetMs ?? DEFAULT_ANTIGRAVITY_BUDGET_MS;
+  const agyPromise = loadAntigravityOutcome(options, env, homeDir, now);
+  void agyPromise.catch(() => {});
+  const [claude, codex, agyResult] = await Promise.all([
     loadClaudePlan(options, env, homeDir, now),
     loadCodexLivePlan(options, env, homeDir, now),
-    loadAntigravityPlan(options, env, homeDir, now),
+    raceWithBudget(agyPromise, budgetMs, () => ({
+      plan: antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
+      clearPrevious: false,
+      ok: false,
+    })),
   ]);
   return {
     checkedAt: now.toISOString(),
-    providers: [claude, codex, antigravity],
+    providers: [claude, codex, agyResult.value.plan],
   };
 }
 
 /** A forced refresh still reuses a report this young: a guard on the provider. */
 const FORCE_REFRESH_FLOOR_MS = 5_000;
 
-/**
- * Cached for a minute; `force` (the dialog's Refresh) asks again unless the
- * last answer is only seconds old. A failed refresh keeps the last good
- * windows for that engine and adds the reason.
- */
-export type ProviderPlansReporter = ((request?: {
+export type ProviderPlansRequest = {
   force?: boolean;
-}) => Promise<ProviderPlansResponse>) & {
-  /** Forget the cached report, so the next ask reads the providers again. */
+  /**
+   * Explicitly ask to refresh Antigravity inside its 15-minute cache TTL
+   * (still rate-limited by `antigravityForceFloorMs`, default 60s).
+   * Only set by explicit UI Refresh requests (`GET /api/v1/usage/plans?force=1`),
+   * never by `get_usage`, usage watches, or Codex reset refreshes.
+   */
+  refreshAntigravity?: boolean;
+};
+
+/**
+ * Cached for a minute (and Antigravity independently for 15 minutes); `force`
+ * asks Claude/Codex again unless the last answer is only seconds old, while
+ * `refreshAntigravity` allows an explicit user refresh of Antigravity once per
+ * minute. A failed refresh keeps the last good windows for that engine and adds
+ * the reason.
+ */
+export type ProviderPlansReporter = ((
+  request?: ProviderPlansRequest
+) => Promise<ProviderPlansResponse>) & {
+  /** Forget the cached Claude/Codex report, so the next ask reads them again. */
   invalidate: () => void;
   /**
    * Called with every report a load puts in the cache, whoever asked for it
-   * (UI, get_usage, usage watches). Returns an unsubscribe. A listener that
-   * throws or rejects never affects the caller's report.
+   * (UI, get_usage, usage watches, or a background Antigravity completion).
+   * Returns an unsubscribe. A listener that throws or rejects never affects the
+   * caller's report.
    */
   onReport: (
     listener: (report: ProviderPlansResponse) => unknown
   ) => () => void;
 };
 
+type AntigravityCacheEntry = {
+  attemptedAt: number;
+  plan: ProviderPlan;
+  lastGood: ProviderPlan | null;
+};
+
 export function createProviderPlansReporter(
   options: Omit<ProviderPlanOptions, "now"> = {},
   cacheMs = 60_000
 ): ProviderPlansReporter {
+  const agyCacheMs =
+    options.antigravityCacheMs ??
+    (cacheMs === 0 ? 0 : DEFAULT_ANTIGRAVITY_CACHE_MS);
+  const agyForceFloorMs =
+    options.antigravityForceFloorMs ??
+    (cacheMs === 0 ? 0 : DEFAULT_ANTIGRAVITY_FORCE_FLOOR_MS);
+  const agyBudgetMs =
+    options.antigravityBudgetMs ?? DEFAULT_ANTIGRAVITY_BUDGET_MS;
+  const agyForceBudgetMs =
+    options.antigravityForceBudgetMs ??
+    options.antigravityBudgetMs ??
+    DEFAULT_ANTIGRAVITY_FORCE_BUDGET_MS;
+
   let cached: { loadedAt: number; report: ProviderPlansResponse } | null = null;
   let pending: Promise<ProviderPlansResponse> | null = null;
   // Bumped by invalidate(): a load begun before it may still finish, but it
   // may neither be joined nor fill the cache, so a read after a reset never
   // sees the windows as they were before it.
   let generation = 0;
+
+  let agyCache: AntigravityCacheEntry | null = null;
+  let agyPending: Promise<ProviderPlan> | null = null;
+  let agyPendingTimedOut = false;
+  let agyNotifyOnSettle = false;
+
   const listeners = new Set<(report: ProviderPlansResponse) => unknown>();
-  const report = async (request: { force?: boolean } = {}) => {
+  const notifyListeners = (report: ProviderPlansResponse) => {
+    for (const listener of listeners) {
+      try {
+        void Promise.resolve(listener(report)).catch((err: unknown) =>
+          options.log?.warn({ err }, "usage report listener failed")
+        );
+      } catch (err) {
+        options.log?.warn({ err }, "usage report listener failed");
+      }
+    }
+  };
+
+  const startAgyProbe = (notifyOnSettle: boolean): Promise<ProviderPlan> => {
+    if (notifyOnSettle) agyNotifyOnSettle = true;
+    if (agyPending) return agyPending;
+    agyPendingTimedOut = false;
+    const env = options.env ?? process.env;
+    const homeDir = options.homeDir ?? os.homedir();
+    const probe = loadAntigravityOutcome(options, env, homeDir, new Date())
+      .then((outcome) => {
+        const resolved = mergePreviousPlan(
+          agyCache?.lastGood ?? agyCache?.plan,
+          outcome.plan,
+          outcome.clearPrevious
+        );
+        const nextLastGood = outcome.clearPrevious
+          ? null
+          : outcome.ok && outcome.plan.windows.length > 0
+            ? outcome.plan
+            : (agyCache?.lastGood ?? null);
+        agyCache = {
+          attemptedAt: Date.now(),
+          plan: resolved,
+          lastGood: nextLastGood,
+        };
+        if (agyNotifyOnSettle && cached) {
+          const updated: ProviderPlansResponse = {
+            checkedAt: new Date().toISOString(),
+            providers: cached.report.providers.map((p) =>
+              p.engine === "antigravity" ? resolved : p
+            ),
+          };
+          cached = { loadedAt: cached.loadedAt, report: updated };
+          notifyListeners(updated);
+          if (options.onBackgroundReport) {
+            try {
+              void Promise.resolve(options.onBackgroundReport(updated)).catch(
+                (err: unknown) =>
+                  options.log?.warn(
+                    { err },
+                    "background usage report callback failed"
+                  )
+              );
+            } catch (err) {
+              options.log?.warn(
+                { err },
+                "background usage report callback failed"
+              );
+            }
+          }
+        }
+        return resolved;
+      })
+      .finally(() => {
+        if (agyPending === probe) {
+          agyPending = null;
+          agyPendingTimedOut = false;
+          agyNotifyOnSettle = false;
+        }
+      });
+    void probe.catch(() => {});
+    agyPending = probe;
+    return probe;
+  };
+
+  const resolveAntigravityForReporter = async (
+    request: ProviderPlansRequest
+  ): Promise<ProviderPlan> => {
+    try {
+      if (!(await isAntigravityEnabled(options))) {
+        agyCache = null;
+        return antigravityUnavailable(ANTIGRAVITY_NOT_ENABLED);
+      }
+    } catch (error) {
+      options.log?.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        "could not check whether Antigravity is enabled"
+      );
+      return mergePreviousPlan(
+        agyCache?.lastGood ?? agyCache?.plan,
+        antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
+        false
+      );
+    }
+
+    if (options.antigravityBin === null) {
+      agyCache = null;
+      return antigravityUnavailable(ANTIGRAVITY_NOT_INSTALLED);
+    }
+
+    const now = Date.now();
+    const explicitForce = request.refreshAntigravity === true;
+
+    if (!explicitForce && agyCache && agyCacheMs > 0) {
+      if (now - agyCache.attemptedAt < agyCacheMs) {
+        return agyCache.plan;
+      }
+      // Cache is older than TTL: serve the last good value immediately with its
+      // age and refresh Antigravity asynchronously in the background.
+      startAgyProbe(true);
+      return agyCache.lastGood ?? agyCache.plan;
+    }
+
+    if (
+      explicitForce &&
+      agyCache &&
+      now - agyCache.attemptedAt < agyForceFloorMs
+    ) {
+      return agyCache.plan;
+    }
+
+    const fallbackPlan = () =>
+      mergePreviousPlan(
+        agyCache?.lastGood ?? agyCache?.plan,
+        antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
+        false
+      );
+
+    if (!explicitForce && agyPending && agyPendingTimedOut) {
+      return fallbackPlan();
+    }
+
+    const probe = startAgyProbe(agyCacheMs > 0 || explicitForce);
+    const budgetMs = explicitForce ? agyForceBudgetMs : agyBudgetMs;
+    const raced = await raceWithBudget(probe, budgetMs, fallbackPlan);
+    if (raced.timedOut) {
+      agyPendingTimedOut = true;
+      agyNotifyOnSettle = true;
+    }
+    return raced.value;
+  };
+
+  const report = async (request: ProviderPlansRequest = {}) => {
     const now = Date.now();
     if (
       cached &&
@@ -1111,35 +1351,30 @@ export function createProviderPlansReporter(
     }
     if (pending) return pending;
     const started = generation;
-    const load = loadProviderPlans(options)
-      .then((report) => {
-        if (started !== generation) return report;
-        report.providers = report.providers.map((plan) => {
+    const env = options.env ?? process.env;
+    const homeDir = options.homeDir ?? os.homedir();
+    const nowDate = new Date();
+    const load = Promise.all([
+      loadClaudePlan(options, env, homeDir, nowDate),
+      loadCodexLivePlan(options, env, homeDir, nowDate),
+      resolveAntigravityForReporter(request),
+    ])
+      .then(([claude, codex, antigravity]) => {
+        const result: ProviderPlansResponse = {
+          checkedAt: nowDate.toISOString(),
+          providers: [claude, codex, antigravity],
+        };
+        if (started !== generation) return result;
+        result.providers = result.providers.map((plan) => {
+          if (plan.engine === "antigravity") return plan;
           const previous = cached?.report.providers.find(
             (candidate) => candidate.engine === plan.engine
           );
-          const cleared = /not signed in|not installed/i.test(
-            plan.unavailableReason ?? ""
-          );
-          return !cleared &&
-            previous &&
-            plan.unavailableReason &&
-            observationTime(previous.observedAt) >
-              observationTime(plan.observedAt)
-            ? { ...previous, unavailableReason: plan.unavailableReason }
-            : plan;
+          return mergePreviousPlan(previous, plan, false);
         });
-        cached = { loadedAt: Date.now(), report };
-        for (const listener of listeners) {
-          try {
-            void Promise.resolve(listener(report)).catch((err: unknown) =>
-              options.log?.warn({ err }, "usage report listener failed")
-            );
-          } catch (err) {
-            options.log?.warn({ err }, "usage report listener failed");
-          }
-        }
-        return report;
+        cached = { loadedAt: Date.now(), report: result };
+        notifyListeners(result);
+        return result;
       })
       .finally(() => {
         if (pending === load) pending = null;

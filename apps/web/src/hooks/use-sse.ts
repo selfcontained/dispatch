@@ -854,6 +854,11 @@ export function useSSE(authState: AuthState): void {
           return;
         }
 
+        if (payload.type === "usage_plans.changed") {
+          void queryClient.invalidateQueries({ queryKey: ["usage-plans"] });
+          return;
+        }
+
         if (payload.type === "attention.history_changed") {
           void queryClient.invalidateQueries({
             queryKey: ["attention-history"],

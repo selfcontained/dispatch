@@ -641,4 +641,56 @@ describe("UsageWatchService (postgres)", () => {
     await feed(plan("codex", [96]));
     expect(deliver).toHaveBeenCalledTimes(1);
   });
+
+  it("does not re-probe Antigravity across repeated usage watch ticks within its 15m TTL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(NOW));
+      const probe = vi.fn(async () => ({
+        email: "person@example.com",
+        planTier: "Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.7,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      }));
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: probe,
+      });
+      service.dispose();
+      service = new UsageWatchService({
+        pool,
+        providerPlans: reporter,
+        deliver,
+        warn: () => {},
+        now: () => Date.now(),
+      });
+      await service.subscribe("agt_uw_a", {
+        type: "antigravity",
+        comparison: "at_or_below",
+        remainingPercent: 10,
+      });
+      expect(probe).toHaveBeenCalledTimes(1);
+
+      for (const offsetMinutes of [2, 5, 9, 14]) {
+        vi.setSystemTime(new Date(NOW + offsetMinutes * 60_000));
+        await service.tick();
+        await service.idle();
+      }
+      expect(probe).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -6,6 +6,7 @@ import type {
 } from "@dispatch/shared";
 import type { FastifyInstance } from "fastify";
 
+import { getEnabledAgentTypes } from "../../agent-type-settings.js";
 import {
   consumeCodexLimitReset,
   createProviderPlansReporter,
@@ -32,7 +33,16 @@ export async function registerAgentUsageRoutes(
   deps: AgentRouteDeps
 ): Promise<void> {
   const providerPlans =
-    deps.providerPlans ?? createProviderPlansReporter({ log: deps.appLog });
+    deps.providerPlans ??
+    createProviderPlansReporter({
+      log: deps.appLog,
+      ...(deps.pool
+        ? {
+            antigravityEnabled: async () =>
+              (await getEnabledAgentTypes(deps.pool)).includes("antigravity"),
+          }
+        : {}),
+    });
 
   app.get("/api/v1/agents/:id/config", async (request, reply) => {
     const id = (request.params as { id?: string }).id ?? "";
@@ -102,7 +112,7 @@ export async function registerAgentUsageRoutes(
 
   app.get("/api/v1/usage/plans", async (request) => {
     const force = (request.query as { force?: string }).force === "1";
-    return providerPlans({ force });
+    return providerPlans({ force, refreshAntigravity: force });
   });
 
   const redeem =

@@ -69,7 +69,11 @@ import {
   pickableOptions,
   resetsIn,
 } from "./composer-meta-format";
-import { PlanLimitsPanel, PlanLimitsTableSkeleton } from "./plan-limits-panel";
+import {
+  ENGINE_ICON,
+  PlanLimitsPanel,
+  PlanLimitsTableSkeleton,
+} from "./plan-limits-panel";
 import { Alert } from "@/components/ui/alert";
 
 /**
@@ -699,12 +703,6 @@ const ENGINE_CARD: Record<string, string> = {
   codex: "border-l-engine-codex/line-strong",
   claude: "border-l-engine-claude/line-strong",
   antigravity: "border-l-engine-antigravity/line-strong",
-};
-const ENGINE_ICON: Record<string, string> = {
-  codex: "border-engine-codex/line bg-engine-codex/tint text-engine-codex",
-  claude: "border-engine-claude/line bg-engine-claude/tint text-engine-claude",
-  antigravity:
-    "border-engine-antigravity/line bg-engine-antigravity/tint text-engine-antigravity",
 };
 
 /** A card's first row: the engine's icon and name, and a value at the right. */

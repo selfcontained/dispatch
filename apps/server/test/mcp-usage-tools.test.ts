@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ProviderPlansResponse } from "@dispatch/shared";
+import { createProviderPlansReporter } from "../src/agents/provider-plans.js";
 import { createDispatchMcpServer } from "../src/shared/mcp/server.js";
 import { summarizeUsage } from "../src/shared/mcp/usage-tools.js";
 import {
@@ -454,6 +455,57 @@ describe("get_usage", () => {
         );
       }
     );
+  });
+
+  it("does not re-probe Antigravity across repeated get_usage force calls within its 15m TTL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-02T22:00:00Z"));
+      const probe = vi.fn(async () => ({
+        email: "person@example.com",
+        planTier: "Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.75,
+            resetsAt: "2026-12-09T22:00:00Z",
+          },
+        },
+      }));
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: probe,
+      });
+
+      await withClient({ ...base, providerPlans: reporter }, async (client) => {
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity" },
+        });
+        expect(probe).toHaveBeenCalledTimes(1);
+
+        vi.setSystemTime(new Date("2026-12-02T22:03:00Z"));
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity", force: true },
+        });
+        vi.setSystemTime(new Date("2026-12-02T22:08:00Z"));
+        await client.callTool({
+          name: "get_usage",
+          arguments: { type: "antigravity", force: true },
+        });
+        expect(probe).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not expose usage on the unscoped endpoint", async () => {
