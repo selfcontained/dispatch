@@ -280,3 +280,5 @@ export type {
   QueuedPrompt,
   PromptOptions,
 } from "./prompt-source.js";
+
+export type { RunnerLifecycle } from "./runners/lifecycle.js";
