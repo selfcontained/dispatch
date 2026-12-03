@@ -738,6 +738,24 @@ describe("requests", () => {
     expect(world.runner.frames).toEqual([]);
   });
 
+  it.each([
+    ["2.0.0-beta.3", "2.0.0-beta.4", true],
+    ["2.0.0-beta.4", "2.0.0", true],
+    ["2.0.0", "2.0.0-beta.4", false],
+    ["2.0.0-beta.10", "2.0.0-beta.9", false],
+  ] as const)(
+    "compares installed %s with controller %s",
+    async (installed, controller, offered) => {
+      await online({
+        identity: { ...identity, version: installed },
+        build: { version: controller, revision: target.revision },
+      });
+      expect(Boolean(world.coordinator.view(RUNNER)?.available)).toBe(offered);
+      if (!offered)
+        await expect(update()).rejects.toEqual(ineligible("runner_newer"));
+    }
+  );
+
   it("orders versions numerically", async () => {
     await online({ identity: { ...identity, version: "1.7.3" } });
     expect(world.coordinator.view(RUNNER)?.available).toBeDefined();

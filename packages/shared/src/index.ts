@@ -8,6 +8,11 @@
  * that both sides genuinely have to agree on.
  */
 export { AGENT_TYPES, CLI_AGENT_TYPES } from "./agent-types.js";
+export {
+  betaReleaseTag,
+  compareReleaseTags,
+  plainReleaseTag,
+} from "./release-version.js";
 export type {
   AgentArchivePreview,
   AgentType,

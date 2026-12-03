@@ -33,17 +33,25 @@ export function UpdatesPreferences({
       <SettingRow
         layout="action"
         label="Release channel"
-        description="Stable gets promoted releases. Preview gets every release as soon as it ships."
+        description={
+          channel === "v2"
+            ? "Normal release channels return when v2 is released."
+            : "Stable gets promoted releases. Preview gets every release as soon as it ships."
+        }
         status={channelStatus}
       >
-        <SegmentedControl
-          aria-label="Release channel"
-          value={channel}
-          onValueChange={onChannelChange}
-        >
-          <SegmentedControlItem value="stable">Stable</SegmentedControlItem>
-          <SegmentedControlItem value="preview">Preview</SegmentedControlItem>
-        </SegmentedControl>
+        {channel === "v2" ? (
+          <span className="text-sm font-medium">v2 beta</span>
+        ) : (
+          <SegmentedControl
+            aria-label="Release channel"
+            value={channel}
+            onValueChange={onChannelChange}
+          >
+            <SegmentedControlItem value="stable">Stable</SegmentedControlItem>
+            <SegmentedControlItem value="preview">Preview</SegmentedControlItem>
+          </SegmentedControl>
+        )}
       </SettingRow>
       <SettingRow
         label="Check for updates automatically"
