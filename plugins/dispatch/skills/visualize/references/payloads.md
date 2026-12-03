@@ -1,15 +1,45 @@
 # Visualization payloads
 
-All payloads use version 1. Required shared fields: title, unit and dataKind
-(measured, estimated or synthetic). Optional description and source are plain
-text; optional asOf explains freshness. Source declarations are author-supplied.
-No source is fetched automatically.
+This file is the full payload spec: the tool schema types `data` only as an
+object. Post with:
+
+```text
+post_visualization({ kind: "metric" | "chart" | "group", data, text? })
+```
+
+It also takes the usual `to`, `agentHome`, `taskId`, `replyTo` and `delivery`,
+but not `placement`, and returns the same result as `post`. Older Dispatch
+servers have no `post_visualization`; pass the same `data` to `post` as
+`metric`, `chart` or `visualizationGroup` instead.
+
+## Fields
+
+Metrics and charts share these fields:
+
+| Field         | Required | Rule                                               |
+| ------------- | -------- | -------------------------------------------------- |
+| `version`     | yes      | `1`                                                |
+| `title`       | yes      | 1–160 characters                                   |
+| `unit`        | yes      | 1–160 characters, even for counts or percentages   |
+| `dataKind`    | yes      | `measured`, `estimated` or `synthetic`             |
+| `description` | no       | 1–2,000 characters                                 |
+| `source`      | no       | 1–2,000 characters; author-supplied, never fetched |
+| `asOf`        | no       | 1–160 characters; when the data was true           |
+
+| Kind   | Also required                                                             | Also optional                  |
+| ------ | ------------------------------------------------------------------------- | ------------------------------ |
+| metric | `value`: number or null                                                   | `comparison: { value, label }` |
+| chart  | `type`, `xLabel` (1–160), `series` (1–6), `points` (array, 0–200 entries) | `xUnit` (1–160)                |
+
+Text fields cannot be blank. Every number must be finite and within ±1e15. Use
+`null` for a missing value, never `0`. Any field not listed is rejected.
 
 ## Metric
 
 ```js
-post({
-  metric: {
+post_visualization({
+  kind: "metric",
+  data: {
     version: 1,
     title: "Bundle size",
     value: 184,
@@ -29,8 +59,9 @@ numbers while retaining exact values.
 ## Chart
 
 ```js
-post({
-  chart: {
+post_visualization({
+  kind: "chart",
+  data: {
     version: 1,
     type: "line",
     title: "Workstream progress",
@@ -55,7 +86,10 @@ starting with a letter, followed by letters, digits, underscores or hyphens.
 Colors must be unique within a chart: cyan, pink, lime, orange, purple or yellow.
 Keep IDs/colors associated with the same series when changing their order.
 unit describes the plotted values; xLabel describes the horizontal categories
-or dimension. Scatter and histogram additionally require xUnit.
+or dimension. Scatter and histogram additionally require xUnit. Each series
+needs `id` (up to 64 characters), `label` (1–160) and `color`. Each point needs
+`label` (1–160) and `values`. Only scatter points take `x`, and only histogram
+points take `from`/`to`; other types reject them.
 
 | type               | Point data and constraints                                                                                                   |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -64,14 +98,15 @@ or dimension. Scatter and histogram additionally require xUnit.
 | heatmap            | label for the row, one numeric/null cell per series; one continuous color scale                                              |
 | histogram          | label, numeric from/to bin boundaries, nonnegative frequencies per series; bins must be contiguous, equally wide and ordered |
 | waterfall          | One series; values contains one signed delta. Starts at zero. A missing delta leaves subsequent cumulative positions unknown |
-| interval, timeline | One series; values is [start,end], ordered in the stated unit, or [null,null]. Timeline uses numeric offsets                 |
+| interval, timeline | One series; values is [start,end] with start ≤ end in the stated unit, or [null,null]. Timeline uses numeric offsets         |
 | bullet             | Two series in actual, target order; values contains those two measurements per row                                           |
 
 ## Related groups
 
 ```js
-post({
-  visualizationGroup: {
+post_visualization({
+  kind: "group",
+  data: {
     version: 1,
     title: "Delivery summary",
     items: [
@@ -101,7 +136,7 @@ post({
 ```
 
 A group contains 1–6 items of the same kind: metric or chart. Its title is
-optional. Each item carries a complete metric or chart payload. There are no
+optional (1–160 characters). Each item is `{ kind, data }`. Each item carries a complete metric or chart payload. There are no
 nested groups, mixed-kind groups or layout properties. Responsive arrangement
 belongs to Dispatch; grouping intent belongs to the author.
 
@@ -119,8 +154,7 @@ Reuse the original conversation and identity permissions.
 
 Limits: six series, 200 points per chart, six items per group, 64KiB UTF-8 payload
 including all grouped items. Numeric magnitude is bounded at ±1e15; all numbers
-and derived waterfall totals must be finite. Labels are 1–160 characters; series
-IDs up to 64; description/source up to 2,000. Units are required even for counts
-or percentages. Empty points arrays are supported; unknown versions and unknown
-fields are rejected. Do not supply callbacks, HTML, arbitrary CSS colors, axis
+and derived waterfall totals must be finite. Text limits are in the field tables
+above. Empty points arrays are supported; unknown versions and unknown fields
+are rejected. Do not supply callbacks, HTML, arbitrary CSS colors, axis
 truncation settings or Recharts configuration.

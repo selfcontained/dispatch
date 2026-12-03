@@ -29,7 +29,7 @@ export function isAgentType(value: unknown): value is AgentType {
 }
 
 // Agent types with a Dispatch plugin, used by plugin update detection.
-export const PLUGIN_AGENT_TYPES = ["claude", "codex"] as const;
+export const PLUGIN_AGENT_TYPES = ["claude", "codex", "antigravity"] as const;
 export type PluginAgentType = (typeof PLUGIN_AGENT_TYPES)[number];
 
 export function isPluginAgentType(value: unknown): value is PluginAgentType {
