@@ -28,10 +28,17 @@ export async function registerAgentPromptRoutes(
 
   app.get("/api/v1/agents/:id/mcp-inventory", async (request, reply) => {
     const id = (request.params as { id: string }).id;
-    if (!(await deps.agentManager.getAgent(id)))
-      return reply.code(404).send({ error: "Agent not found." });
+    const agent = await deps.agentManager.getAgent(id);
+    if (!agent) return reply.code(404).send({ error: "Agent not found." });
     reply.header("Cache-Control", "no-store");
-    return deps.agentManager.getMcpInventory(id);
+    const result = await deps.agentManager.getMcpInventory(id);
+    if (
+      result.status === "unsupported" &&
+      (agent.type === "antigravity" || agent.type === "opencode")
+    ) {
+      return { ...result, unsupportedEngine: agent.type };
+    }
+    return result;
   });
 
   app.get("/api/v1/agents/:id/commands", async (request, reply) => {

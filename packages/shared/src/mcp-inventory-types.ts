@@ -11,4 +11,6 @@ export type AgentMcpInventoryResponse = {
   agentId: string;
   status: "ok" | "offline" | "unsupported" | "timeout" | "unavailable";
   inventory: McpInventory | null;
+  /** Native engine has no inventory reporting interface; absent for older sessions/hosts. */
+  unsupportedEngine?: "antigravity" | "opencode";
 };

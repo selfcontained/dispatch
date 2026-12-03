@@ -166,7 +166,9 @@ function McpInventoryPopover({
     : data?.status === "offline"
       ? "This agent is offline."
       : data?.status === "unsupported"
-        ? "Inventory is unavailable in this agent’s current session."
+        ? data.unsupportedEngine
+          ? `${data.unsupportedEngine === "antigravity" ? "Antigravity" : "OpenCode"} does not report its MCP servers and tools to Dispatch.`
+          : "Inventory is unavailable in this agent’s current session."
         : data?.status === "timeout"
           ? "Inventory request timed out."
           : data?.status !== "ok"
