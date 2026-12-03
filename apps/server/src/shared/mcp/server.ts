@@ -26,6 +26,7 @@ import {
 import { registerUsageTools, type UsageCallbacks } from "./usage-tools.js";
 import { registerAnalyticsTools } from "./analytics-tools.js";
 import { registerBrainTools } from "./brain-tools.js";
+import { serveCompactToolList, usesCompactToolList } from "./compact-tools.js";
 import { registerCrudTools, type CrudToolCallbacks } from "./crud-tools.js";
 import { registerJobTools, type JobTools } from "./job-tools.js";
 import { registerLoginLinkTools } from "./login-link-tools.js";
@@ -107,6 +108,7 @@ const AGENT_TOOLS = new Set([
   "launch_owner_reviews",
   "archive_agent",
   "post",
+  "post_visualization",
   "update",
   "react",
   "get_review",
@@ -176,6 +178,7 @@ const JOB_TOOLS = new Set([
   "launch_owner_reviews",
   "archive_agent",
   "post",
+  "post_visualization",
   "update",
   "react",
   "get_review",
@@ -517,6 +520,9 @@ export async function createDispatchMcpServer(
         return work;
       })) as typeof server.server.setRequestHandler;
   }
+  // Antigravity evicts the largest tools once the listing passes its tool
+  // budget; it gets the compact listing, everything else the full one.
+  if (usesCompactToolList(context.agent?.type)) serveCompactToolList(server);
   instrumentToolInvocations(server, context.agent?.id, context.publishUiEvent);
   const defaultCwd = context.agent?.cwd ?? undefined;
   const agentType: AgentCapabilityType = context.jobTools ? "job" : "agent";

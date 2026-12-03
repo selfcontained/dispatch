@@ -40,7 +40,10 @@ test("agents post and update six-series charts and retain exact values in histor
       (response.result as { content: Array<{ text: string }> }).content[0].text
     );
   }
-  const posted = await call(agent.id, "post", { chart });
+  const posted = await call(agent.id, "post_visualization", {
+    kind: "chart",
+    data: chart,
+  });
   await page.goto(`/agents/${agent.id}?block=${posted.id}`, {
     waitUntil: "domcontentloaded",
   });
@@ -68,9 +71,10 @@ test("agents post and update six-series charts and retain exact values in histor
   await expect(
     call(other.id, "update", { id: posted.id, data: chart })
   ).rejects.toThrow();
-  const reply = await call(agent.id, "post", {
+  const reply = await call(agent.id, "post_visualization", {
     replyTo: posted.id,
-    metric: {
+    kind: "metric",
+    data: {
       version: 1,
       title: "Thread metric",
       unit: "items",
@@ -123,9 +127,12 @@ test("related metric groups adapt to stream width without agent layout options",
       },
     })),
   };
-  const response = await callMcpToolViaAPI(request, agent.id, "post", {
-    visualizationGroup: group,
-  });
+  const response = await callMcpToolViaAPI(
+    request,
+    agent.id,
+    "post_visualization",
+    { kind: "group", data: group }
+  );
   const posted = JSON.parse(
     (response.result as { content: Array<{ text: string }> }).content[0].text
   );
