@@ -3368,6 +3368,48 @@ describe("AgentManager", () => {
       );
     });
 
+    it("marks the engine signed out in the runner's report when a turn fails on sign-in", async () => {
+      const stale = vi.fn();
+      manager.attachRunnerReports({
+        names: async () => ({ runnerName: "Local", engineName: "Claude Code" }),
+        stale,
+      });
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      const turn = async (error?: { error: string; errorKind: string }) => {
+        await runtime.emit(
+          agent.id,
+          { type: "turn", agentId: agent.id, state: "started", text: "hi" },
+          0
+        );
+        await runtime.emit(
+          agent.id,
+          { type: "turn", agentId: agent.id, state: "settled", ...error },
+          0
+        );
+      };
+
+      await turn({ error: "Some other failure.", errorKind: "rate_limited" });
+      await turn();
+      expect(stale).not.toHaveBeenCalled();
+
+      await turn({
+        error: "Claude sign-in required.",
+        errorKind: "authentication_required",
+      });
+      await vi.waitFor(() =>
+        expect(stale).toHaveBeenCalledWith({
+          kind: "signed_out",
+          engine: agent.type,
+          runnerId: "local",
+          detail: "authentication_required",
+        })
+      );
+      expect(stale).toHaveBeenCalledOnce();
+    });
+
     it("should advance host_seq and fold turns into stream rows", async () => {
       const agent = await manager.createAgent({
         cwd: "/tmp",
