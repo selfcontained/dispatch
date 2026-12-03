@@ -17,7 +17,6 @@ import {
 } from "./settings-namespace.js";
 import {
   RUNNER_WIRE_VERSION,
-  MAX_CHECKOUT_COMMAND_FILE_BYTES,
   parseRunnerHealth,
 } from "@dispatch/runner-protocol";
 import {
@@ -59,13 +58,6 @@ export type RunnerComposition = {
   /** Only a transport that reaches this runner's own browser supplies an endpoint. */
   screencastEndpoint(port: number): string | undefined;
   settings: RunnerSettings;
-  manifestMaxBytes: number | null;
-  /**
-   * Main's budget for an archive's checkout cleanup, where the runner is
-   * this machine (main's 60 s); none where the runner's own transport
-   * bounds it.
-   */
-  cleanupBudgetMs?: number;
 };
 
 export interface CheckoutDirectory extends Runners {
@@ -73,7 +65,6 @@ export interface CheckoutDirectory extends Runners {
   sessions(options: {
     timeoutMs: number;
     pollMs: number;
-    clearControllerState?: (id: string) => Promise<void>;
   }): ReturnType<typeof sessionRunnerDirectory>;
   permitsAgentMcp(runnerId: string): boolean;
   mcpUrl(
@@ -121,7 +112,6 @@ function localDescription(): RunnerDescription {
       rename: false,
       ideOpen: true,
       browserScreencast: true,
-      queuedOperations: true,
       updateMode: "with-dispatch",
     },
   };
@@ -170,7 +160,6 @@ export function runnerDirectory(
         {
           remote,
           child: child as SessionRunners["child"],
-          clearControllerState: options.clearControllerState,
         },
         options
       );
@@ -226,8 +215,6 @@ export function runnerDirectory(
           {
             screencastEndpoint: (port: number) => `http://127.0.0.1:${port}`,
             settings: localRunnerSettings,
-            manifestMaxBytes: null,
-            cleanupBudgetMs: boundAgent?.repositorySource ? undefined : 60_000,
           }
         );
 
@@ -267,7 +254,6 @@ export function runnerDirectory(
         {
           screencastEndpoint: () => undefined,
           settings: enrolledRunnerSettings(runnerIdToWire(id)),
-          manifestMaxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
         }
       );
     },
@@ -437,7 +423,7 @@ export async function refreshRunnerHealth(
 
 /** Session operations select their carrier once; lifecycle callers use one Runner. */
 export function sessionRunnerDirectory(
-  { child, remote, clearControllerState }: SessionRunners,
+  { child, remote }: SessionRunners,
   launchWatch: { timeoutMs: number; pollMs: number }
 ) {
   const local = localSessionRunner(
@@ -478,8 +464,7 @@ export function sessionRunnerDirectory(
               capabilities: {},
               runnerId: placementRunner(placement),
               displayName: id,
-            },
-          clearControllerState
+            }
         );
         enrolled.set(id, runner);
       }

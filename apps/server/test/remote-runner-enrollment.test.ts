@@ -522,7 +522,7 @@ describe("runner enrollment service", () => {
     expect(rows.find((r) => r.id === beta.id)?.health).toBeUndefined();
   });
 
-  it("preserves advertised management metadata through the real directory online and offline", async () => {
+  it("preserves supported management metadata and refuses unsupported IDE transport online and offline", async () => {
     const service = makeService();
     const alpha = await enroll(service, "capabilities");
     const advertised = {
@@ -542,7 +542,11 @@ describe("runner enrollment service", () => {
     await waitFor(async () =>
       service
         .runnerDescriptions()
-        .some((description) => description.capabilities.ideOpen === true)
+        .some(
+          (description) =>
+            String(description.runnerId) === alpha.id &&
+            description.capabilities.rename === false
+        )
     );
     const directory = runnerDirectory({ remote: service });
     for (const status of ["online", "offline"]) {
@@ -558,11 +562,14 @@ describe("runner enrollment service", () => {
         service
           .runnerDescriptions()
           .find((description) => String(description.runnerId) === alpha.id)
-      ).toMatchObject({ builtIn: false, capabilities: advertised });
+      ).toMatchObject({
+        builtIn: false,
+        capabilities: { ...advertised, ideOpen: false },
+      });
       expect(
         directory.for(placementForRunner(alpha.id)).describe().capabilities
           .ideOpen
-      ).toBe(true);
+      ).toBe(false);
       const row = (await directory.managementList()).find(
         (runner) => runner.id === alpha.id
       );
@@ -574,7 +581,7 @@ describe("runner enrollment service", () => {
           revoke: false,
           rename: false,
           repositoryPicker: false,
-          ideOpen: true,
+          ideOpen: false,
         },
         updateMode: "with-dispatch",
       });

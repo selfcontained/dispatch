@@ -46,7 +46,6 @@ export const runnerDescription = object({
     rename: optional(boolean),
     ideOpen: optional(boolean),
     browserScreencast: optional(boolean),
-    queuedOperations: optional(boolean),
     updateMode: optional(string),
     sources: optional(
       object({

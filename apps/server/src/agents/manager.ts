@@ -1573,14 +1573,14 @@ export class AgentManager {
         pending.push(row.id);
         continue;
       }
-      if (this.runtime.inspectNativeHost) {
+      if (this.runtime.inspectHost) {
         try {
-          const host = await this.runtime.inspectNativeHost(row.id);
-          this.logger.info({ host }, "Observed native host during recovery");
+          const host = await this.runtime.inspectHost(row.id);
+          this.logger.info({ host }, "Observed session host during recovery");
         } catch (err) {
           this.logger.warn(
             { err, agentId: row.id },
-            "Native host inspection failed"
+            "Session host inspection failed"
           );
         }
       }
@@ -4803,6 +4803,25 @@ export class AgentManager {
     return changed;
   }
 
+  private readonly retiredDeliverySessions = new Set<string>();
+
+  /** Revocation retires controller delivery state, never remote workspace evidence. */
+  private async retireRevokedDeliveryState(): Promise<void> {
+    const revoked = (await this.directory.managementList(true))
+      .filter((row) => row.status === "revoked")
+      .map((row) => row.id);
+    if (!revoked.length) return;
+    const { rows } = await this.pool.query<{ id: string }>(
+      "SELECT id FROM agents WHERE runner_id = ANY($1::text[])",
+      [revoked]
+    );
+    for (const { id } of rows) {
+      if (this.retiredDeliverySessions.has(id)) continue;
+      await this.runtime.clearDeliveryState?.(id);
+      this.retiredDeliverySessions.add(id);
+    }
+  }
+
   private runnerCleanupRunning = false;
 
   private async retryRunnerCleanup(): Promise<void> {
@@ -4810,6 +4829,7 @@ export class AgentManager {
     // Offline cleanup must never delay the status reconciliation loop.
     this.runnerCleanupRunning = true;
     try {
+      await this.retireRevokedDeliveryState();
       const { rows } = await this.pool.query<
         ArchiveCheckoutAgent & {
           mode: WorktreeCleanupMode | null;
@@ -4835,7 +4855,6 @@ export class AgentManager {
           if (archive.connection.state !== "ready") continue;
           await this.runtime.stop(id, true);
           await this.streamRecorder.settleStopped(id);
-          await this.runtime.clearDeliveryState?.(id);
           const outcome = await archiveCheckout(
             this.pool,
             this.logger,

@@ -1,3 +1,4 @@
+import type { Placement } from "@dispatch/runner-protocol/contract";
 /*
  * Main's local archive, pinned through the local runner adapter: `force`
  * reads no checkout state before removing, and a removal that does not
@@ -70,7 +71,11 @@ function owningChild(slow?: string) {
   return { child, call };
 }
 
-function archive(child: Runner, mode: "force" | "auto" = "force") {
+function archive(
+  child: Runner,
+  mode: "force" | "auto" = "force",
+  placement: Placement = controllerPlacement()
+) {
   const logger = {
     warn: vi.fn(),
     info: vi.fn(),
@@ -78,15 +83,26 @@ function archive(child: Runner, mode: "force" | "auto" = "force") {
   const pool = {
     query: async () => ({ rows: [], rowCount: 0 }),
   } as unknown as Pool;
-  const runner = runnerDirectory({ child: () => child }, agent()).for(
-    controllerPlacement()
-  );
+  const record = { ...agent(), placement };
+  const runner = runnerDirectory(
+    {
+      child: () => child,
+      remote: {
+        available: () => true,
+        connectionEpoch: () => 1,
+        lastConnectionEpoch: () => 1,
+        call: async (_id: string, op: any, input: any, options: any) =>
+          child.call(op, input, options),
+      } as never,
+    },
+    record
+  ).for(placement);
   return {
     logger,
     outcome: archiveCheckout(
       pool,
       logger,
-      agent(),
+      record,
       mode,
       true,
       undefined,
@@ -107,17 +123,27 @@ it("force reads ownership but no checkout state before removing", async () => {
   ]);
 });
 
-it.each([
-  ["the ownership read", "workspace.observe", "force"],
-  ["the observation", "workspace.observe", "auto"],
-  ["the removal", "workspace.release", "force"],
-] as const)(
-  "retries a checkout when %s outlasts the 60 s cleanup budget",
-  async (_, slow, mode) => {
+it.each(
+  [
+    ["the ownership read", "workspace.observe", "force"],
+    ["the observation", "workspace.observe", "auto"],
+    ["the removal", "workspace.release", "force"],
+  ].flatMap(([label, op, mode]) =>
+    [controllerPlacement(), placementForRunner("peer-budget")].map(
+      (placement) => [label, op, mode, placement] as const
+    )
+  )
+)(
+  "retries a checkout when %s outlasts the shared 60 s budget (%j)",
+  async (_, slow, mode, placement) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const here = vi.spyOn(workspaceWorkload, "release");
     const { child, call } = owningChild(slow);
-    const { outcome, logger } = archive(child, mode);
+    const { outcome, logger } = archive(
+      child,
+      mode as "force" | "auto",
+      placement
+    );
     let settled: unknown;
     void outcome.then((value) => (settled = value));
     // Main's budget runs from the start of the cleanup.
@@ -171,11 +197,3 @@ it.each(["auto", "force"] as const)(
     expect(logger.warn).toHaveBeenCalledTimes(1);
   }
 );
-
-it("gives an enrolled runner no cleanup budget: its transport bounds it", () => {
-  const enrolled = runnerDirectory({}).for(placementForRunner("enrolled-1"));
-  expect(enrolled.cleanupBudgetMs).toBeUndefined();
-  expect(runnerDirectory({}).for(controllerPlacement()).cleanupBudgetMs).toBe(
-    60_000
-  );
-});

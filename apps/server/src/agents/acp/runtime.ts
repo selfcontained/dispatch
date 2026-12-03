@@ -463,8 +463,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   const sessionDirectory = deps.runners.sessions({
     timeoutMs: LAUNCH_TIMEOUT_MS,
     pollMs: LAUNCH_EXIT_POLL_MS,
-    clearControllerState: (agentId) =>
-      removeHostState(config.agentStateRoot, agentId),
   });
   const sessionRunnerAt = (placement?: string | null) =>
     sessionDirectory.for(placementForRunner(placement ?? defaultRunnerId()));
@@ -493,19 +491,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
    */
   async function heldSessionRequest(
     placement: string | null | undefined,
-    operation: SessionLifecycleOperation,
-    beforeRequest?: () => void
+    operation: SessionLifecycleOperation
   ): Promise<SessionResult> {
     const runnerId = runnerIdAt(placement);
     for (;;) {
       const runner = sessionRunnerAt(placement);
-      if (!runner.queuesOperations && runner.connection.state !== "ready")
+      if (runner.connection.state !== "ready")
         throw new RunnerUnavailable(
           "The runner is disconnected or unavailable."
         );
       await deps.holds?.wait(runnerId, "stop");
       try {
-        beforeRequest?.();
         return await requestSession(placement, operation);
       } catch (error) {
         if (
@@ -1438,9 +1434,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   }
 
   /**
-   * A local launch that failed: the error with the host's log tail, after
-   * the host (if any) is stopped. A child that did not come back in time
-   * says so, so the agent's error names it.
+   * A confirmed host failure: append its best-effort log tail after stopping it.
    */
   async function launchFailed(agentId: string, err: unknown) {
     // Classified from the runner's own error, before any log tail joins it.
@@ -1451,13 +1445,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       err.details === "engine_missing"
     )
       return withLaunchFailure(new AgentError(err.message, 422), failure);
-    if (err instanceof RunnerCallError && err.code === "unavailable")
-      return withLaunchFailure(
-        new Error(
-          "The local runner did not come back in time; the agent was not started. Try again."
-        ),
-        failure
-      );
     const message = err instanceof Error ? err.message : String(err);
     const tail = await readLogTail(agentId);
     // A host whose engine never came up has nothing to serve.
@@ -1753,7 +1740,16 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         request,
         beforeLaunchReconcile
       ).catch(async (error: unknown) => {
-        if (sessionRunnerAt(placement).launchFailureIsHostFailure(error))
+        if (
+          error instanceof RunnerCallError &&
+          error.code === "unsupported" &&
+          error.details === "engine_missing"
+        )
+          throw withLaunchFailure(
+            new AgentError(error.message, 422),
+            classifyStartError(error)
+          );
+        if (error instanceof RunnerHostGone)
           throw await launchFailed(input.agentId, error);
         // Unchanged, but saying which part of the runner's report it proves
         // stale, if any (a lost acknowledgement proves nothing).
@@ -1823,11 +1819,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       const current = live.get(agentId);
       if (current) return current.client.canReuseAttachment();
       const placement = await placementOf(agentId);
-      if (
-        !sessionRunnerAt(placement).queuesOperations &&
-        sessionRunnerAt(placement).connection.state !== "ready"
-      )
-        return false;
+      if (sessionRunnerAt(placement).connection.state !== "ready") return false;
       if (recycleHolds.get(agentId)?.restarting) return false;
       if (!(await runtime.isAlive(agentId))) return false;
       try {
@@ -2058,23 +2050,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           failWaiting(entry, new Error("The agent stopped before delivery."));
       };
       try {
-        await heldSessionRequest(
-          placement,
-          { kind: "stop", agentId, force, expectedLaunchId },
-          () =>
-            sessionRunnerAt(placement).beforeStop({
-              detach,
-              shutdown: () => {
-                if (entry?.client.isConnected()) {
-                  try {
-                    entry.client.shutdown(force);
-                  } catch {
-                    /* Closed during shutdown. */
-                  }
-                }
-              },
-            })
-        );
+        await heldSessionRequest(placement, {
+          kind: "stop",
+          agentId,
+          force,
+          expectedLaunchId,
+        });
         detach();
       } catch (error) {
         if (isStopDeferred(error)) detach();
@@ -2100,7 +2081,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       });
     },
 
-    async inspectNativeHost(agentId) {
+    async inspectHost(agentId) {
       const { state } = await sessionRunnerAt(await placementOf(agentId)).call(
         "session.alive",
         {
@@ -2203,7 +2184,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       const owner = ownerOnly ? await deps.sessionOwner?.() : null;
       if (owner === undefined) return undefined;
       const runner = sessionRunnerAt(placement);
-      if (!runner.enabled) return undefined;
+      if (runner.connection.state !== "ready") return undefined;
       const result = await runner.call("session.list", { owner });
       if (result === undefined) return undefined;
       if (!operations["session.list"].response.check(result))
@@ -2256,7 +2237,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       if (!agentIds.length) return [];
       const request = { sessions: agentIds.map(sessionFromWire) };
       const runner = sessionRunnerAt(placement);
-      if (!runner.enabled) return [];
+      if (runner.connection.state !== "ready") return [];
       const result = await runner.call("session.sample", request);
       if (result === undefined) return [];
       if (!operations["session.sample"].response.check(result))
@@ -2274,8 +2255,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     readLogTail,
 
     async clearDeliveryState(agentId) {
-      const placement = await placementOf(agentId);
-      await sessionRunnerAt(placement).clearControllerState(agentId);
+      await removeHostState(config.agentStateRoot, agentId);
     },
 
     async discard(agentId) {
@@ -2287,7 +2267,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         live.delete(agentId);
         entry.client.close();
       }
-      await sessionRunnerAt(placement).clearControllerState(agentId);
+      await removeHostState(config.agentStateRoot, agentId);
     },
   };
   return runtime;

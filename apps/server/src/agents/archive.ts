@@ -16,7 +16,6 @@ import {
   type ArchiveCheckoutHooks,
   type ArchiveOutcome,
 } from "./archive-policy.js";
-import type { RunnerComposition } from "../runners/directory.js";
 import {
   RunnerCallError,
   sessionFromWire,
@@ -165,11 +164,11 @@ export async function previewArchive(
 }
 
 /** The agent's runner, with what the composition gives it for archives. */
-export type ArchiveRunner = Runner & Pick<RunnerComposition, "cleanupBudgetMs">;
+export type ArchiveRunner = Runner;
 
 /**
  * Finish an agent's observed checkout through the shared archive sequence.
- * A composition-supplied cleanup budget bounds observation and release.
+ * One cleanup budget bounds observation and release for every runner.
  */
 export async function archiveCheckout(
   pool: Pool,
@@ -182,9 +181,7 @@ export async function archiveCheckout(
   runner: ArchiveRunner
 ): Promise<ArchiveOutcome> {
   const executor = archiveExecutor(pool, agent, runner, stopped);
-  const budget = runner.cleanupBudgetMs;
-  if (budget === undefined)
-    return finishArchiveCheckout(pool, logger, agent, mode, executor, hooks);
+  const budget = 60_000;
 
   // A late observation cannot authorize a release after the budget expired.
   const deadline = new AbortController();
@@ -355,9 +352,7 @@ export async function executeArchive(
       deps.beginStopStream(id);
       await runtime.stop(id, true);
       await deps.settleStream(id);
-      // The state directory holds the launch file with the MCP token; the
-      // stream is already in the database.
-      await runtime.clearDeliveryState?.(id);
+      // Delivery state is retired only after the checkout/host retirement.
       stopped = true;
     } catch (err) {
       if (err instanceof LifecycleSuperseded) return;
@@ -535,9 +530,7 @@ export async function deleteAgentDirect(
       deps.beginStopStream(id);
       await runtime.stop(id, true);
       await deps.settleStream(id);
-      // The state directory holds the launch file with the MCP token; the
-      // stream is already in the database.
-      await runtime.clearDeliveryState?.(id);
+      // Delivery state is retired only after the checkout/host retirement.
       stopped = true;
     } catch (err) {
       if (err instanceof LifecycleSuperseded) return [];

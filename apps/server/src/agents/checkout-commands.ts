@@ -1,4 +1,5 @@
 import {
+  MAX_CHECKOUT_COMMAND_FILE_BYTES,
   type CheckoutCommand,
   type CheckoutCommandFile,
   type CheckoutCommandResult,
@@ -52,7 +53,7 @@ export async function requestCheckoutCommand(
         mode: "command-manifest",
         path: operation.path,
         encoding: "utf8",
-        maxBytes: runner.manifestMaxBytes,
+        maxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
       },
       { signal }
     );
@@ -67,7 +68,7 @@ export async function requestCheckoutCommand(
       guard: { path: operation.path, digest: operation.state },
       argv: operation.argv,
       // Dispatch's terms for every runner: main's environment addition and
-      // deadline, no output limit, a direct spawn.
+      // deadline, no caller truncation within the shared collection ceiling, direct spawn.
       env: { DISPATCH_AGENT_ID: agent.id },
       timeoutMs: operation.checkout === "effective" ? null : timeoutMs,
       maxOutput: null,

@@ -197,8 +197,8 @@ export type AgentRuntime = {
     expectedLaunchId?: string,
     ownerOnly?: boolean
   ): Promise<void>;
-  /** Local recovery diagnostics. Capabilities are known only after hello. */
-  inspectNativeHost?(sessionHandle: string): Promise<{
+  /** Host recovery diagnostics. Capabilities are known only after hello. */
+  inspectHost?(sessionHandle: string): Promise<{
     sessionHandle: string;
     processState: "live" | "gone" | "stale";
     activity: "busy" | "idle" | "unknown";

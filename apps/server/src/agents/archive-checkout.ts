@@ -10,7 +10,6 @@ import {
 import {
   checkoutRunners,
   type CheckoutCommandRunners,
-  type RunnerComposition,
 } from "../runners/directory.js";
 
 import type { AgentRecord, WorktreeCleanupMode } from "./types.js";
@@ -32,7 +31,7 @@ export function archiveRunner(
   runners: CheckoutCommandRunners,
   row: ArchiveCheckoutAgent,
   placement: Placement
-): Runner & Pick<RunnerComposition, "cleanupBudgetMs"> {
+): Runner {
   const { directory } = checkoutRunners(runners, {
     ...row,
     workspacePath: null,

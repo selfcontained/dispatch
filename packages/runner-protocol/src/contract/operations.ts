@@ -96,6 +96,8 @@ const execOptions = {
   argv: array(string),
   env: record(string),
   timeoutMs: nullable(integer),
+  // null disables caller truncation, not the shared 32 MiB collection ceiling.
+  // A collected stream over that ceiling fails with too_large on every transport.
   maxOutput: nullable(integer),
   shell: literal("direct", "login"),
 };
@@ -620,7 +622,7 @@ export const operations = {
       })
     ),
     response: commandResult,
-    errors: ["stale", "busy"],
+    errors: ["stale", "busy", "too_large"],
     retry: none,
     timeout: "request",
     capability: "baseline",

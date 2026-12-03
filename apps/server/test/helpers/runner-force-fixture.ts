@@ -608,6 +608,16 @@ export async function forceWorld(pool: Pool) {
       },
     });
     return {
+      async readyLocal() {
+        await localRunnerFor(
+          config.agentStateRoot,
+          localLaunchSettings(config)
+        ).session.call(
+          "runner.describe",
+          {},
+          { wait: true, signal: AbortSignal.timeout(5000) }
+        );
+      },
       manager,
       holds,
       work,
@@ -697,6 +707,7 @@ export async function forceWorld(pool: Pool) {
          VALUES ($1, $1, 'claude', 'stopped', $2, $2)`,
         [id, cwd]
       );
+      await current.readyLocal();
       const agent = await current.manager.startAgent(id);
       const hostDir = path.join(dir, "agents", id);
       const pidFile = path.join(hostDir, "host.pid");

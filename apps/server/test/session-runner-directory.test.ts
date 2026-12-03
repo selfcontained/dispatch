@@ -103,7 +103,7 @@ it("keeps fast Local stop uncertainty separate from the native updater's bounded
   );
 });
 
-it("preserves Local host-failure log formatting without changing raw log calls or enrolled logs", async () => {
+it("formats host-failure logs identically for every carrier and preserves raw reads", async () => {
   const call = vi.fn(async () => ({ text: "  details\n" }));
   const remoteCall = vi.fn(async () => ({ text: "  details\n" }));
   const directory = sessionRunnerDirectory(
@@ -126,7 +126,7 @@ it("preserves Local host-failure log formatting without changing raw log calls o
     await directory
       .for(placementForRunner("r1"))
       .call("session.logs", request, { hostLog: true })
-  ).toEqual({ text: "  details\n" });
+  ).toEqual({ text: "\n\nHost log (last 20 lines):\ndetails" });
   call.mockRejectedValue(new Error("cannot read log"));
   expect(
     await directory
@@ -165,12 +165,12 @@ for (const placement of [controllerPlacement(), placementForRunner("r1")]) {
   );
 }
 
-it("distinguishes a disabled remote service from a restarting Local child", async () => {
+it("reports unavailable connections uniformly when no transport is connected", async () => {
   const directory = sessionRunnerDirectory({}, watch);
   const local = directory.for(controllerPlacement()),
     remote = directory.for(placementForRunner("r1"));
-  expect(local.enabled).toBe(true);
-  expect(remote.enabled).toBe(false);
+  expect(local.connection.state).toBe("unavailable");
+  expect(remote.connection.state).toBe("unavailable");
   await expect(
     local.call("session.list", { owner: null })
   ).rejects.toBeInstanceOf(RunnerUnavailable);

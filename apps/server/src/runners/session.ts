@@ -31,7 +31,7 @@ export type SessionLaunchObservation = Awaited<
 type SessionOptions<K extends CallName> = CallOptions<K> & {
   /** Client bookkeeping; never sent in the runner operation. */
   observeLaunch?: (observation: SessionLaunchObservation) => void;
-  /** Preserve this controller's existing host-failure log presentation. */
+  /** Best-effort host-failure log presentation, identical for every transport. */
   hostLog?: boolean;
   /** The native updater's idle stop may wait for a restarting Local child. */
   wait?: boolean;
@@ -43,13 +43,6 @@ export type SessionRunner = Omit<Runner, "call"> & {
     options?: SessionOptions<K>
   ): Promise<Res<K>>;
   openStream: LocalSessionRunner["openStream"];
-  /** Whether the transport service is configured (not whether its peer is online). */
-  readonly enabled: boolean;
-  clearControllerState(agentId: string): Promise<void>;
-  beforeStop(callbacks: { detach(): void; shutdown(): void }): void;
-  readonly queuesOperations: boolean;
-  launchFailureIsHostFailure(error: unknown): boolean;
-  readonly hostFrameLimit?: number;
 };
 type SessionChild = LocalSessionRunner &
   Partial<Pick<Runner, "describe" | "connection">>;
@@ -57,13 +50,11 @@ export type RunnerSessionConnection = Omit<Runner, "call"> &
   Pick<LocalSessionRunner, "call" | "openStream">;
 export type SessionTransport = SessionChild;
 export type SessionRunners = {
-  clearControllerState?: (agentId: string) => Promise<void>;
   child?: () => SessionChild | undefined;
   remote?: Pick<RemoteRunnerService, "available" | "call" | "openStream"> &
     Partial<
       Pick<
         RemoteRunnerService,
-        | "connectionEpoch"
         | "connectionEpoch"
         | "lastConnectionEpoch"
         | "onConnectionChange"
@@ -88,20 +79,6 @@ export function localSessionRunner(
   };
   const runner: SessionRunner = {
     describe,
-    enabled: true,
-    get queuesOperations() {
-      return describe().capabilities.queuedOperations === true;
-    },
-    beforeStop({ detach, shutdown }) {
-      detach();
-      shutdown();
-    },
-    launchFailureIsHostFailure() {
-      return true;
-    },
-    async clearControllerState() {
-      /* This adapter owns its host state; retirement releases it. */
-    },
     connection: {
       get state() {
         return (
@@ -162,20 +139,6 @@ export function localSessionRunner(
           input as Req<"session.discard">,
           { signal: options?.signal }
         ) as Promise<Res<K>>;
-      if (op === "session.logs" && options?.hostLog) {
-        const text = await readLocalSession(
-          current,
-          "session.logs",
-          input as Req<"session.logs">,
-          { signal: options?.signal }
-        )
-          .then(({ text }) => text.trim())
-          .catch(() => "");
-        const lines = (input as Req<"session.logs">).lines;
-        return {
-          text: text ? `\n\nHost log (last ${lines} lines):\n${text}` : "",
-        } as Res<K>;
-      }
       if (
         op === "session.alive" ||
         op === "session.logs" ||
@@ -196,11 +159,25 @@ export function localSessionRunner(
       return { info, channel: operationChannel(op, channel) };
     },
   };
+  return sessionTransport(runner);
+}
+
+function sessionTransport(runner: SessionRunner): SessionRunner {
   const call = runner.call.bind(runner);
   runner.call = async (op, input, options) => {
     try {
-      return await call(op, input, options);
+      const response = await call(op, input, options);
+      if (op === "session.logs" && options?.hostLog) {
+        const text = (response as Res<"session.logs">).text.trim();
+        const lines = (input as Req<"session.logs">).lines;
+        return {
+          text: text ? `\n\nHost log (last ${lines} lines):\n${text}` : "",
+        } as typeof response;
+      }
+      return response;
     } catch (error) {
+      if (op === "session.logs" && options?.hostLog)
+        return { text: "" } as Res<typeof op>;
       return sessionFailure(error);
     }
   };
@@ -229,25 +206,15 @@ function sessionFailure(error: unknown): never {
 export function enrolledSessionRunner(
   service: SessionRunners["remote"],
   runnerId: string,
-  describe: () => RunnerDescription,
-  clearControllerState: (agentId: string) => Promise<void> = async () => {}
+  describe: () => RunnerDescription
 ): SessionRunner {
   const remote = () => {
-    if (!service) throw new RunnerUnavailable("Remote runner is disabled.");
+    if (!service)
+      throw new RunnerUnavailable("The session runner is unavailable.");
     return service;
   };
   const runner: SessionRunner = {
     describe,
-    enabled: Boolean(service),
-    get queuesOperations() {
-      return describe().capabilities.queuedOperations === true;
-    },
-    beforeStop() {},
-    launchFailureIsHostFailure(error) {
-      return error instanceof RunnerHostGone;
-    },
-    clearControllerState,
-    hostFrameLimit: 32 * 1024 * 1024,
     connection: {
       get state() {
         return service?.available(runnerId) ? "ready" : "unavailable";
@@ -294,7 +261,7 @@ export function enrolledSessionRunner(
       return { info, channel: operationChannel(op, channel) };
     },
   };
-  return runner;
+  return sessionTransport(runner);
 }
 
 /** Only framing compatibility remains here; runner selection is already complete. */
@@ -305,5 +272,5 @@ export async function sessionHostChannel(
   const { channel } = await runner.openStream("session.attach", {
     session: sessionFromWire(agentId),
   });
-  return sessionHostStream(channel, agentId, runner.hostFrameLimit);
+  return sessionHostStream(channel, agentId, 32 * 1024 * 1024);
 }

@@ -39,7 +39,7 @@ const req: Req<"checkout.exec"> = {
   shell: "direct",
 };
 describe("checkout.exec", () => {
-  it("reads a large local command manifest and enforces the enrolled UTF-8 ceiling", async () => {
+  it("enforces the same command-manifest UTF-8 ceiling for every runner", async () => {
     const root = await mkdtemp(join(tmpdir(), "manifest-limit-"));
     const read = {
       kind: "read",
@@ -55,7 +55,15 @@ describe("checkout.exec", () => {
           { ...agent, cwd: root },
           read
         )
-      ).resolves.toMatchObject({ content: text + "é" });
+      ).rejects.toMatchObject({ code: "too_large" });
+      await writeFile(join(root, read.path), text);
+      await expect(
+        requestCheckoutCommand(
+          testCheckoutRunners({ ...agent, cwd: root }),
+          { ...agent, cwd: root },
+          read
+        )
+      ).resolves.toMatchObject({ content: text });
       const enrolled = {
         ...agent,
         cwd: "/runner/session",

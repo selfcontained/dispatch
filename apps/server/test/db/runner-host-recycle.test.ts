@@ -302,6 +302,11 @@ async function fixture({ periodicRescan = false } = {}) {
   manager.attachLocalRunner(
     () => localRunnerFor(state, localLaunchSettings(config)).session
   );
+  await localRunnerFor(state, localLaunchSettings(config)).session.call(
+    "runner.describe",
+    {},
+    { wait: true, signal: AbortSignal.timeout(5000) }
+  );
 
   if (!periodicRescan) {
     const recycler = manager["hostRecycler"];

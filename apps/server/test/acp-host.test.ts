@@ -185,6 +185,11 @@ describe("host client construction", () => {
       const placement = "fixture";
       const { runtime } = runtimeWith("", () => 17, "stored-journal", null, {
         placement: async () => (mode === "enrolled" ? placement : null),
+        localRunner: () =>
+          ({
+            connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+            call: async () => ({ state: "live" }),
+          }) as never,
         remote: {
           available: () => true,
           call: async () => ({ state: "live" }),
@@ -803,31 +808,15 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     try {
       await runtime.launch(launchFor(target, cwd));
       await runtime.launch(launchFor(peer, cwd));
-      const call = scanChild.session.call.bind(scanChild.session);
-      const calls = vi
-        .spyOn(scanChild.session, "call")
-        .mockImplementation(async (op, input, options) => {
-          if (op === "session.stop") {
-            // Reproduce the race where the host accepts shutdown and exits
-            // before the runner receives the stop request.
-            await vi.waitFor(
-              async () => {
-                expect(await runtime.isAlive(target)).toBe(false);
-              },
-              { timeout: 5_000 }
-            );
-          }
-          return call(op, input, options);
-        });
       writeFileSync(broken, "");
       try {
         await expect(runtime.stop(target, true)).rejects.toThrow(
           "Unable to enumerate owned processes (status=2"
         );
       } finally {
-        calls.mockRestore();
         rmSync(broken, { force: true });
       }
+      // The runner may shut down this binding before residual enumeration fails.
       expect(await runtime.isAlive(target)).toBe(false);
       expect(await runtime.isAlive(peer)).toBe(true);
       await expectEcho(
@@ -1225,7 +1214,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const parent = runtimeWith(stateRoot, () => 0);
     try {
       expect(await runtime.listHosted()).toContain(id);
-      expect(await runtime.inspectNativeHost!(id)).toMatchObject({
+      expect(await runtime.inspectHost!(id)).toMatchObject({
         sessionHandle: id,
         processState: "live",
         attached: false,
@@ -1233,7 +1222,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         capabilities: null,
       });
       expect(await runtime.attach(id)).toBe(true);
-      expect(await runtime.inspectNativeHost!(id)).toMatchObject({
+      expect(await runtime.inspectHost!(id)).toMatchObject({
         processState: "live",
         attached: true,
         activity: "busy",
@@ -1260,7 +1249,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       expect(
         readFileSync(path.join(folder, "provider-invocations"), "utf8")
       ).toBe("called\n");
-      expect(await runtime.inspectNativeHost!(id)).toMatchObject({
+      expect(await runtime.inspectHost!(id)).toMatchObject({
         processState: "live",
         activity: "idle",
         capabilities: { steering: expect.any(Boolean) },
@@ -1287,13 +1276,13 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       await runtime.stop(id, true);
       await runtime.discard(id);
     }
-    expect(await runtime.inspectNativeHost!(id)).toMatchObject({
+    expect(await runtime.inspectHost!(id)).toMatchObject({
       processState: "gone",
       attached: false,
     });
     mkdirSync(path.join(stateRoot, id));
     writeFileSync(path.join(stateRoot, id, "host.pid"), String(process.pid));
-    expect(await runtime.inspectNativeHost!(id)).toMatchObject({
+    expect(await runtime.inspectHost!(id)).toMatchObject({
       processState: "stale",
       attached: false,
     });

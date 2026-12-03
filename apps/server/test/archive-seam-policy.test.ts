@@ -68,7 +68,6 @@ function fixtureRunner(policy: "local" | "enrolled", f: Fixture = {}) {
   const runner = {
     call,
     connection: { state: "ready" },
-    ...(policy === "local" && { cleanupBudgetMs: 60_000 }),
   } as unknown as ArchiveRunner;
   return { runner, call };
 }

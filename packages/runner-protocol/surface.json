@@ -93,9 +93,6 @@
           "browserScreencast": {
             "optional": "boolean"
           },
-          "queuedOperations": {
-            "optional": "boolean"
-          },
           "updateMode": {
             "optional": "string"
           },
@@ -183,9 +180,6 @@
                 "optional": "boolean"
               },
               "browserScreencast": {
-                "optional": "boolean"
-              },
-              "queuedOperations": {
                 "optional": "boolean"
               },
               "updateMode": {
@@ -3123,7 +3117,7 @@
           }
         }
       },
-      "errors": ["stale", "busy"],
+      "errors": ["stale", "busy", "too_large"],
       "retry": {
         "kind": "none"
       },
