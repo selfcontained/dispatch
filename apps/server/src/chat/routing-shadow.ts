@@ -20,6 +20,8 @@ export type ShadowConfig = {
   apiKey: string;
   steeringEnabled?: boolean;
   mergeRiskEnabled?: boolean;
+  /** Ask the Decisions API whether hidden progress text holds an answer. */
+  progressTextEnabled?: boolean;
 };
 export function routingShadowConfig(
   env: NodeJS.ProcessEnv = process.env

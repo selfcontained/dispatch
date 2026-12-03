@@ -371,6 +371,11 @@ export type ChatTurnEntry = {
      * Absent when there is no such split (no tool call, or none followed by text).
      */
     lead?: string;
+    /**
+     * The lead holds something the final reply leaves out (an answer, a
+     * plan, a draft), so readers who hide progress text should still see it.
+     */
+    showLead?: true;
   } | null;
   /** False while the turn is open: the step list is live and the result may grow. */
   settled: boolean;

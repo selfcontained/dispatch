@@ -100,6 +100,7 @@ export async function registerRoutingShadowRoutes(
             steeringMode: z.enum(["off", "active"]).optional(),
             mergeRiskMode: z.enum(["off", "active"]).optional(),
             sessionNamingMode: z.enum(["off", "active"]).optional(),
+            progressTextMode: z.enum(["off", "active"]).optional(),
             apiKey: z
               .string()
               .trim()

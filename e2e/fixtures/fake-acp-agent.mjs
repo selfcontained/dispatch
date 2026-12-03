@@ -416,6 +416,69 @@ async function runPrompt(params) {
           ],
         });
       }
+      if (text.includes("plain-lead-fixture")) {
+        // Short narration, a tool call, a close: progress text that stays hidden.
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Checking the pane layout code." },
+        });
+        await emit({
+          sessionUpdate: "tool_call",
+          toolCallId: "read1",
+          title: "read file",
+          kind: "read",
+          status: "in_progress",
+          content: [],
+        });
+        await emit({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "read1",
+          status: "completed",
+        });
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The layout keeps two panes." },
+        });
+        return { stopReason: "end_turn" };
+      }
+      if (text.includes("lead-answer-fixture")) {
+        // The answer written mid-turn, a tool call, then a one-line close:
+        // the turn whose progress text holds what the reply leaves out.
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: [
+              "Two ways to fix the pane jump:",
+              "",
+              "| Option | Keeps | Costs |",
+              "| - | - | - |",
+              "| A: stack in place | System pane anchored | No side-by-side detail |",
+              "| B: scroll sideways | List and detail together | More motion |",
+              "",
+              "I recommend A.",
+            ].join("\n"),
+          },
+        });
+        await emit({
+          sessionUpdate: "tool_call",
+          toolCallId: "ask1",
+          title: "post question",
+          kind: "other",
+          status: "in_progress",
+          content: [],
+        });
+        await emit({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "ask1",
+          status: "completed",
+        });
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The question is posted above." },
+        });
+        return { stopReason: "end_turn" };
+      }
       if (PROFILE.ask || text.includes("permission-test")) {
         const permission = await conn.requestPermission({
           sessionId: params.sessionId,

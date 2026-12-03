@@ -44,6 +44,8 @@ export interface Turn {
   content: string;
   /** The start of `content` said along the way, before the final reply. */
   lead?: string;
+  /** The lead holds what the final reply leaves out: show it even when progress text is hidden. */
+  showLead?: boolean;
   trace?: Trace;
   error?: TurnError;
   timestamp: number;

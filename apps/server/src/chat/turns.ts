@@ -613,7 +613,10 @@ export function toTurnEntry(
       ? { sourceConversation: turn.sourceConversation }
       : {}),
     trace,
-    result: turn.result,
+    result:
+      turn.result?.lead && payload?.leadVerdict?.show
+        ? { ...turn.result, showLead: true }
+        : turn.result,
     settled,
     interrupted: trace.finalResult === "interrupted",
     ...(error ? { error } : {}),

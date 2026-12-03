@@ -576,6 +576,103 @@ describe("StreamRecorder", () => {
     expect(settled).toHaveBeenCalledTimes(2);
   });
 
+  it("settles a clean turn together with what beforeSettled adds, and skips it on error", async () => {
+    const rec = new StreamRecorder(store);
+    const seenAtSettle: unknown[] = [];
+    const settled = vi.fn(async (input: { turnRow: { payload: unknown } }) => {
+      seenAtSettle.push(input.turnRow.payload);
+    });
+    const beforeSettled = vi.fn(
+      async (input: { turnRow: { payload: { state?: string } } }) => {
+        // Asked while the turn still reads as running.
+        expect(input.turnRow.payload.state).toBe("started");
+        return {
+          leadVerdict: { show: true as const, by: "structure" as const },
+        };
+      }
+    );
+    rec.setTurnBlocks({ started: async () => null, settled, beforeSettled });
+    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "end_turn",
+    });
+    expect(seenAtSettle[0]).toMatchObject({
+      state: "settled",
+      leadVerdict: { show: true, by: "structure" },
+    });
+
+    beforeSettled.mockClear();
+    await rec.handle({ type: "turn", agentId: A, state: "started", text: "y" });
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      error: "API Error",
+    });
+    expect(beforeSettled).not.toHaveBeenCalled();
+
+    // A cancel reads as interrupted: no verdict, and nothing is sent out.
+    await rec.handle({ type: "turn", agentId: A, state: "started", text: "c" });
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "cancelled",
+    });
+    expect(beforeSettled).not.toHaveBeenCalled();
+
+    beforeSettled.mockRejectedValueOnce(new Error("boom"));
+    await rec.handle({ type: "turn", agentId: A, state: "started", text: "z" });
+    await rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "end_turn",
+    });
+    expect(seenAtSettle.at(-1)).toMatchObject({ state: "settled" });
+    expect(seenAtSettle.at(-1)).not.toHaveProperty("leadVerdict");
+  });
+
+  it("a stop that lands while beforeSettled runs keeps its settlement", async () => {
+    const rec = new StreamRecorder(store);
+    const settled = vi.fn(async () => undefined);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const inHook = new Promise<void>((resolve) => (entered = resolve));
+    rec.setTurnBlocks({
+      started: async () => null,
+      settled,
+      beforeSettled: async () => {
+        entered();
+        await gate;
+        return {
+          leadVerdict: { show: true as const, by: "structure" as const },
+        };
+      },
+    });
+    await rec.handle({ type: "turn", agentId: A, state: "started", text: "x" });
+    const settling = rec.handle({
+      type: "turn",
+      agentId: A,
+      state: "settled",
+      stopReason: "end_turn",
+    });
+    await inHook;
+    await rec.settleStopped(A);
+    release();
+    await settling;
+    const [turn] = (await store.list(A, 10)).filter((r) => r.kind === "turn");
+    expect(turn!.payload).toMatchObject({ state: "settled" });
+    expect(turn!.payload.error).toBeTruthy();
+    expect(turn!.payload).not.toHaveProperty("leadVerdict");
+    expect(turn!.payload).not.toHaveProperty("stopReason");
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
   it("a new turn closes the retry an earlier failed turn offered, and republishes it", async () => {
     const rec = new StreamRecorder(store);
     const settled = vi.fn(async () => undefined);
