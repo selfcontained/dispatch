@@ -69,6 +69,7 @@ function dialRunner(input: {
   answer?: boolean;
   health?: RunnerHealth;
   selfUpdate?: object;
+  engines?: unknown[];
 }): Promise<FakeRunner> {
   const url = new URL(input.endpoint);
   return new Promise((resolve, reject) => {
@@ -107,7 +108,8 @@ function dialRunner(input: {
           });
         return;
       }
-      if (frame.op === "engine.list") return value({ entries: [] });
+      if (frame.op === "engine.list")
+        return value({ entries: input.engines ?? [] });
       requests.push(frame);
       if (input.answer !== false && frame.op === "github.repositories")
         value({
@@ -512,6 +514,67 @@ describe("runner enrollment service", () => {
       healthReceivedAt: expect.any(String),
     });
     expect(rows.find((r) => r.id === beta.id)?.health).toBeUndefined();
+  });
+
+  it("keeps the last pushed engines listed while a runner is offline", async () => {
+    const service = makeService();
+    const alpha = await enroll(service, "alpha");
+    const engines = [
+      {
+        id: "claude",
+        label: "Claude Code",
+        installed: true,
+        signedIn: false,
+        version: "2.1.0",
+        actions: ["update", "login"],
+      },
+    ];
+    const runner = await dialRunner({ ...alpha, label: "alpha", engines });
+    runners.push(runner);
+    const listed = async () =>
+      (await service.list()).find((r) => r.id === alpha.id);
+    await waitFor(async () => Boolean((await listed())?.engines));
+    expect(await listed()).toMatchObject({
+      status: "online",
+      engines,
+      actions: ["rename", "revoke"],
+    });
+    runner.socket.destroy();
+    await waitFor(async () => (await listed())?.status === "offline");
+    expect(await listed()).toMatchObject({ status: "offline", engines });
+    await service.revoke(alpha.id);
+    const revoked = (await service.list(true)).find((r) => r.id === alpha.id);
+    expect(revoked?.status).toBe("revoked");
+    expect(revoked?.engines).toBeUndefined();
+    expect(revoked?.actions).toBeUndefined();
+  });
+
+  it("renames a runner, keeping names valid and unique", async () => {
+    const service = makeService();
+    const { created } = await enroll(service, "alpha");
+    await service.createRegistration("taken");
+    for (const bad of [" padded", "", "x".repeat(65), 7])
+      await expect(service.rename(created.id, bad)).rejects.toMatchObject({
+        status: 400,
+      });
+    await expect(service.rename(created.id, "taken")).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(service.rename("rnr_missing", "beta")).rejects.toMatchObject({
+      status: 404,
+    });
+    await service.rename(created.id, "Build box");
+    expect((await service.list()).find((r) => r.id === created.id)?.name).toBe(
+      "Build box"
+    );
+    expect(
+      service.runnerDescriptions().find((d) => d.runnerId.endsWith(created.id))
+        ?.displayName
+    ).toBe("Build box");
+    await service.revoke(created.id);
+    await expect(service.rename(created.id, "after")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   it("validates names and rejects duplicates", async () => {

@@ -47,6 +47,8 @@ type CommandRunner = (
 export type EngineUpdateOperation = {
   id: string;
   engineId: AcpEngineId;
+  /** Absent on operations recorded before installs were tracked. */
+  action?: "install" | "update";
   status: "running" | "succeeded" | "failed" | "interrupted";
   phase: "starting" | "refreshing" | "updating" | "complete";
   message: string;
@@ -234,6 +236,7 @@ export class EngineUpdateOperations {
       const record: StoredOperation = {
         id: randomUUID(),
         engineId: id,
+        action,
         status: "running",
         phase: "starting",
         message: "Starting verified installation update.",

@@ -19,6 +19,11 @@ export const AGENT_TYPE_LABELS: Record<PluginAgentType, string> = {
   antigravity: "Antigravity",
 };
 
+/** Engines with a Dispatch plugin; the labels above must name every one. */
+export function hasPlugin(engine: string): engine is PluginAgentType {
+  return Object.hasOwn(AGENT_TYPE_LABELS, engine);
+}
+
 export const pluginStatusKey = (scope: EngineScope) =>
   ["plugin", "status", engineScopeQuery(scope)] as const;
 export const PLUGIN_STATUS_QUERY_KEY = pluginStatusKey(LOCAL_ENGINE_SCOPE);

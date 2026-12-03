@@ -255,6 +255,22 @@ export class RunnerRegistry {
     return result.rowCount === 1;
   }
 
+  /** False when no live registration has this id. */
+  async rename(id: string, name: string): Promise<boolean> {
+    try {
+      const result = await this.pool.query(
+        `UPDATE runner_registrations SET name = $2
+          WHERE id = $1 AND revoked_at IS NULL`,
+        [id, name]
+      );
+      return result.rowCount === 1;
+    } catch (error) {
+      if ((error as { code?: string }).code === "23505")
+        throw new RunnerNameTaken(`A runner named "${name}" already exists.`);
+      throw error;
+    }
+  }
+
   async active(): Promise<Registration[]> {
     const { rows } = await this.pool.query<Row>(
       `SELECT * FROM runner_registrations

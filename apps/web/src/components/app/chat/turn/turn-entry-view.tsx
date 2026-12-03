@@ -190,7 +190,7 @@ export function TurnAnswer({
               <div className="flex flex-wrap gap-2">
                 <Button asChild size="sm">
                   <Link
-                    to={runnerEngineSettingsPath(engineScope)}
+                    to={runnerEngineSettingsPath(engineScope, engine, true)}
                     data-testid="runner-sign-in-link"
                   >
                     Sign in on runner

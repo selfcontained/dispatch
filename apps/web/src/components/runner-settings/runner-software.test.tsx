@@ -12,24 +12,37 @@ import {
   type RunnerUpdateResultReason,
   type RunnerUpdateView,
 } from "@dispatch/shared";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runnersQueryKey, type Runner } from "@/hooks/use-runners";
 import { api, ApiError } from "@/lib/api";
-import { RunnerHealthDetails } from "./runner-health";
-import { RunnerUpdateStatus } from "./runner-update";
+import { RunnerSoftware } from "./runner-software";
+
+/** The wanted build: newer than the runner's only when a test asks. */
+const installer = vi.hoisted(() => ({
+  current: { version: "1.7.0", revision: "aaaaaaa", command: "update-command" },
+}));
+const NEWER = {
+  version: "1.8.0",
+  revision: "bbbbbbb",
+  command: "update-command",
+};
+const SAME = {
+  version: "1.7.0",
+  revision: "aaaaaaa",
+  command: "update-command",
+};
 
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   api: vi.fn(),
 }));
-vi.mock("./runner-onboarding", () => ({
+vi.mock("@/components/app/runner-onboarding", () => ({
   RunnerCommand: ({ value }: { value: string }) => (
     <pre data-testid="command">{value}</pre>
   ),
-  useRunnerInstaller: () => ({
-    data: { version: "1.8.0", revision: "bbbbbbb", command: "update-command" },
-  }),
+  useRunnerInstaller: () => ({ data: installer.current }),
 }));
 
 afterEach(() => {
@@ -63,14 +76,16 @@ function show(
   health = false,
   automaticUpdates?: boolean
 ) {
+  installer.current = health ? NEWER : SAME;
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const tree = (next?: RunnerUpdateView, status?: Runner["status"]) => (
     <QueryClientProvider client={client}>
-      <RunnerUpdateStatus
-        runner={{ ...runner(next, status), automaticUpdates }}
-      />
-      {health && <RunnerHealthDetails runner={runner(next, status)} />}
+      <MemoryRouter>
+        <RunnerSoftware
+          runner={{ ...runner(next, status), automaticUpdates }}
+        />
+      </MemoryRouter>
     </QueryClientProvider>
   );
   const view = render(tree(update));
@@ -81,13 +96,13 @@ function show(
   };
 }
 
-const text = () => screen.getByTestId("runner-update").textContent;
+const text = () => screen.getByTestId("runner-software").textContent;
 const version = "1.8.0";
 const available = { version, action: "update" } as const;
 
 it("offers Update without a terminal warning", () => {
   show({ available });
-  expect(text()).toContain("Update available: 1.8.0");
+  expect(text()).toContain("1.8.0 available");
   expect(text()).not.toContain("closes open terminals");
   expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
 });
@@ -203,7 +218,7 @@ it.each([
 
 it("puts a newer update ahead of the last success", () => {
   show({ result: { state: "updated", version: "1.7.0" }, available });
-  expect(text()).toContain("Update available: 1.8.0");
+  expect(text()).toContain("1.8.0 available");
   expect(text()).not.toContain("Updated to");
 });
 
@@ -375,7 +390,7 @@ it("names the newer build next to an older failure", () => {
     result: { state: "rolled_back", version, reason: "dispatch_changed" },
     available: { version: "1.8.1", action: "update" },
   });
-  expect(text()).toContain("Update available: 1.8.1");
+  expect(text()).toContain("1.8.1 available");
 });
 
 it("sends one request while the first is pending", async () => {
@@ -424,6 +439,10 @@ describe("the manual command", () => {
     ["when all agents must be idle", { result: { state: "needs_idle" } }, 1],
   ] as const)("shows %s", (_case, update, count) => {
     show(update as RunnerUpdateView | undefined, true);
+    const yourself = screen.queryByRole("button", {
+      name: "Update it yourself",
+    });
+    if (yourself) fireEvent.click(yourself);
     expect(screen.queryAllByTestId("command")).toHaveLength(count);
   });
 
@@ -437,8 +456,9 @@ describe("the manual command", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("renders no update state for an unchanged runner", () => {
+  it("says an unchanged runner is up to date, with nothing to do", () => {
     show(undefined);
-    expect(screen.queryByTestId("runner-update")).toBeNull();
+    expect(text()).toContain("Up to date");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { runnerEngineSettingsPath } from "@/lib/engine-management";
+import { runnerEngineSettingsPath, withEngine } from "@/lib/engine-management";
 import { AgentConfigRow } from "./agent-config-row";
 import type { Effort } from "@dispatch/shared";
 import { AgentEffortSelect } from "./agent-effort-select";
@@ -94,10 +94,16 @@ export function AgentEngineFields({
         : engine.signedIn === false
           ? `${engine.label} needs sign-in on ${runnerName}`
           : null);
-  const action =
-    engine?.signedIn === false && engine.installed && !engine.compatibilityError
-      ? "Sign in on runner"
-      : "Set up on runner";
+  const signIn =
+    engine?.signedIn === false &&
+    engine.installed &&
+    !engine.compatibilityError;
+  const action = signIn ? "Sign in on runner" : "Set up on runner";
+  const settingsLink = withEngine(
+    target?.engineSettingsUrl ?? runnerEngineSettingsPath(),
+    agentType,
+    signIn
+  );
   const mobileAction = engine?.compatibilityError
     ? `Update ${engine.label} on ${runnerName}`
     : engine?.installed
@@ -156,7 +162,7 @@ export function AgentEngineFields({
             <Link
               className="underline"
               aria-label={mobileAction}
-              to={target?.engineSettingsUrl ?? runnerEngineSettingsPath()}
+              to={settingsLink}
             >
               <span className="hidden sm:inline">{action}</span>
               <span className="sm:hidden">{mobileAction}</span>

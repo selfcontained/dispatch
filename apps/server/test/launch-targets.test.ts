@@ -307,11 +307,9 @@ describe("launch target adapter", () => {
     expect(targets[0].selectionFields).toEqual({ runner: "local" });
     expect(targets[0].launchFields).toEqual({});
     expect(targets[0].name).toBe("Local");
-    expect(targets[0].engineSettingsUrl).toBe(
-      "/settings/runners?runner=local#runner-agent-engines"
-    );
+    expect(targets[0].engineSettingsUrl).toBe("/settings/runners?runner=local");
     expect(targets[1].engineSettingsUrl).toBe(
-      "/settings/runners?runner=fixture#runner-agent-engines"
+      "/settings/runners?runner=fixture"
     );
   });
   it("preserves the controller catalog, availability, defaults and missing engines", async () => {

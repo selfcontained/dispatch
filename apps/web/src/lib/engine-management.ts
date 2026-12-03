@@ -38,10 +38,35 @@ export async function runnerEngineCapability<
   return ack.capability as Extract<EngineCapabilityResult, { type: T }>;
 }
 
-/** Open the selected runner's engine controls from launch and recovery prompts. */
+/** Open a runner's settings, or one engine's page on it (and its sign-in). */
 export function runnerEngineSettingsPath(
-  scope: EngineScope = LOCAL_ENGINE_SCOPE
+  scope: EngineScope = LOCAL_ENGINE_SCOPE,
+  engine?: string,
+  signIn = false
 ): string {
   const runner = scope.kind === "local" ? "local" : scope.runnerId;
-  return `/settings/runners?${new URLSearchParams({ runner })}#runner-agent-engines`;
+  return engineSettingsPath(runner, engine, signIn);
+}
+
+export function engineSettingsPath(
+  runner: string,
+  engine?: string,
+  signIn = false
+): string {
+  const params = new URLSearchParams({ runner });
+  if (engine) params.set("engine", engine);
+  if (signIn) params.set("signin", "1");
+  return `/settings/runners?${params}`;
+}
+
+/** A runner settings link narrowed to one engine (and its sign-in). */
+export function withEngine(
+  path: string,
+  engine: string,
+  signIn = false
+): string {
+  const url = new URL(path, "http://dispatch.invalid");
+  url.searchParams.set("engine", engine);
+  if (signIn) url.searchParams.set("signin", "1");
+  return `${url.pathname}?${url.searchParams}`;
 }

@@ -1,4 +1,3 @@
-import { EngineUpdatesCard } from "@/components/app/engine-updates-card";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
@@ -121,8 +120,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           />
         </>
       )}
-
-      <EngineUpdatesCard />
 
       <UpdatesReloadCard
         onReload={handleReload}

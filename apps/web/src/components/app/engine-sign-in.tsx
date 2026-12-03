@@ -28,6 +28,7 @@ export function EngineSignIn({
   onSignedIn,
   extra,
   primary = false,
+  autoStart = false,
 }: {
   engine: EngineLoginEngine;
   scope?: EngineScope;
@@ -44,6 +45,8 @@ export function EngineSignIn({
   extra?: ReactNode;
   /** Sign in is the one primary action, as in a failed turn's Alert. */
   primary?: boolean;
+  /** Start the sign-in once on mount, as when a "Sign in" link led here. */
+  autoStart?: boolean;
 }): JSX.Element {
   const flow = useEngineLogin(engine, scope);
   const { login } = flow;
@@ -60,6 +63,13 @@ export function EngineSignIn({
     fired.current = signedIn.id;
     onSignedInRef.current?.(signedIn);
   }, [signedIn]);
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !flow.loaded) return;
+    autoStarted.current = true;
+    if (!isLoginActive(login)) flow.start();
+  }, [autoStart, flow, login]);
 
   const lead = primary
     ? ({ size: "sm", variant: "primary" } as const)

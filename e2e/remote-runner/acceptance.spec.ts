@@ -634,15 +634,18 @@ test("managed scratch checkout selection persists across host start and preserve
   await page.setViewportSize(viewport);
 
   await page.goto("/settings/runners", { waitUntil: "domcontentloaded" });
+  // The row reports the session as an agent, or as working while it runs.
+  await expect(page.getByTestId(`runner-${runnerId}`)).toContainText(
+    /1 (agent|working)/,
+    { timeout: 45_000 }
+  );
   await page.getByTestId(`runner-select-${runnerId}`).click();
-  const health = page.getByTestId("runner-detail").getByTestId("runner-health");
-  const summary = health.locator("summary");
-  await expect(summary).toContainText("1 session", { timeout: 45_000 });
-  await summary.click();
-  await expect(health.getByText("Memory", { exact: true })).toBeVisible();
-  await expect(
-    health.getByText("Runner version", { exact: true })
-  ).toBeVisible();
+  const detail = page.getByTestId("runner-detail");
+  const activity = detail.getByRole("region", { name: "Activity" });
+  await expect(activity.getByText("Memory", { exact: true })).toBeVisible();
+  await expect(detail.getByTestId("runner-software")).toContainText(
+    /\d+\.\d+\.\d+/
+  );
   await testInfo.attach("managed scratch health", {
     body: await page.getByTestId("runner-detail").screenshot(),
     contentType: "image/png",

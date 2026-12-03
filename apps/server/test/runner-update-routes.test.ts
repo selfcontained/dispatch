@@ -140,3 +140,69 @@ describe("runner update routes", () => {
     ]);
   });
 });
+
+describe("runner management routes", () => {
+  it("renames through the runner service and passes its refusals on", async () => {
+    const { RunnerRequestError } =
+      await import("../src/agents/remote/service.js");
+    const rename = vi.fn(async (_id: string, name: unknown) => {
+      if (name === "taken")
+        throw new RunnerRequestError(
+          409,
+          'A runner named "taken" already exists.'
+        );
+    });
+    app = Fastify();
+    await registerRunnerRoutes(app, { runners: { rename } as never });
+    const patch = (name: unknown) =>
+      app!.inject({
+        method: "PATCH",
+        url: "/api/runners/rnr_1",
+        payload: { name },
+      });
+    const ok = await patch("Build box");
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ id: "rnr_1", name: "Build box" });
+    expect(rename).toHaveBeenCalledWith("rnr_1", "Build box");
+    expect((await patch("taken")).statusCode).toBe(409);
+  });
+
+  it("lists Local's engines from the engine manager", async () => {
+    const entries = [
+      {
+        id: "codex",
+        label: "Codex",
+        installed: true,
+        signedIn: false,
+        version: "0.1.0",
+        actions: ["login"],
+      },
+    ];
+    const inventory = vi.fn(async () => entries);
+    app = Fastify();
+    await registerRunnerRoutes(app, {
+      directory: {
+        managementList: async () => [
+          {
+            id: "local",
+            name: "Local",
+            status: "online",
+            kind: "local",
+            engineScope: { kind: "local" },
+            launchFields: {},
+            engineManagement: true,
+            githubManagement: true,
+          },
+        ],
+      } as never,
+      engines: { inventory } as never,
+    });
+    const reply = await app.inject({ method: "GET", url: "/api/runners" });
+    expect(reply.json().runners[0]).toMatchObject({
+      id: "local",
+      engines: entries,
+    });
+    expect(inventory).toHaveBeenCalledWith({ kind: "local" });
+    expect(reply.json().runners[0].actions).toBeUndefined();
+  });
+});

@@ -49,13 +49,9 @@ vi.mock(
   "@/components/app/browser-extension-settings",
   stubModule("BrowserExtensionSettings")
 );
-vi.mock(
-  "@/components/app/plugin-update-settings",
-  stubModule("PluginUpdateSettings")
-);
 vi.mock("@/components/app/ide-settings", stubModule("IdeSettings"));
 vi.mock("./routing-settings", stubModule("RoutingSettings"));
-vi.mock("./runner-settings", stubModule("RunnerSettings"));
+vi.mock("@/components/runner-settings", stubModule("RunnerSettings"));
 vi.mock(
   "@/components/app/instance-name-settings",
   stubModule("InstanceNameSettings")
@@ -267,7 +263,7 @@ describe("SettingsContent", () => {
     ["connections", ["BrowserExtensionSettings"]],
     ["runners", ["RunnerSettings"]],
     ["resources", ["ServiceResourcesSettings"]],
-    ["updates", ["UpdatesSection", "PluginUpdateSettings"]],
+    ["updates", ["UpdatesSection"]],
     ["help", ["DocsContent"]],
   ] as Array<[SettingsSection, string[]]>)(
     "routes the %s section to its own panels, in order",
@@ -354,10 +350,7 @@ describe("SettingsContent", () => {
 
     // The same object, not merely an equal one: a stream rebuilt on the way
     // back would have dropped an in-flight update's restart poll.
-    expect(renderedPanels()).toEqual([
-      "UpdatesSection",
-      "PluginUpdateSettings",
-    ]);
+    expect(renderedPanels()).toEqual(["UpdatesSection"]);
     expect(lastProps("UpdatesSection")!.stream).toBe(opened);
   });
 

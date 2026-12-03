@@ -8,14 +8,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { EngineSignIn } from "@/components/app/engine-sign-in";
-import { EngineUpdatesCard } from "@/components/app/engine-updates-card";
-import { PluginUpdateSettings } from "@/components/app/plugin-update-settings";
-import { RunnerEngines } from "@/components/runner-engines/runner-engines";
-import { PlanLimits, useNow } from "@/components/runner-engines/provider-usage";
-import { useProviderPlans } from "./use-agent-usage";
+import {
+  RUNNER_ENGINES,
+  type EngineScope,
+} from "@dispatch/runner-protocol/engine-management";
+import { PLUGIN_ENGINES } from "@dispatch/runner-protocol/plugin-engines";
+import { EnginePage } from "@/components/runner-settings/engine-page";
+import type { Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 vi.mock("@/lib/api", async () => ({
   ...(await vi.importActual("@/lib/api")),
@@ -37,9 +38,49 @@ const plugin = {
   latestVersion: "2",
   updateAvailable: true,
 };
-function Usage({ scope }: { scope: EngineScope }) {
-  const plans = useProviderPlans(true, scope);
-  return <PlanLimits enabled plans={plans} now={useNow(true)} scope={scope} />;
+const runnerFor = (scope: EngineScope): Runner => ({
+  id: scope.kind === "local" ? "local" : scope.runnerId,
+  name: "Machine",
+  status: "online",
+  engineScope: scope,
+  engineManagement: true,
+  engineCapabilities: true,
+});
+const status = {
+  id: "claude",
+  label: "Claude Code",
+  installed: true,
+  path: "/bin/claude",
+  version: "1",
+  install: "npm i -g @anthropic-ai/claude-code",
+  update: {
+    realPath: null,
+    source: "npm",
+    canUpdate: true,
+    reason: "",
+    available: true,
+    latestVersion: "2",
+    latestPending: false,
+    command: "claude update",
+  },
+};
+function show(scope: EngineScope, engineId = "claude") {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: {
+            queries: { retry: false },
+            mutations: { retry: false },
+          },
+        })
+      }
+    >
+      <MemoryRouter>
+        <EnginePage runner={runnerFor(scope)} engineId={engineId} backTo="/" />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 it.each(scopes)("keeps settings actions on the $kind scope", async (scope) => {
   const operations: Record<string, unknown>[] = [];
@@ -89,57 +130,32 @@ it.each(scopes)("keeps settings actions on the $kind scope", async (scope) => {
     expect(parsed.searchParams.get("runnerId")).toBe(
       scope.kind === "runner" ? scope.runnerId : null
     );
-    if (parsed.pathname.endsWith("/auth"))
+    if (parsed.pathname.endsWith("/inventory"))
       return {
-        engines: [{ engine: "claude", installed: true, signedIn: false }],
-      };
-    if (parsed.pathname.endsWith("/plugins")) return { statuses: [plugin] };
-    if (parsed.pathname.endsWith("/status"))
-      return {
-        canManage: true,
-        engines: [
+        entries: [
           {
             id: "claude",
             label: "Claude Code",
             installed: true,
-            path: "/bin/claude",
+            signedIn: true,
             version: "1",
-            update: {
-              canUpdate: true,
-              available: true,
-              latestVersion: "2",
-              command: "claude update",
-            },
+            actions: ["update", "login"],
           },
         ],
       };
+    if (parsed.pathname.endsWith("/plugins")) return { statuses: [plugin] };
+    if (parsed.pathname.endsWith("/status"))
+      return { canManage: true, engines: [status] };
     throw new Error(url);
   });
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <EngineSignIn engine="claude" scope={scope} />
-      <EngineUpdatesCard scope={scope} />
-      <PluginUpdateSettings scope={scope} />
-      <Usage scope={scope} />
-    </QueryClientProvider>
-  );
-  const signIn = await screen.findByTestId("engine-sign-in-start");
-  await waitFor(() => expect(signIn).toHaveProperty("disabled", false));
-  fireEvent.click(signIn);
-  expect(await screen.findByTestId("engine-sign-in-code")).toBeTruthy();
+  show(scope);
+  fireEvent.click(await screen.findByTestId("engine-update-claude"));
   fireEvent.click(
-    screen.getByRole("button", { name: /Claude Code1Update available/ })
+    within(await screen.findByTestId("engine-plugin")).getByRole("button", {
+      name: "Update",
+    })
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Update Claude Code to 2" })
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Update Claude Code plugin" })
-  );
-  fireEvent.click(screen.getByTestId("usage-plans-refresh"));
+  fireEvent.click(await screen.findByTestId("usage-plans-refresh"));
   await waitFor(() =>
     expect(operations).toEqual(
       expect.arrayContaining([
@@ -155,7 +171,7 @@ it.each(scopes)("keeps settings actions on the $kind scope", async (scope) => {
   );
 });
 it.each(scopes)(
-  "offers the same plugin and sign-in rows on the $kind runner page",
+  "signs in on the $kind engine page through its own scope",
   async (scope) => {
     vi.mocked(api).mockImplementation(async (url, init) => {
       if (init?.method === "POST") return { ack: { ok: true } };
@@ -169,27 +185,20 @@ it.each(scopes)(
               label: "Claude Code",
               installed: true,
               signedIn: false,
+              version: "1",
               actions: ["login"],
             },
           ],
         };
       if (parsed.pathname.endsWith("/plugins")) return { statuses: [plugin] };
+      if (parsed.pathname.endsWith("/status"))
+        return { canManage: true, engines: [status] };
       throw new Error(url);
     });
-    render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <RunnerEngines scope={scope} capabilities />
-      </QueryClientProvider>
-    );
-    const row = await screen.findByTestId("runner-engine-claude");
-    expect(
-      await within(row).findByRole("button", { name: "Update plugin" })
-    ).toBeTruthy();
-    const start = within(row).getByRole("button", { name: "Sign in" });
+    show(scope);
+    const account = await screen.findByTestId("engine-account");
+    expect(within(account).getByText("Signed out")).toBeTruthy();
+    const start = within(account).getByRole("button", { name: "Sign in" });
     await waitFor(() => expect(start).toHaveProperty("disabled", false));
     fireEvent.click(start);
     await waitFor(() =>
@@ -207,5 +216,88 @@ it.each(scopes)(
       .mocked(api)
       .mock.calls.filter(([, init]) => init?.method === "POST"))
       expect(JSON.parse(String(init!.body)).scope).toEqual(scope);
+  }
+);
+
+const LABELS: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+};
+const pluginCases = scopes.flatMap((scope) =>
+  RUNNER_ENGINES.map((engine) => ({ scope, engine, kind: scope.kind }))
+);
+
+// A new engine either has a plugin, and then every runner offers its
+// actions, or it has none and the page leaves the section out.
+it.each(pluginCases)(
+  "gives $engine its plugin action on the $kind engine page",
+  async ({ scope, engine }) => {
+    const plugins = (PLUGIN_ENGINES as readonly string[]).includes(engine);
+    const operations: Array<{ type: string; engine?: string }> = [];
+    vi.mocked(api).mockImplementation(async (url, init) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body.scope).toEqual(scope);
+        operations.push(body.operation);
+        return {
+          ack: {
+            ok: true,
+            capability: {
+              type: "plugin_status",
+              status: { ...plugin, agentType: engine, updateAvailable: false },
+            },
+          },
+        };
+      }
+      const parsed = new URL(url, "http://localhost");
+      if (parsed.pathname.endsWith("/inventory"))
+        return {
+          entries: [
+            {
+              id: engine,
+              label: LABELS[engine],
+              installed: true,
+              signedIn: true,
+              version: "1",
+              actions: ["update"],
+            },
+          ],
+        };
+      if (parsed.pathname.endsWith("/plugins"))
+        return {
+          statuses: PLUGIN_ENGINES.map((agentType) => ({
+            ...plugin,
+            agentType,
+          })),
+        };
+      if (parsed.pathname.endsWith("/status"))
+        return {
+          canManage: true,
+          engines: [{ ...status, id: engine, label: LABELS[engine] }],
+        };
+      return { checkedAt: new Date().toISOString(), providers: [] };
+    });
+    show(scope, engine);
+    await screen.findByText("Version");
+    if (!plugins) {
+      await waitFor(() =>
+        expect(screen.queryByTestId("engine-plugin")).toBeNull()
+      );
+      expect(screen.queryByText("Dispatch plugin")).toBeNull();
+      return;
+    }
+    const section = await screen.findByTestId("engine-plugin");
+    fireEvent.click(
+      await within(section).findByRole("button", { name: "Update" })
+    );
+    await waitFor(() =>
+      expect(operations).toContainEqual({
+        type: "plugin_update",
+        engine,
+        plugin: "dispatch@dispatch",
+      })
+    );
   }
 );

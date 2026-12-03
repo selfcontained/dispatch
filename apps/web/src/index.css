@@ -1955,3 +1955,21 @@ html[data-hidden] .animate-sidebar-nav-pulse {
     background: var(--defrag-packed-color) !important;
   }
 }
+
+/* Shared-element page transitions (Link viewTransition). Names are set per
+   element with view-transition-name; the root keeps a short crossfade. */
+::view-transition-group(*) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

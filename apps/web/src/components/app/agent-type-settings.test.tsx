@@ -67,7 +67,7 @@ it("keeps instance type/model controls and links runner management without readi
 it.each(["local", "runner-42"])(
   "links a missing engine to the selected %s runner",
   (id) => {
-    const url = `/settings/runners?runner=${id}#runner-agent-engines`;
+    const url = `/settings/runners?runner=${id}`;
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
@@ -100,6 +100,6 @@ it.each(["local", "runner-42"])(
       screen
         .getByRole("link", { name: `Set up Claude on ${id}` })
         .getAttribute("href")
-    ).toBe(url);
+    ).toBe(`${url}&engine=claude`);
   }
 );

@@ -11,6 +11,7 @@ export const engineStatusKey = (scope: EngineScope) =>
 export type EngineUpdateOperation = {
   id: string;
   engineId: string;
+  action?: "install" | "update";
   status: "running" | "succeeded" | "failed" | "interrupted";
   phase: "starting" | "refreshing" | "updating" | "complete";
   message: string;

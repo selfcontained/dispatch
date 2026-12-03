@@ -1,0 +1,237 @@
+import {
+  githubCliMissing,
+  githubDeviceUrl,
+  isGitHubAccountIssue,
+  type GitHubStatus,
+} from "@dispatch/runner-protocol";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLink, Github, Loader2, TriangleAlert } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { CommandBlock } from "@/components/ui/command-block";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import type { Runner } from "@/hooks/use-runners";
+import { api } from "@/lib/api";
+import { Group, Row, RowList } from "./parts";
+
+const icon = (
+  <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-subtle">
+    <Github className="size-5" aria-hidden="true" />
+  </span>
+);
+
+export function RunnerGitHub({ runner }: { runner: Runner }): JSX.Element {
+  return (
+    <Group title="GitHub" id="github">
+      {runner.githubManagement ? (
+        <ConnectedAccount key={runner.id} runner={runner} />
+      ) : (
+        <RowList data-testid="runner-github">
+          <Row
+            icon={icon}
+            title="GitHub"
+            meta={
+              runner.status === "online"
+                ? `Update ${runner.name} to manage its GitHub account here`
+                : `Shows here when ${runner.name} is online`
+            }
+          />
+        </RowList>
+      )}
+    </Group>
+  );
+}
+
+function ConnectedAccount({ runner }: { runner: Runner }) {
+  const client = useQueryClient();
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const path = `/api/v1/runners/${encodeURIComponent(runner.id)}/github`;
+  const key = ["runner-github-account", runner.id] as const;
+  const account = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) =>
+      api<GitHubStatus>(path, { signal, cache: "no-store" }),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 2000 : false),
+    retry: false,
+    gcTime: 0,
+  });
+  const action = useMutation({
+    gcTime: 0,
+    mutationFn: async (op: "login" | "logout" | "cancel") => {
+      const result = await api<GitHubStatus>(
+        op === "logout" ? path : `${path}/login`,
+        { method: op === "login" ? "POST" : "DELETE" }
+      );
+      if (result.status === "unavailable" || result.status === "failed")
+        throw new Error(
+          result.message ?? "Couldn’t complete the GitHub request."
+        );
+      return result;
+    },
+    onMutate: () => client.cancelQueries({ queryKey: key }),
+    onSuccess: async (value) => {
+      client.setQueryData(key, value);
+      client.removeQueries({
+        queryKey: ["runner-repository-search", runner.id],
+      });
+      await client.invalidateQueries({ queryKey: key });
+    },
+    onError: () => client.invalidateQueries({ queryKey: key }),
+  });
+  const state = account.data;
+  const signedIn = state?.status === "signed-in" ? state : null;
+  const pending = state?.status === "pending" ? state : null;
+  const missingCli =
+    state?.status === "unavailable" && state.message === githubCliMissing;
+  const busy = (op: "login" | "logout" | "cancel") =>
+    action.isPending && action.variables === op;
+
+  let title: string;
+  let meta: string | undefined;
+  let metaTone: "neutral" | "warning" | "danger" = "neutral";
+  let trailing: React.ReactNode = null;
+  if (account.isPending) {
+    title = "GitHub";
+    meta = "Checking the account…";
+  } else if (account.isError || missingCli) {
+    title = "GitHub";
+    meta = account.isError
+      ? "Couldn’t read the account"
+      : (state as { message?: string }).message;
+    metaTone = "danger";
+    trailing = (
+      <Button
+        size="sm"
+        variant="secondary"
+        pending={account.isFetching}
+        onClick={() => void account.refetch()}
+      >
+        Retry
+      </Button>
+    );
+  } else if (signedIn) {
+    title = `@${signedIn.login}`;
+    meta = "Signed in";
+    trailing = (
+      <Button
+        size="sm"
+        variant="ghost"
+        pending={busy("logout")}
+        disabled={action.isPending}
+        onClick={() => setConfirmLogout(true)}
+      >
+        Sign out
+      </Button>
+    );
+  } else if (pending) {
+    title = "Signing in";
+    meta = pending.code ? undefined : "Requesting a device code…";
+    trailing = (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="Cancel sign-in"
+        pending={busy("cancel")}
+        disabled={action.isPending}
+        onClick={() => action.mutate("cancel")}
+      >
+        Cancel
+      </Button>
+    );
+  } else {
+    title = "Not signed in";
+    meta =
+      state?.status === "failed"
+        ? (state.message ?? "Sign-in didn’t complete")
+        : state?.status === "unavailable" && isGitHubAccountIssue(state.message)
+          ? state.message
+          : `Agents on ${runner.name} can’t use private repositories or open pull requests`;
+    metaTone = state?.status === "failed" ? "danger" : "warning";
+    trailing = (
+      <Button
+        size="sm"
+        variant="primary"
+        aria-label="Sign in to GitHub"
+        pending={busy("login")}
+        disabled={action.isPending}
+        onClick={() => action.mutate("login")}
+      >
+        Sign in
+      </Button>
+    );
+  }
+
+  return (
+    <>
+      <RowList data-testid="runner-github">
+        <Row
+          icon={icon}
+          title={title}
+          meta={action.isError ? action.error.message : meta}
+          metaTone={action.isError ? "danger" : metaTone}
+          trailing={trailing}
+        >
+          {pending?.code && (
+            <ol className="space-y-3 text-body-sm">
+              <li className="space-y-1.5">
+                <p>1. Open GitHub’s device page.</p>
+                <Button asChild size="sm" variant="secondary">
+                  <a href={githubDeviceUrl} target="_blank" rel="noreferrer">
+                    Open GitHub
+                    <ExternalLink aria-hidden="true" />
+                  </a>
+                </Button>
+              </li>
+              <li className="space-y-1.5">
+                <p>
+                  2. Enter this code. Agents on {runner.name} use the account
+                  you approve.
+                </p>
+                <CommandBlock
+                  text={pending.code}
+                  label="Copy GitHub device code"
+                  textClassName="text-body-lg leading-7 tracking-widest"
+                />
+                <p
+                  role="status"
+                  className="flex items-center gap-2 text-muted-foreground"
+                >
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  Waiting for approval
+                </p>
+              </li>
+            </ol>
+          )}
+        </Row>
+        {signedIn?.gitIdentityUnavailable && (
+          <Row
+            icon={
+              <span className="inline-flex size-9 shrink-0 items-center justify-center">
+                <TriangleAlert
+                  className="size-4 text-warning-ink"
+                  aria-hidden="true"
+                />
+              </span>
+            }
+            title="Git identity not set"
+            meta={`Set user.name and user.email in the Git config of the account agents run as on ${runner.name}`}
+          />
+        )}
+      </RowList>
+      <ConfirmDialog
+        open={confirmLogout}
+        onOpenChange={setConfirmLogout}
+        title={`Sign out of GitHub on ${runner.name}?`}
+        description={`Agents on ${runner.name} lose access through ${signedIn ? `@${signedIn.login}` : "this account"}. This removes the saved login from the machine; revoke the token on GitHub separately.`}
+        confirmLabel="Sign out"
+        errorTitle="Couldn’t sign out."
+        tone="danger"
+        onConfirm={() => action.mutateAsync("logout").then(() => undefined)}
+      />
+    </>
+  );
+}

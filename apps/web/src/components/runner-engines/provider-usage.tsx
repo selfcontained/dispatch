@@ -425,15 +425,20 @@ export function PlanLimits({
   scope = LOCAL_ENGINE_SCOPE,
   allowReset = true,
   configured,
+  engine,
 }: {
   allowReset?: boolean;
+  /** Only this engine's plan. */
+  engine?: string;
   enabled: boolean;
   plans: ReturnType<typeof useProviderPlans>;
   scope?: EngineScope;
   now: number;
   configured?: boolean;
 }): JSX.Element {
-  const providers = inEngineOrder(plans.data?.providers ?? []);
+  const providers = inEngineOrder(plans.data?.providers ?? []).filter(
+    (plan) => engine === undefined || plan.engine === engine
+  );
   const busy = plans.isFetching || plans.refresh.isPending;
   const failure = plans.refresh.error ?? plans.error;
   // The first open ever shows a guessed skeleton, and the answer can have
@@ -493,13 +498,7 @@ export function PlanLimits({
               to={{
                 pathname: "/settings/runners",
                 search: `?${new URLSearchParams({ runner: scope.kind === "local" ? "local" : scope.runnerId })}`,
-                hash: "#runner-agent-engines",
               }}
-              onClick={() =>
-                document
-                  .getElementById("runner-agent-engines")
-                  ?.scrollIntoView({ block: "start" })
-              }
             >
               Set up Claude or Codex
             </Link>{" "}

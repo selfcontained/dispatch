@@ -85,7 +85,7 @@ test("GitHub sign-in, private checkout and sign-out belong to the selected runne
     await expect(account.getByText("B123-C456", { exact: true })).toBeVisible();
     guest(name, "touch /tmp/github-fixture-approved");
     await expect(
-      account.getByText("Signed in as @fixture-" + name)
+      account.getByText("@fixture-" + name, { exact: true })
     ).toBeVisible();
   }
 
@@ -215,7 +215,7 @@ test("GitHub sign-in, private checkout and sign-out belong to the selected runne
       })
     ).toBeVisible({ timeout: 15_000 });
     await expect(
-      (await openAccount("beta")).getByText("Signed in as @fixture-beta")
+      (await openAccount("beta")).getByText("@fixture-beta", { exact: true })
     ).toBeVisible();
   } finally {
     if (agent.id) await deleteAgentViaAPI(request, agent.id);

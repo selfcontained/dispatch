@@ -612,7 +612,7 @@ describe("TurnEntryView", () => {
           .getByRole("link", { name: "Sign in on runner" })
           .getAttribute("href")
       ).toBe(
-        `/settings/runners?runner=${runnerId ?? "local"}#runner-agent-engines`
+        `/settings/runners?runner=${runnerId ?? "local"}&engine=claude&signin=1`
       );
       expect(screen.queryByTestId("engine-sign-in-start")).toBeNull();
       expect(

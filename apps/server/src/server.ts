@@ -1689,6 +1689,7 @@ async function registerRoutes() {
     directory: runnerDirectory(agentManager.checkoutReadRunners()),
     runners: remoteRunner,
     updates: runnerUpdates,
+    engines: engineManager,
   });
 }
 

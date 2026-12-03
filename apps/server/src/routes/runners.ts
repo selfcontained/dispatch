@@ -15,6 +15,11 @@ type RunnerRouteDeps = {
   >;
   runners?: RemoteRunnerService;
   updates?: RunnerUpdateCoordinator;
+  /** Engine inventories for runners this server reads directly (Local). */
+  engines?: Pick<
+    import("../agents/remote/engine-manager.js").EngineManager,
+    "inventory"
+  >;
 };
 
 declare module "fastify" {
@@ -64,17 +69,39 @@ export async function registerRunnerRoutes(
         (await (deps.directory?.managementList(includeCleared === "true") ??
           deps.runners?.list(includeCleared === "true"))) ?? [];
       return {
-        runners: runners.map((runner) => {
-          if ("kind" in runner && runner.kind === "local") return runner;
-          if (!("status" in runner)) return runner;
-          if (runner.status === "revoked") return runner;
-          const update = deps.updates?.view(
-            runner.id,
-            runner.status === "offline" ? runner.health : undefined
-          );
-          return update ? { ...runner, update } : runner;
-        }),
+        runners: await Promise.all(
+          runners.map(async (runner) => {
+            if ("kind" in runner && runner.kind === "local") {
+              // Enrolled runners push their inventory; Local's is read from
+              // the engine manager's cache.
+              const engines = await deps.engines
+                ?.inventory({ kind: "local" })
+                .catch(() => null);
+              return engines ? { ...runner, engines } : runner;
+            }
+            if (!("status" in runner)) return runner;
+            if (runner.status === "revoked") return runner;
+            const update = deps.updates?.view(
+              runner.id,
+              runner.status === "offline" ? runner.health : undefined
+            );
+            return update ? { ...runner, update } : runner;
+          })
+        ),
       };
+    });
+
+    app.patch(`${base}/:id`, async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const { name } = (request.body ?? {}) as { name?: unknown };
+      if (!deps.runners)
+        return reply.code(404).send({ error: "Runner not found." });
+      try {
+        await deps.runners.rename(id, name);
+        return { id, name };
+      } catch (error) {
+        return fail(reply, error);
+      }
     });
 
     app.patch(`${base}/:id/update-policy`, async (request, reply) => {

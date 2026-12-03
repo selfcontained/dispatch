@@ -465,7 +465,7 @@ describe("the usage chip on a runner agent", () => {
         name: "Set up Claude or Codex",
       });
       const runnerId = scope.kind === "local" ? "local" : scope.runnerId;
-      const destination = `/settings/runners?runner=${runnerId}#runner-agent-engines`;
+      const destination = `/settings/runners?runner=${runnerId}`;
       expect(link.getAttribute("href")).toBe(destination);
       expect(screen.queryByTestId("usage-plan-codex")).toBeNull();
       fireEvent.click(link);

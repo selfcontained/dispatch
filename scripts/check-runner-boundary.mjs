@@ -18,19 +18,23 @@ const web = "apps/web/src/";
 // R6 exempts only screens whose purpose is managing a runner (owner decision).
 const runnerManagementScreens = new Map([
   [
-    "apps/web/src/components/app/runner-settings.tsx",
-    "Configure and enroll runners.",
+    "apps/web/src/components/runner-settings/runner-list.tsx",
+    "List and enroll runners.",
   ],
   [
-    "apps/web/src/components/app/runner-health.tsx",
-    "Inspect a runner's health.",
+    "apps/web/src/components/runner-settings/runner-detail.tsx",
+    "Inspect and manage a runner.",
   ],
   [
-    "apps/web/src/components/app/runner-update.tsx",
+    "apps/web/src/components/runner-settings/engine-page.tsx",
+    "Manage an engine on a runner.",
+  ],
+  [
+    "apps/web/src/components/runner-settings/runner-software.tsx",
     "Manage a runner's updates.",
   ],
   [
-    "apps/web/src/components/app/runner-github-account.tsx",
+    "apps/web/src/components/runner-settings/runner-github.tsx",
     "Manage a runner's GitHub account.",
   ],
 ]);

@@ -106,8 +106,13 @@ export type RunnerSummary = {
   engineCapabilities?: true;
   githubManagement: boolean;
   repositoryPicker?: boolean;
-  /** Last pushed snapshot while online; absent offline or before the first push. */
+  /**
+   * The last pushed snapshot: live while online, the last one this server
+   * saw while offline; absent before the first push.
+   */
   engines?: EngineInventoryEntry[];
+  /** Management actions this runner takes. */
+  actions?: Array<"rename" | "revoke">;
 };
 
 export class RunnerCapabilityUnavailable extends Error {}
@@ -1034,7 +1039,15 @@ export class RemoteRunnerService {
         ...(online && { engineCapabilities: true as const }),
         ...(online && { repositoryPicker: true }),
         githubManagement: online,
-        ...(online && peer.engines ? { engines: peer.engines } : {}),
+        ...(!registration.revoked && { actions: ["rename", "revoke"] }),
+        ...(() => {
+          if (registration.revoked) return {};
+          // Offline, the last snapshot this process saw stands in.
+          const engines = online
+            ? peer.engines
+            : this.lastEngineInventory(registration.id);
+          return engines ? { engines } : {};
+        })(),
         ...(online && peer.health
           ? {
               health: peer.health.sample,
@@ -1060,6 +1073,24 @@ export class RemoteRunnerService {
       throw new RunnerRequestError(404, "Runner not found.");
     const enrolled = this.registrationById(id);
     if (enrolled) enrolled.automaticUpdates = automatic;
+  }
+
+  async rename(id: string, name: unknown): Promise<void> {
+    if (!validRunnerName(name))
+      throw new RunnerRequestError(
+        400,
+        "Runner names are 1-64 characters without control characters or surrounding spaces."
+      );
+    try {
+      if (!(await this.enrollment?.registry.rename(id, name)))
+        throw new RunnerRequestError(404, "Runner not found.");
+    } catch (error) {
+      if (error instanceof RunnerNameTaken)
+        throw new RunnerRequestError(409, error.message);
+      throw error;
+    }
+    const enrolled = this.registrationById(id);
+    if (enrolled) enrolled.name = name;
   }
 
   async createRegistration(name: unknown, hostHint?: string) {

@@ -1,4 +1,5 @@
 import type { RunnerHealth } from "@dispatch/runner-protocol";
+import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";
 import type { RunnerUpdateAction, RunnerUpdateView } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -22,6 +23,10 @@ export type Runner = {
   healthReceivedAt?: string;
   update?: RunnerUpdateView;
   automaticUpdates?: boolean;
+  /** The runner's engines as last reported: live online, last known offline. */
+  engines?: EngineInventoryEntry[];
+  /** Management actions this runner takes. */
+  actions?: Array<"rename" | "revoke">;
 };
 
 export type RunnerPairing = { id: string; command: string; expiresAt: string };
@@ -130,5 +135,13 @@ export function useRunnerMutations() {
       api(`/api/runners/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSuccess: invalidate,
   });
-  return { pair, revoke };
+  const rename = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      api(`/api/runners/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      }),
+    onSuccess: invalidate,
+  });
+  return { pair, revoke, rename };
 }
