@@ -274,7 +274,9 @@ describe("scheduled messages", () => {
     await service.start();
     service.stop();
     expect(outcome).toHaveBeenCalledWith(blockId, id, false, "uncertain");
-    expect((await service.list(id))[0]!.status).toBe("uncertain");
+    await expect
+      .poll(async () => (await service.list(id))[0]!.status)
+      .toBe("uncertain");
     settle();
   });
   it.each(["completed", "expired", "limit_reached", "cancelled"])(
@@ -462,8 +464,9 @@ describe("scheduled messages", () => {
     await service.change(id, s.id, "pause");
     reject(new Error("connection lost after submission"));
     settle();
-    await flush();
-    expect((await service.list(id))[0]!.status).toBe("uncertain");
+    await expect
+      .poll(async () => (await service.list(id))[0]!.status)
+      .toBe("uncertain");
   });
 
   it("does not resume after its final delivery was accepted while paused", async () => {
@@ -522,7 +525,9 @@ describe("scheduled messages", () => {
     await flush();
     await service.start();
     service.stop();
-    expect((await service.list(id))[0]!.status).toBe("uncertain");
+    await expect
+      .poll(async () => (await service.list(id))[0]!.status)
+      .toBe("uncertain");
     expect(prompt).toHaveBeenCalledTimes(1);
     settle();
     await flush();

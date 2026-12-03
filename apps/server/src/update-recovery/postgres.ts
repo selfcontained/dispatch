@@ -95,11 +95,45 @@ async function client<T>(
   });
   // Do not let asynchronous connection errors leak credentials or crash the helper.
   db.on("error", () => {});
+  let backendPid: number | undefined;
   try {
     await db.connect();
+    backendPid = (await db.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
     return await work(db);
   } finally {
     await db.end().catch(() => {});
+    // Client.end acknowledges the local socket close, not PostgreSQL backend
+    // exit. Observe our own backend from the maintenance database before the
+    // next recovery connection enforces the no-other-sessions guard.
+    if (backendPid !== undefined) {
+      const maintenance = new URL(url);
+      maintenance.pathname = "/postgres";
+      const observer = new pg.Client({
+        connectionString: maintenance.toString(),
+        connectionTimeoutMillis: timeout,
+        statement_timeout: timeout,
+        query_timeout: timeout,
+      });
+      observer.on("error", () => {});
+      try {
+        await observer.connect();
+        const deadline = Date.now() + timeout;
+        while (
+          (
+            await observer.query(
+              "SELECT 1 FROM pg_stat_activity WHERE pid = $1",
+              [backendPid]
+            )
+          ).rowCount
+        ) {
+          if (Date.now() >= deadline)
+            fail("closed recovery backend did not exit");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      } finally {
+        await observer.end().catch(() => {});
+      }
+    }
   }
 }
 

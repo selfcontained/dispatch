@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   mkdtemp,
   readFile,
@@ -36,7 +36,7 @@ function testTools(): PostgresTools | undefined {
     (run?.startsWith("servertest-") ? `dispatch-postgres-${run}` : undefined);
   if (container) {
     if (
-      !/^dispatch-(?:ci-(?:pg[0-9]+-)?[0-9]+|release-verify-pg-[0-9]+|postgres-servertest-[a-zA-Z0-9-]+)$/.test(
+      !/^dispatch-(?:ci-(?:pg[0-9]+-)?[0-9]+|release-verify-pg-[0-9]+|postgres-servertest-[a-zA-Z0-9-]+|postgres-agt_[a-f0-9]{12})$/.test(
         container
       )
     )
@@ -83,6 +83,7 @@ function testTools(): PostgresTools | undefined {
 describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
   let directory: string;
   let databaseUrl: string;
+  let observer: pg.Client;
   let policy: PostgresRecoveryPolicy;
   let tools: PostgresTools | undefined;
   let metadata: PostgresBackupMetadata;
@@ -97,7 +98,45 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       await client.connect();
       return await client.query(text, values);
     } finally {
+      const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0]
+        .pid;
       await client.end();
+      await vi.waitFor(async () => {
+        expect(
+          (
+            await observer.query(
+              "SELECT 1 FROM pg_stat_activity WHERE pid=$1",
+              [pid]
+            )
+          ).rowCount
+        ).toBe(0);
+      });
+    }
+  }
+
+  async function withoutLeakedRecovery(work: () => Promise<unknown>) {
+    // Observe this operation's CREATEs, not every concurrently running suite's
+    // disposable databases in the shared PostgreSQL catalog.
+    const queries = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      await work();
+    } finally {
+      const names = queries.mock.calls.flatMap(([sql]) => {
+        const match =
+          typeof sql === "string" &&
+          sql.match(/^CREATE DATABASE "(dispatch_recovery_[a-f0-9]{32})"/);
+        return match ? [match[1]!] : [];
+      });
+      queries.mockRestore();
+      for (const name of names) {
+        expect(
+          (
+            await sourceQuery("SELECT 1 FROM pg_database WHERE datname=$1", [
+              name,
+            ])
+          ).rowCount
+        ).toBe(0);
+      }
     }
   }
 
@@ -107,6 +146,10 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     await setupTestDb();
     await runTestMigrations();
     databaseUrl = getTestDatabaseUrl();
+    observer = new pg.Client({
+      connectionString: process.env.TEST_DATABASE_URL,
+    });
+    await observer.connect();
     const url = new URL(databaseUrl);
     policy = {
       kind: "dedicated-owned",
@@ -145,6 +188,7 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       await sourceQuery(`DROP DATABASE "${name}"`);
     }
     await teardownTestDb();
+    await observer?.end();
     if (directory) await rm(directory, { recursive: true, force: true });
   });
   it("rejects an idle source client without terminating it", async () => {
@@ -165,6 +209,39 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       await other.end();
     }
   });
+  it("waits for its locally closed backend to exit before enforcing the guard", async () => {
+    const end = pg.Client.prototype.end;
+    // Keep the server backend in a query after node-pg closes its local socket.
+    // Only the first recovery client is delayed; the observer and foreign
+    // client guard keep their ordinary behavior.
+    const delayed = vi
+      .spyOn(pg.Client.prototype, "end")
+      .mockImplementationOnce(async function (this: pg.Client) {
+        const pid = Reflect.get(this, "processID");
+        void this.query("SELECT pg_sleep(1)").catch(() => {});
+        await vi.waitFor(async () => {
+          expect(
+            (
+              await observer.query(
+                "SELECT wait_event FROM pg_stat_activity WHERE pid=$1",
+                [pid]
+              )
+            ).rows[0]?.wait_event
+          ).toBe("PgSleep");
+        });
+        await end.call(this);
+      });
+    try {
+      await createPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        outputPath: path.join(directory, "delayed-close.dump"),
+      });
+    } finally {
+      delayed.mockRestore();
+    }
+  }, 60_000);
   it("creates a private custom archive and verifies an actual disposable restore", async () => {
     metadata = await createPostgresBackup({
       databaseUrl,
@@ -178,19 +255,21 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
     expect((await stat(archivePath)).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(metadata)).not.toContain("private-secret-setting");
     const before = await sourceQuery(
-      "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+      "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
     );
-    await verifyPostgresBackup({
-      databaseUrl,
-      policy,
-      tools,
-      archivePath,
-      metadata,
-    });
+    await withoutLeakedRecovery(() =>
+      verifyPostgresBackup({
+        databaseUrl,
+        policy,
+        tools,
+        archivePath,
+        metadata,
+      })
+    );
     expect(
       (
         await sourceQuery(
-          "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+          "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
         )
       ).rows
     ).toEqual(before.rows);
@@ -340,21 +419,23 @@ describe("PostgreSQL logical recovery (real isolated PostgreSQL)", () => {
       })
     ).rejects.toThrow("integrity");
     const before = await sourceQuery(
-      "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+      "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
     );
     await expect(
-      verifyPostgresBackup({
-        databaseUrl,
-        policy,
-        tools,
-        archivePath,
-        metadata: { ...metadata, fingerprint: "invalid" },
-      })
+      withoutLeakedRecovery(() =>
+        verifyPostgresBackup({
+          databaseUrl,
+          policy,
+          tools,
+          archivePath,
+          metadata: { ...metadata, fingerprint: "invalid" },
+        })
+      )
     ).rejects.toThrow("do not match");
     expect(
       (
         await sourceQuery(
-          "SELECT datname, oid FROM pg_database WHERE datname ~ '^dispatch_recovery_[0-9a-f]{32}$' OR datname = current_database() ORDER BY datname"
+          "SELECT datname, oid FROM pg_database WHERE datname = current_database() ORDER BY datname"
         )
       ).rows
     ).toEqual(before.rows);

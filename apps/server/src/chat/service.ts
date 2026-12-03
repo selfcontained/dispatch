@@ -4534,6 +4534,10 @@ export class StreamService {
     ]);
     const text = turns.get(input.turnRow.id)?.result?.text ?? "";
     await this.store.update(blockId, { text });
+    // Join the per-agent compose queue so a read begun before the text update
+    // cannot publish its stale row after the final settled row.
+    await this.turnPublishes.get(input.agentId)?.done;
+    // A late settle may belong to an older turn than the queue's newest row.
     await this.publishBlockEntry(streamId, blockId);
     this.deps.publishUiEvent({ type: "stream.changed", agentId: streamId });
   }

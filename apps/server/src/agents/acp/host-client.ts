@@ -445,7 +445,10 @@ export class HostClient {
         resolve: (result) => {
           clearTimeout(timer);
           resolve(
-            this.lastWelcome !== welcome || result.agentId !== agentId
+            this.lastWelcome?.sessionId !== welcome.sessionId ||
+              this.lastWelcome?.journalId !== welcome.journalId ||
+              !this.lastWelcome?.running ||
+              result.agentId !== agentId
               ? empty("unavailable")
               : result
           );
