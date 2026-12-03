@@ -1393,9 +1393,11 @@ export function createProviderPlansReporter(
       resolveAntigravityForReporter(request),
     ])
       .then(([claude, codex, antigravity]) => {
+        const resolvedAntigravity =
+          antigravity.checking && agyCache ? agyCache.plan : antigravity;
         const result: ProviderPlansResponse = {
           checkedAt: nowDate.toISOString(),
-          providers: [claude, codex, antigravity],
+          providers: [claude, codex, resolvedAntigravity],
         };
         if (started !== generation) return result;
         result.providers = result.providers.map((plan) => {

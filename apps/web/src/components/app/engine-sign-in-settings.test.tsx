@@ -59,4 +59,19 @@ describe("EngineSignInSettings", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   });
+
+  it("shows Disabled in Settings without a sign-in action when an installed engine is disabled", async () => {
+    renderWith([
+      { engine: "claude", installed: true, signedIn: true, detail: "a@b.c" },
+      {
+        engine: "antigravity",
+        installed: true,
+        disabled: true,
+        signedIn: null,
+      },
+    ]);
+
+    expect(await screen.findByText("Disabled in Settings")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(1);
+  });
 });

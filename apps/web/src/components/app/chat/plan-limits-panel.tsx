@@ -1,10 +1,11 @@
 import type { PlanWindow, ProviderPlan } from "@dispatch/shared";
-import { AlertTriangle, ChevronRight, Loader2 } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/ui/tooltip";
 import { AGENT_TYPE_LABELS } from "@/lib/agent-types";
 import { cn } from "@/lib/utils";
@@ -203,7 +204,7 @@ function PlanStatusDot({
           role="status"
           aria-label={plan.unavailableReason ?? "Checking plan usage…"}
         >
-          <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+          <Spinner className="size-icon-sm" />
         </span>
       </Hint>
     );

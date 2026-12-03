@@ -1186,6 +1186,79 @@ describe("loadProviderPlans", () => {
       expect(reporter.antigravityStatus()?.email).toBe("person@example.com");
     });
 
+    it("substitutes settled Antigravity data if agy finishes while Claude/Codex are still loading", async () => {
+      let releaseClaude: (() => void) | null = null;
+      let releaseAgy:
+        | ((value: {
+            email: string;
+            planTier: string;
+            agentState: string;
+            quota: Record<
+              string,
+              { remainingFraction: number; resetsAt: string | null }
+            >;
+          }) => void)
+        | null = null;
+      const reporter = createProviderPlansReporter({
+        homeDir: "/home",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        antigravityBudgetMs: 15,
+        read: async (file) => {
+          if (file.endsWith(".credentials.json")) {
+            return JSON.stringify({
+              claudeAiOauth: {
+                accessToken: "tok",
+                expiresAt: Date.now() + 60_000,
+              },
+            });
+          }
+          throw new Error("ENOENT");
+        },
+        fetchUsage: (async () => {
+          await new Promise<void>((resolve) => {
+            releaseClaude = resolve;
+          });
+          return new Response(JSON.stringify(claudeUtilization));
+        }) as unknown as typeof fetch,
+        codexFiles: async () => [],
+        probeAntigravity: () =>
+          new Promise((resolve) => {
+            releaseAgy = resolve;
+          }),
+      });
+
+      const pending = reporter();
+      await vi.waitFor(() => {
+        expect(releaseClaude).not.toBeNull();
+        expect(releaseAgy).not.toBeNull();
+      });
+      // Let Antigravity's short budget expire first, then settle Antigravity before Claude finishes.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      releaseAgy!({
+        email: "person@example.com",
+        planTier: "Google AI Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.65,
+            resetsAt: "2026-12-08T20:14:19Z",
+          },
+        },
+      });
+      await vi.waitFor(() =>
+        expect(reporter.antigravityStatus()?.email).toBe("person@example.com")
+      );
+      releaseClaude!();
+
+      const report = await pending;
+      const agy = report.providers.find((p) => p.engine === "antigravity");
+      expect(agy?.checking).toBeUndefined();
+      expect(agy?.unavailableReason).toBeUndefined();
+      expect(agy?.windows[0]?.usedPercent).toBe(35);
+    });
+
     it("preserves Claude's last good windows when Claude is not signed in", async () => {
       vi.useFakeTimers();
       try {
