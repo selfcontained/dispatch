@@ -8,7 +8,7 @@ import {
   savedLaunchTarget,
   normalizeSavedDirectory,
   storedLocation,
-} from "../src/runners/saved-location.js";
+} from "../../../packages/runner-host/src/runners/saved-location.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import {
   controllerPlacement,

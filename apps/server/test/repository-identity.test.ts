@@ -1,4 +1,4 @@
-import { resolveSavedTarget } from "../src/runners/saved-location.js";
+import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -28,7 +28,7 @@ import {
   projectKey,
   repositoryKey,
   SESSION_REPOSITORY_SQL,
-} from "../src/runners/repository-identity.js";
+} from "../../../packages/runner-host/src/runners/repository-identity.js";
 import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
 
 const runner = placementForRunner("rnr_identity");

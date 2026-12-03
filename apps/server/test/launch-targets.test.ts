@@ -8,7 +8,7 @@ import { vi } from "vitest";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { resolveSavedTarget } from "../src/runners/saved-location.js";
+import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
 import {
   setAgentModelAvailability,
   forgetLearnedAgentModels,

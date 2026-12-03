@@ -10,14 +10,20 @@ const fakeRunner = vi.hoisted(() => () => ({
     return {};
   },
 }));
-vi.mock("../src/runners/local.js", async (importActual) => ({
-  ...(await importActual<object>()),
-  createLocalCheckoutRunner: fakeRunner,
-}));
-vi.mock("../src/runners/enrolled/checkout.js", async (importActual) => ({
-  ...(await importActual<object>()),
-  createEnrolledCheckoutRunner: fakeRunner,
-}));
+vi.mock(
+  "../../../packages/runner-host/src/runners/local.js",
+  async (importActual) => ({
+    ...(await importActual<object>()),
+    createLocalCheckoutRunner: fakeRunner,
+  })
+);
+vi.mock(
+  "../../../packages/runner-host/src/runners/enrolled/checkout.js",
+  async (importActual) => ({
+    ...(await importActual<object>()),
+    createEnrolledCheckoutRunner: fakeRunner,
+  })
+);
 
 const { runnerDirectory } =
   await import("../../../packages/runner-host/src/runners/directory.js");

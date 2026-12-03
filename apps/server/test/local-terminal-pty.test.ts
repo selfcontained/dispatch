@@ -4,8 +4,8 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchRunner } from "@dispatch/runner-client/launcher";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { launchRunner } from "../../../packages/runner-client/src/launcher/index.js";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import {
   pathFromWire,
   runnerIdFromWire,

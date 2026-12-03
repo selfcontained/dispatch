@@ -38,16 +38,16 @@ import {
   type HostLaunch,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner-client/src/host-framing.js";
 import { embeddedBuild } from "../src/agents/build-identity.js";
-import type { DriverEvent } from "@dispatch/runner/host/driver";
+import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { preparePromptContext } from "@dispatch/runner/host/host-env";
+import { preparePromptContext } from "../../../packages/runner/src/host/host-env.js";
 import {
   HostClient,
   type HostClientDeps,
   UpdateAcknowledgementLost,
-} from "@dispatch/runner-client/host-client";
+} from "../../../packages/runner-client/src/host-client.js";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import { RunnerUnavailable } from "../../../packages/runner-host/src/runners/enrolled/service.js";

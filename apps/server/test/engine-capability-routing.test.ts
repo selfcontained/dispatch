@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { expect, it, vi } from "vitest";
 import type { EngineCapabilityOperation } from "@dispatch/runner-protocol/engine-management";
 import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
@@ -49,6 +50,7 @@ it.each([{ runnerId: "local" }, { runnerId: "fixture" }] as const)(
     }));
     const calls = vi.fn(() => ({ call }));
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { capabilities: { handle } },
       remote: { send },
       engineActions: { models, usage, calls },
@@ -120,6 +122,7 @@ it.each(["Engine unavailable.", "The provider could not be reached."])(
     const handle = vi.fn(),
       send = vi.fn();
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { capabilities: { handle } },
       remote: { send },
       engineActions: {

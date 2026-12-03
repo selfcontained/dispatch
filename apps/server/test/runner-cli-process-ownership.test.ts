@@ -68,8 +68,9 @@ vi.mock("../../../packages/runner/src/host/main.js", () => ({
 }));
 
 it("supplies the same pinned ownership functions to the host entry", async () => {
-  const { runAgentHost } = await import("@dispatch/runner/cli");
-  const { runAgentHost: host } = await import("@dispatch/runner/host/main");
+  const { runAgentHost } = await import("../../../packages/runner/src/cli.js");
+  const { runAgentHost: host } =
+    await import("../../../packages/runner/src/host/main.js");
   const args = ["agent-host", "--state", "/fixture"];
   const input = {
     build: { version: "test", revision: null },

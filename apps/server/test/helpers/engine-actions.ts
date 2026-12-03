@@ -41,7 +41,7 @@ export interface RunnerEngineTransport {
 
 export type FixtureEngineDeps = Omit<
   ConstructorParameters<typeof EngineManager>[0],
-  "engineActions"
+  "engineActions" | "runnerPluginChecker" | "engineStatusPresentation"
 > & {
   remote: RunnerEngineTransport;
   local: {

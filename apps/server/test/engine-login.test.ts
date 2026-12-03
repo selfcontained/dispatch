@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { engineRunner } from "./helpers/engine-runner.js";
 import {
   fixtureEngineActions,
@@ -35,6 +36,7 @@ import { EngineManager as ActualEngineManager } from "../../../packages/runner-h
 class EngineManager extends ActualEngineManager {
   constructor(deps: FixtureEngineDeps) {
     super({
+      ...hostEnginePorts,
       ...deps,
       engineActions: fixtureEngineActions(deps),
     });
@@ -506,6 +508,7 @@ describe("engine login routes", () => {
     await registerEngineLoginRoutes(
       app,
       new EngineManager({
+        ...hostEnginePorts,
         local: {
           engines: localEngineCalls(() =>
             engineRunner(

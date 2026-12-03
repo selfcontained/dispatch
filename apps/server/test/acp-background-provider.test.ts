@@ -1,6 +1,6 @@
 import { AsyncTaskRuntime } from "@agentclientprotocol/claude-agent-acp/dispatch-test/async-tasks";
 import { expect, it } from "vitest";
-import { backgroundNotificationSchema } from "@dispatch/runner/host/background-ingress";
+import { backgroundNotificationSchema } from "../../../packages/runner/src/host/background-ingress.js";
 
 it("accepts actual pinned Claude autonomous turn reports without a provider call", async () => {
   const reports: unknown[] = [];

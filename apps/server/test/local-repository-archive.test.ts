@@ -5,7 +5,7 @@ import {
 import {
   resolveSavedTarget,
   savedLaunchTarget,
-} from "../src/runners/saved-location.js";
+} from "../../../packages/runner-host/src/runners/saved-location.js";
 import {
   readAgentStats,
   readAgentView,

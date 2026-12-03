@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
@@ -70,6 +71,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
       return { call } as unknown as EngineCalls;
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: {
         engines: { call } as unknown as EngineCalls,
         updates: updates as unknown as EngineUpdateOperations,

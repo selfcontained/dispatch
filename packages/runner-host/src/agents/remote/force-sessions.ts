@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 
 import type { RunnerResumeAgent } from "../../resume-schema.js";
-import type { PromptSource } from "@dispatch/runner-protocol/prompt-source";
+import type { PromptSource } from "../../prompt-source.js";
 import type {
   StreamRecorder,
   StreamStore,

@@ -1,3 +1,4 @@
+import { hostPrivateState } from "./helpers/runner-host-ports.js";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2014,7 +2015,7 @@ describe("saving", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "dr-attempts-"));
     try {
       const file = path.join(directory, "runner-update", "attempts.json");
-      const store = fileRunnerUpdateStore(file, logger);
+      const store = fileRunnerUpdateStore(file, logger, hostPrivateState);
       expect(await store.read()).toEqual([]);
       await store.write(world.saved.records);
       expect(await store.read()).toEqual(world.saved.records);

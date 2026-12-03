@@ -2,8 +2,8 @@ import { afterEach, expect, it } from "vitest";
 import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
 import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
-import { targetPlacement } from "../src/runners/saved-location.js";
-import { identityKey } from "../src/runners/repository-identity.js";
+import { targetPlacement } from "../../../packages/runner-host/src/runners/saved-location.js";
+import { identityKey } from "../../../packages/runner-host/src/runners/repository-identity.js";
 
 const original = runnerIdentities.current;
 async function identities(

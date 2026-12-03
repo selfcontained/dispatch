@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -101,6 +102,7 @@ function manager(
 ) {
   const updates = { read: async () => operations };
   return new EngineManager({
+    ...hostEnginePorts,
     snapshots,
     local: { engines: runner, updates } as never,
     engineActions: {

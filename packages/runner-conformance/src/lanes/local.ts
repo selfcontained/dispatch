@@ -3,7 +3,7 @@ import { userInfo } from "node:os";
 /*
  * Local lane: the local runner child exactly as an app starts it, through
  * its launcher pipe, reached over its local socket. Its program is the
- * server entry point's `local-runner` mode run from source, its hosts the
+ * standalone entry point's `local-runner` mode run from source, its hosts the
  * same entry point's `agent-host` mode, and its only engine the
  * deterministic ACP fixture adapter the remote lane uses.
  *
@@ -49,7 +49,7 @@ import { FIXTURE_GITHUB } from "./fixtures.js";
 import { launchRequest } from "../session.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const entry = join(root, "apps/server/src/main.ts");
+const entry = join(root, "packages/runner/src/standalone.ts");
 const adapter = join(root, "apps/server/test/helpers/remote-acp-fixture.ts");
 const SESSION = sessionFromWire("conformance-session");
 const bun = process.env.BUN_BINARY ?? "bun";
@@ -81,7 +81,7 @@ function hostsUnder(stateRoot: string): number[] {
 export async function startLocalLane(): Promise<Lane> {
   let build: { version: string; revision?: string };
   try {
-    run(bun, ["scripts/generate-server-runtime-assets.mjs"]);
+    run(bun, ["scripts/generate-runner-runtime-assets.mjs"]);
     const identity = JSON.parse(
       run(bun, [entry, "runner-update-compatibility"])
     ) as { version: string; revision: string | null };

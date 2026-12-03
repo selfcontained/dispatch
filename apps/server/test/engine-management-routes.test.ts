@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import {
   fixtureEngineActions,
   type FixtureEngineDeps,
@@ -13,6 +14,7 @@ import { EngineManager as ActualEngineManager } from "../../../packages/runner-h
 class EngineManager extends ActualEngineManager {
   constructor(deps: FixtureEngineDeps) {
     super({
+      ...hostEnginePorts,
       ...deps,
       engineActions: fixtureEngineActions(deps),
     });
@@ -60,6 +62,7 @@ describe("engine-management routes", () => {
 
   it("reads local inventory and rejects a missing scope", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send: vi.fn() },
     });
@@ -89,6 +92,7 @@ describe("engine-management routes", () => {
       ok: true,
     }));
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send },
     });
@@ -149,6 +153,7 @@ describe("engine-management routes", () => {
       operation.type === "status" ? { ok: true } : { ok: true, login }
     );
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines, updates: fakeUpdates() },
       remote: { send },
     });
@@ -205,6 +210,7 @@ describe("engine-management routes", () => {
 
   it("rejects a malformed operation body", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send: vi.fn() },
     });

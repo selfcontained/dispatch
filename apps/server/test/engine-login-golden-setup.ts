@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import {
   fixtureEngineActions,
   type FixtureEngineDeps,
@@ -10,7 +11,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 
 import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
 import type { Platform } from "../../../packages/runner/src/platform/types.js";
@@ -22,6 +23,7 @@ import { EngineManager as ActualEngineManager } from "../../../packages/runner-h
 class EngineManager extends ActualEngineManager {
   constructor(deps: FixtureEngineDeps) {
     super({
+      ...hostEnginePorts,
       ...deps,
       engineActions: fixtureEngineActions(deps),
     });
@@ -93,6 +95,7 @@ export async function buildEngineLoginApp(
     };
   }
   const manager = new EngineManager({
+    ...hostEnginePorts,
     local: {
       // Through the child, nothing may reach the in-process port.
       engines: localEngineCalls(() => child),

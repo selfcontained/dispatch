@@ -15,12 +15,12 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner-client/src/host-framing.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { enrolledUpdates } from "../../../packages/runner/src/workload/agents/remote/update-operations.js";
 import { serveOperationSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { frameWriter } from "@dispatch/runner-client/v1/node";
+import { frameWriter } from "../../../packages/runner-client/src/v1/node.js";
 import {
   RemoteRunnerService,
   RunnerUnavailable,

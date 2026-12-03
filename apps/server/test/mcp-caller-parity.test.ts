@@ -14,7 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
-import { createSessionCore } from "@dispatch/runner/cli";
+import { createSessionCore } from "../../../packages/runner/src/cli.js";
 import {
   createSessionSupervisor,
   runnerStorageKey,

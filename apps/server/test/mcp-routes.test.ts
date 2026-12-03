@@ -1,5 +1,5 @@
-import { resolveSavedTarget } from "../src/runners/saved-location.js";
-import { PROJECT_IDENTITY_SQL } from "../src/runners/repository-identity.js";
+import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
+import { PROJECT_IDENTITY_SQL } from "../../../packages/runner-host/src/runners/repository-identity.js";
 import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import {
   afterAll,

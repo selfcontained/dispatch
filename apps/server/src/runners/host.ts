@@ -115,3 +115,12 @@ export type { Location, SavedTarget } from "@dispatch/runner-host";
 export const recordedCheckoutDirectory = host.recordedCheckoutDirectory;
 export const resolveLaunchLocation = host.resolveLaunchLocation;
 export type { WorkspaceTargetAgent } from "@dispatch/runner-host";
+
+export const { isPromptSource, isPromptImageMimeType, systemPromptSource } =
+  host;
+export type {
+  PromptSource,
+  PromptImage,
+  QueuedPrompt,
+  PromptOptions,
+} from "@dispatch/runner-host";

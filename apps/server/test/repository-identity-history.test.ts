@@ -129,7 +129,8 @@ it("agrees with TypeScript identities for stored rows, including borrowed reposi
     projectKey,
     repositoryRecord,
     sessionRepositoryKey,
-  } = await import("../src/runners/repository-identity.js");
+  } =
+    await import("../../../packages/runner-host/src/runners/repository-identity.js");
   const { placementForRunner } =
     await import("../../../packages/runner-host/src/runners/placement.js");
   const cases = [

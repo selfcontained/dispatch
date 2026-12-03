@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import type { RunnerResumeAgent } from "./resume-schema.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import type { RunnerForceSessions } from "./agents/remote/force-sessions.js";
 import type {
@@ -18,17 +18,6 @@ export interface RunnerHostIdentity {
   instanceId: string | undefined;
   quiesceSupported: boolean;
   attachedEpoch?: number;
-}
-export interface RunnerResumeAgent {
-  id: string;
-  updatedAt: string;
-  sessionId?: string;
-  turns?: { id: number; seq?: number }[];
-  launching?: true;
-  resumed?: true;
-  continuationSent?: true;
-  failedAt?: number;
-  ended?: true;
 }
 export interface CoordinatorAgents {
   attachRunnerSession(runnerId: string, agentId: string): Promise<void>;
@@ -158,7 +147,7 @@ export type TurnPayload = {
   state: "started" | "settled";
   error?: string;
   stopReason?: string;
-  prompt: import("@dispatch/runner-protocol/prompt-source").PromptSource;
+  prompt: import("./prompt-source.js").PromptSource;
 };
 export interface StreamStore {
   openTurn(agentId: string): Promise<{ id: number } | null>;
@@ -183,7 +172,7 @@ export interface AgentRuntime {
   prompt(
     agentId: string,
     text: string,
-    source?: import("@dispatch/runner-protocol/prompt-source").PromptSource,
-    options?: import("@dispatch/runner-protocol/prompt-source").PromptOptions
+    source?: import("./prompt-source.js").PromptSource,
+    options?: import("./prompt-source.js").PromptOptions
   ): { accepted: Promise<void>; settled: Promise<void> };
 }

@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { engineRunner } from "./helpers/engine-runner.js";
 import {
   forgetLearnedAgentModels,
@@ -21,6 +22,7 @@ import { EngineManager as ActualEngineManager } from "../../../packages/runner-h
 class EngineManager extends ActualEngineManager {
   constructor(deps: FixtureEngineDeps) {
     super({
+      ...hostEnginePorts,
       ...deps,
       engineActions: fixtureEngineActions(deps),
     });
@@ -171,6 +173,7 @@ describe("EngineManager local scope", () => {
       }
     );
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: {
         engines: localEngineCalls(() => engineRunner(port)),
         updates: fakeUpdates(),
@@ -199,6 +202,7 @@ describe("EngineManager local scope", () => {
 
   it("never offers automatic install locally", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: fakeTransport(),
     });
@@ -212,6 +216,7 @@ describe("EngineManager local scope", () => {
   it("routes update through the existing EngineUpdateOperations", async () => {
     const updates = fakeUpdates();
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates },
       remote: fakeTransport(),
     });
@@ -226,6 +231,7 @@ describe("EngineManager local scope", () => {
   it("routes sign-in through the local runner", async () => {
     const engines = fakeEngines();
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines, updates: fakeUpdates() },
       remote: fakeTransport(),
     });
@@ -243,6 +249,7 @@ describe("EngineManager local scope", () => {
 
   it("answers a sign-in error as main's ack", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: {
         engines: fakeEngines((op) => {
           throw new RunnerCallError(
@@ -287,6 +294,7 @@ describe("EngineManager local scope", () => {
       throw new Error(op);
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines, updates: fakeUpdates() },
       remote: fakeTransport(),
     });
@@ -318,6 +326,7 @@ describe("EngineManager local scope", () => {
 
   it("reports sign-in status from the inventory", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: {
         engines: fakeEngines(() => ({
           entries: [
@@ -361,6 +370,7 @@ describe("EngineManager runner scope", () => {
   it("forwards operations to the injected transport", async () => {
     const transport = fakeTransport();
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
@@ -395,6 +405,7 @@ describe("EngineManager runner scope", () => {
       }),
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
@@ -422,6 +433,7 @@ describe("EngineManager runner scope", () => {
       })),
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
@@ -432,6 +444,7 @@ describe("EngineManager runner scope", () => {
 
   it("announces nothing while a runner's engines are unknown", async () => {
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: fakeTransport({
         send: vi.fn(async () => ({ ok: false, error: "fenced" })),
@@ -454,6 +467,7 @@ describe("EngineManager runner scope", () => {
       }),
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: transport,
     });
@@ -523,6 +537,7 @@ describe("model catalogs and sign-in refresh triggers", () => {
       throw Error("No engine start");
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: { engines, updates: fakeUpdates() },
       remote,
     });
@@ -565,6 +580,7 @@ describe("model catalogs and sign-in refresh triggers", () => {
     let status: EngineLogin["status"] = "waiting";
     const login = () => ({ ...waiting, status });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       onSignedIn: changed,
       local: { engines: fakeEngines(() => login()), updates: fakeUpdates() },
       remote: fakeTransport({

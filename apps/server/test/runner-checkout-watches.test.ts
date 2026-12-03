@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { PassThrough } from "node:stream";
-import { operationChannel } from "@dispatch/runner-client/session";
+import { operationChannel } from "../../../packages/runner-client/src/session/local-runner.js";
 import { expect, it, vi } from "vitest";
 import { CheckoutObservers } from "../src/agents/checkout-observers.js";
 import { SharedCheckoutWatches } from "../../../packages/runner/src/workload/agents/checkout-watch.js";

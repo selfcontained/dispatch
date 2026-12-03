@@ -555,7 +555,7 @@ export class EngineManager {
         this.deps.engineActions.calls(scope, true),
         {
           read: async () => ({}),
-        } as unknown as EngineUpdateOperations
+        }
       )
     ).map(({ update: { operation: _operation, ...update }, ...engine }) => ({
       ...engine,

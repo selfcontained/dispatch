@@ -29,7 +29,7 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../../packages/runner-client/src/host-framing.js";
 import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 

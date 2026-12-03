@@ -1,5 +1,5 @@
 import { defaultRunnerId } from "../../../packages/runner-host/src/runners/placement.js";
-import { resolveSavedTarget } from "../src/runners/saved-location.js";
+import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
 import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { readRepositoryRoot } from "./helpers/task-scope.js";
 import { teachKnownSeedCatalogs } from "./helpers/model-catalog-validation.js";

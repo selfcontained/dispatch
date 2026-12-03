@@ -1,3 +1,4 @@
+import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
 import {
   enrolledTarget,
@@ -144,7 +145,7 @@ const { remote, call, refuseNext } = managerEnrolledRunner();
 
 async function openHolds(boundMs?: number) {
   const holds = new RunnerUpdateHolds({
-    store: fileRunnerHoldStore(holdsFile),
+    store: fileRunnerHoldStore(holdsFile, undefined, hostPrivateState),
     logger: noopLogger,
     ...(boundMs ? { boundMs } : {}),
   });

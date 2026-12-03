@@ -26,7 +26,7 @@ import {
   type ClientMessage,
   type HostMessage,
   type JournalEntry,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../../packages/runner-client/src/host-framing.js";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";
 import {

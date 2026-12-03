@@ -1,4 +1,9 @@
 import {
+  isPromptSource,
+  isPromptImageMimeType,
+  systemPromptSource,
+} from "./prompt-source.js";
+import {
   recordedCheckoutDirectory,
   resolveLaunchLocation,
 } from "./workspace-metadata.js";
@@ -132,6 +137,9 @@ export function createRunnerDirectory(ports: {
   engines: EnginePorts;
 }) {
   return {
+    isPromptSource,
+    isPromptImageMimeType,
+    systemPromptSource,
     recordedCheckoutDirectory,
     resolveLaunchLocation,
     storedLocation: storedLocation as typeof storedLocation,
@@ -231,3 +239,10 @@ export type { Location, SavedTarget } from "./runners/saved-location.js";
 export type { WorkspaceTargetAgent } from "./workspace-metadata.js";
 
 export type StoredLocationKey = typeof storedLocation;
+
+export type {
+  PromptSource,
+  PromptImage,
+  QueuedPrompt,
+  PromptOptions,
+} from "./prompt-source.js";

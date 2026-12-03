@@ -24,7 +24,7 @@ import {
 } from "vitest";
 import type { Pool } from "pg";
 import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../../packages/runner-client/src/session/local-runner.js";
 
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 import { serveSocket } from "../../../../packages/runner/src/local/socket-server.js";

@@ -3,7 +3,7 @@ import {
   type HostClientDeps,
   UpdateAcknowledgementLost,
 } from "@dispatch/runner-client/host-client";
-import { isPromptSource } from "@dispatch/runner-protocol/prompt-source";
+import { isPromptSource } from "../prompt-source.js";
 
 export type { HostQuiesceLease } from "@dispatch/runner-client/host-client";
 export type HostSessionClient = HostClient;

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { vi } from "vitest";
-import { createSessionCore } from "@dispatch/runner/cli";
+import { createSessionCore } from "../../../../packages/runner/src/cli.js";
 import {
   displayPath,
   sessionFromWire,

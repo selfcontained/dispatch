@@ -1,6 +1,6 @@
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { applyLaunchEffort } from "@dispatch/runner/host/launch-effort";
+import { applyLaunchEffort } from "../../../packages/runner/src/host/launch-effort.js";
 
 function driver(options: SessionConfigOption[] = []) {
   return {

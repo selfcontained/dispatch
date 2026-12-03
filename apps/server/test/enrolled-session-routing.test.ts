@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
-import type { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
+import type { LocalSocketConnection } from "../../../packages/runner-client/src/transport/local-socket.js";
 import { withSessionPeer } from "../../../packages/runner-host/src/runners/enrolled/connection.js";
 
 function peer(epoch: number) {
@@ -103,7 +103,8 @@ describe("authenticated runner placement", () => {
 
 it("takes identity from the authenticated registration and samples after the description", async () => {
   const { Duplex, PassThrough } = await import("node:stream");
-  const { wireFrames } = await import("@dispatch/runner-client/v1/node");
+  const { wireFrames } =
+    await import("../../../packages/runner-client/src/v1/node.js");
   const { RUNNER_WIRE_VERSION } = await import("@dispatch/runner-protocol");
   const { attachAuthenticatedRunner } =
     await import("../../../packages/runner-host/src/runners/enrolled/operation-peer.js");

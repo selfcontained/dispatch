@@ -25,7 +25,7 @@ import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { workspaceHandlers } from "../../../packages/runner/src/core/workspace.js";

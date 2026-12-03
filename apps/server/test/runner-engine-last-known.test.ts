@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { Duplex } from "node:stream";
@@ -103,6 +104,7 @@ function world() {
     };
   }
   const manager = new EngineManager({
+    ...hostEnginePorts,
     engineActions: {
       inventoryRevision: () =>
         JSON.stringify([

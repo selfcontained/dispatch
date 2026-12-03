@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import {
   PLUGIN_ENGINES,
@@ -278,6 +279,7 @@ it.each([{ runnerId: "local" } as const, { runnerId: "ubu" } as const])(
       scope
     );
     const manager = new EngineManager({
+      ...hostEnginePorts,
       engineActions: { calls: () => calls },
     } as never);
     expect(await manager.inventory(scope)).toEqual(fresh);
@@ -311,6 +313,7 @@ it.each(["builtin-fixture", "enrolled-fixture"])(
       });
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       snapshots,
       engineActions: { calls: () => ({ call }) },
     } as never);

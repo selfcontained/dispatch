@@ -1,3 +1,4 @@
+import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { enrolledTarget } from "../helpers/manager-enrolled-runner.js";
 /**
  * A forced runner update end to end on Dispatch's side: receipt before any
@@ -99,7 +100,7 @@ describe("runner receipt recovery after rolling back Dispatch", () => {
       );
       const file = path.join(directory, "attempts.json");
       const rejected = `${file}.rejected-${Date.now()}`;
-      const store = fileRunnerUpdateStore(file);
+      const store = fileRunnerUpdateStore(file, undefined, hostPrivateState);
       try {
         if (readable) {
           await store.write(world.saved.records);

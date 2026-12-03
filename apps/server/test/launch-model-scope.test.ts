@@ -2,7 +2,7 @@ import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   resolveSavedTarget,
   targetPlacement,
-} from "../src/runners/saved-location.js";
+} from "../../../packages/runner-host/src/runners/saved-location.js";
 import { readRepositoryRoot } from "./helpers/task-scope.js";
 import { launchPersonaScope } from "../src/personas/persona-scope.js";
 import type { Pool } from "pg";

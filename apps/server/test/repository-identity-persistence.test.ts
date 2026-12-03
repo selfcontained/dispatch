@@ -1,6 +1,6 @@
 import { managerFixture } from "./helpers/agent-manager.js";
 import { expect, it } from "vitest";
-import { repositoryRecord } from "../src/runners/repository-identity.js";
+import { repositoryRecord } from "../../../packages/runner-host/src/runners/repository-identity.js";
 import {
   controllerPlacement,
   placementForRunner,
