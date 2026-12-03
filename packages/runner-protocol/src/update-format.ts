@@ -183,7 +183,21 @@ export function compareRunnerVersions(left: string, right: string) {
 // See docs/runner-update-signing.md.
 export const productionRunnerUpdateKeys: ReadonlyMap<string, string> = new Map([
   // Active key slot.
+  [
+    "runner-a",
+    `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAYdYNlRwI6XXbiy9Gs559rqq9wL5kq1OSNAJqZFh9nRM=
+-----END PUBLIC KEY-----
+`,
+  ],
   // Standby rotation key slot.
+  [
+    "runner-b",
+    `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAO5jnkFbo1BvfJAdjdoRLOFFw3+YenAuBhW2O5rB8KnI=
+-----END PUBLIC KEY-----
+`,
+  ],
 ]);
 
 export const RUNNER_UPDATE_DEV_KEY_ID = "dispatch-local-dev";
