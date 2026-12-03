@@ -37,6 +37,7 @@ const plugin = {
 };
 const runnerFor = (scope: EngineScope): Runner => ({
   isDefault: true,
+  builtIn: false,
   capabilities: {
     revoke: true,
     rename: true,

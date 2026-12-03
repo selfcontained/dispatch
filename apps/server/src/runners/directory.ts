@@ -63,6 +63,7 @@ export interface CheckoutDirectory extends Runners {
     Array<
       import("../agents/remote/service.js").RunnerSummary & {
         isDefault: boolean;
+        builtIn: boolean;
         capabilities: {
           revoke: boolean;
           rename: boolean;
@@ -81,6 +82,7 @@ export interface CheckoutDirectory extends Runners {
 const localDescription: RunnerDescription = {
   runnerId: LOCAL_RUNNER_ID,
   displayName: "Local",
+  builtIn: true,
   build: { version: "" },
   protocol: RUNNER_WIRE_VERSION,
   engines: [],
@@ -197,6 +199,7 @@ export function runnerDirectory(
           const advertised = description.capabilities;
           const entry = {
             ...raw,
+            builtIn: description.builtIn ?? false,
             capabilities: {
               revoke: raw.status !== "revoked" && (advertised.revoke ?? true),
               rename: raw.status !== "revoked" && (advertised.rename ?? true),

@@ -12,8 +12,13 @@ it("selects the advertised default regardless of order or ID", () => {
   client.setQueryData(
     ["runners"],
     [
-      { id: "first", isDefault: false },
-      { id: "arbitrary-default-id", isDefault: true },
+      { id: "first", isDefault: false, builtIn: true, status: "online" },
+      {
+        id: "arbitrary-default-id",
+        isDefault: true,
+        builtIn: false,
+        status: "offline",
+      },
     ]
   );
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -30,3 +35,31 @@ it("selects the advertised default regardless of order or ID", () => {
   rerender({ scope: { runnerId: "selected" } });
   expect(result.current).toEqual({ runnerId: "selected" });
 });
+
+it.each([
+  { runners: [], expected: "" },
+  {
+    runners: [
+      { id: "only-remote", builtIn: false, isDefault: true, status: "offline" },
+    ],
+    expected: "only-remote",
+  },
+  {
+    runners: [
+      { id: "only-remote", builtIn: false, isDefault: false, status: "online" },
+    ],
+    expected: "",
+  },
+])(
+  "handles an absent built-in runner without inventing a default: $expected",
+  ({ runners, expected }) => {
+    const client = new QueryClient();
+    client.setQueryDefaults(["runners"], { staleTime: Infinity });
+    client.setQueryData(["runners"], runners);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useDefaultEngineScope(), { wrapper });
+    expect(result.current).toEqual({ runnerId: expected });
+  }
+);

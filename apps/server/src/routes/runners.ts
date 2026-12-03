@@ -100,6 +100,7 @@ export async function registerRunnerRoutes(
             name: runner.name,
             status: runner.status,
             isDefault: Boolean("isDefault" in entry && entry.isDefault),
+            builtIn: Boolean("builtIn" in entry && entry.builtIn),
             capabilities,
             engineManagement: runner.engineManagement,
             engineCapabilities: runner.engineCapabilities ?? false,

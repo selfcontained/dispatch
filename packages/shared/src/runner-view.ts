@@ -41,7 +41,10 @@ export type RunnerStatus = "pending" | "online" | "offline" | "revoked";
 export type RunnerView = {
   id: string;
   name: string;
+  /** Default selection policy, independent of builtIn and connection status. */
   isDefault: boolean;
+  /** For labelling only. Never select API paths, components or behaviour from this. */
+  builtIn: boolean;
   capabilities: {
     revoke: boolean;
     rename: boolean;

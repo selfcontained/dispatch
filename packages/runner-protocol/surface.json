@@ -33,6 +33,9 @@
         "opaque": "RunnerId"
       },
       "displayName": "string",
+      "builtIn": {
+        "optional": "boolean"
+      },
       "build": {
         "object": {
           "version": "string",
@@ -116,6 +119,9 @@
             "opaque": "RunnerId"
           },
           "displayName": "string",
+          "builtIn": {
+            "optional": "boolean"
+          },
           "build": {
             "object": {
               "version": "string",

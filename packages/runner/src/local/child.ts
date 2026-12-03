@@ -238,6 +238,7 @@ export async function runLocalRunner(
   const description: RunnerDescription = {
     runnerId: runnerIdFromWire(message.config.runnerId),
     displayName: message.config.displayName,
+    builtIn: true,
     build: own,
     protocol: RUNNER_WIRE_VERSION,
     engines: message.config.engines,

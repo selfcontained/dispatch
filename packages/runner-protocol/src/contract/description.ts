@@ -34,6 +34,8 @@ export const selfUpdateCapability = object({
 export const runnerDescription = object({
   runnerId,
   displayName: string,
+  /** For labelling only. Behaviour is selected through capabilities. */
+  builtIn: optional(boolean),
   build,
   protocol: integer,
   engines: array(string),

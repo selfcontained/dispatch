@@ -243,6 +243,7 @@ describe("local runner child (real processes)", () => {
       {}
     );
     expect(runnerIdToWire(description.runnerId)).toBe("local");
+    expect(description.builtIn).toBe(true);
     expect(description.build).toEqual({ version: "0.0.0-test" });
     expect(description.capabilities).toEqual({
       repositoryPicker: true,

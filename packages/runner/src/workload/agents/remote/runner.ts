@@ -943,6 +943,7 @@ export async function runRemoteRunner(
                 return {
                   runnerId: runnerIdFromWire(runnerId),
                   displayName: runnerId,
+                  builtIn: false,
                   build: {
                     version: updateOptions.build.version,
                     ...(updateOptions.build.revision && {

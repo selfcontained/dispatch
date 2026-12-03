@@ -55,6 +55,7 @@ const runner = (
   status: Runner["status"] = "online"
 ): Runner => ({
   isDefault: true,
+  builtIn: false,
   capabilities: {
     revoke: true,
     rename: true,

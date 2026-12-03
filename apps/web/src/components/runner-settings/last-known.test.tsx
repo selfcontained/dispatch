@@ -51,6 +51,7 @@ const status = {
 /** The same runner, Local or enrolled: only its ID differs. */
 const runner = (id: string, online: boolean): Runner => ({
   isDefault: true,
+  builtIn: false,
   capabilities: {
     revoke: true,
     rename: true,

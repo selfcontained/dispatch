@@ -14,6 +14,7 @@ it("serializes the same public runner fields for every implementation", async ()
             status: "online",
             kind: "local",
             isDefault: true,
+            builtIn: true,
             updateMode: "with-dispatch",
             engineManagement: true,
             githubManagement: true,
@@ -30,6 +31,7 @@ it("serializes the same public runner fields for every implementation", async ()
             name: "Peer",
             status: "online",
             isDefault: false,
+            builtIn: false,
             engineManagement: true,
             githubManagement: true,
             actions: ["rename", "revoke"],
@@ -59,6 +61,9 @@ it("serializes the same public runner fields for every implementation", async ()
       ])
         expect(runner).not.toHaveProperty(key);
     }
+    expect(first.builtIn).toBe(true);
+    expect(second.builtIn).toBe(false);
+    expect(first.capabilities.revoke).toBe(false);
     expect(first.update.mode).toBe("with-dispatch");
   } finally {
     await app.close();
