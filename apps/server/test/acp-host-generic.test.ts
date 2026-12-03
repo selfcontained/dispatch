@@ -142,6 +142,51 @@ describe("generic agent host", () => {
     }
   });
 
+  it("measures the built-in host's first-welcome handshake on reattach", async () => {
+    const samples: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      let connectedAt = 0;
+      const client = new HostClient({
+        validSource: isPromptSource,
+        agentId: "session-1",
+        openSocket: async () => {
+          const socket = net.createConnection(
+            path.join(dir, HOST_FILES.socket)
+          );
+          await once(socket, "connect");
+          connectedAt = performance.now();
+          return socket;
+        },
+        logger: { info() {}, warn() {}, debug() {}, error() {} },
+        fromSeq: () => 0,
+        journalId: () => null,
+        onEvent() {},
+        onGone() {},
+        onWelcome() {
+          samples.push(performance.now() - connectedAt);
+        },
+      });
+      try {
+        await client.connect(10_000);
+      } finally {
+        client.close();
+      }
+    }
+    expect(samples).toHaveLength(10);
+    expect(samples.every((ms) => Number.isFinite(ms) && ms >= 0)).toBe(true);
+    samples.sort((a, b) => a - b);
+    const measurement = { median: samples[5], max: samples[9], samples };
+    if (process.env.HOST_HANDSHAKE_REPORT)
+      writeFileSync(
+        process.env.HOST_HANDSHAKE_REPORT,
+        JSON.stringify(measurement)
+      );
+    console.info(
+      "Built-in host welcome wait (ms):",
+      JSON.stringify(measurement)
+    );
+  });
+
   it("hands Dispatch no source it did not write", async () => {
     const entries: JournalEntry[] = [];
     const logger = {
@@ -153,7 +198,6 @@ describe("generic agent host", () => {
     const client = new HostClient({
       validSource: isPromptSource,
       agentId: "session-1",
-      remote: false,
       openSocket: async () => {
         const socket = net.createConnection(path.join(dir, HOST_FILES.socket));
         await once(socket, "connect");

@@ -1,3 +1,4 @@
+import { LEGACY_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
 import { firstPromptContext } from "./first-prompt.js";
@@ -397,6 +398,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         greeted.add(socket);
         send(socket, {
           type: "welcome",
+          sessionPolicy: launch.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY,
           ...hostIdentity,
           agentId,
           engine: launch.engine,
@@ -776,6 +778,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     // one that has not yet will get it in reply to its hello.
     send(client && greeted.has(client) ? client : null, {
       type: "welcome",
+      sessionPolicy: launch.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY,
       ...hostIdentity,
       agentId,
       engine: launch.engine,

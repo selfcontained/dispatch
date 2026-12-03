@@ -106,7 +106,17 @@ const backgroundWork = object({
   ),
 });
 
+export const hostSessionPolicy = object({
+  version: literal(1),
+  journalPrompts: boolean,
+  contiguousJournal: boolean,
+  replayBeforeInput: boolean,
+  recoverAcknowledgements: boolean,
+  validateFrames: boolean,
+});
+
 export const hostWelcome = object({
+  sessionPolicy: optional(hostSessionPolicy),
   type: literal("welcome"),
   engine: string,
   sessionId: string,

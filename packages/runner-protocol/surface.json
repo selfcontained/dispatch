@@ -550,6 +550,20 @@
           "union": [
             {
               "object": {
+                "sessionPolicy": {
+                  "optional": {
+                    "object": {
+                      "version": {
+                        "literal": [1]
+                      },
+                      "journalPrompts": "boolean",
+                      "contiguousJournal": "boolean",
+                      "replayBeforeInput": "boolean",
+                      "recoverAcknowledgements": "boolean",
+                      "validateFrames": "boolean"
+                    }
+                  }
+                },
                 "type": {
                   "literal": ["welcome"]
                 },

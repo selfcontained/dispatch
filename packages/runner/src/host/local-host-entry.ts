@@ -1,3 +1,4 @@
+import { LEGACY_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 /*
  * The agent host as the local runner child starts it: its entry point, its
  * launch file written from the launch request, and its ownership marker.
@@ -179,6 +180,7 @@ export async function writeLocalHostLaunch(
       },
     }
   );
+  launch.sessionPolicy = { ...LEGACY_HOST_SESSION_POLICY };
   if (request.pathPrefix)
     launch.pathPrefix = request.pathPrefix.map(displayPath);
   if (local) await mkdir(launch.env.DISPATCH_FILES_DIR!, { recursive: true });

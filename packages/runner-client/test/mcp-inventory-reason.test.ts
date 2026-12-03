@@ -12,7 +12,7 @@ it.each([false, true])(
       "claude",
       "codex",
     ] as const) {
-      const client = new HostClient({ remote } as never);
+      const client = new HostClient({} as never);
       Object.assign(client, {
         lastWelcome: { engine, running: true, mcpInventorySupported: false },
       });

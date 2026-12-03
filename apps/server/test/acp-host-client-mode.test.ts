@@ -1,3 +1,4 @@
+import { JOURNALED_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 /**
  * The host client's mode is negotiated from what the host advertises, never
@@ -59,6 +60,7 @@ function welcome(
     interruptSupported: true,
     ...(era === "current"
       ? {
+          sessionPolicy: { ...JOURNALED_HOST_SESSION_POLICY },
           promptReceiptSupported: true,
           quiesceSupported: true,
           replayCompleteSupported: true,
@@ -201,7 +203,6 @@ function client(
   const host = new HostClient({
     validSource: isPromptSource,
     agentId,
-    remote: true,
     openSocket,
     reconnectError: hostReconnectDisposition,
     onReady,
@@ -235,7 +236,7 @@ describe("host client mode, negotiated from the host", () => {
   for (const remote of [true, false]) {
     it(`a main-era host becomes ready once the replay reaches the welcome's journalSeq (remote: ${remote})`, async () => {
       const host = await fixtureHost("main", { seq: 3 });
-      const c = client(dial(host.socketPath), undefined, { remote });
+      const c = client(dial(host.socketPath), undefined, {});
       const w = await c.host.connect(2_000, undefined, true);
       expect(w.replayCompleteSupported).toBeUndefined();
       expect(c.events).toEqual([1, 2, 3]);
@@ -332,7 +333,7 @@ describe("host client mode, negotiated from the host", () => {
           markerDelayMs: 150,
           branchFields,
         });
-        const c = client(dial(host.socketPath), undefined, { remote });
+        const c = client(dial(host.socketPath), undefined, {});
         const w = await c.host.connect(2_000);
         expect(w.replayCompleteSupported).toBeUndefined();
         // Nothing to replay, but the host speaks the marker: not ready yet.
@@ -463,7 +464,6 @@ describe("byte-pinned main-era host adoption", () => {
       validSource: isPromptSource,
       agentId,
       logger,
-      remote: false,
       openSocket: async () => stream,
       fromSeq: () => 0,
       journalId: () => null,

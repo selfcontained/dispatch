@@ -67,15 +67,23 @@ function recordFixtureHostPid(dir: string) {
  * A host that answers every prompt with a turn that fails at once, its
  * ack and both turn events written to the socket in a single chunk.
  */
-async function fastFailingHost(): Promise<{
+async function fastFailingHost(
+  options: { welcomeDelayMs?: number; dropFirstHello?: boolean } = {}
+): Promise<{
   stateRoot: string;
   prompts: string[];
+  firstHello: Promise<void>;
 }> {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
   const dir = path.join(stateRoot, agentId);
   mkdirSync(dir, { recursive: true });
   recordFixtureHostPid(dir);
   const prompts: string[] = [];
+  let receivedHello!: () => void;
+  const firstHello = new Promise<void>((resolve) => {
+    receivedHello = resolve;
+  });
+  let dropped = false;
   let seq = 0;
   const event = (e: unknown): HostMessage =>
     ({
@@ -89,21 +97,30 @@ async function fastFailingHost(): Promise<{
     socket.on("data", (chunk) => {
       for (const message of decode(chunk)) {
         if (message.type === "hello") {
-          socket.write(
-            encodeMessage({
-              type: "welcome",
-              agentId,
-              engine: "claude",
-              sessionId: "sess",
-              resumed: false,
-              running: true,
-              turn: null,
-              journalSeq: seq,
-              ...(message.replayComplete && { journalId: "fixture-journal" }),
-            } satisfies HostMessage)
-          );
-          if (message.replayComplete)
-            socket.write(encodeMessage({ type: "replay_complete" }));
+          receivedHello();
+          if (options.dropFirstHello && !dropped) {
+            dropped = true;
+            socket.destroy();
+            continue;
+          }
+          setTimeout(() => {
+            if (socket.destroyed) return;
+            socket.write(
+              encodeMessage({
+                type: "welcome",
+                agentId,
+                engine: "claude",
+                sessionId: "sess",
+                resumed: false,
+                running: true,
+                turn: null,
+                journalSeq: seq,
+                ...(message.replayComplete && { journalId: "fixture-journal" }),
+              } satisfies HostMessage)
+            );
+            if (message.replayComplete)
+              socket.write(encodeMessage({ type: "replay_complete" }));
+          }, options.welcomeDelayMs ?? 0);
         } else if (message.type === "prompt") {
           prompts.push(message.text);
           socket.write(
@@ -138,10 +155,67 @@ async function fastFailingHost(): Promise<{
     server.close();
     rmSync(stateRoot, { recursive: true, force: true });
   });
-  return { stateRoot, prompts };
+  return { stateRoot, prompts, firstHello };
 }
 
 describe("AcpRuntime prompt queue", () => {
+  it.each([false, true])(
+    "queues input before a legacy welcome, preserving order (disconnect=%s)",
+    async (dropFirstHello) => {
+      const fixture = await fastFailingHost({
+        welcomeDelayMs: 40,
+        dropFirstHello,
+      });
+      const runtime = createAcpRuntime({
+        localRunner: localRunnerIn(fixture.stateRoot),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
+      });
+      const attaching = runtime.attach(agentId);
+      await fixture.firstHello;
+      const one = runtime.prompt(agentId, "one", { userMessage: true });
+      const two = runtime.prompt(agentId, "two", { userMessage: false });
+      expect(fixture.prompts).toEqual([]);
+      await expect(attaching).resolves.toBe(true);
+      await Promise.all([one.accepted, one.settled, two.accepted, two.settled]);
+      expect(fixture.prompts).toEqual(["one", "two"]);
+      runtime.disownRunnerHost?.(agentId);
+    }
+  );
+
+  it("reattaches to a still-running legacy host after replacing the server runtime", async () => {
+    const fixture = await fastFailingHost();
+    const makeRuntime = () =>
+      createAcpRuntime({
+        localRunner: localRunnerIn(fixture.stateRoot),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
+      });
+    const first = makeRuntime();
+    expect(await first.attach(agentId)).toBe(true);
+    const before = first.prompt(agentId, "before restart");
+    await Promise.all([before.accepted, before.settled]);
+    first.disownRunnerHost?.(agentId);
+    const second = makeRuntime();
+    expect(await second.attach(agentId)).toBe(true);
+    const after = second.prompt(agentId, "after restart");
+    await Promise.all([after.accepted, after.settled]);
+    expect(fixture.prompts).toEqual(["before restart", "after restart"]);
+    second.disownRunnerHost?.(agentId);
+  });
+
   it("attaches a surviving remote host on the first prompt after service startup", async () => {
     const { stateRoot, prompts } = await fastFailingHost();
     const placement = "test-runner";

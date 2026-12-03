@@ -1,3 +1,8 @@
+import { hostSessionPolicy } from "@dispatch/runner-protocol/contract";
+import {
+  LEGACY_HOST_SESSION_POLICY,
+  type HostSessionPolicy,
+} from "@dispatch/runner-protocol/host";
 import type {
   BackgroundSnapshot,
   McpInventoryResult as AgentMcpInventoryResponse,
@@ -104,13 +109,6 @@ export type HostClientDeps = {
   agentId: string;
   /** The caller validates its own opaque prompt metadata on receipt. */
   validSource: (value: unknown) => boolean;
-  /**
-   * The channel goes through a runner's wire: validate frames strictly, name
-   * the journal on prompts, use the runner's wording for a lost connection.
-   * It does not choose the readiness rule, which comes from the host's own
-   * welcome (see `isReady`).
-   */
-  remote: boolean;
   openSocket: () => Promise<Duplex>;
   reconnectError?: (error: unknown) => "retry" | "gone" | undefined;
   onReady?: () => void;
@@ -206,6 +204,10 @@ export class HostClient {
   >();
 
   constructor(private readonly deps: HostClientDeps) {}
+
+  get sessionPolicy(): Readonly<HostSessionPolicy> {
+    return this.lastWelcome?.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY;
+  }
 
   get welcome(): HostWelcome | null {
     return this.lastWelcome;
@@ -346,7 +348,17 @@ export class HostClient {
       for (const message of decode(chunk)) {
         if (socket.destroyed || this.socket !== socket) break;
         if (
-          this.deps.remote &&
+          message.type === "welcome" &&
+          message.sessionPolicy !== undefined &&
+          !hostSessionPolicy.check(message.sessionPolicy)
+        ) {
+          socket.destroy();
+          break;
+        }
+        if (
+          (message.type === "welcome"
+            ? message.sessionPolicy?.validateFrames
+            : this.sessionPolicy.validateFrames) &&
           ((message.type === "welcome" &&
             (message.agentId !== this.deps.agentId || !message.journalId)) ||
             (message.type === "event" &&
@@ -375,7 +387,7 @@ export class HostClient {
       // Only operations pending at the update disconnect get this exception
       // to the normal ambiguous-loss policy. An incomplete attach leaves
       // the original recovery waiting for a complete journal replay.
-      const deadline = this.deps.remote
+      const deadline = this.sessionPolicy.recoverAcknowledgements
         ? this.deps.updateDeadline?.()
         : undefined;
       const recovery =
@@ -387,7 +399,7 @@ export class HostClient {
           : undefined;
       this.failPending(
         new Error(
-          this.deps.remote
+          this.sessionPolicy.recoverAcknowledgements
             ? UNKNOWN_EXECUTION
             : "the agent host connection closed"
         ),
@@ -788,14 +800,14 @@ export class HostClient {
     images?: PromptImage[],
     mayReplay?: () => boolean
   ): Promise<"accepted" | "deferred"> {
-    const journalId = this.deps.remote
+    const journalId = this.sessionPolicy.journalPrompts
       ? this.lastWelcome?.journalId
       : undefined;
     const command = {
       type: "prompt" as const,
       id,
       text,
-      ...(this.deps.remote ? { journalId } : {}),
+      ...(this.sessionPolicy.journalPrompts ? { journalId } : {}),
       ...(source ? { source } : {}),
       ...(images?.length ? { images } : {}),
     };
@@ -995,23 +1007,29 @@ export class HostClient {
    * host's welcome, never from placement.
    */
   acceptsJournalSequence(previous: number, next: number) {
-    return !this.deps.remote || next === previous + 1;
+    return !this.sessionPolicy.contiguousJournal || next === previous + 1;
   }
 
   canDeliverInput() {
-    return this.isReady() || (!this.deps.remote && this.isConnected());
+    return (
+      !!this.lastWelcome &&
+      (this.isReady() ||
+        (!this.sessionPolicy.replayBeforeInput && this.isConnected()))
+    );
   }
 
   canReuseAttachment() {
-    return !this.deps.remote || this.isReady();
-  }
-
-  canQueueDuringAttach(pending: boolean) {
-    return !this.deps.remote || !pending;
+    return (
+      !!this.lastWelcome &&
+      this.isConnected() &&
+      (!this.sessionPolicy.replayBeforeInput || this.isReady())
+    );
   }
 
   nativeWelcome() {
-    return !this.deps.remote && this.isConnected() ? this.welcome : null;
+    return !this.sessionPolicy.replayBeforeInput && this.isConnected()
+      ? this.welcome
+      : null;
   }
 
   isReady(): boolean {

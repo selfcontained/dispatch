@@ -174,12 +174,43 @@ import type { RemoteLaunch } from "./execution.js";
  * host takes no arguments beyond the directory. Mode 0600: it carries the
  * MCP token and the system prompt.
  */
+/** Versioned requirements of a host's session protocol, independent of its address. */
+export type HostSessionPolicy = {
+  version: 1;
+  journalPrompts: boolean;
+  contiguousJournal: boolean;
+  replayBeforeInput: boolean;
+  recoverAcknowledgements: boolean;
+  validateFrames: boolean;
+};
+
+/** Hosts without a policy handshake retain main-release session semantics. */
+export const LEGACY_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
+  version: 1,
+  journalPrompts: false,
+  contiguousJournal: false,
+  replayBeforeInput: false,
+  recoverAcknowledgements: false,
+  validateFrames: false,
+};
+
+/** The supervised, journaled session contract; all requirements are explicit. */
+export const JOURNALED_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
+  version: 1,
+  journalPrompts: true,
+  contiguousJournal: true,
+  replayBeforeInput: true,
+  recoverAcknowledgements: true,
+  validateFrames: true,
+};
+
 export type HostLaunch = Omit<RemoteLaunch, "firstText"> & {
   /** Persisted main-era launch.json field. */
   personaContext?: string | null;
   cwd: string;
   /** A supervised runner samples the lifetime of active turns. */
   reportTurnActivity?: boolean;
+  sessionPolicy?: HostSessionPolicy;
   hostInstanceId?: string;
   bins: EngineBins;
   /** Environment the engine child gets on top of the host's own. */
@@ -253,6 +284,7 @@ export function parseClientMessage(value: unknown): ClientMessage | null {
 type HostBuild = { version: string; revision: string | null };
 
 type Welcome = HostWelcome & {
+  sessionPolicy?: HostSessionPolicy;
   hostBuild?: HostBuild;
   promptReceiptSupported?: true;
   quiesceSupported?: true;

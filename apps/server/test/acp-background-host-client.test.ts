@@ -5,7 +5,6 @@ function fixture(supported = true) {
   const client = new HostClient({
     validSource: isPromptSource,
     agentId: "a",
-    remote: false,
     openSocket: async () => {
       throw new Error("unused");
     },

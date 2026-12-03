@@ -1101,7 +1101,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     if (replaced?.forced && replaced.restarting) replaced.entry = entry;
     entry.client = createHostSessionClient({
       agentId,
-      remote: Boolean(placement),
       openSocket: async () => {
         if (placement) await entry.events;
         // No await before the request: it goes over exactly this connection.
@@ -1169,6 +1168,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         entry.conversation = welcome.turn?.source?.conversation;
         entry.commands = welcome.commands;
         if (welcome.configOptions) entry.configOptions = welcome.configOptions;
+        // Input held before negotiation can flow under this host's policy now.
+        void pump(agentId, entry);
       },
       onGone: (reason) => {
         if (live.get(agentId) !== entry) return;
@@ -1204,6 +1205,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     } catch (err) {
       live.delete(agentId);
       entry.client.close();
+      failWaiting(entry, err instanceof Error ? err : new Error(String(err)));
       throw err;
     }
     return entry;
@@ -1864,20 +1866,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
           source,
           opts
         );
-      if (entry && entry.client.canQueueDuringAttach(Boolean(pending)))
-        return enqueuePrompt(entry, agentId, text, source, opts);
+      if (entry) return enqueuePrompt(entry, agentId, text, source, opts);
 
       // Dispatch may finish starting while an already running remote host is
       // still reconnecting. Attach before the first send, sharing any replay
       // already under way. This path never retries a submitted prompt.
       const delivery = (async () => {
         const placement = deps.remote ? await placementOf(agentId) : null;
-        if (!deps.remote || !placement)
-          throw new Error(
-            "The agent is not running; the prompt cannot be delivered."
-          );
         // Across a held update the runner may be between supervisors.
-        if (!pending) await deps.holds?.wait(placement);
+        if (!pending && placement) await deps.holds?.wait(placement);
         const host = await (pending ?? connect(agentId, ATTACH_TIMEOUT_MS));
         if (live.get(agentId) !== host)
           throw new Error(
@@ -2141,7 +2138,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       if (runtime.isBusy(agentId)) return false;
       const client = createHostSessionClient({
         agentId,
-        remote: false,
         openSocket: async () => {
           const { channel } = await requestSession(null, {
             kind: "attach",
