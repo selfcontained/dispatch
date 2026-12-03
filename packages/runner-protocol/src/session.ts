@@ -10,6 +10,8 @@ export type ReplayHello = {
 };
 
 export type HostWelcome = {
+  /** Absent only on a host binary predating the strict journal protocol. */
+  sessionProtocolVersion?: 1 | 2;
   type: "welcome";
   agentId: string;
   engine: RunnerEngine;

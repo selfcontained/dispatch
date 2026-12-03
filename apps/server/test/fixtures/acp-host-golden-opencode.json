@@ -82,7 +82,7 @@
           },
           {
             "type": "text",
-            "text": "first prompt ✓"
+            "text": "first prompt \u2713"
           }
         ]
       }
@@ -117,7 +117,7 @@
   ],
   "turnStarts": [
     {
-      "text": "first prompt ✓",
+      "text": "first prompt \u2713",
       "source": {
         "source": "chat",
         "chatMessageId": "msg_first",
@@ -141,6 +141,7 @@
     "journal.jsonl",
     "launch.json",
     "node-ca.pem",
+    "prompt-receipts.jsonl",
     "session.json"
   ],
   "contents": {
@@ -160,7 +161,7 @@
       "model": null,
       "effort": null,
       "fullAccess": true,
-      "systemPrompt": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed.",
+      "systemPrompt": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed.",
       "personaContext": "Persona: review only the parent's diff.",
       "mcp": {
         "url": "http://127.0.0.1:1/api/mcp/agt_golden",
@@ -174,17 +175,8 @@
         "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\"]}"
       },
       "pathPrefix": ["/opt/golden/prefix-bin"],
-      "resumeSessionId": null,
-      "sessionPolicy": {
-        "version": 1,
-        "durableProjectionRequired": false,
-        "journalPrompts": false,
-        "contiguousJournal": false,
-        "replayBeforeInput": false,
-        "recoverAcknowledgements": false,
-        "validateFrames": false
-      }
+      "resumeSessionId": null
     },
-    "dispatch-instructions.md": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed."
+    "dispatch-instructions.md": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed."
   }
 }

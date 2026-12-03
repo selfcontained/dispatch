@@ -1,6 +1,6 @@
-import { hostSessionPolicy } from "@dispatch/runner-protocol/contract";
 import {
   LEGACY_HOST_SESSION_POLICY,
+  STRICT_HOST_SESSION_POLICY,
   type HostSessionPolicy,
 } from "@dispatch/runner-protocol/host";
 import type {
@@ -206,7 +206,9 @@ export class HostClient {
   constructor(private readonly deps: HostClientDeps) {}
 
   get sessionPolicy(): Readonly<HostSessionPolicy> {
-    return this.lastWelcome?.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY;
+    return this.lastWelcome?.sessionProtocolVersion === 2
+      ? STRICT_HOST_SESSION_POLICY
+      : LEGACY_HOST_SESSION_POLICY;
   }
 
   get welcome(): HostWelcome | null {
@@ -349,15 +351,22 @@ export class HostClient {
         if (socket.destroyed || this.socket !== socket) break;
         if (
           message.type === "welcome" &&
-          message.sessionPolicy !== undefined &&
-          !hostSessionPolicy.check(message.sessionPolicy)
+          message.sessionProtocolVersion !== undefined &&
+          message.sessionProtocolVersion !== 1 &&
+          message.sessionProtocolVersion !== 2
         ) {
+          socket.destroy();
+          break;
+        }
+        // Legacy hosts may broadcast before hello: reconnect without advancing
+        // the saved cursor, then obtain the complete ordered replay suffix.
+        if (message.type === "event" && !this.lastWelcome) {
           socket.destroy();
           break;
         }
         if (
           (message.type === "welcome"
-            ? message.sessionPolicy?.validateFrames
+            ? message.sessionProtocolVersion === 2
             : this.sessionPolicy.validateFrames) &&
           ((message.type === "welcome" &&
             (message.agentId !== this.deps.agentId || !message.journalId)) ||
@@ -1026,10 +1035,8 @@ export class HostClient {
     );
   }
 
-  nativeWelcome() {
-    return !this.sessionPolicy.replayBeforeInput && this.isConnected()
-      ? this.welcome
-      : null;
+  attachedWelcome() {
+    return this.canReuseAttachment() ? this.welcome : null;
   }
 
   isReady(): boolean {

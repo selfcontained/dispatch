@@ -1,4 +1,3 @@
-import { JOURNALED_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import type { CheckoutCommand } from "@dispatch/runner-protocol";
 import { randomUUID } from "node:crypto";
 import { closeSync, readFileSync, constants, type Stats } from "node:fs";
@@ -901,7 +900,6 @@ export async function createSessionSupervisor(
         bins: config.resolveBins
           ? await config.resolveBins(launchOptions.engine)
           : config.bins,
-        reportTurnActivity: true,
         hostInstanceId: hostIdentity.hostInstanceId,
       },
       {
@@ -925,7 +923,6 @@ export async function createSessionSupervisor(
         },
       }
     );
-    launch.sessionPolicy = { ...JOURNALED_HOST_SESSION_POLICY };
     if (firstText && launch.personaContext !== firstText)
       await chown(
         hostFile(dir, "personaContext"),

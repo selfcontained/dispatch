@@ -1,4 +1,3 @@
-import { JOURNALED_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 /**
  * The host client's mode is negotiated from what the host advertises, never
@@ -60,7 +59,7 @@ function welcome(
     interruptSupported: true,
     ...(era === "current"
       ? {
-          sessionPolicy: { ...JOURNALED_HOST_SESSION_POLICY },
+          sessionProtocolVersion: 2,
           promptReceiptSupported: true,
           quiesceSupported: true,
           replayCompleteSupported: true,

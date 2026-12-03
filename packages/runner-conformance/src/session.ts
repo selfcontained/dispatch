@@ -4,7 +4,6 @@ import {
   RunnerCallError,
   clientMessage,
   hostMessage,
-  hostSessionPolicy,
   type CallerChannel,
   type Infer,
   type Req,
@@ -102,12 +101,8 @@ export async function replay(
     !welcome.replayCompleteSupported
   )
     throw new Error("Expected a host welcome with replay completion support.");
-  if (!hostSessionPolicy.check(welcome.sessionPolicy))
-    throw new Error("Expected a versioned host session policy.");
-  if (welcome.sessionPolicy.journalPrompts && !welcome.journalId)
-    throw new Error(
-      "A journaled-prompt host must advertise its journal identity."
-    );
+  if (welcome.sessionProtocolVersion !== 2)
+    throw new Error("Expected current strict host session protocol v2.");
   if (journalId !== undefined && welcome.journalId !== journalId)
     throw new Error("The journal changed on reconnect.");
   const events = frames.filter(

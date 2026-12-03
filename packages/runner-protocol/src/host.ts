@@ -176,7 +176,7 @@ import type { RemoteLaunch } from "./execution.js";
  */
 /** Versioned requirements of a host's session protocol, independent of its address. */
 export type HostSessionPolicy = {
-  version: 1;
+  version: 1 | 2;
   durableProjectionRequired: boolean;
   journalPrompts: boolean;
   contiguousJournal: boolean;
@@ -196,9 +196,10 @@ export const LEGACY_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
   validateFrames: false,
 };
 
-/** The supervised, journaled session contract; all requirements are explicit. */
-export const JOURNALED_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
-  version: 1,
+/** Every current host implements protocol v2, independent of its transport. */
+export const HOST_SESSION_PROTOCOL_VERSION = 2 as const;
+export const STRICT_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
+  version: 2,
   durableProjectionRequired: true,
   journalPrompts: true,
   contiguousJournal: true,
@@ -211,9 +212,6 @@ export type HostLaunch = Omit<RemoteLaunch, "firstText"> & {
   /** Persisted main-era launch.json field. */
   personaContext?: string | null;
   cwd: string;
-  /** A supervised runner samples the lifetime of active turns. */
-  reportTurnActivity?: boolean;
-  sessionPolicy?: HostSessionPolicy;
   hostInstanceId?: string;
   bins: EngineBins;
   /** Environment the engine child gets on top of the host's own. */
@@ -287,7 +285,6 @@ export function parseClientMessage(value: unknown): ClientMessage | null {
 type HostBuild = { version: string; revision: string | null };
 
 type Welcome = HostWelcome & {
-  sessionPolicy?: HostSessionPolicy;
   hostBuild?: HostBuild;
   promptReceiptSupported?: true;
   quiesceSupported?: true;

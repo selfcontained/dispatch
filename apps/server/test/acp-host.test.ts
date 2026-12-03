@@ -1,4 +1,3 @@
-import { JOURNALED_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
 import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
@@ -1764,7 +1763,6 @@ mock.module("node:fs/promises", () => ({
     const folder = mkdtempSync(path.join(cwd, "update-"));
     const id = "agt_update_ack";
     const input = launchFor(id, folder);
-    input.sessionPolicy = { ...JOURNALED_HOST_SESSION_POLICY };
     input.fullAccess = false;
     const hostAdapter = adapter ?? {
       bin: "bun",
@@ -2332,8 +2330,9 @@ mock.module("node:fs/promises", () => ({
     const welcome = first.messages.find(
       (message) => message.type === "welcome"
     )!;
-    expect(welcome.hostBuild).toBeUndefined();
-    expect(welcome.hostInstanceId).toBeUndefined();
+    expect(welcome.sessionProtocolVersion).toBe(2);
+    expect(welcome.hostBuild).toMatchObject({ version: expect.any(String) });
+    expect(welcome.hostInstanceId).toMatch(/^[0-9a-f-]{36}$/);
     // A prompt's source is the caller's opaque metadata (as on main); only
     // the wire shape is the host's to reject.
     for (const [id, fields] of [

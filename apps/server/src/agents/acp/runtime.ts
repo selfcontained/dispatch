@@ -2111,7 +2111,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       const entry = live.get(agentId);
       const welcome =
         process.processState === "live"
-          ? (entry?.client.nativeWelcome() ?? null)
+          ? (entry?.client.attachedWelcome() ?? null)
           : null;
       return {
         ...process,

@@ -121,7 +121,6 @@ export function mainLocalHosts(agentStateRoot: string) {
       env: input.env,
       pathPrefix: input.pathPrefix,
       resumeSessionId: input.resumeSessionId,
-      ...(input.sessionPolicy && { sessionPolicy: input.sessionPolicy }),
     };
     await writeFile(hostFile(dir, "launch"), JSON.stringify(launch, null, 2), {
       mode: 0o600,

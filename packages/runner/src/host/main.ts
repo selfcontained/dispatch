@@ -1,4 +1,4 @@
-import { LEGACY_HOST_SESSION_POLICY } from "@dispatch/runner-protocol/host";
+import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
 import { firstPromptContext } from "./first-prompt.js";
@@ -190,9 +190,12 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     await readFile(hostFile(stateDir, "launch"), "utf8")
   ) as HostLaunch;
   const { agentId } = launch;
-  const hostIdentity = isHostInstanceId(launch.hostInstanceId)
-    ? { hostInstanceId: launch.hostInstanceId, hostBuild: options.build }
-    : undefined;
+  const hostIdentity = {
+    hostInstanceId: isHostInstanceId(launch.hostInstanceId)
+      ? launch.hostInstanceId
+      : randomUUID(),
+    hostBuild: options.build,
+  };
   await writeFile(hostFile(stateDir, "pid"), `${process.pid}\n`);
   const journal = new Journal(
     hostFile(stateDir, "journal"),
@@ -306,10 +309,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       running = false;
       openTurn = null;
     }
-    if (
-      launch.reportTurnActivity &&
-      (event.type === "turn" || event.type === "exit")
-    ) {
+    if (event.type === "turn" || event.type === "exit") {
       const marker = hostFile(stateDir, "turnActive");
       try {
         if (openTurn) writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
@@ -318,7 +318,8 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         // Telemetry must never interrupt event delivery.
       }
     }
-    send(client, { type: "event", ...entry });
+    if (client && greeted.has(client))
+      send(client, { type: "event", ...entry });
     if (event.type === "exit" && !shuttingDown) {
       // The engine died on its own. Give the server a moment to read the
       // exit event, then go: a host with no engine has nothing to serve,
@@ -352,8 +353,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     };
     // Runner inventory connects only to read kernel peer credentials.
     // Keep the existing client until the new connection sends a command.
-    let claimed = !hostIdentity;
-    if (claimed) claim();
+    let claimed = false;
     const rejectCommand = (id?: string) =>
       send(socket, { type: "error", id, message: "Invalid host command." });
     const decode = ndjsonDecoder<unknown>(() => rejectCommand());
@@ -398,7 +398,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         greeted.add(socket);
         send(socket, {
           type: "welcome",
-          sessionPolicy: launch.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY,
+          sessionProtocolVersion: HOST_SESSION_PROTOCOL_VERSION,
           ...hostIdentity,
           agentId,
           engine: launch.engine,
@@ -536,9 +536,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
             message.images
           );
         };
-        const pending = hostIdentity
-          ? Promise.resolve().then(submit)
-          : submit();
+        const pending = Promise.resolve().then(submit);
         void pending
           .catch((err) => {
             logger.warn({ err: String(err) }, "host: turn failed");
@@ -778,7 +776,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     // one that has not yet will get it in reply to its hello.
     send(client && greeted.has(client) ? client : null, {
       type: "welcome",
-      sessionPolicy: launch.sessionPolicy ?? LEGACY_HOST_SESSION_POLICY,
+      sessionProtocolVersion: HOST_SESSION_PROTOCOL_VERSION,
       ...hostIdentity,
       agentId,
       engine: launch.engine,
