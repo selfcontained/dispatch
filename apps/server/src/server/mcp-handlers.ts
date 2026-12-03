@@ -72,17 +72,17 @@ import {
   savedLaunchTarget,
   targetPlacement,
   sessionLaunchTarget,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 import { resolvePersona } from "../personas/resolve.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import {
   PROJECT_IDENTITY_SQL,
   SESSION_REPOSITORY_SQL,
   projectIdentities,
   repositoryKey,
   type ProjectIdentity,
-} from "../runners/repository-identity.js";
+} from "../runners/host.js";
 import { createPersonaHandlers } from "./mcp-persona-handlers.js";
 import {
   activatePersonality,

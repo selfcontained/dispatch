@@ -4,8 +4,8 @@ import { displayPath, pathFromWire } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import type { DefaultBranchFilesReply } from "@dispatch/runner-protocol";
 import {
   loadPersonas,

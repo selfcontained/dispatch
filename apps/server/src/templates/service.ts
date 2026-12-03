@@ -1,15 +1,12 @@
-import {
-  defaultRunnerId,
-  defaultRunnerPlacement,
-} from "../runners/placement.js";
+import { defaultRunnerId, defaultRunnerPlacement } from "../runners/host.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
-import { runnerIdForPlacement } from "../runners/placement.js";
+import { runnerIdForPlacement } from "../runners/host.js";
 import {
   resolveSavedTarget,
   savedLaunchTarget,
   storedLocation,
   targetPlacement,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { ProjectStore } from "../projects/store.js";

@@ -25,7 +25,7 @@ import {
   readAgentIcon,
 } from "../src/agents/checkout-icon.js";
 import { sessionRunner } from "./helpers/checkout-runner.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { detectRepoIcon } from "../../../packages/runner/src/workload/shared/repo-icon.js";
 
 let dir: string;

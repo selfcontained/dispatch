@@ -1,6 +1,6 @@
 import { enrolledWorkspace } from "../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
 import { enrolledSessions } from "../../../packages/runner/src/workload/agents/remote/session-operations.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -36,7 +36,7 @@ import {
 import {
   issueAuthority,
   issueServer,
-} from "../src/agents/remote/certificate-authority.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import { createAgentMcpToken, validateAgentMcpToken } from "../src/auth.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { assertAccessCeiling } from "../src/shared/access-ceiling.js";

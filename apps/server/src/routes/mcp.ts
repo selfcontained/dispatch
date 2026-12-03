@@ -1,13 +1,13 @@
-import { supportsDirectory } from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
-import { runnerIdForPlacement } from "../runners/placement.js";
+import { supportsDirectory } from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
+import { runnerIdForPlacement } from "../runners/host.js";
 import {
   readStoredModelCatalog,
   selectableAgentModels,
 } from "../shared/agent-models.js";
 import { createRiskReader } from "../shared/mcp/pull-request-risk-tools.js";
 import type { PullRequestRefresher } from "../agents/pull-request-refresher.js";
-import { unavailableEngineCalls } from "../runners/engine-calls.js";
+import { unavailableEngineCalls } from "../runners/host.js";
 import { createRunnerUsage } from "../agents/codex-reset.js";
 import type { RedeemCodexReset } from "../agents/codex-reset.js";
 import type { ScheduledMessageService } from "../scheduled-messages/service.js";
@@ -30,7 +30,7 @@ import {
   repositoryKey,
   SESSION_REPOSITORY_SQL,
   type ProjectIdentity,
-} from "../runners/repository-identity.js";
+} from "../runners/host.js";
 import {
   defaultSavedTarget,
   requestedRunnerPlacement,
@@ -38,7 +38,7 @@ import {
   targetPlacement,
   sessionLaunchTarget,
   type SavedTarget,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 import * as telemetry from "../agents/telemetry.js";
 import type { LoginLinkStore } from "../auth.js";
 import type { BrainStore } from "../brain/store.js";

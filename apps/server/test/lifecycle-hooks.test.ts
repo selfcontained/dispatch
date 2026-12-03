@@ -30,12 +30,12 @@ import {
 
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook as runHook } from "../src/agents/lifecycle-hooks.js";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 
 vi.mock("node:child_process", async (load) => {
   const child = await load<typeof import("node:child_process")>();

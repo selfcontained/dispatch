@@ -1,5 +1,5 @@
-import { runnerDirectory } from "../src/runners/directory.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
@@ -24,21 +24,21 @@ import {
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
 import { wireFrames } from "@dispatch/runner-client/v1/node";
-import { RunnerRegistry } from "../src/runners/registrations.js";
+import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
 import {
   advertisedHost,
   RemoteRunnerService,
   RunnerRequestError,
   RunnerUnavailable,
   RunnerRevoked,
-} from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,
   issueClient,
   issueServer,
   runnerPublicKey,
-} from "../src/agents/remote/certificate-authority.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const HOST = "127.0.0.1";

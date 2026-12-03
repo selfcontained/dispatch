@@ -33,7 +33,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import type { RemoteRunnerService } from "./enrolled/service.js";
 import { LOCAL_RUNNER_ID } from "./placement.js";
-import { typedTerminal } from "../terminal/typed.js";
+import { typedTerminal } from "../terminal.js";
 import { createLocalCheckoutRunner, type CheckoutSession } from "./local.js";
 export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";

@@ -1,5 +1,5 @@
-import { supportsDirectory } from "../../runners/directory.js";
-import { requestedRunnerPlacement } from "../../runners/saved-location.js";
+import { supportsDirectory } from "../../runners/host.js";
+import { requestedRunnerPlacement } from "../../runners/host.js";
 import { admitLaunch } from "../../agents/launch-admission.js";
 
 import { isCheckoutStateId } from "@dispatch/runner-protocol";

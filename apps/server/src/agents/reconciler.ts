@@ -1,12 +1,12 @@
-import { runnerIdForPlacement } from "../runners/placement.js";
+import { runnerIdForPlacement } from "../runners/host.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 
 import type { DiagnosticsRecorder } from "../diagnostics.js";
 
 import { sessionToWire } from "@dispatch/runner-protocol/contract";
-import { placementFromRow } from "../runners/placement.js";
-import { RunnerRevoked } from "../runners/management.js";
+import { placementFromRow } from "../runners/host.js";
+import { RunnerRevoked } from "../runners/host.js";
 import type { AgentRuntime } from "./runtime.js";
 import type { AgentRecord, AgentStatus } from "./types.js";
 

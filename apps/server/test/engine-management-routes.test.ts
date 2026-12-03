@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
-import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
 class EngineManager extends ActualEngineManager {
@@ -18,13 +18,13 @@ class EngineManager extends ActualEngineManager {
     });
   }
 }
-import type { EngineCalls } from "../src/runners/local.js";
+import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
 import type { AgentRecord } from "@dispatch/shared";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { agentForClient } from "../src/server/agent-client-view.js";
 
 function fakeEngines(): EngineCalls {

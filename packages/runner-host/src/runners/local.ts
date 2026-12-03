@@ -24,7 +24,7 @@ import {
 } from "@dispatch/runner-client/launcher";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 export { operationChannel } from "@dispatch/runner-client/session";
-import { childProcessEnv } from "../shared/process/child-environment.js";
+import { childProcessEnv } from "@dispatch/runner-utils/shared/process/child-environment";
 import { LOCAL_RUNNER_ID } from "./placement.js";
 import {
   createLocalCheckoutRunner as createLocalCheckoutClient,

@@ -1,4 +1,4 @@
-import { runnerIdForPlacement } from "../../runners/placement.js";
+import { runnerIdForPlacement } from "../../runners/host.js";
 import type { FastifyInstance } from "fastify";
 import type { AgentRouteDeps } from "./shared.js";
 

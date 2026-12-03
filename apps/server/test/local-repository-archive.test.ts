@@ -11,7 +11,7 @@ import {
   readAgentView,
   inspectAgentCheckout,
 } from "./helpers/checkout-runner.js";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
@@ -38,8 +38,8 @@ import {
 } from "./helpers/archive.js";
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
-import { controllerPlacement } from "../src/runners/placement.js";
-import { bindingFromRow } from "../src/runners/local-bindings.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 

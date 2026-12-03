@@ -5,7 +5,7 @@ import {
   agentComparisonBase,
   type ComparisonBaseAgent,
 } from "./effective-base.js";
-import { sessionFolderLocation } from "../runners/saved-location.js";
+import { sessionFolderLocation } from "../runners/host.js";
 import { recordedDiffDirectory } from "./workspace-target.js";
 
 export type DiffStatsAgent = ComparisonBaseAgent;

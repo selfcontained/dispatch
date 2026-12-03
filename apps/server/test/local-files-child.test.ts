@@ -35,8 +35,8 @@ import {
   sessionFilesWorkload,
   workspaceWorkload,
 } from "./helpers/checkout-workload.js";
-import { createLocalCheckoutRunner } from "../src/runners/local.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
 
 const description = {

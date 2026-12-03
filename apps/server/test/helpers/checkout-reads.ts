@@ -4,7 +4,7 @@ import {
   runnerDirectory,
   type CheckoutCommandRunners,
   type RunnerDirectoryPorts,
-} from "../../src/runners/directory.js";
+} from "../../../../packages/runner-host/src/runners/directory.js";
 export * from "../../src/agents/checkout-runner.js";
 type FixtureRunners =
   | CheckoutCommandRunners

@@ -9,7 +9,7 @@ import {
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 import type { Pool } from "pg";
 import type { AgentRecord } from "@dispatch/shared";
 import { getDirectoryIconPath } from "../shared/directory-icon-cache.js";
@@ -18,7 +18,7 @@ import {
   identityKey,
   SESSION_REPOSITORY_SQL,
   sessionRepositoryKey,
-} from "../runners/repository-identity.js";
+} from "../runners/host.js";
 import { sessionRunner, type CheckoutReadRunners } from "./checkout-runner.js";
 
 type ReadAgent = Parameters<typeof sessionRunner>[1];

@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../../src/runners/placement.js";
+import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
 import {
   enrolledTarget,
   seedEnrolledProject,
@@ -29,7 +29,7 @@ import {
   vi,
 } from "vitest";
 
-import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
+import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
@@ -71,9 +71,9 @@ type Manager = InstanceType<typeof AgentManager>;
 const { deleteAgentDirect } = await import("../helpers/archive.js");
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { RunnerUpdateFenced } =
-  await import("../../src/runners/enrolled/service.js");
+  await import("../../../../packages/runner-host/src/runners/enrolled/service.js");
 const { RunnerUpdateHolds, fileRunnerHoldStore } =
-  await import("../../src/agents/remote/update-hold.js");
+  await import("../../../../packages/runner-host/src/agents/remote/update-hold.js");
 
 const noopLogger = {
   info: () => {},

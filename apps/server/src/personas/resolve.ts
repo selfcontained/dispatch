@@ -1,5 +1,5 @@
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
-import { RunnerCapabilityUnavailable } from "../runners/errors.js";
+import { RunnerCapabilityUnavailable } from "../runners/host.js";
 import { readAgentCheckoutFile } from "../server/mcp-checkout.js";
 import { personaCheckoutRoot, type PersonaScope } from "./persona-scope.js";
 import { PERSONA_DIRS } from "./paths.js";

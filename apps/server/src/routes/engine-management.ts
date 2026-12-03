@@ -1,4 +1,4 @@
-import { engineScopeForRunner } from "../runners/placement.js";
+import { engineScopeForRunner } from "../runners/host.js";
 import { PLUGIN_AGENT_TYPES } from "../shared/agent-types.js";
 import {
   ENGINE_INSTALL_COMMANDS,
@@ -8,10 +8,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import * as z from "zod/v4";
 
-import {
-  EngineManager,
-  type EngineScope,
-} from "../agents/remote/engine-manager.js";
+import { EngineManager, type EngineScope } from "../runners/host.js";
 
 const scopeSchema = z
   .object({ runnerId: z.string().min(1).max(128) })

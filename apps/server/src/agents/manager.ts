@@ -13,14 +13,14 @@ import {
   checkoutRunners,
   runnerDirectory,
   supportsDirectory,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 
 import {
   defaultRunnerPlacement,
   isOnRunner,
   placementFromRow,
   runnerIdForPlacement,
-} from "../runners/placement.js";
+} from "../runners/host.js";
 import { requestCheckoutCommand } from "./checkout-commands.js";
 import { REPO_TOOL_MANIFEST_PATH } from "../shared/mcp/repo-tools.js";
 import { isPromptImageMimeType } from "./acp/prompt-source.js";
@@ -113,7 +113,7 @@ import {
   shouldSuggestSessionRename,
 } from "./launch-guidance.js";
 import type { TerminalBackend } from "../terminal/manager.js";
-import { terminalBackendFor } from "../runners/directory.js";
+import { terminalBackendFor } from "../runners/host.js";
 import {
   prepareLocalWorkspace,
   resumeLocalWorkspace,
@@ -154,32 +154,36 @@ import {
   type PullRequestTarget,
   type ResolvedCheckout,
 } from "./checkout-intent.js";
-import { RemoteEventInbox } from "./remote/event-inbox.js";
+import { RemoteEventInbox, createRemoteEventInbox } from "../runners/host.js";
 import {
   type RunnerRepository,
   type LaunchProgress,
   type CheckoutQuery,
   type CheckoutReply,
 } from "@dispatch/runner-protocol";
-import { repositoryRecord } from "../runners/repository-identity.js";
+import { repositoryRecord } from "../runners/host.js";
 import { WORKTREE_LOCAL_CONFIG_FILES } from "./worktree-local-config-files.js";
 import {
   parseRepositoryTarget,
   projectRepositoryUrl,
-} from "./remote/repository.js";
+} from "../runners/host.js";
 import {
   RunnerResumeRefused,
   RunnerRevoked,
   RunnerUpdateFenced,
-} from "../runners/management.js";
+} from "../runners/host.js";
 import { isStopDeferred } from "./acp/runtime.js";
 import {
   RunnerHostRecycler,
+  createRunnerHostRecycler,
   type ConfirmedRunnerUpdate,
   type RunnerHostRecycleProgress,
-} from "./remote/host-recycler.js";
-import { RunnerForceSessions } from "./remote/force-sessions.js";
-import type { HeldLaunch, RunnerUpdateHolds } from "./remote/update-hold.js";
+} from "../runners/host.js";
+import {
+  RunnerForceSessions,
+  createRunnerForceSessions,
+} from "../runners/host.js";
+import type { HeldLaunch, RunnerUpdateHolds } from "../runners/host.js";
 import type { RunnerResumeAgent } from "../update-recovery/resume-receipt.js";
 
 import {
@@ -543,7 +547,7 @@ export class AgentManager {
   }
   private readonly logger: FastifyBaseLogger;
   private readonly config: AppConfig;
-  private directory: import("../runners/directory.js").CheckoutDirectory;
+  private directory: import("../runners/host.js").CheckoutDirectory;
   private readonly holds?: RunnerUpdateHolds;
   private readonly recoveredLaunchWaitMs: number;
   private readonly recoveredLaunchPollMs: number;
@@ -599,7 +603,7 @@ export class AgentManager {
     /** Tests inject a fake runtime; the server takes the configured one. */
     options: {
       runtime?: AgentRuntime;
-      runners?: import("../runners/directory.js").CheckoutDirectory;
+      runners?: import("../runners/host.js").CheckoutDirectory;
       /** Runner update holds; absent, nothing is ever held. */
       holds?: RunnerUpdateHolds;
       /** How long a launch recovered at startup waits for its runner. */
@@ -625,7 +629,7 @@ export class AgentManager {
     this.streamRecorder.onAuthenticationRequired((agentId) =>
       this.turnNeedsSignIn(agentId)
     );
-    const remoteInbox = new RemoteEventInbox(pool);
+    const remoteInbox = createRemoteEventInbox(pool);
     let owner =
       process.env.DISPATCH_INSTANCE_ID || process.env.DISPATCH_MAC_INSTANCE_ID;
     const sessionOwner = async () => {
@@ -691,13 +695,13 @@ export class AgentManager {
           );
         },
       });
-    this.hostRecycler = new RunnerHostRecycler({
+    this.hostRecycler = createRunnerHostRecycler({
       hosts: (runnerId) => this.runtime.runnerHosts?.(runnerId) ?? [],
       recycle: (update, host, active) =>
         this.recycleRunnerHost(update, host, active),
       logger,
     });
-    this.runnerForce = new RunnerForceSessions({
+    this.runnerForce = createRunnerForceSessions({
       runtime: this.runtime,
       recorder: this.streamRecorder,
       turns: this.streamStore,
@@ -1709,12 +1713,12 @@ export class AgentManager {
 
   /** Bind a directory supplied by the composition; no implementation escapes it. */
   attachRunnerDirectory(
-    directory: import("../runners/directory.js").CheckoutDirectory
+    directory: import("../runners/host.js").CheckoutDirectory
   ): void {
     this.directory = directory;
   }
 
-  checkoutReadRunners(): import("../runners/directory.js").CheckoutDirectory {
+  checkoutReadRunners(): import("../runners/host.js").CheckoutDirectory {
     return this.directory;
   }
 

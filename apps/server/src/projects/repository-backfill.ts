@@ -1,7 +1,7 @@
-import type { CheckoutCommandRunners } from "../runners/directory.js";
+import type { CheckoutCommandRunners } from "../runners/host.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import { inferProjectRepository } from "../agents/remote/repository.js";
+import { inferProjectRepository } from "../runners/host.js";
 
 type Candidate = { id: string; repo_root: string };
 type Project = {

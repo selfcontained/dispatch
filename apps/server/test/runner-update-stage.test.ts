@@ -30,7 +30,7 @@ import {
 import {
   issueAuthority,
   issueServer,
-} from "../src/agents/remote/certificate-authority.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 
 const active = generateKeyPairSync("ed25519");
 const standby = generateKeyPairSync("ed25519");

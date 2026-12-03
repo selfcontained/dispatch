@@ -37,8 +37,8 @@ import {
 } from "./helpers/checkout-runner.js";
 import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";
-import { controllerPlacement } from "../src/runners/placement.js";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { detectAgentIcon, readAgentIcon } from "../src/agents/checkout-icon.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import type { AgentRecord } from "../src/agents/types.js";

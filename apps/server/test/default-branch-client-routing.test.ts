@@ -10,8 +10,8 @@ import {
 import {
   runnerDirectory,
   type CheckoutSession,
-} from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 
 const roots: string[] = [];
 function repository(branch: string) {

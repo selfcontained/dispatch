@@ -1,5 +1,5 @@
 /** Unit adapters use an explicit synthetic registration; production has no sentinel fallback. */
-import { runnerIdentities } from "../src/runners/identity.js";
+import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
 await runnerIdentities.load({
   query: async () => ({
     rows: [

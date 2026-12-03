@@ -15,7 +15,7 @@ import type { EngineLogin } from "@dispatch/shared";
 import type { EngineOperationEvent } from "@dispatch/runner-protocol/engine-management";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
-import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
 class EngineManager extends ActualEngineManager {
@@ -28,7 +28,10 @@ class EngineManager extends ActualEngineManager {
 }
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls, type EngineCalls } from "../src/runners/local.js";
+import {
+  localEngineCalls,
+  type EngineCalls,
+} from "../../../packages/runner-host/src/runners/local.js";
 
 vi.mock(
   "../../../packages/runner/src/workload/agents/engine-availability.js",

@@ -1,5 +1,5 @@
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { readLocalBindings } from "../src/runners/local-bindings.js";
+import { readLocalBindings } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

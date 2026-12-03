@@ -22,7 +22,7 @@ import {
   createRunnerPullRequestReader,
   pullRequestQueryArgs,
 } from "../src/agents/pull-request-reader.js";
-import { createLocalCheckoutRunner } from "../src/runners/local.js";
+import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
 import { PullRequestRefresher } from "../src/agents/pull-request-refresher.js";
 import type { CommandRunner } from "../src/shared/lib/run-command.js";
 

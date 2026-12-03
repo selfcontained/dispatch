@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { parseRepository } from "../src/agents/remote/repository.js";
+import { parseRepository } from "../../../packages/runner-host/src/agents/remote/repository.js";
 import { getPullRequestHead } from "../../../packages/runner/src/workload/shared/github/pr.js";
 import {
   resolveCheckoutIntent,
@@ -16,11 +16,11 @@ import {
 } from "../src/agents/checkout-intent.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
 import { readAgentView } from "./helpers/checkout-runner.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";

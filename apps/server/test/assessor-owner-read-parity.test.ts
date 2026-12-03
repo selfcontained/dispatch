@@ -12,13 +12,13 @@ import {
   type CodeownersConfig,
 } from "../src/personas/codeowners.js";
 import { OWNERS_PATH, LEGACY_OWNERS_PATH } from "../src/personas/paths.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { bindingFromRow } from "../src/runners/local-bindings.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   ownedCheckoutFixture,

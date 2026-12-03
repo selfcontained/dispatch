@@ -16,7 +16,7 @@ import type { AgentManager } from "./agent-manager.js";
 import { checkoutWorkload } from "./checkout-workload.js";
 import { workspaceWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
-import { readLocalBindings } from "../../src/runners/local-bindings.js";
+import { readLocalBindings } from "../../../../packages/runner-host/src/runners/local-bindings.js";
 import { localRunnerIn } from "./local-runner-child.js";
 
 /** Direct manager tests keep their Git mocks in this process. The app

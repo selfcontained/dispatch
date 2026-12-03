@@ -25,7 +25,8 @@ it("starts the child after identity migration without awaiting its readiness", a
   vi.stubEnv("DISPATCH_FILES_ROOT", join(root, "files"));
   vi.stubEnv("DISPATCH_PORT", "0");
   vi.stubEnv("DISPATCH_HOST", "127.0.0.1");
-  const local = await import("../../src/runners/local.js");
+  const local =
+    await import("../../../../packages/runner-host/src/runners/local.js");
   const migration = await import("../../src/db/migrate.js");
   const spawn = vi.spyOn(local, "startLocalRunnerProcess");
   const migrate = migration.runMigrations;

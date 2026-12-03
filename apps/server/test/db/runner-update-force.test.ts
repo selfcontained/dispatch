@@ -23,11 +23,11 @@ import { RECONNECT_WARNING } from "../../src/agents/reconciler.js";
 import {
   fileRunnerUpdateStore,
   UPDATE_TIMING,
-} from "../../src/agents/remote/update-coordinator.js";
+} from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
   continuationId,
   UPDATE_CONTINUATION_MESSAGE,
-} from "../../src/agents/remote/force-sessions.js";
+} from "../../../../packages/runner-host/src/agents/remote/force-sessions.js";
 import {
   forceWorld,
   RUNNER,

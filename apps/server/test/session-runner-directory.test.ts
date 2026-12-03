@@ -4,21 +4,21 @@ import {
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { sessionRunnerDirectory } from "../src/runners/directory.js";
+import { sessionRunnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import {
   sessionHostChannel,
   type SessionLaunchObservation,
-} from "../src/runners/session.js";
+} from "../../../packages/runner-host/src/runners/session.js";
 import {
   RunnerAcknowledgementLost,
   RunnerHostGone,
   RunnerUnavailable,
   RunnerUpdateFenced,
-} from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/enrolled/service.js";
 
 const session = sessionFromWire("agt_session");
 const launch = { session, launchId: "same-attempt" } as never;

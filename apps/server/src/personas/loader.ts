@@ -6,8 +6,8 @@ import {
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import path from "node:path";
 
 import { errorMessage } from "../shared/lib/error-message.js";

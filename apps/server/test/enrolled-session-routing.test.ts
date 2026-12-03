@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import type { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
-import { withSessionPeer } from "../src/runners/enrolled/connection.js";
+import { withSessionPeer } from "../../../packages/runner-host/src/runners/enrolled/connection.js";
 
 function peer(epoch: number) {
   return {
@@ -106,7 +106,7 @@ it("takes identity from the authenticated registration and samples after the des
   const { wireFrames } = await import("@dispatch/runner-client/v1/node");
   const { RUNNER_WIRE_VERSION } = await import("@dispatch/runner-protocol");
   const { attachAuthenticatedRunner } =
-    await import("../src/runners/enrolled/operation-peer.js");
+    await import("../../../packages/runner-host/src/runners/enrolled/operation-peer.js");
   const incoming = new PassThrough(),
     outgoing = new PassThrough();
   const controller = Duplex.from({ readable: incoming, writable: outgoing });

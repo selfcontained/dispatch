@@ -1,14 +1,14 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { projectRepositoryUrl } from "@dispatch/runner-protocol";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { inferProjectRepository } from "../src/agents/remote/repository.js";
+import { inferProjectRepository } from "../../../packages/runner-host/src/agents/remote/repository.js";
 
 const roots: string[] = [];
 afterEach(async () => {

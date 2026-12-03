@@ -1,8 +1,8 @@
-import { defaultRunnerId } from "../runners/placement.js";
+import { defaultRunnerId } from "../runners/host.js";
 import {
   defaultRunnerPlacement,
   runnerIdForPlacement,
-} from "../runners/placement.js";
+} from "../runners/host.js";
 import {
   displayPath,
   pathFromWire,
@@ -13,20 +13,20 @@ import {
   runnerDirectory,
   supportsDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 import {
   PROJECT_IDENTITY_SQL,
   repositoryKey,
   SESSION_REPOSITORY_SQL,
   type ProjectIdentity,
-} from "../runners/repository-identity.js";
+} from "../runners/host.js";
 import {
   requestedRunnerPlacement,
   resolveSavedTarget,
   savedLaunchTarget,
   storedLocation,
   targetPlacement,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { ProjectStore } from "../projects/store.js";
 import { randomBytes, randomUUID } from "node:crypto";

@@ -14,14 +14,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   projectRepositoryUrl,
   repositoryUrl,
-} from "../src/agents/remote/repository.js";
+} from "../../../packages/runner-host/src/agents/remote/repository.js";
 import { iconCacheKey } from "../src/agents/checkout-icon.js";
 import { JobService } from "../src/jobs/service.js";
 import { resolveProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import {
   identityKey,
   projectIdentities,

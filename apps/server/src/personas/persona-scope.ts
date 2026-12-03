@@ -11,8 +11,8 @@ import {
   runnerDirectory,
   supportsDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 
 type SessionCheckout = {
   agent: AgentRecord;

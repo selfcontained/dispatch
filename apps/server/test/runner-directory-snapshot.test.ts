@@ -19,8 +19,10 @@ vi.mock("../src/runners/enrolled/checkout.js", async (importActual) => ({
   createEnrolledCheckoutRunner: fakeRunner,
 }));
 
-const { runnerDirectory } = await import("../src/runners/directory.js");
-const { RunnerSnapshots } = await import("../src/runners/snapshots.js");
+const { runnerDirectory } =
+  await import("../../../packages/runner-host/src/runners/directory.js");
+const { RunnerSnapshots } =
+  await import("../../../packages/runner-host/src/runners/snapshots.js");
 
 const HEALTH = {
   health: {

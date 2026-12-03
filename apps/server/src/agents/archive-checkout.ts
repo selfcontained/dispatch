@@ -10,7 +10,7 @@ import {
 import {
   checkoutRunners,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 
 import type { AgentRecord, WorktreeCleanupMode } from "./types.js";
 

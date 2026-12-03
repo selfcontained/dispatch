@@ -30,8 +30,8 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import {
   sessionFor,
   startTestLocalRunner,

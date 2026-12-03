@@ -9,15 +9,15 @@ import {
 } from "@dispatch/runner-protocol/engine-management";
 import { launchPersonaScope } from "./personas/persona-scope.js";
 import { localLaunchSettings } from "./agents/acp/launch-env.js";
-import { runnerIdForPlacement, defaultRunnerId } from "./runners/placement.js";
+import { runnerIdForPlacement, defaultRunnerId } from "./runners/host.js";
 import {
   refreshRunnerHealth,
   runnerDirectory,
   defaultEngineScope,
   loadRunnerDirectory,
-} from "./runners/directory.js";
-import { createRunnerLifecycle } from "./runners/lifecycle.js";
-import { engineScopeForRunner } from "./runners/placement.js";
+} from "./runners/host.js";
+import { createRunnerLifecycle } from "./runners/host.js";
+import { engineScopeForRunner } from "./runners/host.js";
 import { embeddedBuild } from "./agents/build-identity.js";
 import { CheckoutObservers } from "./agents/checkout-observers.js";
 import { readAgentStats } from "./agents/checkout-runner.js";
@@ -138,11 +138,12 @@ import { registerTemplateRoutes } from "./routes/templates.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { registerStreamRoutes } from "./routes/streams.js";
 import { StreamService, type TaskStreamRoot } from "./chat/service.js";
-import { createManagedRunnerDirectory } from "./runners/management.js";
+import { createManagedRunnerDirectory } from "./runners/host.js";
 import {
   fileRunnerHoldStore,
   RunnerUpdateHolds,
-} from "./agents/remote/update-hold.js";
+  createRunnerUpdateHolds,
+} from "./runners/host.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { backfillProjectRepositories } from "./projects/repository-backfill.js";
 import { ProjectStore } from "./projects/store.js";
@@ -158,7 +159,8 @@ import { registerRunnerArtifacts } from "./routes/runner-artifacts.js";
 import {
   fileRunnerUpdateStore,
   RunnerUpdateCoordinator,
-} from "./agents/remote/update-coordinator.js";
+  createRunnerUpdateCoordinator,
+} from "./runners/host.js";
 import type { RunnerArtifactSource } from "./server/runner-artifacts.js";
 import { registerRunnerRepositorySearch } from "./routes/runner-repositories.js";
 import { registerRunnerRoutes } from "./routes/runners.js";
@@ -178,19 +180,20 @@ import {
   engineOperationStore,
   observeModelUpdates,
 } from "./agents/engine-update-operations.js";
-import { EngineManager } from "./agents/remote/engine-manager.js";
+import { EngineManager, createEngineManager } from "./runners/host.js";
 import {
   onStoredModelCatalogRead,
   onModelCatalogValidation,
   readStoredModelCatalog,
 } from "./shared/agent-models.js";
 import { ModelCatalogRefresh } from "./agents/model-catalog-refresh.js";
-import { placementForRunner } from "./runners/placement.js";
+import { placementForRunner } from "./runners/host.js";
 import {
   RunnerSnapshots,
+  createRunnerSnapshots,
   runnerReports,
   snapshotRunnerId,
-} from "./runners/snapshots.js";
+} from "./runners/host.js";
 import { CLI_AGENT_TYPES, type AgentType } from "./shared/agent-types.js";
 import { registerPluginRoutes, runnerPluginChecker } from "./routes/plugin.js";
 import { registerResourceRoutes } from "./routes/resources.js";
@@ -256,7 +259,7 @@ installRequestLifecycle(app, {
 registerHttpLogging(app);
 const pool = createPool(config);
 /** What each runner last reported; the UI's read source for runner details. */
-const runnerSnapshots = new RunnerSnapshots(pool, app.log);
+const runnerSnapshots = createRunnerSnapshots(pool, app.log);
 const serviceResourcesProbePool = createServiceResourcesProbePool(config);
 const routingSettings = new RoutingSettings(pool);
 const steeringDecisions = new SteeringDecisions(pool, routingSettings);
@@ -282,7 +285,7 @@ const { directory: appRunners, management: runnerManagement } =
   );
 // Runner update holds: nothing is held until an update coordinator begins one.
 const runnerHolds = runnerManagement
-  ? new RunnerUpdateHolds({
+  ? createRunnerUpdateHolds({
       store: fileRunnerHoldStore(
         process.env.DISPATCH_RUNNER_HOLDS_PATH ??
           statePath("runner-update", "holds.json"),
@@ -300,7 +303,7 @@ const agentManager = new AgentManager(pool, app.log, config, {
 let runnerUpdateArtifacts: RunnerArtifactSource | undefined;
 const runnerUpdates =
   runnerManagement && runnerHolds
-    ? new RunnerUpdateCoordinator({
+    ? createRunnerUpdateCoordinator({
         service: runnerManagement,
         holds: runnerHolds,
         agents: agentManager,
@@ -1350,7 +1353,7 @@ async function registerRoutes() {
   });
 
   await registerScheduledMessageRoutes(app, scheduledMessages);
-  const defaultCalls: import("./runners/engine-calls.js").EngineCalls = {
+  const defaultCalls: import("./runners/host.js").EngineCalls = {
     call: (op, request, options) =>
       engineCalls(defaultEngineScope(agentManager.checkoutReadRunners())).call(
         op,
@@ -1429,7 +1432,7 @@ async function registerRoutes() {
       opencode: config.opencodeBin,
     },
   });
-  const engineManager = new EngineManager({
+  const engineManager = createEngineManager({
     snapshots: runnerSnapshots,
     onSignedIn: (scope, engine) =>
       catalogRefresh.invalidate(engineCalls(scope).settings.runnerId, engine),

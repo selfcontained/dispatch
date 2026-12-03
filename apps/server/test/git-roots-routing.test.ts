@@ -7,10 +7,10 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { createEnrolledCheckoutRunner } from "../src/runners/enrolled/checkout.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 
 it("asks a ready local child for the verbatim roots path", async () => {
   const call = vi.fn(async () => ({
@@ -172,7 +172,8 @@ it.each(["unavailable", "unknown_outcome"] as const)(
 
 it("manager roots use git.roots for an enrolled session and retain reply bytes", async () => {
   const { AgentManager } = await import("./helpers/agent-manager.js");
-  const { placementForRunner } = await import("../src/runners/placement.js");
+  const { placementForRunner } =
+    await import("../../../packages/runner-host/src/runners/placement.js");
   const call = vi.fn(async () => ({
     checkoutRoot: "/runner/worktree",
     repositoryRoot: "/runner/repo",

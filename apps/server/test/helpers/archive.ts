@@ -4,7 +4,7 @@ import {
   runnerDirectory,
   type CheckoutDirectory,
   type RunnerDirectoryPorts,
-} from "../../src/runners/directory.js";
+} from "../../../../packages/runner-host/src/runners/directory.js";
 export * from "../../src/agents/archive.js";
 type LegacyPorts = {
   runners?: CheckoutDirectory;

@@ -1,5 +1,5 @@
 import { createProviderPlansReporter } from "../src/agents/provider-plans-reporter.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import * as agentModels from "../src/shared/agent-models.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";

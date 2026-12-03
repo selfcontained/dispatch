@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { ModelCatalogRefresh } from "../../src/agents/model-catalog-refresh.js";
-import { enrolledRunnerSettings } from "../../src/runners/settings-namespace.js";
+import { enrolledRunnerSettings } from "../../../../packages/runner-host/src/runners/settings-namespace.js";
 import {
   onModelCatalogValidation,
   getAgentModelOptions,

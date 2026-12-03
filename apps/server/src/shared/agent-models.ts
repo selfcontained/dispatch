@@ -1,9 +1,9 @@
 import type { Placement } from "@dispatch/runner-protocol/contract";
-import { defaultRunnerId } from "../runners/placement.js";
+import { defaultRunnerId } from "../runners/host.js";
 import {
   defaultRunnerPlacement,
   runnerIdForPlacement,
-} from "../runners/placement.js";
+} from "../runners/host.js";
 
 import { CLI_AGENT_TYPES, type AgentType } from "./agent-types.js";
 
@@ -17,7 +17,7 @@ const catalogs = new Map<
   {
     learned: Map<AgentType, readonly AgentModelOption[]>;
     defaults: Map<AgentType, string>;
-    settings?: import("../runners/settings-namespace.js").RunnerSettings;
+    settings?: import("../runners/host.js").RunnerSettings;
   }
 >();
 function catalogFor(runnerId: string) {
@@ -30,7 +30,7 @@ function catalogFor(runnerId: string) {
 }
 export function rememberCatalogRunner(
   runnerId: string,
-  settings: import("../runners/settings-namespace.js").RunnerSettings
+  settings: import("../runners/host.js").RunnerSettings
 ) {
   catalogFor(runnerId).settings = settings;
 }

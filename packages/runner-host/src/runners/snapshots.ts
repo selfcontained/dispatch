@@ -186,9 +186,17 @@ type StoredEngine = {
  * alone, whichever runner it is.
  */
 export function runnerReports(
-  snapshots: RunnerSnapshots,
+  snapshots: Pick<RunnerSnapshots, keyof RunnerSnapshots>,
   list: () => Promise<Array<{ id: string; name: string }>>
-): import("../agents/manager.js").RunnerReports {
+): {
+  names(
+    runnerId: string,
+    engine: string
+  ): Promise<{ runnerName: string; engineName: string }>;
+  stale(
+    failure: import("@dispatch/shared").BlockLaunchFailure & { detail: string }
+  ): void;
+} {
   return {
     async names(runnerId, engine) {
       const runner =

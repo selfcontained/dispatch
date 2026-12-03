@@ -1,7 +1,7 @@
 import { captureStartupAcpAdapter } from "./startup/acp-adapter.js";
 import { restoreLegacyMacLaunchAgentEnvironment } from "./startup/shell-environment.js";
 
-const loadRunnerComposition = () => import("@dispatch/runner/composition");
+const loadRunnerComposition = () => import("@dispatch/runner-host/cli");
 // Modes of this binary, checked before anything else so none of them
 // touches the server's environment restoration, database, or config:
 //

@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
-import { RunnerHostRecycler } from "../src/agents/remote/host-recycler.js";
+import { RunnerHostRecycler } from "../../../packages/runner-host/src/agents/remote/host-recycler.js";
 import type { RunnerHostIdentity } from "../src/agents/runtime.js";
 
 afterEach(() => vi.useRealTimers());

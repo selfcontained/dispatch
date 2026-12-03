@@ -3,11 +3,7 @@ import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import type { z } from "zod";
 
-import {
-  readPrivate,
-  syncDirectory,
-  writeAtomic,
-} from "../../update-recovery/files.js";
+import type { PrivateStatePort } from "../../ports.js";
 
 const MAX_BYTES = 16 * 1024 * 1024;
 
@@ -17,13 +13,18 @@ const MAX_BYTES = 16 * 1024 * 1024;
  * inspection and reads as absent.
  */
 export function privateStateFile<Schema extends z.ZodTypeAny>(options: {
+  io: PrivateStatePort;
   file: string;
   schema: Schema;
   unreadable: string;
   recoverRejected?: (value: z.infer<Schema>) => boolean;
   logger?: Pick<FastifyBaseLogger, "warn">;
 }) {
-  const { file, schema } = options;
+  const {
+    file,
+    schema,
+    io: { readPrivate, syncDirectory, writeAtomic },
+  } = options;
   const directory = path.dirname(file);
   const parse = async (name: string): Promise<z.infer<Schema>> =>
     schema.parse(JSON.parse(await readPrivate(name, { maxBytes: MAX_BYTES })));

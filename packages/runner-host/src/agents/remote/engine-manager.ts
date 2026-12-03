@@ -1,11 +1,15 @@
-import type { AgentModelOption } from "../../shared/agent-models.js";
-import type { createRunnerUsage } from "../codex-reset.js";
+import type {
+  AgentModelOption,
+  RunnerUsage,
+  EnginePorts,
+  EngineUpdateOperations,
+} from "../../ports.js";
 import {
   PLUGIN_ENGINES,
   PLUGIN_ID,
   type PluginEngine,
 } from "@dispatch/runner-protocol/plugin-engines";
-import { runnerPluginChecker } from "../../routes/plugin.js";
+
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
@@ -27,10 +31,7 @@ import {
 } from "@dispatch/runner-protocol/engine-management";
 
 import type { AcpEngineId } from "@dispatch/runner-protocol/host";
-import {
-  engineStatusPresentation,
-  type EngineUpdateOperations,
-} from "../engine-update-operations.js";
+
 import type { EngineCalls } from "../../runners/engine-calls.js";
 import {
   snapshotRunnerId,
@@ -56,11 +57,13 @@ const LABELS: Record<RunnerEngine, string> = {
 };
 
 type StoredStatus = Omit<
-  Awaited<ReturnType<typeof engineStatusPresentation>>[number],
+  Awaited<ReturnType<EnginePorts["engineStatusPresentation"]>>[number],
   "update"
 > & {
   update: Omit<
-    Awaited<ReturnType<typeof engineStatusPresentation>>[number]["update"],
+    Awaited<
+      ReturnType<EnginePorts["engineStatusPresentation"]>
+    >[number]["update"],
     "operation"
   >;
 };
@@ -138,9 +141,9 @@ export class EngineManager {
   private readonly logins = new Map<string, Map<RunnerEngine, string>>();
 
   constructor(
-    private readonly deps: {
+    private readonly deps: EnginePorts & {
       /** Durable last-known runner details; reads answer from it when set. */
-      snapshots?: RunnerSnapshots;
+      snapshots?: Pick<RunnerSnapshots, keyof RunnerSnapshots>;
       onSignedIn?: (scope: EngineScope, engine: RunnerEngine) => void;
       engineOverrides?: Partial<Record<AcpEngineId, string>>;
       engineActions: {
@@ -151,7 +154,7 @@ export class EngineManager {
           engine: RunnerEngine,
           model?: string
         ): { defaultModel: string | null; models: readonly AgentModelOption[] };
-        usage(scope: EngineScope): ReturnType<typeof createRunnerUsage>;
+        usage(scope: EngineScope): RunnerUsage;
         updates(scope: EngineScope): EngineUpdateOperations;
       };
     }
@@ -299,7 +302,7 @@ export class EngineManager {
       }
     }
     if ("plugin" in operation) {
-      const checker = runnerPluginChecker(
+      const checker = this.deps.runnerPluginChecker(
         this.deps.engineActions.calls(scope),
         operation.plugin
       );
@@ -500,7 +503,7 @@ export class EngineManager {
   async presentation(scope: EngineScope) {
     const snapshots = this.deps.snapshots;
     if (!snapshots)
-      return engineStatusPresentation(
+      return this.deps.engineStatusPresentation(
         this.deps.engineActions.calls(scope),
         this.deps.engineActions.updates(scope)
       );
@@ -548,7 +551,7 @@ export class EngineManager {
   /** The installation half of each engine's status, read from the runner. */
   private async readStatuses(scope: EngineScope): Promise<StoredStatus[]> {
     const statuses = (
-      await engineStatusPresentation(
+      await this.deps.engineStatusPresentation(
         this.deps.engineActions.calls(scope, true),
         {
           read: async () => ({}),
@@ -590,7 +593,7 @@ export class EngineManager {
     engines: readonly PluginEngine[],
     forceRefresh: boolean
   ) {
-    const plugins = runnerPluginChecker(
+    const plugins = this.deps.runnerPluginChecker(
       this.deps.engineActions.calls(scope),
       PLUGIN_ID
     );

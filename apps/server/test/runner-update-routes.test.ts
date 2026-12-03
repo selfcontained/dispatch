@@ -1,8 +1,8 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RunnerUpdateIneligible } from "../src/agents/remote/update-coordinator.js";
-import { RunnerSnapshots } from "../src/runners/snapshots.js";
+import { RunnerUpdateIneligible } from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+import { RunnerSnapshots } from "../../../packages/runner-host/src/runners/snapshots.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
 
 let app: ReturnType<typeof Fastify> | undefined;
@@ -150,7 +150,7 @@ describe("runner update routes", () => {
 describe("runner management routes", () => {
   it("renames through the runner service and passes its refusals on", async () => {
     const { RunnerRequestError } =
-      await import("../src/runners/enrolled/service.js");
+      await import("../../../packages/runner-host/src/runners/enrolled/service.js");
     const rename = vi.fn(async (_id: string, name: unknown) => {
       if (name === "taken")
         throw new RunnerRequestError(

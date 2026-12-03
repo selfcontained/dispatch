@@ -8,8 +8,8 @@ import {
   runnerDirectory,
   type RunnerDirectoryPorts,
   type CheckoutDirectory,
-} from "../../src/runners/directory.js";
-import type { SessionTransport } from "../../src/runners/session.js";
+} from "../../../../packages/runner-host/src/runners/directory.js";
+import type { SessionTransport } from "../../../../packages/runner-host/src/runners/session.js";
 export * from "../../src/agents/acp/runtime.js";
 export type AcpRuntimeDeps = Omit<ActualDeps, "runners"> & {
   runners?: CheckoutDirectory;

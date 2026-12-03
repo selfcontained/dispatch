@@ -27,7 +27,7 @@ import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js"
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import type { AgentRecord } from "../src/agents/types.js";
 
 const dirs: string[] = [];

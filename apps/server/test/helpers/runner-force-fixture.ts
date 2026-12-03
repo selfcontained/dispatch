@@ -33,15 +33,15 @@ import {
   RunnerUnavailable,
   type RemoteRunnerService,
   type RunnerUpdateEvent,
-} from "../../src/runners/enrolled/service.js";
+} from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import {
   RunnerUpdateCoordinator,
   type RunnerUpdateRecord,
-} from "../../src/agents/remote/update-coordinator.js";
+} from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../src/agents/remote/update-hold.js";
+} from "../../../../packages/runner-host/src/agents/remote/update-hold.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
 import { localRunnerFor, stopLocalRunners } from "./local-runner-child.js";

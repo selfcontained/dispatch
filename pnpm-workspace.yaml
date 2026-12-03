@@ -5,7 +5,12 @@ packages:
 # (package.json) here. Both settings are still declared in their old spots
 # above for pnpm 9, which CI pins (see .github/workflows/ci.yml) and which
 # still reads them there. Keep all three in sync if the dependency list changes.
-shamefullyHoist: true
+shamefullyHoist: false
+# Preserve third-party public hoisting, but only declared workspace dependencies resolve.
+publicHoistPattern:
+  - "*"
+  - "!@dispatch/*"
+hoistWorkspacePackages: false
 allowBuilds:
   esbuild: true
   sharp: true

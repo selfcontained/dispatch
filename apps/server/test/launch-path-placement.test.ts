@@ -1,8 +1,8 @@
 import Fastify from "fastify";
 import { afterEach, expect, it } from "vitest";
 import { registerSystemRoutes } from "../src/routes/system.js";
-import { runnerIdentities } from "../src/runners/identity.js";
-import { runnerIdForPlacement } from "../src/runners/placement.js";
+import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
+import { runnerIdForPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 const original = runnerIdentities.current;
 async function selectDefault(defaultRunnerId: string | null) {
   await runnerIdentities.load({

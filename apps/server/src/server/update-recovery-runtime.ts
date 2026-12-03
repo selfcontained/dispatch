@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { AgentManager } from "../agents/manager.js";
 import type { StreamService } from "../chat/service.js";
 import type { loadConfig } from "../config.js";
-import type { RunnerWriterFence } from "../runners/lifecycle.js";
+import type { RunnerWriterFence } from "../runners/host.js";
 import { resolveConfiguredPath } from "../shared/lib/resolve-tilde.js";
 import { stateDir, statePath } from "../state-dir.js";
 import {

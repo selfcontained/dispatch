@@ -29,7 +29,7 @@ import {
   parseLoginOutput,
 } from "../../../packages/runner/src/workload/agents/engine-login.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
-import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
 class EngineManager extends ActualEngineManager {
@@ -41,7 +41,7 @@ class EngineManager extends ActualEngineManager {
   }
 }
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { localEngineCalls } from "../src/runners/local.js";
+import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 
 const CLAUDE_OUTPUT = `Opening browser to sign in…
 If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz

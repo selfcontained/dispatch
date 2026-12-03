@@ -7,7 +7,7 @@ import {
   getReportedModelHistory,
   modelChoicesForRunner,
 } from "../src/shared/agent-models.js";
-import { enrolledRunnerSettings } from "../src/runners/settings-namespace.js";
+import { enrolledRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -397,7 +397,8 @@ describe("recordEngineModels", () => {
 
   it("manager learns a runner report through the same catalog path", async () => {
     const { AgentManager } = await import("./helpers/agent-manager.js");
-    const { placementForRunner } = await import("../src/runners/placement.js");
+    const { placementForRunner } =
+      await import("../../../packages/runner-host/src/runners/placement.js");
     const p = pool();
     const before = getAgentModelOptions("codex");
     const agent = {
@@ -450,7 +451,7 @@ describe("recordEngineModels", () => {
     async (runnerId) => {
       const { AgentManager } = await import("./helpers/agent-manager.js");
       const { placementForRunner } =
-        await import("../src/runners/placement.js");
+        await import("../../../packages/runner-host/src/runners/placement.js");
       const { setLearnedAgentModels } =
         await import("../src/shared/agent-models.js");
       setLearnedAgentModels(

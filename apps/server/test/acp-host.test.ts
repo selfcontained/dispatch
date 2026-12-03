@@ -50,8 +50,8 @@ import {
 } from "@dispatch/runner-client/host-client";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
-import { RunnerUnavailable } from "../src/runners/enrolled/service.js";
-import { RunnerUpdateHolds } from "../src/agents/remote/update-hold.js";
+import { RunnerUnavailable } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerUpdateHolds } from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 import { buildSystemPrompt } from "../src/agents/acp/system-prompt.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
 import {

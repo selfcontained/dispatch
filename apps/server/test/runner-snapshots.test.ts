@@ -4,13 +4,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 
-import { EngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import {
   registerRunnerGitHub,
   RunnerGitHubAccounts,
 } from "../src/routes/runner-github.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
-import { RunnerSnapshots, runnerReports } from "../src/runners/snapshots.js";
+import {
+  RunnerSnapshots,
+  runnerReports,
+} from "../../../packages/runner-host/src/runners/snapshots.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const SCOPES: Array<[string, EngineScope, string]> = [

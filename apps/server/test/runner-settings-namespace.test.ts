@@ -3,7 +3,7 @@ import {
   localRunnerSettings,
   enrolledRunnerSettings,
   namespaced,
-} from "../src/runners/settings-namespace.js";
+} from "../../../packages/runner-host/src/runners/settings-namespace.js";
 
 const keys = [
   "agent_models:codex",

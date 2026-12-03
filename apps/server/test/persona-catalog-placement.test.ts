@@ -3,12 +3,12 @@ import { PersonaCatalogCache } from "../src/personas/catalog.js";
 import {
   runnerIdentities,
   type RunnerIdentitySnapshot,
-} from "../src/runners/identity.js";
+} from "../../../packages/runner-host/src/runners/identity.js";
 import {
   placementForRunner,
   runnerIdForPlacement,
-} from "../src/runners/placement.js";
-import type { CheckoutDirectory } from "../src/runners/directory.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
+import type { CheckoutDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 
 const original = runnerIdentities.current;
 async function identities(snapshot: RunnerIdentitySnapshot) {

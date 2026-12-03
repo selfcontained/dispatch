@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
 import type { AgentRecord } from "../src/agents/types.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { repoCommandEnvironment } from "../src/shared/lib/tool-environment.js";
 import { loadRepoTools } from "./helpers/local-repo-tools.js";
 

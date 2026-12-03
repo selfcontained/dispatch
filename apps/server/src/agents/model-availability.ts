@@ -1,9 +1,9 @@
-import { defaultRunnerId } from "../runners/placement.js";
+import { defaultRunnerId } from "../runners/host.js";
 import {
   defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
-} from "../runners/settings-namespace.js";
+} from "../runners/host.js";
 import type { Pool } from "pg";
 
 import { getSetting, setSetting } from "../db/settings.js";

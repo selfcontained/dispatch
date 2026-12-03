@@ -15,8 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   issueAuthority,
   publicKeyPin,
-} from "../src/agents/remote/certificate-authority.js";
-import { RunnerRequestError } from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
+import { RunnerRequestError } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import {
   registerRunnerInstaller,
   runnerInstallCommand,

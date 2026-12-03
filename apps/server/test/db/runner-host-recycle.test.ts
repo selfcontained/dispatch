@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../../src/runners/placement.js";
+import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
 import { attachedHost } from "../runner-update-hold-fixtures.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -30,7 +30,7 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-client/host-framing";
-import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
+import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

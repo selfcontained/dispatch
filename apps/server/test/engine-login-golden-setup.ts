@@ -16,7 +16,7 @@ import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
 import type { Platform } from "../../../packages/runner/src/platform/types.js";
 
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
 class EngineManager extends ActualEngineManager {
@@ -28,7 +28,7 @@ class EngineManager extends ActualEngineManager {
   }
 }
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls } from "../src/runners/local.js";
+import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
 

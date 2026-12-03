@@ -3,12 +3,12 @@ import type { Placement } from "@dispatch/runner-protocol/contract";
 import {
   defaultRunnerPlacement,
   runnerIdForPlacement,
-} from "../runners/placement.js";
+} from "../runners/host.js";
 import {
   resolveSavedTarget,
   savedLaunchTarget,
   targetPlacement,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 import { TASK_LABEL_NAME_MAX_LENGTH } from "@dispatch/shared";
 import { taskLabelsSchema } from "./labels.js";
 import type { Effort } from "@dispatch/shared";

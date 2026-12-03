@@ -3,8 +3,8 @@ import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import {
   runnerDirectory,
   type CheckoutDirectory,
-} from "../src/runners/directory.js";
-import { placementForRunner } from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/directory.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import {
   RunnerCallError,
   type Runner,

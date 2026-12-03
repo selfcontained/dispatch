@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { agentTaskProject } from "../src/tasks/agent-scope.js";
 const rootRead = vi.hoisted(() => vi.fn());
 vi.mock(

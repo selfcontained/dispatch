@@ -3,22 +3,22 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   RunnerUpdateIneligible,
   type RunnerUpdateCoordinator,
-} from "../agents/remote/update-coordinator.js";
+} from "../runners/host.js";
 import {
   RunnerRequestError,
   type RunnerAdministration,
-} from "../runners/management.js";
+} from "../runners/host.js";
 
 type RunnerRouteDeps = {
   directory?: Pick<
-    import("../runners/directory.js").CheckoutDirectory,
+    import("../runners/host.js").CheckoutDirectory,
     "managementList"
   >;
   runners?: RunnerAdministration;
   updates?: RunnerUpdateCoordinator;
   /** What each runner last reported: engines, plugins, GitHub. */
   snapshots?: Pick<
-    import("../runners/snapshots.js").RunnerSnapshots,
+    import("../runners/host.js").RunnerSnapshots,
     "view" | "forget"
   >;
 };

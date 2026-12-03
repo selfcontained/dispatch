@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { EngineCapabilityOperation } from "@dispatch/runner-protocol/engine-management";
-import { EngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 const operations = {
   model_catalog: { type: "model_catalog", engine: "codex" },

@@ -18,7 +18,8 @@
     "./engine-sign-in": "./src/engine-sign-in.ts",
     "./engine-plans": "./src/engine-plans.ts",
     "./diff-types": "./src/diff-types.ts",
-    "./git-context": "./src/git-context.ts"
+    "./git-context": "./src/git-context.ts",
+    "./prompt-source": "./src/prompt-source.ts"
   },
   "files": [
     "src"

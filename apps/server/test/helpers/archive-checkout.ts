@@ -2,7 +2,7 @@ import { observeArchiveCheckout as observe } from "../../src/agents/archive-chec
 import {
   runnerDirectory,
   type RunnerDirectoryPorts,
-} from "../../src/runners/directory.js";
+} from "../../../../packages/runner-host/src/runners/directory.js";
 export * from "../../src/agents/archive-checkout.js";
 export function observeArchiveCheckout(
   pool: Parameters<typeof observe>[0],

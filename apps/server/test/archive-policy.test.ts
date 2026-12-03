@@ -22,8 +22,8 @@ import { observeGitCheckout } from "../../../packages/runner/src/workload/agents
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 
 let fixture: string;

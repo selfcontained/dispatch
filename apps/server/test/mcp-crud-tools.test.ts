@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../src/runners/placement.js";
+import { defaultRunnerId } from "../../../packages/runner-host/src/runners/placement.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInjectApp } from "./helpers/inject-app.js";

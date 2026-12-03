@@ -1,4 +1,4 @@
-import { runnerIdentities } from "../../src/runners/identity.js";
+import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
 import { storedLocation } from "../../src/runners/saved-location.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";

@@ -2,13 +2,13 @@ import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { realpath } from "node:fs/promises";
-import { terminalBackendFor } from "../src/runners/directory.js";
+import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
 import {
   sessionFromWire,
   type CallerChannel,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";

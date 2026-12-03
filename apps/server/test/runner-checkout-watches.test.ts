@@ -2,7 +2,7 @@ import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { PassThrough } from "node:stream";
 import { operationChannel } from "@dispatch/runner-client/session";
 import { expect, it, vi } from "vitest";

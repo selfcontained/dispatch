@@ -1,4 +1,4 @@
-import { targetPlacement } from "../runners/saved-location.js";
+import { targetPlacement } from "../runners/host.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { AGENT_TYPES, type AgentType } from "../agent-type-settings.js";

@@ -14,12 +14,12 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AgentManager } from "./helpers/agent-manager.js";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { registerAgentCrudRoutes } from "../src/routes/agents/crud-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 import { registerProjectRoutes } from "../src/routes/projects.js";
@@ -53,7 +53,9 @@ const remote = {
 } as unknown as RemoteRunnerService;
 const runnerAgents = new Map<
   string,
-  Partial<import("../src/runners/local.js").CheckoutSession>
+  Partial<
+    import("../../../packages/runner-host/src/runners/local.js").CheckoutSession
+  >
 >();
 const agents = {
   getAgent: async (id: string) => runnerAgents.get(id) ?? null,

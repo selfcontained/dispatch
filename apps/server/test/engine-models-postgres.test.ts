@@ -29,7 +29,7 @@ import {
   localRunnerSettings,
   enrolledRunnerSettings,
   namespaced,
-} from "../src/runners/settings-namespace.js";
+} from "../../../packages/runner-host/src/runners/settings-namespace.js";
 
 let pool: Pool;
 beforeAll(async () => {

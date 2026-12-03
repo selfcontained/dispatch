@@ -11,7 +11,7 @@ import {
   fileRunnerUpdateStore,
   UPDATE_HOLD_BOUND_MS,
   UPDATE_TIMING,
-} from "../src/agents/remote/update-coordinator.js";
+} from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
   AGENT,
   build,

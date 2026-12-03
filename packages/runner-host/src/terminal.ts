@@ -1,6 +1,5 @@
 import type { CallerChannel, Res } from "@dispatch/runner-protocol/contract";
 import { TERMINAL_UPDATE_MESSAGE } from "@dispatch/runner-protocol";
-import type { TerminalBackend } from "./manager.js";
 
 const TERMINAL_INPUT_FULL = "Terminal input buffer full.";
 
@@ -9,8 +8,8 @@ export function typedTerminal(
     info: Res<"terminal.open">;
     channel: CallerChannel<"terminal.open">;
   }>
-): TerminalBackend {
-  return async (output, inputFull) => {
+) {
+  return async (output: (data: Uint8Array) => void, inputFull: () => void) => {
     const { info, channel } = await open();
     let finish!: (code: number | null) => void;
     let endReason: string | undefined;
@@ -50,11 +49,12 @@ export function typedTerminal(
       endReason: () => endReason,
       kill: close,
       terminal: {
-        write(data) {
+        write(data: string) {
           channel.write({ type: "input", data });
           return Buffer.byteLength(data);
         },
-        resize: (cols, rows) => channel.write({ type: "resize", cols, rows }),
+        resize: (cols: number, rows: number) =>
+          channel.write({ type: "resize", cols, rows }),
         close,
       },
     };

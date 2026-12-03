@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   bindingFromRow,
   type LocalBindingRow,
-} from "../src/runners/local-bindings.js";
+} from "../../../packages/runner-host/src/runners/local-bindings.js";
 
 const row = (over: Partial<LocalBindingRow>): LocalBindingRow => ({
   id: "s1",

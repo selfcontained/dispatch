@@ -1,12 +1,12 @@
-import { localRunnerSettings } from "../src/runners/settings-namespace.js";
-import { scopedEngineCalls } from "../src/runners/local.js";
+import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { Duplex } from "node:stream";
 import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
-import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 
 const scope = { runnerId: "rnr_one" } as const;
 const claude: EngineInventoryEntry = {

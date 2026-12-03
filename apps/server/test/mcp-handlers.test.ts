@@ -1,13 +1,13 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { resolveSavedTarget } from "../src/runners/saved-location.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import path from "node:path";
 import {
   setLearnedAgentModels,
   forgetLearnedAgentModels,
 } from "../src/shared/agent-models.js";
 import { BUILT_IN_PERSONA_SUMMARIES } from "../src/personas/built-in.js";
-import * as runnerDirectoryModule from "../src/runners/directory.js";
+import * as runnerDirectoryModule from "../../../packages/runner-host/src/runners/directory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildStartupTurn } from "../src/agents/launch-guidance.js";

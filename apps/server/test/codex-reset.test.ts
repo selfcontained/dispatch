@@ -1,5 +1,8 @@
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { scopedEngineCalls, localEngineCalls } from "../src/runners/local.js";
+import {
+  scopedEngineCalls,
+  localEngineCalls,
+} from "../../../packages/runner-host/src/runners/local.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
 import {

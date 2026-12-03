@@ -7,7 +7,7 @@ import {
   openOperationChannel,
   type OperationConnection,
 } from "./connection.js";
-import type { SessionFileSource } from "../../files/session-file-blob.js";
+import type { SessionFileSource } from "../session-files.js";
 import {
   runnerIdFromWire,
   type RunnerDescription,

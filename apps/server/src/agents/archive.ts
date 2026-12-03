@@ -40,7 +40,7 @@ export type ArchiveDeps = {
   pool: Pool;
   logger: FastifyBaseLogger;
   runtime: AgentRuntime;
-  runners: import("../runners/directory.js").CheckoutDirectory;
+  runners: import("../runners/host.js").CheckoutDirectory;
   diffStatsRefresher: { clear(agentId: string): void } | null;
   getAgent: (id: string) => Promise<AgentRecord | null>;
   getRequiredAgent: (id: string) => Promise<AgentRecord>;

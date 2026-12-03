@@ -1,4 +1,4 @@
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { validationCatalogFixture } from "./helpers/model-catalog-validation.js";
 const validationFixtures: ReturnType<typeof validationCatalogFixture>[] = [];
 import {

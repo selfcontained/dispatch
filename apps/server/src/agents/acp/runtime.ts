@@ -16,11 +16,8 @@ import {
   operations,
 } from "@dispatch/runner-protocol/contract";
 
-import { sessionHostChannel } from "../../runners/session.js";
-import {
-  defaultRunnerId,
-  placementForRunner,
-} from "../../runners/placement.js";
+import { sessionHostChannel } from "../../runners/host.js";
+import { defaultRunnerId, placementForRunner } from "../../runners/host.js";
 
 import type { FastifyBaseLogger } from "fastify";
 import type {
@@ -53,14 +50,14 @@ import {
   RunnerHostGone,
   RunnerUpdateFenced,
   RunnerAcknowledgementLost,
-} from "../../runners/errors.js";
-import type { RunnerUpdateHolds } from "../remote/update-hold.js";
-import type { RemoteEventInbox } from "../remote/event-inbox.js";
+} from "../../runners/host.js";
+import type { RunnerUpdateHolds } from "../../runners/host.js";
+import type { RemoteEventInbox } from "../../runners/host.js";
 import {
   type HostSessionClient,
   type HostQuiesceLease,
   isUpdateAcknowledgementLost,
-} from "../../runners/session-client.js";
+} from "../../runners/host.js";
 import { type JournalEntry } from "@dispatch/runner-protocol/host";
 
 /** The engine's ACP handshake can take a while on a cold adapter. */
@@ -406,7 +403,7 @@ export type AcpRuntimeDeps = {
     images: PromptImage[],
     text: string
   ) => Promise<{ images: PromptImage[]; text: string }>;
-  runners: import("../../runners/directory.js").CheckoutDirectory;
+  runners: import("../../runners/host.js").CheckoutDirectory;
   /** How often a lost launch reply polls for the runner to return. */
   launchRetryPollMs?: number;
   /** Runner update holds: new work for a held runner waits in the queue. */

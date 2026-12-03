@@ -16,7 +16,7 @@ import {
   RUNNER_HOLD_BOUND_MS,
   RunnerHoldConflict,
   RunnerUpdateHolds,
-} from "../src/agents/remote/update-hold.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";

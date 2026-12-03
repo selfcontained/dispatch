@@ -2,7 +2,7 @@ import { errorMessage } from "../shared/lib/error-message.js";
 import {
   parseRepositoryTarget,
   type RepositoryTarget,
-} from "./remote/repository.js";
+} from "../runners/host.js";
 import type { AgentRecord, AgentRole } from "./types.js";
 
 type BindingIntent = {
