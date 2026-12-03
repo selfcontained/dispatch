@@ -557,9 +557,15 @@ export class StreamRecorder {
             !cut &&
             !!event.error &&
             RETRYABLE_ERROR_KINDS.has(event.errorKind ?? "");
-          const extra = error
-            ? null
-            : await this.beforeSettled(event.agentId, open);
+          // Only a clean finish: an error or a cancel (which the turn
+          // reads as interrupted) gets no extra settle data.
+          const clean = !error && event.stopReason !== "cancelled";
+          const extra = clean
+            ? await this.beforeSettled(event.agentId, open)
+            : null;
+          // A stop or restart can settle the turn while the hook ran (it is
+          // outside this agent's event chain); that settlement stands.
+          if (clean && this.openTurn.get(event.agentId) !== open) return;
           const updated = await this.store.patchTurnPayload(open.id, {
             ...extra,
             state: "settled",

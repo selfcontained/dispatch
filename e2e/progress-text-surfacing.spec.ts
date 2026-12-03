@@ -66,6 +66,8 @@ test("hidden progress text that holds the answer lands open with the reply", asy
   );
   const lead = turn.getByTestId("harness-result-lead");
   await expect(lead).toContainText("I recommend A.");
+  // Shown at full weight, not muted like ordinary progress text.
+  await expect(lead.locator(".text-muted-foreground")).toHaveCount(0);
   // The reply's first frame already showed the progress text: no late jump.
   expect(
     await page.evaluate(
@@ -90,4 +92,16 @@ test("hidden progress text that holds the answer lands open with the reply", asy
   await expect(
     page.getByTestId("chat-turn").last().getByTestId("harness-result-lead")
   ).toContainText("I recommend A.");
+
+  // A turn whose progress text is only narration stays collapsed.
+  await sendChat(page, "Check the layout. plain-lead-fixture");
+  const plain = page.getByTestId("chat-turn").last();
+  await expect(plain.getByTestId("harness-result")).toContainText(
+    "The layout keeps two panes.",
+    { timeout: TURN_TIMEOUT }
+  );
+  await expect(
+    plain.getByRole("button", { name: /earlier updates/ })
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(plain.getByTestId("harness-result-lead")).toHaveCount(0);
 });

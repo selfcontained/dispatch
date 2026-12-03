@@ -416,6 +416,31 @@ async function runPrompt(params) {
           ],
         });
       }
+      if (text.includes("plain-lead-fixture")) {
+        // Short narration, a tool call, a close: progress text that stays hidden.
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Checking the pane layout code." },
+        });
+        await emit({
+          sessionUpdate: "tool_call",
+          toolCallId: "read1",
+          title: "read file",
+          kind: "read",
+          status: "in_progress",
+          content: [],
+        });
+        await emit({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "read1",
+          status: "completed",
+        });
+        await emit({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The layout keeps two panes." },
+        });
+        return { stopReason: "end_turn" };
+      }
       if (text.includes("lead-answer-fixture")) {
         // The answer written mid-turn, a tool call, then a one-line close:
         // the turn whose progress text holds what the reply leaves out.
