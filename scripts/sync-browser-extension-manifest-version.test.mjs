@@ -41,3 +41,15 @@ test("validates synchronized output even when no update is needed", () => {
     source,
   });
 });
+
+test("maps beta numbers to Chrome's numeric fourth component", () => {
+  assert.equal(
+    synchronizeManifestVersion('{"version":"1.8.2"}', "2.0.0-beta.12").source,
+    '{"version":"2.0.0.12"}'
+  );
+  for (const version of ["2.0.0-beta.65536", "2.0.0-beta.01", "2.0.0.12"]) {
+    assert.throws(() =>
+      synchronizeManifestVersion('{"version":"1.8.2"}', version)
+    );
+  }
+});

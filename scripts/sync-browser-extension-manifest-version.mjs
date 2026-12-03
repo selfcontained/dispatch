@@ -14,15 +14,18 @@ const manifestUrl = new URL(
 );
 
 export function synchronizeManifestVersion(manifestSource, packageVersion) {
-  if (
-    typeof packageVersion !== "string" ||
-    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(packageVersion)
-  ) {
+  const match =
+    typeof packageVersion === "string" &&
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/.exec(
+      packageVersion
+    );
+  if (!match || (match[4] && Number(match[4]) > 65535)) {
     throw new Error(
       `Invalid browser extension package version: ${packageVersion}`
     );
   }
 
+  const manifestVersion = packageVersion.replace("-beta.", ".");
   const sourceFile = ts.parseJsonText("manifest.json", manifestSource);
   if (sourceFile.parseDiagnostics.length > 0) {
     const diagnostic = sourceFile.parseDiagnostics[0];
@@ -57,19 +60,19 @@ export function synchronizeManifestVersion(manifestSource, packageVersion) {
   }
 
   let updatedManifest = manifestSource;
-  if (versionProperty.initializer.text !== packageVersion) {
+  if (versionProperty.initializer.text !== manifestVersion) {
     const start = versionProperty.initializer.getStart(sourceFile);
     const end = versionProperty.initializer.getEnd();
     updatedManifest =
       manifestSource.slice(0, start) +
-      JSON.stringify(packageVersion) +
+      JSON.stringify(manifestVersion) +
       manifestSource.slice(end);
   }
 
   const reparsed = JSON.parse(updatedManifest);
   if (
     !Object.prototype.hasOwnProperty.call(reparsed, "version") ||
-    reparsed.version !== packageVersion
+    reparsed.version !== manifestVersion
   ) {
     throw new Error(
       "Browser extension manifest version did not synchronize with the package version."
