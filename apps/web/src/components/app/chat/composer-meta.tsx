@@ -101,13 +101,18 @@ export function ComposerMeta({
   if (agentId && !agent) return null;
   return (
     <div
-      className="composer-meta min-w-0 items-center gap-3"
+      className={cn(
+        "composer-meta min-w-0 items-center gap-3",
+        agentId && agent && "composer-meta-with-agent"
+      )}
       data-testid="composer-meta"
     >
       {agentId && agent ? (
         <>
           <ModelChip agentId={agentId} agent={agent} active={active} />
-          <AgentRunnerLink agent={agent} chip />
+          <span className="flex h-7 w-28 items-center justify-end">
+            <AgentRunnerLink agent={agent} chip />
+          </span>
           <UsageChip agent={agent} usage={usage} />
         </>
       ) : (

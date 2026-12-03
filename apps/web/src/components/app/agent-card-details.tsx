@@ -172,7 +172,10 @@ export function AgentCardDetails({
                 ? agentModelLabel(modelCatalog, agent.type, agent.model)
                 : (agent.type ?? "agent")}
             </span>
-            <AgentRunnerLink agent={agent} />
+            {/* Reserve the runner's share before the directory arrives. */}
+            <span className="flex w-1/2 shrink-0 justify-end">
+              <AgentRunnerLink agent={agent} />
+            </span>
           </span>
         }
         mono

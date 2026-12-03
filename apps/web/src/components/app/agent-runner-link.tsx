@@ -26,7 +26,7 @@ export function AgentRunnerLink({
       data-testid="agent-runner-link"
       onClick={(event) => event.stopPropagation()}
       className={cn(
-        "inline-flex shrink-0 max-w-[50%] items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex shrink-0 max-w-full items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         chip && "h-6 max-w-28 px-2 text-label-sm hover:bg-accent"
       )}
     >

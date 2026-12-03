@@ -1857,8 +1857,8 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-.composer-meta:has([data-testid="agent-runner-link"]) {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+.composer-meta-with-agent {
+  grid-template-columns: minmax(0, 1fr) 7rem auto;
 }
 
 @container composer-footer (max-width: 32rem) {

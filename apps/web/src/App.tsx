@@ -59,9 +59,7 @@ export function DashboardLayout(): JSX.Element {
     handleSetLeftPanelOpen,
   } = useLayout();
   const { apiState, dbState } = useHealth(true);
-  // Resolve directory membership before showing agent metadata, so a cold
-  // directory fetch cannot insert chips into an already visible composer.
-  const runners = useRunners({ poll: true });
+  useRunners({ poll: true });
 
   const [enabledAgentTypes, setEnabledAgentTypes] = useState<AgentType[]>([
     ...AGENT_TYPES,
@@ -189,7 +187,7 @@ export function DashboardLayout(): JSX.Element {
         <div className="flex h-full min-h-0 flex-col">
           <ExposureBanner />
           <div className="min-h-0 flex-1">
-            {!runners.isPending ? <Outlet context={context} /> : null}
+            <Outlet context={context} />
           </div>
         </div>
       </UserAvatarProvider>
