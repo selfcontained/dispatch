@@ -1,3 +1,6 @@
+import { localEngineCalls, scopedEngineCalls } from "./local.js";
+import { engineScopeForRunner } from "./placement.js";
+import type { RunnerEngineCalls } from "./engine-calls.js";
 import {
   localSessionRunner,
   enrolledSessionRunner,
@@ -59,6 +62,7 @@ export type RunnerComposition = {
 };
 
 export interface CheckoutDirectory extends Runners {
+  engines(runnerId: string, liveInventory?: boolean): RunnerEngineCalls;
   managementList(includeCleared?: boolean): Promise<
     Array<
       import("../agents/remote/service.js").RunnerSummary & {
@@ -129,6 +133,14 @@ export function runnerDirectory(
     { revision: string; at: number; pending?: Promise<void> }
   >();
   return {
+    engines(runnerId, liveInventory = false) {
+      return scopedEngineCalls(
+        localEngineCalls(() => child?.()),
+        remote,
+        engineScopeForRunner(runnerId),
+        liveInventory
+      );
+    },
     for(selected: Placement): Runner & RunnerComposition {
       const boundAgent =
         agent && samePlacement(selected, agent.placement) ? agent : undefined;

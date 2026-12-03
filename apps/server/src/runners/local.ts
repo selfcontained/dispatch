@@ -46,7 +46,7 @@ export {
   readSessionFileBlob,
   type SessionFileSource,
   type SessionFileBlob,
-} from "@dispatch/runner-client/session-files";
+} from "./session-files.js";
 
 /** Compose the Local child transport with controller metadata. */
 export function createLocalCheckoutRunner(

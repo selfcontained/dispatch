@@ -1,4 +1,7 @@
-import { localEngineCalls, type EngineCalls } from "../runners/local.js";
+import {
+  unavailableEngineCalls,
+  type EngineCalls,
+} from "../runners/engine-calls.js";
 import { displayPath } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
@@ -183,7 +186,7 @@ export async function registerSystemRoutes(
     };
   });
 
-  const engines = deps.engineCalls ?? localEngineCalls(() => undefined);
+  const engines = deps.engineCalls ?? unavailableEngineCalls;
   const engineUpdates =
     deps.engineUpdates ??
     new EngineUpdateOperations(engineOperationStore(deps.pool), {

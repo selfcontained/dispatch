@@ -16,9 +16,7 @@ import {
 } from "./runners/placement.js";
 import { refreshRunnerHealth, runnerDirectory } from "./runners/directory.js";
 import {
-  scopedEngineCalls,
   engineScopeForRunner,
-  localEngineCalls,
   localRunnerOf,
   startLocalRunnerProcess,
   type LocalRunnerProcess,
@@ -192,7 +190,11 @@ import {
 } from "./shared/agent-models.js";
 import { ModelCatalogRefresh } from "./agents/model-catalog-refresh.js";
 import { placementForRunner } from "./runners/placement.js";
-import { RunnerSnapshots, runnerReports } from "./runners/snapshots.js";
+import {
+  RunnerSnapshots,
+  runnerReports,
+  snapshotRunnerId,
+} from "./runners/snapshots.js";
 import { CLI_AGENT_TYPES, type AgentType } from "./shared/agent-types.js";
 import { registerPluginRoutes, runnerPluginChecker } from "./routes/plugin.js";
 import { registerResourceRoutes } from "./routes/resources.js";
@@ -1201,12 +1203,10 @@ async function registerRoutes() {
   });
 
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
-    scopedEngineCalls(
-      localEngineCalls(() => localRunnerOf(localRunnerProcess)),
-      remoteRunner,
-      scope,
-      liveInventory
-    );
+    runnerDirectory({
+      remote: remoteRunner,
+      child: () => localRunnerOf(localRunnerProcess),
+    }).engines(snapshotRunnerId(scope), liveInventory);
   const catalogRefresh = new ModelCatalogRefresh({
     pool,
     resolve(runnerId, engine) {
@@ -1362,9 +1362,7 @@ async function registerRoutes() {
   const engineUpdates = new EngineUpdateOperations(
     modelUpdateStore(engineCalls(engineScopeForRunner("local"))),
     {
-      ...engineUpdatePort(
-        localEngineCalls(() => localRunnerOf(localRunnerProcess))
-      ),
+      ...engineUpdatePort(engineCalls(engineScopeForRunner("local"))),
       onError: (error) =>
         app.log.error({ err: error }, "Engine update persistence failed"),
     }
@@ -1400,7 +1398,7 @@ async function registerRoutes() {
         engineUpdates: updatesFor(scope),
       };
     },
-    engineCalls: localEngineCalls(() => localRunnerOf(localRunnerProcess)),
+    engineCalls: engineCalls(engineScopeForRunner("local")),
     engineUpdates,
     runnerBranches: remoteRunner?.listRepositoryBranches.bind(remoteRunner),
     publishModelsChanged: (agentType) =>
@@ -1464,7 +1462,7 @@ async function registerRoutes() {
       usage: (scope) => usageForCalls(engineCalls(scope)),
     },
     local: {
-      engines: localEngineCalls(() => localRunnerOf(localRunnerProcess)),
+      engines: engineCalls(engineScopeForRunner("local")),
       updates: engineUpdates,
       overrides: {
         claude: config.claudeBin,
@@ -1585,9 +1583,7 @@ async function registerRoutes() {
     runnerPlugins: (runnerId) =>
       runnerPluginChecker(engineCalls(engineScopeForRunner(runnerId))),
     pool,
-    plugins: runnerPluginChecker(
-      localEngineCalls(() => localRunnerOf(localRunnerProcess))
-    ),
+    plugins: runnerPluginChecker(engineCalls(engineScopeForRunner("local"))),
   });
 
   await registerBrainRoutes(app, {

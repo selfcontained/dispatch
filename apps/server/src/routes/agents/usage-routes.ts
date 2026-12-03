@@ -1,4 +1,4 @@
-import { localEngineCalls } from "../../runners/local.js";
+import { unavailableEngineCalls } from "../../runners/engine-calls.js";
 import { createRunnerUsage } from "../../agents/codex-reset.js";
 import { createCodexResetCoordinator } from "../../agents/codex-reset.js";
 import * as z from "zod/v4";
@@ -29,7 +29,7 @@ export async function registerAgentUsageRoutes(
   app: FastifyInstance,
   deps: AgentRouteDeps
 ): Promise<void> {
-  const fallbackUsage = createRunnerUsage(localEngineCalls(() => undefined));
+  const fallbackUsage = createRunnerUsage(unavailableEngineCalls);
   const providerPlans = deps.providerPlans ?? fallbackUsage!.providerPlans;
 
   app.get("/api/v1/agents/:id/config", async (request, reply) => {

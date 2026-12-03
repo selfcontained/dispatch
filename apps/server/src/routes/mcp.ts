@@ -5,7 +5,7 @@ import {
 } from "../shared/agent-models.js";
 import { createRiskReader } from "../shared/mcp/pull-request-risk-tools.js";
 import type { PullRequestRefresher } from "../agents/pull-request-refresher.js";
-import { localEngineCalls } from "../runners/local.js";
+import { unavailableEngineCalls } from "../runners/engine-calls.js";
 import { createRunnerUsage } from "../agents/codex-reset.js";
 import type { RedeemCodexReset } from "../agents/codex-reset.js";
 import type { ScheduledMessageService } from "../scheduled-messages/service.js";
@@ -378,7 +378,7 @@ export async function registerMcpRoutes(
 ): Promise<void> {
   const providerPlans =
     deps.providerPlans ??
-    createRunnerUsage(localEngineCalls(() => undefined)).providerPlans;
+    createRunnerUsage(unavailableEngineCalls).providerPlans;
 
   function modelOptionsForRunner(
     runnerId: string

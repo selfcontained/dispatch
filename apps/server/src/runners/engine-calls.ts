@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { CallOptions, Req, Res } from "@dispatch/runner-protocol/contract";
 import type { RunnerSettings } from "./settings-namespace.js";
 
@@ -27,4 +28,14 @@ export type EngineCalls = {
     input: Req<K>,
     options?: CallOptions<K>
   ): Promise<Res<K>>;
+};
+
+/** An unconfigured runner fails through the same protocol error as a disconnected one. */
+export const unavailableEngineCalls: EngineCalls = {
+  async call() {
+    throw new RunnerCallError({
+      code: "unavailable",
+      message: "The runner is unavailable.",
+    });
+  },
 };

@@ -934,6 +934,8 @@ export function scanSource(file, source, declared = new Set()) {
         /^@dispatch\/runner-client(?:\/|$)/.test(specifier) &&
         !(
           file === server + "runners/local.ts" ||
+          (file === server + "runners/session-files.ts" &&
+            specifier === "@dispatch/runner-client/session-files") ||
           file.startsWith(server + "runners/enrolled/")
         )
       ) {
