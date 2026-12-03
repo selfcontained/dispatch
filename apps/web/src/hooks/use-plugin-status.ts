@@ -30,9 +30,13 @@ export const PLUGIN_STATUS_QUERY_KEY = pluginStatusKey(LOCAL_ENGINE_SCOPE);
 
 type PluginStatusResponse = { statuses: PluginStatus[] };
 
-export function usePluginStatus(scope: EngineScope = LOCAL_ENGINE_SCOPE) {
+export function usePluginStatus(
+  scope: EngineScope = LOCAL_ENGINE_SCOPE,
+  enabled = true
+) {
   return useQuery<PluginStatusResponse>({
     queryKey: pluginStatusKey(scope),
+    enabled,
     queryFn: () =>
       api<PluginStatusResponse>(
         `/api/v1/engine-management/plugins?${engineScopeQuery(scope)}`

@@ -236,7 +236,7 @@ describe("POST /api/v1/agents/:id/launch-persona", () => {
     expect(response.statusCode).toBe(404);
   });
 
-  it.each(["taught", "first refresh", "failed refresh"] as const)(
+  it.each(["taught", "never read"] as const)(
     "passes a runner-only reviewer model and effort to the kickoff (%s)",
     async (source) => {
       if (source === "taught")
@@ -254,18 +254,13 @@ describe("POST /api/v1/agents/:id/launch-persona", () => {
         );
       else
         validationFixtures.push(
-          validationCatalogFixture(
-            "linux",
-            "opencode",
-            [
-              {
-                id: "runner-custom/review",
-                label: "Runner Review",
-                effort: [{ value: "runner-effort", name: "Runner effort" }],
-              },
-            ],
-            source === "failed refresh"
-          )
+          validationCatalogFixture("linux", "opencode", [
+            {
+              id: "runner-custom/review",
+              label: "Runner Review",
+              effort: [{ value: "runner-effort", name: "Runner effort" }],
+            },
+          ])
         );
       deps.agentManager.getAgent.mockResolvedValueOnce({
         id: "agt_parent",
@@ -287,16 +282,10 @@ describe("POST /api/v1/agents/:id/launch-persona", () => {
       const [, input] = deps.streams.promptAgent.mock.calls[0]!;
       expect(input.text).toContain('model: "runner-custom/review"');
       expect(input.text).toContain('effort: "runner-effort"');
-      if (source !== "taught") {
-        expect(
-          validationFixtures[0]!.call.mock.calls.filter(
-            ([op]) => op === "engine.models"
-          )
-        ).toHaveLength(1);
-        const learned = getLearnedAgentModels("opencode", "linux");
-        if (source === "first refresh")
-          expect(learned?.[0]?.id).toBe("runner-custom/review");
-        else expect(learned).toBeUndefined();
+      // A catalog never read leaves the engine to check; launch doesn't ask.
+      if (source === "never read") {
+        expect(validationFixtures[0]!.call).not.toHaveBeenCalled();
+        expect(getLearnedAgentModels("opencode", "linux")).toBeUndefined();
       }
     }
   );

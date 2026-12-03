@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
 
 const ctx = useInjectApp({
@@ -146,11 +146,18 @@ describe("runner control API", () => {
     });
     expect(duplicate.statusCode).toBe(409);
 
-    const listed = await ctx.app.inject({
-      method: "GET",
-      url: "/api/runners",
-      headers: { cookie },
-    });
+    // Local's health is the server's own report, not read when listing.
+    const list = () =>
+      ctx.app.inject({
+        method: "GET",
+        url: "/api/runners",
+        headers: { cookie },
+      });
+    await vi.waitFor(
+      async () => expect((await list()).json().runners[0].health).toBeDefined(),
+      { timeout: 10_000 }
+    );
+    const listed = await list();
     expect(listed.json()).toEqual({
       runners: [
         {
@@ -180,6 +187,7 @@ describe("runner control API", () => {
           automaticUpdates: true,
           engineManagement: false,
           githubManagement: false,
+          actions: ["rename", "revoke"],
         },
       ],
     });

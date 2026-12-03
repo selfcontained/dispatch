@@ -25,8 +25,9 @@ export function enginesReachable(runner: Runner): boolean {
 }
 
 /**
- * A runner's engines: live while it can be asked, otherwise what it last
- * reported. Polls while an install or update runs so its steps show.
+ * A runner's engines: what it last reported, from the runner list, updated in
+ * place while it can be asked. Polls while an install or update runs so its
+ * steps show.
  */
 export function useRunnerEngines(runner: Runner): {
   engines: EngineView[];
@@ -51,11 +52,16 @@ export function useRunnerEngines(runner: Runner): {
         ? 1_500
         : false,
   });
+  // The runner's last report renders at once; live reads update it in place.
   const entries = live
     ? (inventory.data?.entries ?? runner.engines)
     : runner.engines;
+  const statuses =
+    (live ? status.data?.engines : undefined) ??
+    runner.lastKnown?.engineStatus ??
+    [];
   return {
-    engines: engineViews(entries, live ? (status.data?.engines ?? []) : []),
+    engines: engineViews(entries, statuses),
     loading: live && inventory.isPending && !runner.engines,
     error: live && inventory.isError && !entries ? inventory.error : null,
     live,

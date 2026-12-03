@@ -1,6 +1,7 @@
 import type { AgentModelOption } from "../../shared/agent-models.js";
 import type { createRunnerUsage } from "../codex-reset.js";
 import {
+  PLUGIN_ENGINES,
   PLUGIN_ID,
   type PluginEngine,
 } from "@dispatch/runner-protocol/plugin-engines";
@@ -31,6 +32,10 @@ import {
   type EngineUpdateOperations,
 } from "../engine-update-operations.js";
 import type { EngineCalls } from "../../runners/local.js";
+import {
+  snapshotRunnerId,
+  type RunnerSnapshots,
+} from "../../runners/snapshots.js";
 
 /**
  * One place to read engine status and run install/update/sign-in, for any
@@ -57,6 +62,17 @@ const LABELS: Record<RunnerEngine, string> = {
   antigravity: "Antigravity",
 };
 
+type StoredStatus = Omit<
+  Awaited<ReturnType<typeof engineStatusPresentation>>[number],
+  "update"
+> & {
+  update: Omit<
+    Awaited<ReturnType<typeof engineStatusPresentation>>[number]["update"],
+    "operation"
+  >;
+};
+type StoredPlugin = { agentType: PluginEngine; [field: string]: unknown };
+
 export type EngineManagerChangeListener = (
   entries: EngineInventoryEntry[]
 ) => void;
@@ -78,11 +94,43 @@ export class EngineManager {
       if (cached.startsWith(`${key}\0`)) this.inventories.delete(cached);
   }
 
+  /**
+   * Re-read everything the snapshot holds for a scope from its runner: the
+   * server-driven refresh (connect, interval, after an action). Screens never
+   * call this; they read the snapshot.
+   */
+  async refresh(scope: EngineScope): Promise<void> {
+    const snapshots = this.deps.snapshots;
+    if (!snapshots) return;
+    const id = snapshotRunnerId(scope);
+    let pending = this.refreshing.get(id);
+    if (!pending) {
+      pending = (async () => {
+        // Live only: an unreachable runner keeps its last report, rather
+        // than the disconnected presentation (no actions) replacing it.
+        const entries = await this.readInventory(scope, true, true).catch(
+          () => null
+        );
+        if (!entries) return;
+        this.emitChanged(scope, entries);
+        await Promise.all([
+          this.readStatuses(scope).catch(() => undefined),
+          this.readPlugins(scope, PLUGIN_ENGINES, false).catch(() => undefined),
+        ]);
+      })().finally(() => this.refreshing.delete(id));
+      this.refreshing.set(id, pending);
+    }
+    return pending;
+  }
+  private readonly refreshing = new Map<string, Promise<void>>();
+
   /** Each placement's latest sign-in per engine, by scope key. */
   private readonly logins = new Map<string, Map<RunnerEngine, string>>();
 
   constructor(
     private readonly deps: {
+      /** Durable last-known runner details; reads answer from it when set. */
+      snapshots?: RunnerSnapshots;
       onSignedIn?: (scope: EngineScope, engine: RunnerEngine) => void;
       local: LocalEngineDeps;
       engineActions: {
@@ -116,8 +164,16 @@ export class EngineManager {
     this.events.emit(engineScopeKey(scope), entries);
   }
 
-  /** Null while a runner's engines are not known yet. */
+  /**
+   * Null while a runner's engines are not known yet. With a snapshot, the
+   * last-known inventory answers without asking the runner.
+   */
   async inventory(scope: EngineScope): Promise<EngineInventoryEntry[] | null> {
+    const stored = this.deps.snapshots?.get<EngineInventoryEntry[]>(
+      snapshotRunnerId(scope),
+      "engines"
+    );
+    if (stored) return stored;
     // A caller without a connection identity cannot safely retain inventory
     // across reconnect/revoke. Production supplies this through the runner port.
     const revision = this.deps.engineActions.inventoryRevision?.(scope);
@@ -253,6 +309,9 @@ export class EngineManager {
           };
         const status =
           change?.status ?? (await checker.getStatus(operation.engine));
+        this.rememberPlugins(scope, [
+          { ...status, agentType: operation.engine } as StoredPlugin,
+        ]);
         return {
           ok: true,
           ...(change && {
@@ -290,6 +349,8 @@ export class EngineManager {
           };
         }
       }
+      // A manual check is an explicit action: re-read what the snapshot holds.
+      await this.refresh(scope);
       return { ok: true };
     }
     const ack = await this.sessionLogin(scope, operation);
@@ -305,7 +366,9 @@ export class EngineManager {
       !isEngineCapabilityOperation(operation) &&
       operation.type !== "login_status"
     ) {
-      const entries = await this.readInventory(scope, true).catch(() => null);
+      const entries = await this.readInventory(scope, true, true).catch(
+        () => null
+      );
       if (entries) this.emitChanged(scope, entries);
     }
     return ack;
@@ -407,11 +470,53 @@ export class EngineManager {
     logins.set(login.engine as RunnerEngine, login.id);
   }
 
+  /**
+   * Each engine's install/update view. The installation half comes from the
+   * snapshot; the operations half is the server's own record, so a running
+   * install's steps stay live. A finished install or update re-reads the
+   * installation once.
+   */
   async presentation(scope: EngineScope) {
-    return engineStatusPresentation(
-      this.deps.engineActions.calls(scope),
-      this.deps.engineActions.updates(scope)
+    const snapshots = this.deps.snapshots;
+    if (!snapshots)
+      return engineStatusPresentation(
+        this.deps.engineActions.calls(scope),
+        this.deps.engineActions.updates(scope)
+      );
+    const id = snapshotRunnerId(scope);
+    const operations = await this.deps.engineActions.updates(scope).read();
+    const storedAt = snapshots.at(id, "engine-status")?.getTime();
+    const changed = Object.values(operations).some(
+      (operation) =>
+        operation?.finishedAt &&
+        Date.parse(operation.finishedAt) > (storedAt ?? 0)
     );
+    const statuses =
+      storedAt === undefined || changed
+        ? await this.readStatuses(scope)
+        : snapshots.get<StoredStatus[]>(id, "engine-status")!;
+    return statuses.map((engine) => ({
+      ...engine,
+      update: { ...engine.update, operation: operations[engine.id] ?? null },
+    }));
+  }
+
+  /** The installation half of each engine's status, read from the runner. */
+  private async readStatuses(scope: EngineScope): Promise<StoredStatus[]> {
+    const statuses = (
+      await engineStatusPresentation(this.deps.engineActions.calls(scope), {
+        read: async () => ({}),
+      } as unknown as EngineUpdateOperations)
+    ).map(({ update: { operation: _operation, ...update }, ...engine }) => ({
+      ...engine,
+      update,
+    }));
+    this.deps.snapshots?.set(
+      snapshotRunnerId(scope),
+      "engine-status",
+      statuses
+    );
+    return statuses;
   }
 
   async plugins(
@@ -419,29 +524,70 @@ export class EngineManager {
     engines: readonly PluginEngine[],
     forceRefresh = false
   ) {
+    const stored = this.deps.snapshots?.get<StoredPlugin[]>(
+      snapshotRunnerId(scope),
+      "plugins"
+    );
+    if (stored && !forceRefresh) {
+      const known = engines.map((engine) =>
+        stored.find((status) => status.agentType === engine)
+      );
+      if (known.every(Boolean)) return known as StoredPlugin[];
+    }
+    return this.readPlugins(scope, engines, forceRefresh);
+  }
+
+  private async readPlugins(
+    scope: EngineScope,
+    engines: readonly PluginEngine[],
+    forceRefresh: boolean
+  ) {
     const plugins = runnerPluginChecker(
       this.deps.engineActions.calls(scope),
       PLUGIN_ID
     );
-    return Promise.all(
+    const statuses = await Promise.all(
       engines.map((engine) => plugins.getStatus(engine, { forceRefresh }))
     );
+    this.rememberPlugins(scope, statuses as StoredPlugin[]);
+    return statuses;
+  }
+
+  private rememberPlugins(scope: EngineScope, statuses: StoredPlugin[]) {
+    const snapshots = this.deps.snapshots;
+    if (!snapshots) return;
+    const id = snapshotRunnerId(scope);
+    const merged = new Map(
+      (snapshots.get<StoredPlugin[]>(id, "plugins") ?? []).map((status) => [
+        status.agentType,
+        status,
+      ])
+    );
+    for (const status of statuses) merged.set(status.agentType, status);
+    snapshots.set(id, "plugins", [...merged.values()]);
   }
 
   async operations(scope: EngineScope) {
     return this.deps.engineActions.updates(scope).read();
   }
 
+  /**
+   * The runner's engines. `live` refuses the disconnected presentation and
+   * records what the runner answered in the snapshot.
+   */
   private async readInventory(
     scope: EngineScope,
-    refresh: boolean
+    refresh: boolean,
+    live = false
   ): Promise<EngineInventoryEntry[] | null> {
     const result = await this.deps.engineActions
-      .calls(scope)
+      .calls(scope, live)
       .call("engine.list", { refresh });
-    return result.available === false
-      ? null
-      : (result.entries as EngineInventoryEntry[]);
+    if (result.available === false) return null;
+    const entries = result.entries as EngineInventoryEntry[];
+    if (live)
+      this.deps.snapshots?.set(snapshotRunnerId(scope), "engines", entries);
+    return entries;
   }
 
   /** Project the runner’s sign-in result into the engine-management HTTP response. */

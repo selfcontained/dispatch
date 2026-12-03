@@ -217,7 +217,8 @@ function EngineRow({
   const operation = engine.status?.update?.operation;
   const running = operation?.status === "running";
   const step = running ? ENGINE_OPERATION_STEPS[operation.phase] : undefined;
-  const action = live ? summary.action : null;
+  // Offline, the last-known action stays in place, disabled.
+  const action = summary.action;
   const run = (type: "install" | "update") =>
     start.mutate({ type, engine: engine.id });
 
@@ -233,6 +234,7 @@ function EngineRow({
     <Button
       size="sm"
       variant="primary"
+      disabled={!live}
       onClick={() =>
         navigate(href({ engine: engine.id, signin: "1" }), {
           viewTransition: true,
@@ -246,6 +248,7 @@ function EngineRow({
       size="sm"
       variant="secondary"
       pending={start.isPending}
+      disabled={!live}
       onClick={() =>
         run(
           action === "retry"

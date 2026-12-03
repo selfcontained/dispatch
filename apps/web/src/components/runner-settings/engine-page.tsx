@@ -129,9 +129,11 @@ function EngineSections({
         <AccountGroup runner={runner} engine={engine} live={live} />
       )}
       {engine.installed &&
-        live &&
-        runner.engineCapabilities &&
-        hasPlugin(engine.id) && <PluginGroup runner={runner} engine={engine} />}
+        hasPlugin(engine.id) &&
+        ((live && runner.engineCapabilities) ||
+          lastKnownPlugin(runner, engine.id)) && (
+          <PluginGroup runner={runner} engine={engine} live={live} />
+        )}
       {plans && <LimitsGroup runner={runner} engine={engine} />}
       <DetailsGroup engine={engine} hideCommand={failed} />
     </>
@@ -193,8 +195,8 @@ function VersionGroup({
   const start = useStartEngineOperation(runnerEngineScope(runner));
   const update = engine.status?.update;
   const operation = update?.operation;
-  const can = (action: "install" | "update") =>
-    live && engine.actions.includes(action);
+  // Offline, the last-known action stays in place, disabled.
+  const can = (action: "install" | "update") => engine.actions.includes(action);
   const run = (type: "install" | "update") =>
     start.mutate({ type, engine: engine.id });
 
@@ -246,6 +248,7 @@ function VersionGroup({
                   label: "Try again",
                   onClick: () => run(kind),
                   pending: start.isPending,
+                  disabled: !live,
                 }
               : undefined
           }
@@ -284,6 +287,7 @@ function VersionGroup({
                   size="sm"
                   variant="primary"
                   pending={start.isPending}
+                  disabled={!live}
                   onClick={() => run("install")}
                   data-testid={`engine-install-${engine.id}`}
                 >
@@ -340,6 +344,7 @@ function VersionGroup({
                 size="sm"
                 variant="secondary"
                 pending={start.isPending}
+                disabled={!live}
                 onClick={() => run("update")}
                 data-testid={`engine-update-${engine.id}`}
               >
@@ -414,14 +419,22 @@ function AccountGroup({
           }
           metaTone={signedIn ? "neutral" : "warning"}
         >
-          {!signedIn && live && isLoginEngine(engine.id) && (
-            <EngineSignIn
-              engine={engine.id}
-              scope={runnerEngineScope(runner)}
-              primary
-              autoStart={autoStart && engine.signedIn === false}
-            />
-          )}
+          {!signedIn &&
+            isLoginEngine(engine.id) &&
+            (live ? (
+              <EngineSignIn
+                engine={engine.id}
+                scope={runnerEngineScope(runner)}
+                primary
+                autoStart={autoStart && engine.signedIn === false}
+              />
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="primary" disabled>
+                  Sign in
+                </Button>
+              </div>
+            ))}
         </Row>
       </RowList>
     </Group>
@@ -467,19 +480,29 @@ const MANUAL_COMMANDS: Record<
   },
 };
 
+/** The plugin as the runner last reported it. */
+function lastKnownPlugin(runner: Runner, engine: string) {
+  return runner.lastKnown?.plugins?.find(
+    (candidate) => candidate.agentType === engine
+  );
+}
+
 function PluginGroup({
   runner,
   engine,
+  live,
 }: {
   runner: Runner;
   engine: EngineView;
+  live: boolean;
 }) {
   const scope = runnerEngineScope(runner);
-  const plugins = usePluginStatus(scope);
+  const plugins = usePluginStatus(scope, live);
   const refresh = useRefreshPluginStatus(scope);
-  const status = plugins.data?.statuses.find(
-    (candidate) => candidate.agentType === engine.id
-  );
+  const status =
+    plugins.data?.statuses.find(
+      (candidate) => candidate.agentType === engine.id
+    ) ?? lastKnownPlugin(runner, engine.id);
   const action = status?.installed ? "update" : "install";
   const change = useUpdatePlugin(action, scope);
   if (plugins.data && !status) return null;
@@ -536,6 +559,7 @@ function PluginGroup({
                 size="sm"
                 variant="secondary"
                 pending={change.isPending}
+                disabled={!live}
                 onClick={() => change.mutate(status!.agentType)}
               >
                 {action === "install" ? "Install" : "Update"}
@@ -545,6 +569,7 @@ function PluginGroup({
                 size="sm"
                 variant="ghost"
                 pending={refresh.isPending || plugins.isFetching}
+                disabled={!live}
                 onClick={() => refresh.mutate()}
               >
                 Check again

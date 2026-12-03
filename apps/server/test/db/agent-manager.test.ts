@@ -2047,6 +2047,77 @@ describe("AgentManager", () => {
       expect(failed!.setupPhase).toBeNull();
     });
 
+    it.each([
+      [
+        "engine_missing",
+        new RunnerCallError({
+          code: "unsupported",
+          message: "Claude Code is not installed on this machine.",
+          details: "engine_missing",
+        }),
+        "Claude Code isn’t installed on Studio.",
+      ],
+      [
+        "engine_missing",
+        new Error(
+          'engine failed: Could not find the claude CLI (got ""). Install it, or set DISPATCH_CLAUDE_BIN to its absolute path.'
+        ),
+        "Claude Code isn’t installed on Studio.",
+      ],
+      [
+        "signed_out",
+        new Error(
+          "engine failed: Agent connection failed: Claude sign-in required. Run `claude auth login` in a terminal."
+        ),
+        "Claude Code is signed out on Studio.",
+      ],
+      [
+        "incompatible",
+        new Error(
+          "engine failed: Antigravity requires agy 1.5.0 or later. Update the CLI in Settings → Updates."
+        ),
+        "Claude Code on Studio needs an update to work with Dispatch.",
+      ],
+      [
+        "runner_unavailable",
+        new Error("The session runner is unavailable."),
+        "Studio isn’t connected, so the agent didn’t start.",
+      ],
+    ] as const)(
+      "names a stale runner report (%s) and corrects it, without asking the runner first",
+      async (kind, error, message) => {
+        const stale = vi.fn();
+        manager.attachRunnerReports({
+          names: async () => ({
+            runnerName: "Studio",
+            engineName: "Claude Code",
+          }),
+          stale,
+        });
+        runtime.launch.mockRejectedValueOnce(error);
+
+        await expect(
+          manager.createAgent({ cwd: "/tmp", useWorktree: false })
+        ).rejects.toThrow(`Failed to create agent: ${message}`);
+
+        const [failed] = await manager.listAgents();
+        expect(failed!.lastError).toBe(message);
+        expect(stale).toHaveBeenCalledWith({
+          kind,
+          engine: failed!.type,
+          runnerId: "local",
+          detail: error.message,
+        });
+        const { rows } = await pool.query(
+          "SELECT state FROM blocks WHERE kind = 'launch' AND state->'startup' IS NOT NULL"
+        );
+        expect(rows.at(-1)?.state.startup).toMatchObject({
+          failed: message,
+          failure: { kind, engine: failed!.type, runnerId: "local" },
+        });
+      }
+    );
+
     it("should reject engines the ACP runtime cannot drive without launching", async () => {
       await expect(
         manager.createAgent({ cwd: "/tmp", type: "cursor", useWorktree: false })

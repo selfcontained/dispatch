@@ -290,7 +290,7 @@ describe("code owner launches through the checkout boundary", () => {
     }
   );
 
-  it.each(["taught", "first refresh", "failed refresh"] as const)(
+  it.each(["taught", "never read"] as const)(
     "creates direct and owner reviewers with the available catalog and effort (%s)",
     async (source) => {
       if (source === "taught")
@@ -308,18 +308,13 @@ describe("code owner launches through the checkout boundary", () => {
         );
       else
         validationFixtures.push(
-          validationCatalogFixture(
-            "linux",
-            "claude",
-            [
-              {
-                id: "runner-custom/review",
-                label: "Runner Review",
-                effort: [{ value: "runner-effort", name: "Runner effort" }],
-              },
-            ],
-            source === "failed refresh"
-          )
+          validationCatalogFixture("linux", "claude", [
+            {
+              id: "runner-custom/review",
+              label: "Runner Review",
+              effort: [{ value: "runner-effort", name: "Runner effort" }],
+            },
+          ])
         );
       const { handlers, agentManager } = setup({
         cwd: "/srv/linux",
@@ -327,10 +322,11 @@ describe("code owner launches through the checkout boundary", () => {
       const options = {
         context: "Review",
         agentType: "claude" as const,
-        model: source === "failed refresh" ? "opus" : "runner-custom/review",
+        model: source === "never read" ? "opus" : "runner-custom/review",
         effort: "runner-effort",
       };
-      if (source === "failed refresh")
+      // A catalog never read leaves the seed to decide; launch doesn't ask.
+      if (source === "never read")
         await expect(
           handlers.launchPersonaAgent("parent", {
             ...options,
@@ -357,16 +353,9 @@ describe("code owner launches through the checkout boundary", () => {
           effort: options.effort,
         });
       }
-      if (source !== "taught") {
-        expect(
-          validationFixtures[0]!.call.mock.calls.filter(
-            ([op]) => op === "engine.models"
-          )
-        ).toHaveLength(1);
-        const learned = getLearnedAgentModels("claude", "linux");
-        if (source === "first refresh")
-          expect(learned?.[0]?.id).toBe("runner-custom/review");
-        else expect(learned).toBeUndefined();
+      if (source === "never read") {
+        expect(validationFixtures[0]!.call).not.toHaveBeenCalled();
+        expect(getLearnedAgentModels("claude", "linux")).toBeUndefined();
       }
     }
   );

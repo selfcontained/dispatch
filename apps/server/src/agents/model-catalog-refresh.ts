@@ -21,7 +21,6 @@ import { RunnerCallError, type Res } from "@dispatch/runner-protocol/contract";
 
 export const MODEL_REFRESH_AGE_MS = 60 * 60_000;
 export const MODEL_REFRESH_BACKOFF_MS = 60_000;
-export const MODEL_VALIDATION_WAIT_MS = 40_000;
 
 type Target = {
   settings: RunnerSettings;
@@ -114,69 +113,24 @@ export class ModelCatalogRefresh {
     const selected = model?.trim();
     if (selected) this.request(runnerId, engine, selected);
   }
-  /** Only launch validation waits, and only until a first observation exists. */
+  /**
+   * Launches trust the catalog Dispatch already holds: no runner round trip
+   * and no wait. A never-observed catalog, or a model whose effort was never
+   * read, leaves the engine to check at the real start, whose failure names
+   * what to fix. Pickers and reports keep the catalog current.
+   */
   async validate(
     runnerId: string,
     engine: AgentType,
     request: ModelValidationRequest = {}
   ): Promise<boolean> {
-    const deadline = Date.now() + MODEL_VALIDATION_WAIT_MS;
-    const observed = () =>
-      getLearnedAgentModels(engine, runnerId) !== undefined;
-    this.request(runnerId, engine);
-    if (
-      !observed() &&
-      !(await this.waitForValidation(runnerId, engine, deadline))
-    )
-      return false;
-    if (!observed()) return false;
+    if (getLearnedAgentModels(engine, runnerId) === undefined) return false;
+    if (request.effort == null) return true;
     const model = request.model?.trim() || agentModelDefaults(runnerId)[engine];
     const option = getAgentModelOptions(engine, runnerId).find(
       (choice) => choice.id === model
     );
-    if (request.effort != null && model && option)
-      this.request(runnerId, engine, model);
-    if (
-      request.effort != null &&
-      model &&
-      option &&
-      option.effort === undefined
-    ) {
-      // An in-flight default listing may already supply this model's effort.
-      if (!(await this.waitForValidation(runnerId, engine, deadline)))
-        return false;
-      const updated = getAgentModelOptions(engine, runnerId).find(
-        (choice) => choice.id === model
-      );
-      if (updated && updated.effort === undefined) {
-        this.request(runnerId, engine, model);
-        if (!(await this.waitForValidation(runnerId, engine, deadline, model)))
-          return false;
-      }
-    }
-    return true;
-  }
-  private async waitForValidation(
-    runnerId: string,
-    engine: AgentType,
-    deadline: number,
-    model?: string
-  ) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        this.settled(runnerId, engine, model).then(() => true),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(
-            () => resolve(false),
-            Math.max(0, deadline - Date.now())
-          );
-          timer.unref();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    return !(model && option && option.effort === undefined);
   }
   /** A successful installation/update or sign-in invalidates durable freshness. */
   invalidate(runnerId: string, engine: AgentType): void {

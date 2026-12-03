@@ -24,8 +24,12 @@ const icon = (
 export function RunnerGitHub({ runner }: { runner: Runner }): JSX.Element {
   return (
     <Group title="GitHub" id="github">
-      {runner.githubManagement ? (
-        <ConnectedAccount key={runner.id} runner={runner} />
+      {runner.githubManagement || runner.lastKnown?.github ? (
+        <ConnectedAccount
+          key={runner.id}
+          runner={runner}
+          live={Boolean(runner.githubManagement)}
+        />
       ) : (
         <RowList data-testid="runner-github">
           <Row
@@ -43,7 +47,8 @@ export function RunnerGitHub({ runner }: { runner: Runner }): JSX.Element {
   );
 }
 
-function ConnectedAccount({ runner }: { runner: Runner }) {
+/** The runner's account: as last reported, updated in place while it's online. */
+function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   const client = useQueryClient();
   const [confirmLogout, setConfirmLogout] = useState(false);
   const path = `/api/v1/runners/${encodeURIComponent(runner.id)}/github`;
@@ -52,6 +57,7 @@ function ConnectedAccount({ runner }: { runner: Runner }) {
     queryKey: key,
     queryFn: ({ signal }) =>
       api<GitHubStatus>(path, { signal, cache: "no-store" }),
+    enabled: live,
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 2000 : false),
     retry: false,
     gcTime: 0,
@@ -79,7 +85,7 @@ function ConnectedAccount({ runner }: { runner: Runner }) {
     },
     onError: () => client.invalidateQueries({ queryKey: key }),
   });
-  const state = account.data;
+  const state = (live ? account.data : undefined) ?? runner.lastKnown?.github;
   const signedIn = state?.status === "signed-in" ? state : null;
   const pending = state?.status === "pending" ? state : null;
   const missingCli =
@@ -91,10 +97,10 @@ function ConnectedAccount({ runner }: { runner: Runner }) {
   let meta: string | undefined;
   let metaTone: "neutral" | "warning" | "danger" = "neutral";
   let trailing: React.ReactNode = null;
-  if (account.isPending) {
+  if (!state && account.isPending) {
     title = "GitHub";
     meta = "Checking the account…";
-  } else if (account.isError || missingCli) {
+  } else if ((live && account.isError && !state) || missingCli) {
     title = "GitHub";
     meta = account.isError
       ? "Couldn’t read the account"
@@ -118,7 +124,7 @@ function ConnectedAccount({ runner }: { runner: Runner }) {
         size="sm"
         variant="ghost"
         pending={busy("logout")}
-        disabled={action.isPending}
+        disabled={action.isPending || !live}
         onClick={() => setConfirmLogout(true)}
       >
         Sign out
@@ -154,7 +160,7 @@ function ConnectedAccount({ runner }: { runner: Runner }) {
         variant="primary"
         aria-label="Sign in to GitHub"
         pending={busy("login")}
-        disabled={action.isPending}
+        disabled={action.isPending || !live}
         onClick={() => action.mutate("login")}
       >
         Sign in

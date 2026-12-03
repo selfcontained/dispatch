@@ -264,6 +264,16 @@ export class RemoteRunnerService {
     this.connectionListeners.add(listener);
     return () => this.connectionListeners.delete(listener);
   }
+  private readonly inventoryListeners = new Set<
+    (runnerId: string, entries: EngineInventoryEntry[]) => void
+  >();
+  /** Each engine inventory a runner pushes. */
+  onInventory(
+    listener: (runnerId: string, entries: EngineInventoryEntry[]) => void
+  ) {
+    this.inventoryListeners.add(listener);
+    return () => this.inventoryListeners.delete(listener);
+  }
   private readonly revoking = new Set<string>();
   private readonly peers = new Map<string, Peer>();
   /** What each runner's latest approved connection advertised; kept after
@@ -812,6 +822,8 @@ export class RemoteRunnerService {
         inventory: (_peer, entries) => {
           this.peers.get(gate.key)!.engines = entries;
           this.lastSeen.get(gate.key)!.engines = entries;
+          for (const notify of this.inventoryListeners)
+            notify(gate.key, entries);
         },
       }
     );

@@ -27,6 +27,16 @@ export type Runner = {
   engines?: EngineInventoryEntry[];
   /** Management actions this runner takes. */
   actions?: Array<"rename" | "revoke">;
+  /**
+   * What the runner last reported beside its engines, stored by the server:
+   * screens render from it instead of asking the runner when they open.
+   */
+  lastKnown?: {
+    engineStatus?: import("@/hooks/use-engines").EngineStatus[];
+    plugins?: import("@dispatch/runner-protocol/plugin-engines").PluginStatus[];
+    github?: import("@dispatch/runner-protocol").GitHubStatus;
+    reportedAt?: string;
+  };
 };
 
 export type RunnerPairing = { id: string; command: string; expiresAt: string };

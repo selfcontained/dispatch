@@ -314,43 +314,6 @@ describe("discovery FIFO and observation ordering", () => {
       expect(f.listing).toHaveBeenCalledTimes(2);
     }
   );
-  it("caps a cold validation's total wait at 40 seconds without blocking pickers", async () => {
-    vi.useFakeTimers();
-    const f = orderingFixture();
-    f.listing.mockImplementation(() => new Promise(() => {}));
-    f.service.request("alpha", "claude");
-    f.service.request("alpha", "codex");
-    const scope = f.service.validate("alpha", "opencode", {
-      model: "unseeded",
-    });
-    let finished = false;
-    void scope.then(() => {
-      finished = true;
-    });
-    await vi.advanceTimersByTimeAsync(39_999);
-    expect(finished).toBe(false);
-    expect(readStoredModelCatalog("alpha", "opencode")).toEqual({
-      defaultModel: null,
-      models: [],
-    });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await scope).toBe(false);
-  });
-  it("uses the same validation deadline for queued never-observed effort", async () => {
-    vi.useFakeTimers();
-    const f = orderingFixture();
-    f.service.request("alpha", "opencode");
-    await f.service.settled("alpha", "opencode");
-    f.listing.mockImplementation(() => new Promise(() => {}));
-    f.service.request("alpha", "claude");
-    f.service.request("alpha", "codex");
-    const validated = f.service.validate("alpha", "opencode", {
-      model: "b",
-      effort: "high",
-    });
-    await vi.advanceTimersByTimeAsync(40_000);
-    expect(await validated).toBe(false); // Engine scope, including effort validation.
-  });
   it.each(["local", "alpha"])(
     "a %s report teaches effort age and a superseded effort fetch has no backoff",
     async (id) => {
@@ -789,37 +752,41 @@ const validationTargets = [
 describe.each(validationTargets)(
   "first catalog validation on $id",
   ({ id, target }) => {
-    it("accepts an unseeded OpenCode model after one shared first refresh; picker reads never wait", async () => {
+    it("accepts an unseeded OpenCode model at once, without asking the runner", async () => {
       const f = validationFixture();
-      const listing = deferred<Awaited<ReturnType<typeof f.listing>>>();
-      f.listing.mockReturnValueOnce(listing.promise);
-      const launches = Array.from({ length: 20 }, () =>
-        modelScopeFor(target, "opencode", { model: "new" })
-      );
-      let done = false;
-      void launches[0]!.then(() => {
-        done = true;
-      });
-      await vi.waitFor(() => expect(f.listing).toHaveBeenCalledOnce());
-      expect(done).toBe(false);
-      expect(readStoredModelCatalog(id, "opencode").models).toEqual([]);
-      listing.resolve({
-        defaultModel: "new",
-        models: [{ id: "new", label: "New", effort: [] }],
-      });
-      for (const scope of await Promise.all(launches))
-        expect(validateAgentModel("opencode", "new", scope)).toBe("new");
-      expect(f.listing).toHaveBeenCalledOnce();
+      const scope = await modelScopeFor(target, "opencode", { model: "new" });
+      expect(scope).toEqual({ kind: "engine" });
+      expect(validateAgentModel("opencode", "new", scope)).toBe("new");
+      expect(f.listing).not.toHaveBeenCalled();
+      expect(f.inventory).not.toHaveBeenCalled();
     });
-    it("uses main's exact rejection text after a successful first listing", async () => {
+    it("rejects an unknown model against the catalog Dispatch holds, without asking the runner", async () => {
       const f = validationFixture();
+      setLearnedAgentModels(
+        "opencode",
+        [{ id: "known", label: "Known" }],
+        "known",
+        id
+      );
       const scope = await modelScopeFor(target, "opencode", {
         model: "absent",
       });
       expect(() => validateAgentModel("opencode", "absent", scope)).toThrow(
         'Model "absent" is not supported for opencode. Choose a configured model or omit model for the CLI default.'
       );
-      expect(f.listing).toHaveBeenCalledOnce();
+      expect(f.listing).not.toHaveBeenCalled();
+    });
+    it("leaves a never-read effort to the engine, without asking the runner", async () => {
+      const f = validationFixture();
+      setLearnedAgentModels("opencode", [{ id: "a", label: "A" }], "a", id);
+      const scope = await modelScopeFor(target, "opencode", {
+        model: "a",
+        effort: "unreported",
+      });
+      expect(validateAgentEffort("opencode", "unreported", "a", scope)).toBe(
+        "unreported"
+      );
+      expect(f.listing).not.toHaveBeenCalled();
     });
     it.each([
       "failed",
@@ -829,7 +796,7 @@ describe.each(validationTargets)(
       "not installed",
       "not signed in",
     ])(
-      "falls back to the seed after a first %s listing without caching a catalog",
+      "falls back to the seed while no catalog has been read (runner %s), caching nothing",
       async (reason) => {
         const f = validationFixture();
         if (reason === "offline") f.setOnline(false);
@@ -888,14 +855,14 @@ describe.each(validationTargets)(
         ).toBeGreaterThan(0);
       }
     );
-    it("defers to the engine when first discovery fails and no seed exists", async () => {
+    it("defers to the engine when no catalog or seed exists", async () => {
       const f = validationFixture();
       f.listing.mockRejectedValueOnce(new Error("fixture"));
       const scope = await modelScopeFor(target, "opencode", { model: "new" });
       expect(scope).toEqual({ kind: "engine" });
       expect(validateAgentModel("opencode", "new", scope)).toBe("new");
     });
-    it("keeps stored effort authoritative when an effort fetch times out", async () => {
+    it("keeps stored effort authoritative for a model whose effort was never read", async () => {
       const f = validationFixture();
       setLearnedAgentModels(
         "opencode",
@@ -940,152 +907,6 @@ describe.each(validationTargets)(
       expect(readStoredModelCatalog(id, "opencode").models[0]?.id).toBe(
         "known"
       );
-      listing.resolve({
-        defaultModel: "new",
-        models: [{ id: "new", label: "New", effort: [] }],
-      });
-      await f.service.settled(id, "opencode");
-    });
-    it("single-flights a first selected-model effort fetch, preserving the default", async () => {
-      const f = validationFixture();
-      setLearnedAgentModels(
-        "opencode",
-        [
-          { id: "a", label: "A", effort: [] },
-          { id: "b", label: "B" },
-        ],
-        "a",
-        id
-      );
-      const settings =
-        id === "local" ? localRunnerSettings : enrolledRunnerSettings(id);
-      f.rows.set(
-        namespaced(settings, "agent_models_refresh:opencode"),
-        JSON.stringify({
-          refreshedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
-        })
-      );
-      f.listing.mockImplementation(async (input) => ({
-        defaultModel: "a",
-        current: input?.model,
-        models: [
-          { id: "a", label: "A", effort: [] },
-          {
-            id: "b",
-            label: "B",
-            effort: [
-              {
-                value: "turbo",
-                name: "Turbo",
-                description: "Full description",
-              },
-            ],
-          },
-        ],
-      }));
-      const scopes = await Promise.all(
-        Array.from({ length: 20 }, () =>
-          modelScopeFor(target, "opencode", { model: " b ", effort: "turbo" })
-        )
-      );
-      for (const scope of scopes)
-        expect(validateAgentEffort("opencode", "turbo", "b", scope)).toBe(
-          "turbo"
-        );
-      expect(f.listing).toHaveBeenCalledOnce();
-      expect(f.listing).toHaveBeenCalledWith({
-        engine: "opencode",
-        model: "b",
-      });
-      expect(readStoredModelCatalog(id, "opencode").defaultModel).toBe("a");
-      await modelScopeFor(target, "opencode", {
-        model: " b ",
-        effort: "turbo",
-      });
-      expect(f.listing).toHaveBeenCalledOnce();
-    });
-    it("keeps the engine freshness aligned with a foreground effort listing", async () => {
-      const f = validationFixture();
-      f.listing.mockResolvedValueOnce({
-        defaultModel: "a",
-        models: [
-          { id: "a", label: "A", effort: [] },
-          { id: "b", label: "B" },
-        ],
-      });
-      await modelScopeFor(target, "opencode", { model: "a" });
-      f.advance(MODEL_REFRESH_AGE_MS - 1000);
-      f.listing.mockResolvedValueOnce({
-        defaultModel: "a",
-        current: "b",
-        models: [
-          { id: "a", label: "A", effort: [] },
-          { id: "b", label: "B", effort: [{ value: "high", name: "High" }] },
-        ],
-      } as never);
-      await modelScopeFor(target, "opencode", { model: "b", effort: "high" });
-      expect(f.listing).toHaveBeenCalledTimes(2);
-      f.advance(1000);
-      readStoredModelCatalog(id, "opencode");
-      await f.service.settled(id, "opencode");
-      expect(f.listing).toHaveBeenCalledTimes(2);
-      f.advance(MODEL_REFRESH_AGE_MS - 1000);
-      readStoredModelCatalog(id, "opencode");
-      await f.service.settled(id, "opencode");
-      expect(f.listing).toHaveBeenCalledTimes(3);
-    });
-    it.each(["offline", "failed", "fenced", "timeout"])(
-      "does not reject never-fetched effort after %s",
-      async (reason) => {
-        const f = validationFixture();
-        setLearnedAgentModels("opencode", [{ id: "a", label: "A" }], "a", id);
-        const settings =
-          id === "local" ? localRunnerSettings : enrolledRunnerSettings(id);
-        f.rows.set(
-          namespaced(settings, "agent_models_refresh:opencode"),
-          JSON.stringify({
-            refreshedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
-          })
-        );
-        if (reason === "offline") f.setOnline(false);
-        else if (reason === "timeout") {
-          vi.useFakeTimers();
-          f.listing.mockReturnValueOnce(new Promise(() => {}));
-        } else
-          f.listing.mockRejectedValueOnce(
-            new RunnerCallError({
-              code: reason === "fenced" ? "fenced" : "internal",
-              message: "Fixture effort fetch failed",
-            })
-          );
-        const pending = modelScopeFor(target, "opencode", {
-          model: "a",
-          effort: "unreported",
-        });
-        if (reason === "timeout") await vi.advanceTimersByTimeAsync(20_001);
-        const scope = await pending;
-        expect(validateAgentEffort("opencode", "unreported", "a", scope)).toBe(
-          "unreported"
-        );
-        expect(
-          getLearnedAgentModels("opencode", id)?.[0]?.effort
-        ).toBeUndefined();
-        expect(f.listing).toHaveBeenCalledTimes(reason === "offline" ? 0 : 1);
-      }
-    );
-    it("rejects an unknown model immediately after a successful refresh, while an hourly refresh waits", async () => {
-      const f = validationFixture();
-      await modelScopeFor(target, "opencode", { model: "new" });
-      f.advance(MODEL_REFRESH_AGE_MS);
-      const listing = deferred<Awaited<ReturnType<typeof f.listing>>>();
-      f.listing.mockReturnValueOnce(listing.promise);
-      const scope = await modelScopeFor(target, "opencode", {
-        model: "absent",
-      });
-      expect(() => validateAgentModel("opencode", "absent", scope)).toThrow(
-        'Model "absent" is not supported for opencode. Choose a configured model or omit model for the CLI default.'
-      );
-      await vi.waitFor(() => expect(f.listing).toHaveBeenCalledTimes(2));
       listing.resolve({
         defaultModel: "new",
         models: [{ id: "new", label: "New", effort: [] }],

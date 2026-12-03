@@ -368,6 +368,12 @@ export class StreamRecorder {
     this.turnBlocks = turnBlocks;
   }
 
+  private authenticationRequired?: (agentId: string) => Promise<void>;
+  /** Told when a turn fails because the engine's sign-in lapsed. */
+  onAuthenticationRequired(listener: (agentId: string) => Promise<void>) {
+    this.authenticationRequired = listener;
+  }
+
   private async openTurnBlock(
     agentId: string,
     row: StreamEventRow,
@@ -558,6 +564,8 @@ export class StreamRecorder {
           } satisfies Partial<TurnPayload>);
           this.openTurn.delete(event.agentId);
           open.payload = updated.payload;
+          if (!cut && event.errorKind === AUTHENTICATION_REQUIRED)
+            void this.authenticationRequired?.(event.agentId).catch(() => {});
           await this.settleTurnBlock(event.agentId, updated);
         }
         if (event.error && !cut) {

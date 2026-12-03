@@ -424,12 +424,23 @@ export type BlockStartupStep = {
  * how it ended. Written as the phases happen, so the stream shows the
  * startup as live activity rather than after the fact.
  */
+export type BlockLaunchFailure = {
+  kind: "engine_missing" | "signed_out" | "incompatible" | "runner_unavailable";
+  engine: string;
+  runnerId: string;
+};
+
 export type BlockStartup = {
   steps: BlockStartupStep[];
   /** When every step finished and the agent was running. */
   readyAt?: string;
   /** Set when startup failed; the message says what went wrong. */
   failed?: string;
+  /**
+   * Set when the failure came from a stale runner report (an engine missing,
+   * signed out or too old, or the runner gone): what to fix, and where.
+   */
+  failure?: BlockLaunchFailure;
   /** The directory the agent works in, once it is known. */
   cwd?: string;
 };

@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RunnerUpdateIneligible } from "../src/agents/remote/update-coordinator.js";
+import { RunnerSnapshots } from "../src/runners/snapshots.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
 
 let app: ReturnType<typeof Fastify> | undefined;
@@ -167,7 +168,7 @@ describe("runner management routes", () => {
     expect((await patch("taken")).statusCode).toBe(409);
   });
 
-  it("lists Local's engines from the engine manager", async () => {
+  it("lists Local's engines from its snapshot, like any runner's", async () => {
     const entries = [
       {
         id: "codex",
@@ -178,7 +179,8 @@ describe("runner management routes", () => {
         actions: ["login"],
       },
     ];
-    const inventory = vi.fn(async () => entries);
+    const snapshots = new RunnerSnapshots(null);
+    snapshots.set("local", "engines", entries);
     app = Fastify();
     await registerRunnerRoutes(app, {
       directory: {
@@ -195,14 +197,13 @@ describe("runner management routes", () => {
           },
         ],
       } as never,
-      engines: { inventory } as never,
+      snapshots,
     });
     const reply = await app.inject({ method: "GET", url: "/api/runners" });
     expect(reply.json().runners[0]).toMatchObject({
       id: "local",
       engines: entries,
     });
-    expect(inventory).toHaveBeenCalledWith({ kind: "local" });
     expect(reply.json().runners[0].actions).toBeUndefined();
   });
 });

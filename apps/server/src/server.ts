@@ -14,7 +14,7 @@ import {
   placementForEnrolledId,
   runnerIdForPlacement,
 } from "./runners/placement.js";
-import { runnerDirectory } from "./runners/directory.js";
+import { refreshRunnerHealth, runnerDirectory } from "./runners/directory.js";
 import {
   scopedEngineCalls,
   engineScopeForRunner,
@@ -189,6 +189,7 @@ import {
 } from "./shared/agent-models.js";
 import { ModelCatalogRefresh } from "./agents/model-catalog-refresh.js";
 import { placementForRunner } from "./runners/placement.js";
+import { RunnerSnapshots, runnerReports } from "./runners/snapshots.js";
 import { CLI_AGENT_TYPES, type AgentType } from "./shared/agent-types.js";
 import { registerPluginRoutes, runnerPluginChecker } from "./routes/plugin.js";
 import { registerResourceRoutes } from "./routes/resources.js";
@@ -253,6 +254,8 @@ installRequestLifecycle(app, {
 });
 registerHttpLogging(app);
 const pool = createPool(config);
+/** What each runner last reported; the UI's read source for runner details. */
+const runnerSnapshots = new RunnerSnapshots(pool, app.log);
 const serviceResourcesProbePool = createServiceResourcesProbePool(config);
 const routingSettings = new RoutingSettings(pool);
 const steeringDecisions = new SteeringDecisions(pool, routingSettings);
@@ -812,6 +815,15 @@ agentManager.attachScheduleCancellation((id) =>
 );
 agentManager.attachSecretCleanup((id) => streamService.deleteAgentSecrets(id));
 agentManager.attachLaunchContextRecorder(streamService);
+agentManager.attachRunnerReports(
+  runnerReports(runnerSnapshots, () =>
+    runnerDirectory({
+      remote: remoteRunner,
+      child: () => localRunnerOf(localRunnerProcess),
+      snapshots: runnerSnapshots,
+    }).managementList()
+  )
+);
 agentManager.attachTurnBlocks({
   responseStarted: (input) => streamService.recordResponseStarted(input),
   responseSplit: (input) => streamService.recordResponseSplit(input),
@@ -1409,6 +1421,7 @@ async function registerRoutes() {
     },
   });
   const engineManager = new EngineManager({
+    snapshots: runnerSnapshots,
     onSignedIn: (scope, engine) =>
       catalogRefresh.invalidate(engineCalls(scope).settings.runnerId, engine),
     engineActions: {
@@ -1444,11 +1457,63 @@ async function registerRoutes() {
       },
     },
   });
-  const stopInventoryConnections = remoteRunner?.onConnectionChange((id) =>
-    engineManager.invalidateInventory(engineScopeForRunner(id))
+  // Runner details are refreshed by the server, never by a screen opening:
+  // on each (re)connect, on every pushed inventory, and on an interval.
+  const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
+  const refreshSnapshot = (runnerId: string) => {
+    void engineManager.refresh(engineScopeForRunner(runnerId));
+    void snapshotRunners
+      .for(placementForRunner(runnerId))
+      .call("github.account", {})
+      .then((account) => {
+        if (account.status === "signed-in" || account.status === "signed-out")
+          runnerSnapshots.set(runnerId, "github", account);
+      })
+      .catch(() => undefined);
+  };
+  const stopInventoryConnections = remoteRunner?.onConnectionChange((id) => {
+    engineManager.invalidateInventory(engineScopeForRunner(id));
+    refreshSnapshot(id);
+  });
+  const stopInventoryPushes = remoteRunner?.onInventory((id, entries) =>
+    runnerSnapshots.set(id, "engines", entries)
   );
+  // Enrolled runners push their health; Local's is read on this cadence.
+  const refreshLocalHealth = () =>
+    void refreshRunnerHealth(
+      snapshotRunners.for(placementForRunner("local")),
+      "local",
+      runnerSnapshots
+    ).catch(() => undefined);
+  const healthInterval = setInterval(refreshLocalHealth, 30_000);
+  localRunnerConnected = () => {
+    refreshLocalHealth();
+    refreshSnapshot("local");
+  };
+  healthInterval.unref?.();
+  const refreshOnline = async () => {
+    refreshLocalHealth();
+    refreshSnapshot("local");
+    for (const runner of (await remoteRunner?.list()) ?? [])
+      if (runner.status === "online") refreshSnapshot(runner.id);
+  };
+  const firstSnapshot = setTimeout(
+    () => void refreshOnline().catch(() => undefined),
+    0
+  );
+  const snapshotInterval = setInterval(
+    () => void refreshOnline().catch(() => undefined),
+    5 * 60_000
+  );
+  firstSnapshot.unref?.();
+  snapshotInterval.unref?.();
   app.addHook("onClose", async () => {
     stopInventoryConnections?.();
+    stopInventoryPushes?.();
+    clearTimeout(firstSnapshot);
+    clearInterval(snapshotInterval);
+    clearInterval(healthInterval);
+    await runnerSnapshots.flush();
   });
   await registerEngineLoginRoutes(app, engineManager);
   await registerEngineManagementRoutes(app, engineManager, {
@@ -1667,7 +1732,8 @@ async function registerRoutes() {
   registerRunnerGitHub(
     app,
     runnerDirectory(agentManager.checkoutReadRunners()),
-    (id) => pullRequests.invalidateRunner(id)
+    (id) => pullRequests.invalidateRunner(id),
+    runnerSnapshots
   );
   if (remoteRunner) {
     registerRunnerInstaller(app, {
@@ -1681,15 +1747,19 @@ async function registerRoutes() {
     runners: runnerDirectory({
       remote: remoteRunner,
       child: () => localRunnerOf(localRunnerProcess),
+      snapshots: runnerSnapshots,
     }),
     templates: templateService,
     tasks: taskService,
   });
   await registerRunnerRoutes(app, {
-    directory: runnerDirectory(agentManager.checkoutReadRunners()),
+    directory: runnerDirectory({
+      ...agentManager.checkoutReadRunners(),
+      snapshots: runnerSnapshots,
+    }),
     runners: remoteRunner,
     updates: runnerUpdates,
-    engines: engineManager,
+    snapshots: runnerSnapshots,
   });
 }
 
@@ -1758,6 +1828,7 @@ export async function initializeApp(options?: {
     repositoryBackfillPending = true;
   }
   localRunnerDatabaseReady.resolve();
+  await runnerSnapshots.load();
   backfillRepositoriesWhenReady();
   config.authToken = await getOrCreateAuthToken(pool);
   // Enrolled runners reconnect before agents are restored and reconciled.
@@ -1855,6 +1926,8 @@ let closeAdditionalListeners: (() => Promise<void>) | undefined;
 let stopLocalTlsWatch: (() => void) | undefined;
 
 let localRunnerProcess: LocalRunnerProcess | undefined;
+/** Refreshes Local's snapshot when its process comes up, like any runner's connect. */
+let localRunnerConnected: (() => void) | undefined;
 
 /** Start and attach this app's local runner child; it prepares local launches. */
 function startLocalRunnerChild(command?: string[]) {
@@ -1873,6 +1946,7 @@ function startLocalRunnerChild(command?: string[]) {
       void localRunnerDatabaseReady.promise.then(() => {
         agentManager.retryStopsOnReconnect();
         backfillRepositoriesWhenReady();
+        localRunnerConnected?.();
       });
     },
     ...(command && { command }),

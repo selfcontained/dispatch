@@ -114,6 +114,7 @@ export type {
   BlockLaunchState,
   BlockReviewInput,
   BlockShows,
+  BlockLaunchFailure,
   BlockStartup,
   BlockStartupStep,
   BlockBody,

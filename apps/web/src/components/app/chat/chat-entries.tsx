@@ -16,6 +16,8 @@ import {
   qualifyExternalMentions,
 } from "@dispatch/shared";
 import { Link } from "react-router-dom";
+import type { BlockLaunchFailure } from "@dispatch/shared";
+import { engineSettingsPath } from "@/lib/engine-management";
 import { useJumpToTurn } from "@/hooks/use-block-jump";
 import { UserAvatar } from "@/components/app/user-avatar/user-avatar";
 import { DeliveryIndicator, DeliveryMeta } from "./chat-delivery-meta";
@@ -1472,6 +1474,14 @@ function LaunchReviews({
   );
 }
 
+/** Where a launch that failed on a stale runner report gets fixed. */
+const LAUNCH_FIX: Record<BlockLaunchFailure["kind"], string> = {
+  engine_missing: "Set up on runner",
+  signed_out: "Sign in on runner",
+  incompatible: "Update on runner",
+  runner_unavailable: "View runner",
+};
+
 function LaunchStartup({
   block,
 }: {
@@ -1499,6 +1509,24 @@ function LaunchStartup({
       {startup.failed ? (
         <p className="mt-2 break-words text-body-sm text-danger">
           {startup.failed}
+          {startup.failure && (
+            <>
+              {" "}
+              <Link
+                to={engineSettingsPath(
+                  startup.failure.runnerId,
+                  startup.failure.kind === "runner_unavailable"
+                    ? undefined
+                    : startup.failure.engine,
+                  startup.failure.kind === "signed_out"
+                )}
+                className="font-medium underline underline-offset-2 hover:text-foreground"
+                data-testid="launch-failure-fix"
+              >
+                {LAUNCH_FIX[startup.failure.kind]}
+              </Link>
+            </>
+          )}
         </p>
       ) : null}
     </div>

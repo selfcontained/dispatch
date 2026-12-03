@@ -33,11 +33,17 @@ import { typedTerminal } from "../terminal/typed.js";
 import { createLocalCheckoutRunner, type CheckoutSession } from "./local.js";
 export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
+import type { RunnerSnapshots } from "./snapshots.js";
 
 export type CheckoutCommandRunners = {
   remote?: RemoteRunnerService;
   /** The local runner child, once the app has started it. */
   child?: () => Runner | undefined;
+  /**
+   * Where runners' last reports live. With it, listing runners reads health
+   * from the snapshot and never asks a runner; the server refreshes it.
+   */
+  snapshots?: Pick<RunnerSnapshots, "get">;
 };
 
 /** What the composition supplies with each runner, by its own rules. */
@@ -94,7 +100,7 @@ export function checkoutRunners(
  * (`checkoutRunners`); runner-scoped operations, such as GitHub reads, do not.
  */
 export function runnerDirectory(
-  { remote, child }: CheckoutCommandRunners,
+  { remote, child, snapshots }: CheckoutCommandRunners,
   agent?: CheckoutSession
 ): CheckoutDirectory {
   const healthCache = new Map<
@@ -175,6 +181,20 @@ export function runnerDirectory(
           if (entry.status === "pending" || entry.status === "revoked")
             return entry;
           const runner = this.for(placementOf(runnerIdFromWire(entry.id)));
+          if (snapshots) {
+            const reported = snapshots.get<RunnerHealthReport>(
+              entry.id,
+              "health"
+            );
+            return {
+              ...entry,
+              ...reported,
+              status:
+                runner.connection.state === "ready"
+                  ? ("online" as const)
+                  : ("offline" as const),
+            };
+          }
           const revision = JSON.stringify([
             runner.connection.state,
             runner.connection.epoch,
@@ -232,6 +252,33 @@ export function runnerDirectory(
     },
     defaultPlacement: () => controllerPlacement,
   } satisfies CheckoutDirectory;
+}
+
+export type RunnerHealthReport = {
+  health: import("@dispatch/runner-protocol").RunnerHealth;
+  healthReceivedAt: string;
+};
+
+/**
+ * Ask a runner for its health and record it in the snapshot: the
+ * server-driven refresh behind every runner list.
+ */
+export async function refreshRunnerHealth(
+  runner: Pick<Runner, "call">,
+  runnerId: string,
+  snapshots: Pick<RunnerSnapshots, "set">
+): Promise<void> {
+  const reported = await runner.call(
+    "runner.health",
+    {},
+    { signal: AbortSignal.timeout(5_000) }
+  );
+  const health = parseRunnerHealth(reported);
+  if (!health) throw new Error("Invalid runner health");
+  snapshots.set(runnerId, "health", {
+    health,
+    healthReceivedAt: new Date().toISOString(),
+  } satisfies RunnerHealthReport);
 }
 
 /** Session operations select their carrier once; lifecycle callers use one Runner. */

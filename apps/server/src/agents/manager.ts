@@ -44,6 +44,11 @@ import {
   type Effort,
   type FileDiffResponse,
 } from "@dispatch/shared";
+import type { BlockLaunchFailure } from "@dispatch/shared";
+import {
+  classifyLaunchFailure,
+  launchFailureMessage,
+} from "./launch-failure.js";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -404,8 +409,22 @@ export type LaunchContextRecorder = {
   recordStartupDone?: (input: {
     agentId: string;
     error?: string;
+    failure?: BlockLaunchFailure;
     cwd?: string;
   }) => Promise<unknown>;
+};
+
+/**
+ * Where the runners' last reports live. A launch trusts them without asking
+ * the runner; a start that proves one stale corrects it here.
+ */
+export type RunnerReports = {
+  /** The runner's and engine's display names, for a failure message. */
+  names(
+    runnerId: string,
+    engine: string
+  ): Promise<{ runnerName: string; engineName: string }>;
+  stale(failure: BlockLaunchFailure & { detail: string }): void;
 };
 
 /** Upper bound on how long a launch waits for its Chat launch post. */
@@ -607,6 +626,9 @@ export class AgentManager {
     this.eventBus = createAgentEventBus(logger);
     this.streamStore = new StreamStore(pool);
     this.streamRecorder = new StreamRecorder(this.streamStore, logger);
+    this.streamRecorder.onAuthenticationRequired((agentId) =>
+      this.turnNeedsSignIn(agentId)
+    );
     const remoteInbox = new RemoteEventInbox(pool);
     let owner =
       process.env.DISPATCH_INSTANCE_ID || process.env.DISPATCH_MAC_INSTANCE_ID;
@@ -1718,6 +1740,54 @@ export class AgentManager {
    */
   attachLaunchContextRecorder(recorder: LaunchContextRecorder): void {
     this.launchContextRecorder = recorder;
+  }
+
+  /** Inject the runners' last reports; see `RunnerReports`. */
+  attachRunnerReports(reports: RunnerReports): void {
+    this.runnerReports = reports;
+  }
+  private runnerReports: RunnerReports | null = null;
+
+  /**
+   * A failure a stale runner report explains: the specific message and what
+   * to fix, with the report corrected so the next screen is right.
+   */
+  private async staleReportFailure(
+    id: string,
+    error: unknown
+  ): Promise<{ message: string; failure: BlockLaunchFailure } | undefined> {
+    const kind = classifyLaunchFailure(error);
+    if (!kind) return undefined;
+    const agent = await this.getAgent(id).catch(() => null);
+    if (!agent) return undefined;
+    const failure: BlockLaunchFailure = {
+      kind,
+      engine: agent.type,
+      runnerId: runnerIdForPlacement(agent.placement),
+    };
+    this.runnerReports?.stale({ ...failure, detail: errorMessage(error) });
+    const names = (await this.runnerReports
+      ?.names(failure.runnerId, failure.engine)
+      .catch(() => undefined)) ?? {
+      runnerName: failure.runnerId,
+      engineName: failure.engine,
+    };
+    return {
+      message: launchFailureMessage(kind, names.engineName, names.runnerName),
+      failure,
+    };
+  }
+
+  /** A turn that failed on sign-in proves the engine signed out. */
+  private async turnNeedsSignIn(agentId: string): Promise<void> {
+    const agent = await this.getAgent(agentId).catch(() => null);
+    if (!agent) return;
+    this.runnerReports?.stale({
+      kind: "signed_out",
+      engine: agent.type,
+      runnerId: runnerIdForPlacement(agent.placement),
+      detail: "authentication_required",
+    });
   }
 
   /** The stream is blocks only: every turn gets a block through these. */
@@ -3710,13 +3780,20 @@ export class AgentManager {
    * that state with a stale setup phase.
    */
   private async failCreate(id: string, error: unknown): Promise<never> {
-    const message = errorMessage(error);
+    const stale = await this.staleReportFailure(id, error);
+    if (stale)
+      this.logger.warn(
+        { err: error, agentId: id, failure: stale.failure },
+        "Launch failed on a stale runner report"
+      );
+    const message = stale?.message ?? errorMessage(error);
     await this.setAgentStatus(id, "error", message);
     // A workspace that never came up says so where it was being watched.
     await this.recordStartup(() =>
       this.launchContextRecorder?.recordStartupDone?.({
         agentId: id,
         error: message,
+        ...(stale && { failure: stale.failure }),
       })
     );
     await this.setSetupPhase(id, null);

@@ -4057,6 +4057,7 @@ export class StreamService {
   async recordStartupDone(input: {
     agentId: string;
     error?: string;
+    failure?: import("@dispatch/shared").BlockLaunchFailure;
     cwd?: string;
   }): Promise<Block | null> {
     const at = new Date().toISOString();
@@ -4077,6 +4078,7 @@ export class StreamService {
         steps,
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(input.error ? { failed: input.error } : { readyAt: at }),
+        ...(input.failure ? { failure: input.failure } : {}),
       };
     });
   }
