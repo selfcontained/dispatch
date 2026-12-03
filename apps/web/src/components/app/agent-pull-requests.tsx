@@ -6,7 +6,6 @@ import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import {
   RefreshCw,
   Sparkles,
-  LoaderCircle,
   ExternalLink,
   Clock,
   CircleCheck,
@@ -33,6 +32,7 @@ import {
   PopoverAnchor,
 } from "@/components/ui/popover";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -274,11 +274,7 @@ function RiskExplanation({
     requested && !query.isFetching && !ready && (query.isError || !!query.data);
   const failure = query.isError || explanationFailed(query.data);
   const notice = explanationNotice(query.isError ? undefined : query.data);
-  const ActionIcon = query.isFetching
-    ? LoaderCircle
-    : requested
-      ? RefreshCw
-      : Sparkles;
+  const ActionIcon = requested ? RefreshCw : Sparkles;
   const NoticeIcon = failure
     ? CircleX
     : query.data?.state === "pending"
@@ -295,10 +291,11 @@ function RiskExplanation({
         void query.refetch();
       }}
     >
-      <ActionIcon
-        aria-hidden="true"
-        className={cn("h-3.5 w-3.5", query.isFetching && "animate-spin")}
-      />
+      {query.isFetching ? (
+        <Spinner className="size-3.5" />
+      ) : (
+        <ActionIcon aria-hidden="true" className="size-3.5" />
+      )}
       {query.isFetching
         ? "Explaining…"
         : requested && (query.isError || query.data)
@@ -1120,10 +1117,7 @@ function RefreshPullRequest({
           if (!refresh.isPending) refresh.mutate();
         }}
       >
-        <RefreshCw
-          aria-hidden="true"
-          className={cn(refresh.isPending && "animate-spin")}
-        />
+        {refresh.isPending ? <Spinner /> : <RefreshCw aria-hidden="true" />}
       </IconButton>
     </div>
   );

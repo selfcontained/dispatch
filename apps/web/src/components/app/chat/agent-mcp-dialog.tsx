@@ -5,7 +5,6 @@ import {
   Circle,
   CircleAlert,
   KeyRound,
-  LoaderCircle,
   ChevronRight,
   RefreshCw,
   Search,
@@ -27,6 +26,7 @@ import {
   PopoverAnchor,
 } from "@/components/ui/popover";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { RowButton } from "@/components/ui/row-button";
 import { api } from "@/lib/api";
 
@@ -52,7 +52,7 @@ function statusIcon(server: McpServer) {
   if (server.state === "failed" || server.toolsState === "error")
     return CircleAlert;
   if (server.state === "connected") return CheckCircle2;
-  if (["pending", "starting"].includes(server.state)) return LoaderCircle;
+  if (["pending", "starting"].includes(server.state)) return Spinner;
   return Circle;
 }
 function status(server: McpServer) {
@@ -213,9 +213,11 @@ function McpInventoryPopover({
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            <RefreshCw
-              className={`${query.isFetching && !query.isPending ? "animate-spin text-primary motion-reduce:animate-none" : ""}`}
-            />
+            {query.isFetching && !query.isPending ? (
+              <Spinner className="text-primary" />
+            ) : (
+              <RefreshCw />
+            )}
           </IconButton>
         </div>
         {query.isPending ? (
@@ -224,10 +226,7 @@ function McpInventoryPopover({
               role="status"
               className="mb-4 flex items-center gap-2 text-body-sm text-primary"
             >
-              <LoaderCircle
-                aria-hidden="true"
-                className="h-4 w-4 animate-spin motion-reduce:animate-none"
-              />
+              <Spinner className="size-4" />
               Reading servers…
             </p>
             <div aria-hidden="true" className="space-y-1">

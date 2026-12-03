@@ -18,6 +18,7 @@ import { EffortPicker } from "@/components/app/effort-picker";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { type Agent } from "@/components/app/types";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/ui/tooltip";
 import {
   Dialog,
@@ -822,7 +823,7 @@ function PlanLimits({
           aria-busy={busy}
           data-testid="usage-plans-refresh"
         >
-          <RefreshCw className={cn(busy && "animate-spin")} />
+          {busy ? <Spinner /> : <RefreshCw />}
           Refresh
         </Button>
       </div>

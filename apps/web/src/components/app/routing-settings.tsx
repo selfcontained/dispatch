@@ -1,17 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  CheckCircle2,
-  XCircle,
-  Pencil,
-  Trash2,
-  Loader2,
-  X,
-} from "lucide-react";
+import { CheckCircle2, XCircle, Pencil, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { Hint } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { SettingsGroup } from "@/components/app/settings-layout";
@@ -114,13 +108,11 @@ export function RoutingSettings(): JSX.Element {
       : testFailed
         ? "Connection failed — test again"
         : "Test connection";
-  const TestIcon = check.isPending
-    ? Loader2
-    : testOk
-      ? CheckCircle2
-      : testFailed
-        ? XCircle
-        : CheckCircle2;
+  const TestIcon = !testOk && testFailed ? XCircle : CheckCircle2;
+  const iconLabel =
+    check.isPending || check.data || check.error || validatedAndSaved
+      ? testLabel
+      : "API key set";
   return (
     <SettingsGroup title="Dispatch AI">
       {settings.isPending && (
@@ -192,19 +184,18 @@ export function RoutingSettings(): JSX.Element {
                   }
                 >
                   <span className="flex h-4 w-4 items-center justify-center">
-                    {data.configured && (
-                      <TestIcon
-                        className={`h-3 w-3 transition-colors ${check.isPending ? "animate-spin text-muted-foreground" : testOk ? "text-success-ink" : testFailed ? "text-danger" : "text-muted-foreground"}`}
-                        aria-label={
-                          check.isPending ||
-                          check.data ||
-                          check.error ||
-                          validatedAndSaved
-                            ? testLabel
-                            : "API key set"
-                        }
-                      />
-                    )}
+                    {data.configured &&
+                      (check.isPending ? (
+                        <Spinner
+                          className="size-3 text-muted-foreground"
+                          label={iconLabel}
+                        />
+                      ) : (
+                        <TestIcon
+                          className={`size-3 transition-colors ${testOk ? "text-success-ink" : testFailed ? "text-danger" : "text-muted-foreground"}`}
+                          aria-label={iconLabel}
+                        />
+                      ))}
                   </span>
                 </Hint>
               </label>
