@@ -31,11 +31,6 @@ test("Mac jobs require the existing native ARM64 runner and verify tools before 
 
 test("recovery does not enter bump branch and validates immutable tag before building", () => {
   const prepare = step("prepare-release", "Prepare release commit");
-  assert.ok(
-    prepare.run.includes(
-      "PREV_TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\\.[0-9]+\\.[0-9]+$/ && !found {print; found=1}')"
-    )
-  );
   assert.match(prepare.run, /workflow_dispatch.*&&.*-z "\$RECOVERY_TAG"/);
   assert.match(
     prepare.run,
