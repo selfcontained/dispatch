@@ -519,6 +519,7 @@
         "scripts/remote-runner/test-program.mjs",
         "scripts/runner-dev-key.mjs",
         "scripts/sign-runner-update.mjs",
+        "scripts/*runner-update-key*",
         "bin/**",
         "scripts/remote-runner/test-installer.sh",
         "scripts/*release*",

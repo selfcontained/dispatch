@@ -75,14 +75,23 @@ const signature = sign(
   privateKey
 ).toString("base64");
 const envelope = { manifest, signatures: [{ keyId, signature }] };
-verifySignedManifest(
-  envelope,
-  dev ? new Map([[keyId, dev.publicKey]]) : productionRunnerUpdateKeys,
-  (pem, bytes, signature) => {
-    const key = createPublicKey(pem);
-    return (
-      key.asymmetricKeyType === "ed25519" && verify(null, bytes, key, signature)
-    );
-  }
-);
+// Nothing is published unless a committed public key accepts the signature.
+try {
+  verifySignedManifest(
+    envelope,
+    dev ? new Map([[keyId, dev.publicKey]]) : productionRunnerUpdateKeys,
+    (pem, bytes, signature) => {
+      const key = createPublicKey(pem);
+      return (
+        key.asymmetricKeyType === "ed25519" &&
+        verify(null, bytes, key, signature)
+      );
+    }
+  );
+} catch (error) {
+  throw new Error(
+    `The signature made with RUNNER_UPDATE_SIGNING_KEY does not verify against the committed public key "${keyId}". The secret and RUNNER_UPDATE_SIGNING_KEY_ID must name the same key pair.`,
+    { cause: error }
+  );
+}
 await writeFile(output, JSON.stringify(envelope) + "\n");

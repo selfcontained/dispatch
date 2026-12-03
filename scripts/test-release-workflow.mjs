@@ -47,6 +47,49 @@ test("recovery does not enter bump branch and validates immutable tag before bui
   );
 });
 
+test("runner update signing is checked before a tag exists, without giving the prepare job the key", () => {
+  const steps = workflow.jobs["prepare-release"].steps;
+  const index = (name) => steps.findIndex((s) => s.name === name);
+  const before = step(
+    "prepare-release",
+    "Check runner update signing before tagging"
+  );
+  const after = step(
+    "prepare-release",
+    "Check runner update signing for the release commit"
+  );
+  assert.ok(index(before.name) < index("Prepare release commit"));
+  assert.ok(index(after.name) > index("Prepare release commit"));
+  // Exactly one of the two runs: a new release before its tag, an existing tag at its commit.
+  assert.equal(
+    before.if,
+    "github.event_name == 'workflow_dispatch' && inputs.recovery_tag == ''"
+  );
+  assert.equal(
+    after.if,
+    "github.event_name != 'workflow_dispatch' || inputs.recovery_tag != ''"
+  );
+  for (const check of [before, after]) {
+    assert.deepEqual(check.env, {
+      RUNNER_UPDATE_SIGNING_KEY_PRESENT:
+        "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      RUNNER_UPDATE_SIGNING_KEY_ID: "${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}",
+    });
+    assert.match(check.run, /check-runner-update-keys\.mjs/);
+  }
+  // Only the signing step itself receives the private key.
+  const holders = Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
+    steps
+      .filter((s) =>
+        Object.values(s.env ?? {}).includes(
+          "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}"
+        )
+      )
+      .map((s) => `${job}: ${s.name}`)
+  );
+  assert.deepEqual(holders, ["publish-release: Sign native runner manifests"]);
+});
+
 for (const [job, cleanupName] of [
   ["build-binaries", "Delete temporary keychain"],
   ["build-macos-app", "Remove signing credentials"],
