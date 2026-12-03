@@ -83,6 +83,28 @@ describe("generic agent host", () => {
       stdio: "ignore",
     });
     await until(() => existsSync(path.join(dir, HOST_FILES.session)));
+    // Persisting the session id precedes the ready welcome. Wait for the
+    // contract's readiness signal before the raw-protocol test attaches.
+    const ready = new HostClient({
+      agentId: "session-1",
+      validSource: isPromptSource,
+      openSocket: async () => {
+        const socket = net.createConnection(path.join(dir, HOST_FILES.socket));
+        await once(socket, "connect");
+        return socket;
+      },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      fromSeq: () => 0,
+      journalId: () => null,
+      onEvent() {},
+      onWelcome() {},
+      onGone() {},
+    });
+    try {
+      await ready.connect(15_000, () => host.exitCode !== null, true);
+    } finally {
+      ready.close();
+    }
   });
 
   afterAll(async () => {

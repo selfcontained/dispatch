@@ -157,7 +157,10 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
         expect(response.json().ack.ok).toBe(true);
       }
       expect(updates.start).toHaveBeenCalledWith("claude", {});
-      expect(providerPlans).toHaveBeenCalledWith({ force: true });
+      expect(providerPlans).toHaveBeenCalledWith({
+        force: true,
+        refreshAntigravity: true,
+      });
       expect(call).toHaveBeenCalledWith("engine.plugin.status", {
         engine: "claude",
         plugin: "dispatch@dispatch",
