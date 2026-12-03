@@ -490,7 +490,7 @@ function WorkspaceFiles({
             void queryClient.invalidateQueries({ queryKey: prefix });
           }}
         >
-          <RefreshCw className={cn(refreshing && "animate-spin")} />
+          {refreshing ? <Spinner /> : <RefreshCw />}
         </IconButton>
       </div>
       <div className="flex min-h-0 flex-1">

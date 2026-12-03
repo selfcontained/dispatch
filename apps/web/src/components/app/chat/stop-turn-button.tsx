@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDown, Loader2, Square } from "lucide-react";
+import { ChevronDown, Square } from "lucide-react";
 
 import type { Agent } from "@/components/app/types";
 import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -137,7 +138,7 @@ export function StopTurnButton({
       aria-haspopup={turns.length > 1 ? "menu" : undefined}
     >
       {singleState === "stopping" ? (
-        <Loader2 className="animate-spin" aria-hidden="true" />
+        <Spinner />
       ) : (
         // Wrapped: smaller than the size's own icon, to leave room for the chevron.
         <span className="flex items-center gap-0.5">
@@ -195,10 +196,7 @@ export function StopTurnButton({
                 </span>
               )}
               {state === "stopping" && (
-                <Loader2
-                  className="h-3 w-3 animate-spin"
-                  aria-label="Stopping"
-                />
+                <Spinner className="size-3" label="Stopping" />
               )}
               {state === "unconfirmed" && (
                 <span className="text-body-sm text-muted-foreground">

@@ -3,6 +3,7 @@ import { ChevronDown, Download, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Collapsible,
   CollapsibleContent,
@@ -213,7 +214,7 @@ export function PluginUpdateSettings(): JSX.Element {
           disabled={checking}
           onClick={() => refresh.mutate()}
         >
-          <RefreshCw className={checking ? "animate-spin" : undefined} />
+          {checking ? <Spinner /> : <RefreshCw />}
           Check again
         </Button>
       }
