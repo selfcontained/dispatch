@@ -40,6 +40,9 @@ vi.mock("./use-create-agent-form", async () => {
         createFullAccess: true,
         locationReady: true,
         creating: false,
+        initialPrompt: "",
+        startupFiles: [],
+        startupLinks: [],
       };
     },
   };
