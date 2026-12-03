@@ -132,11 +132,72 @@ export type { RunnerWriterFence } from "./runners/lifecycle.js";
 export type { SessionFileBlob } from "./runners/session-files.js";
 export type { SessionFileSource } from "./runners/session-files.js";
 export type { Runner } from "@dispatch/runner-protocol/contract";
-export function createRunnerDirectory(ports: {
+export type RunnerHostPorts = {
   privateState: PrivateStatePort;
   engines: EnginePorts;
-}) {
+  engineManager?: Omit<
+    ConstructorParameters<typeof EngineManager>[0],
+    keyof EnginePorts
+  >;
+  eventInbox?: ConstructorParameters<typeof RemoteEventInbox>[0];
+  forceSessions?: ConstructorParameters<typeof RunnerForceSessions>[0];
+  hostRecycler?: ConstructorParameters<typeof RunnerHostRecycler>[0];
+  snapshots?: {
+    pool: ConstructorParameters<typeof RunnerSnapshots>[0];
+    logger?: ConstructorParameters<typeof RunnerSnapshots>[1];
+  };
+  updates?: ConstructorParameters<typeof RunnerUpdateCoordinator>[0];
+  holds?: ConstructorParameters<typeof RunnerUpdateHolds>[0];
+  lifecycle?: Parameters<typeof createRunnerLifecycle>[0];
+  management?: {
+    enrollment: Parameters<typeof createManagedRunnerDirectory>[0];
+    directory: Parameters<typeof createManagedRunnerDirectory>[1];
+  };
+};
+export function createRunnerDirectory(ports: RunnerHostPorts) {
   return {
+    engines: ports.engineManager
+      ? (new EngineManager({
+          ...ports.engines,
+          ...ports.engineManager,
+        }) as EngineManagerService)
+      : undefined,
+    eventInbox: ports.eventInbox
+      ? (new RemoteEventInbox(ports.eventInbox) as RemoteEventInboxService)
+      : undefined,
+    forceSessions: ports.forceSessions
+      ? (new RunnerForceSessions(
+          ports.forceSessions
+        ) as RunnerForceSessionsService)
+      : undefined,
+    hostRecycler: ports.hostRecycler
+      ? (new RunnerHostRecycler(
+          ports.hostRecycler
+        ) as RunnerHostRecyclerService)
+      : undefined,
+    snapshots: ports.snapshots
+      ? (new RunnerSnapshots(
+          ports.snapshots.pool,
+          ports.snapshots.logger
+        ) as RunnerSnapshotsService)
+      : undefined,
+    updates: ports.updates
+      ? (new RunnerUpdateCoordinator(
+          ports.updates
+        ) as RunnerUpdateCoordinatorService)
+      : undefined,
+    holds: ports.holds
+      ? (new RunnerUpdateHolds(ports.holds) as RunnerUpdateHoldsService)
+      : undefined,
+    lifecycle: ports.lifecycle
+      ? createRunnerLifecycle(ports.lifecycle)
+      : undefined,
+    management: ports.management
+      ? createManagedRunnerDirectory(
+          ports.management.enrollment,
+          ports.management.directory
+        )
+      : undefined,
     isPromptSource,
     isPromptImageMimeType,
     systemPromptSource,
@@ -152,41 +213,13 @@ export function createRunnerDirectory(ports: {
     normalizeSavedDirectory,
     mapSavedLocation,
     requestedRunnerPlacement,
-    engines: (
-      options: Omit<
-        ConstructorParameters<typeof EngineManager>[0],
-        keyof EnginePorts
-      >
-    ): EngineManagerService =>
-      new EngineManager({ ...ports.engines, ...options }),
     HISTORY_IDENTITY_SQL,
     PROJECT_IDENTITY_SQL,
     RUNNER_INSTALL_PATH,
     RUNNER_LISTENER_INSTALL_PATH,
     RUNNER_LISTENER_ORIGIN_HEADER,
-    eventInbox: (
-      options: ConstructorParameters<typeof RemoteEventInbox>[0]
-    ): RemoteEventInboxService => new RemoteEventInbox(options),
-    forceSessions: (
-      options: ConstructorParameters<typeof RunnerForceSessions>[0]
-    ): RunnerForceSessionsService => new RunnerForceSessions(options),
-    hostRecycler: (
-      options: ConstructorParameters<typeof RunnerHostRecycler>[0]
-    ): RunnerHostRecyclerService => new RunnerHostRecycler(options),
-    snapshots: (
-      options: ConstructorParameters<typeof RunnerSnapshots>[0],
-      logger?: ConstructorParameters<typeof RunnerSnapshots>[1]
-    ): RunnerSnapshotsService => new RunnerSnapshots(options, logger),
-    updates: (
-      options: ConstructorParameters<typeof RunnerUpdateCoordinator>[0]
-    ): RunnerUpdateCoordinatorService => new RunnerUpdateCoordinator(options),
-    holds: (
-      options: ConstructorParameters<typeof RunnerUpdateHolds>[0]
-    ): RunnerUpdateHoldsService => new RunnerUpdateHolds(options),
     SESSION_REPOSITORY_SQL,
     checkoutRunners,
-    createManagedRunnerDirectory,
-    createRunnerLifecycle,
     defaultEngineScope,
     defaultRunnerId,
     defaultRunnerPlacement,
@@ -232,6 +265,7 @@ export function createRunnerDirectory(ports: {
     withSessionFileBlob,
   };
 }
+
 export type RunnerDirectory = ReturnType<typeof createRunnerDirectory>;
 
 export type { Location, SavedTarget } from "./runners/saved-location.js";

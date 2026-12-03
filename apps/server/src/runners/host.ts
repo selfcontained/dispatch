@@ -6,26 +6,58 @@ import {
 } from "../update-recovery/files.js";
 import { runnerPluginChecker } from "../routes/plugin.js";
 import { engineStatusPresentation } from "../agents/engine-update-operations.js";
-const host = createRunnerDirectory({
+const ports = {
   privateState: { readPrivate, writeAtomic, syncDirectory },
   engines: { runnerPluginChecker, engineStatusPresentation },
-});
+};
+const host = createRunnerDirectory(ports);
 export const runnerIdForPlacement = host.runnerIdForPlacement;
 export const defaultRunnerId = host.defaultRunnerId;
 export const refreshRunnerHealth = host.refreshRunnerHealth;
 export const runnerDirectory = host.runnerDirectory;
 export const defaultEngineScope = host.defaultEngineScope;
 export const loadRunnerDirectory = host.loadRunnerDirectory;
-export const createRunnerLifecycle = host.createRunnerLifecycle;
+export const createRunnerLifecycle = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["lifecycle"]
+  >
+) => createRunnerDirectory({ ...ports, lifecycle: options }).lifecycle!;
 export const engineScopeForRunner = host.engineScopeForRunner;
-export const createManagedRunnerDirectory = host.createManagedRunnerDirectory;
+export const createManagedRunnerDirectory = (
+  enrollment: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["management"]
+  >["enrollment"],
+  directory: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["management"]
+  >["directory"]
+) =>
+  createRunnerDirectory({ ...ports, management: { enrollment, directory } })
+    .management!;
 export const fileRunnerHoldStore = host.fileRunnerHoldStore;
-export const createRunnerUpdateHolds = host.holds;
+export const createRunnerUpdateHolds = (
+  options: NonNullable<import("@dispatch/runner-host").RunnerHostPorts["holds"]>
+) => createRunnerDirectory({ ...ports, holds: options }).holds!;
 export const fileRunnerUpdateStore = host.fileRunnerUpdateStore;
-export const createRunnerUpdateCoordinator = host.updates;
-export const createEngineManager = host.engines;
+export const createRunnerUpdateCoordinator = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["updates"]
+  >
+) => createRunnerDirectory({ ...ports, updates: options }).updates!;
+export const createEngineManager = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["engineManager"]
+  >
+) => createRunnerDirectory({ ...ports, engineManager: options }).engines!;
 export const placementForRunner = host.placementForRunner;
-export const createRunnerSnapshots = host.snapshots;
+export const createRunnerSnapshots = (
+  pool: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["snapshots"]
+  >["pool"],
+  logger?: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["snapshots"]
+  >["logger"]
+) =>
+  createRunnerDirectory({ ...ports, snapshots: { pool, logger } }).snapshots!;
 export const runnerReports = host.runnerReports;
 export const snapshotRunnerId = host.snapshotRunnerId;
 export const defaultRunnerPlacement = host.defaultRunnerPlacement;
@@ -36,15 +68,27 @@ export const checkoutRunners = host.checkoutRunners;
 export const isOnRunner = host.isOnRunner;
 export const placementFromRow = host.placementFromRow;
 export const terminalBackendFor = host.terminalBackendFor;
-export const createRemoteEventInbox = host.eventInbox;
+export const createRemoteEventInbox = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["eventInbox"]
+  >
+) => createRunnerDirectory({ ...ports, eventInbox: options }).eventInbox!;
 export const repositoryRecord = host.repositoryRecord;
 export const parseRepositoryTarget = host.parseRepositoryTarget;
 export const projectRepositoryUrl = host.projectRepositoryUrl;
 export { RunnerResumeRefused } from "@dispatch/runner-host";
 export { RunnerRevoked } from "@dispatch/runner-host";
 export { RunnerUpdateFenced } from "@dispatch/runner-host";
-export const createRunnerHostRecycler = host.hostRecycler;
-export const createRunnerForceSessions = host.forceSessions;
+export const createRunnerHostRecycler = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["hostRecycler"]
+  >
+) => createRunnerDirectory({ ...ports, hostRecycler: options }).hostRecycler!;
+export const createRunnerForceSessions = (
+  options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["forceSessions"]
+  >
+) => createRunnerDirectory({ ...ports, forceSessions: options }).forceSessions!;
 export { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 export { RunnerUnavailable } from "@dispatch/runner-host";
 export const defaultRunnerSettings = host.defaultRunnerSettings;
