@@ -28,6 +28,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     notesExpanded,
     setNotesExpanded,
     channel,
+    showV2,
     channelStatus,
     autoUpdateMode,
     autoUpdateStatus,
@@ -97,6 +98,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
       ) : (
         <>
           <UpdatesPreferences
+            showV2={showV2}
             channel={channel}
             channelStatus={channelStatus}
             onChannelChange={(ch) => void handleChannelChange(ch)}

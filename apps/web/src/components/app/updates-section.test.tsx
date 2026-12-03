@@ -90,6 +90,7 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
       versionInfoError: false,
       notesExpanded: false,
       channel: "stable",
+      showV2: false,
       channelStatus: { state: "idle" },
       autoUpdateMode: "check",
       autoUpdateStatus: { state: "idle" },

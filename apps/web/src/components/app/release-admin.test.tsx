@@ -276,18 +276,16 @@ describe("ReleasesAdmin — recent releases", () => {
     const fetchMock = await renderAdmin({
       "/api/v1/releases": () =>
         okJson({
-          releases: [
-            makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: !promoted }),
-          ],
+          releases: [makeRelease({ tag: "v2.0.1", isPrerelease: !promoted })],
         }),
       "/api/v1/release/promote": promote,
     });
 
-    const row = (await screen.findByText("v2.0.0-rc.1")).closest("div")!;
+    const row = (await screen.findByText("v2.0.1")).closest("div")!;
     expect(within(row).getByText("Pre-release")).toBeTruthy();
 
     fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
-    expect(promoteQuestion("v2.0.0-rc.1")).toBeTruthy();
+    expect(promoteQuestion("v2.0.1")).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Promote release" }));
@@ -298,7 +296,7 @@ describe("ReleasesAdmin — recent releases", () => {
       (fetchMock.mock.calls.find((c) => c[0] === "/api/v1/release/promote")?.[1]
         ?.body ?? "{}") as string
     );
-    expect(body).toEqual({ tag: "v2.0.0-rc.1" });
+    expect(body).toEqual({ tag: "v2.0.1" });
     expect(await within(row).findByText("Stable")).toBeTruthy();
     expect(within(row).queryByRole("button", { name: "Promote" })).toBeNull();
   });
@@ -307,13 +305,13 @@ describe("ReleasesAdmin — recent releases", () => {
     await renderAdmin({
       "/api/v1/releases": () =>
         okJson({
-          releases: [makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: true })],
+          releases: [makeRelease({ tag: "v2.0.1", isPrerelease: true })],
         }),
       "/api/v1/release/promote": () =>
         okJson({ ok: true, workflowUrl: "https://example.test/run" }),
     });
 
-    const row = (await screen.findByText("v2.0.0-rc.1")).closest("div")!;
+    const row = (await screen.findByText("v2.0.1")).closest("div")!;
     fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Promote release" }));
@@ -334,9 +332,7 @@ describe("ReleasesAdmin — recent releases", () => {
         promoted
           ? { ok: false, status: 502, statusText: "", headers: nullHeaders }
           : okJson({
-              releases: [
-                makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: true }),
-              ],
+              releases: [makeRelease({ tag: "v2.0.1", isPrerelease: true })],
             }),
       "/api/v1/release/promote": () => {
         promoted = true;
@@ -344,7 +340,7 @@ describe("ReleasesAdmin — recent releases", () => {
       },
     });
 
-    const row = (await screen.findByText("v2.0.0-rc.1")).closest("div")!;
+    const row = (await screen.findByText("v2.0.1")).closest("div")!;
     fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Promote release" }));
@@ -365,12 +361,12 @@ describe("ReleasesAdmin — recent releases", () => {
     await renderAdmin({
       "/api/v1/releases": () =>
         okJson({
-          releases: [makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: true })],
+          releases: [makeRelease({ tag: "v2.0.1", isPrerelease: true })],
         }),
       "/api/v1/release/promote": promote,
     });
 
-    const row = (await screen.findByText("v2.0.0-rc.1")).closest("div")!;
+    const row = (await screen.findByText("v2.0.1")).closest("div")!;
     fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -382,13 +378,13 @@ describe("ReleasesAdmin — recent releases", () => {
     await renderAdmin({
       "/api/v1/releases": () =>
         okJson({
-          releases: [makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: true })],
+          releases: [makeRelease({ tag: "v2.0.1", isPrerelease: true })],
         }),
       "/api/v1/release/promote": () =>
         errJson({ error: "gh failed\nstderr=fatal: not found" }),
     });
 
-    const row = (await screen.findByText("v2.0.0-rc.1")).closest("div")!;
+    const row = (await screen.findByText("v2.0.1")).closest("div")!;
     fireEvent.click(within(row).getByRole("button", { name: "Promote" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Promote release" }));
@@ -397,7 +393,7 @@ describe("ReleasesAdmin — recent releases", () => {
     expect(await screen.findByText("not found")).toBeTruthy();
     expect(within(row).getByText("Pre-release")).toBeTruthy();
     // The question stays, with why, and the same button tries again.
-    const question = promoteQuestion("v2.0.0-rc.1");
+    const question = promoteQuestion("v2.0.1");
     const again = within(question).getByRole("button", {
       name: "Promote release",
     }) as HTMLButtonElement;
@@ -409,18 +405,20 @@ describe("ReleasesAdmin — recent releases", () => {
       "/api/v1/releases": () =>
         okJson({
           releases: [
-            makeRelease({ tag: "v2.0.0-rc.2", isPrerelease: true }),
-            makeRelease({ tag: "v2.0.0-rc.1", isPrerelease: true }),
+            makeRelease({ tag: "v2.1.0-beta.1", isPrerelease: true }),
+            makeRelease({ tag: "v2.0.2", isPrerelease: true }),
+            makeRelease({ tag: "v2.0.1", isPrerelease: true }),
           ],
         }),
     });
 
-    const first = (await screen.findByText("v2.0.0-rc.2")).closest("div")!;
+    const first = (await screen.findByText("v2.0.2")).closest("div")!;
+    expect(screen.queryByText("v2.1.0-beta.1")).toBeNull();
     fireEvent.click(within(first).getByRole("button", { name: "Promote" }));
 
     const question = screen.getByRole("alertdialog");
-    expect(question.textContent).toContain("v2.0.0-rc.2");
-    expect(question.textContent).not.toContain("v2.0.0-rc.1");
+    expect(question.textContent).toContain("v2.0.2");
+    expect(question.textContent).not.toContain("v2.0.1");
   });
 
   it("says so when GitHub returns no releases", async () => {

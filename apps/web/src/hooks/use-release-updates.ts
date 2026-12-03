@@ -240,6 +240,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     notesExpanded,
     setNotesExpanded,
     channel: shownChannel,
+    showV2: shownChannel === "v2" || !!(info ?? cachedSnapshot)?.hasV2Beta,
     channelStatus: channelSave.status("channel"),
     autoUpdateMode: modeSave.value("mode", autoUpdateMode),
     autoUpdateStatus: modeSave.status("mode"),

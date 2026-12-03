@@ -19,6 +19,8 @@ import {
   readReleaseChannel,
   RELEASE_CHANNEL_KEY,
   RELEASE_CHANNELS,
+  betaTag,
+  plainTag,
   type ComputeReleaseInfoDeps,
   type ReleaseChannel,
 } from "../release-info.js";
@@ -260,6 +262,7 @@ async function handleReleaseInfo(
       latestTag: snapshot.latestTag,
       updateAvailable: snapshot.updateAvailable,
       channel: snapshot.channel,
+      hasV2Beta: snapshot.hasV2Beta,
       releaseStreamClientId,
     },
     "release/info: computed release availability"
@@ -293,6 +296,7 @@ async function handleReleaseInfo(
   return {
     currentTag: snapshot.currentTag,
     channel: snapshot.channel,
+    hasV2Beta: snapshot.hasV2Beta,
     isAdmin,
     latestTag: snapshot.latestTag,
     updateAvailable: snapshot.updateAvailable,
@@ -425,12 +429,14 @@ async function handleListReleases(
   try {
     const releases = await deps.fetchGitHubReleases();
     return {
-      releases: releases.map((r) => ({
-        tag: r.tag,
-        publishedAt: r.publishedAt,
-        isPrerelease: r.prerelease,
-        url: r.url,
-      })),
+      releases: releases
+        .filter((r) => plainTag.test(r.tag))
+        .map((r) => ({
+          tag: r.tag,
+          publishedAt: r.publishedAt,
+          isPrerelease: r.prerelease,
+          url: r.url,
+        })),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
@@ -510,7 +516,10 @@ async function handleUpdate(
   if (
     !body?.tag ||
     typeof body.tag !== "string" ||
-    !/^v\d+\.\d+\.\d+$/.test(body.tag)
+    (!plainTag.test(body.tag) &&
+      !(
+        betaTag.test(body.tag) && (await readReleaseChannel(deps.pool)) === "v2"
+      ))
   ) {
     return reply.code(400).send({
       error: "tag is required and must be a semver tag (e.g. v1.0.0)",

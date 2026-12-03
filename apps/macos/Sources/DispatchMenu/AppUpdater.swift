@@ -690,6 +690,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         throw ConfigurationError("The updated server could not start. Your settings and database are preserved. Resolve the problem in server.log, then choose Retry Update Recovery.")
     }
     /// Read per check, so a channel picked in Settings applies to the next one.
+    func feedURLString(for updater: SPUUpdater) -> String? { UpdateChannel.current().feedURLString() }
+
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { UpdateChannel.current().sparkleChannels }
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         // Consume only the request starting this cycle, not the remote progress
