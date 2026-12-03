@@ -44,7 +44,7 @@ import {
 } from "../../src/agents/remote/update-hold.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
-import { localRunnerFor } from "./local-runner-child.js";
+import { localRunnerFor, stopLocalRunners } from "./local-runner-child.js";
 
 export const RUNNER = "r1";
 
@@ -847,6 +847,8 @@ export async function forceWorld(pool: Pool) {
       if (localAgents.size) vi.unstubAllEnvs();
       await recorded().catch(() => {});
       current.kill();
+      // The native child can still write bindings while its root is removed.
+      await stopLocalRunners();
       await rm(dir, { recursive: true, force: true });
     },
   };
