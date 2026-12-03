@@ -433,6 +433,46 @@ it("shows a refusal, its command, and drops it once an update runs", async () =>
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+describe("beta builds", () => {
+  /** A runner reporting one build while the controller wants another. */
+  function showBuilds(reported: string, wanted: string) {
+    installer.current = {
+      version: wanted,
+      revision: "bbbbbbb",
+      command: "update-command",
+    };
+    const base = runner();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <RunnerSoftware
+            runner={{ ...base, health: { ...base.health!, version: reported } }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  it.each([
+    ["the next beta", "2.0.0-beta.3", "2.0.0-beta.4"],
+    ["a two-digit beta after a one-digit one", "2.0.0-beta.9", "2.0.0-beta.10"],
+    ["the release after its betas", "2.0.0-beta.4", "2.0.0"],
+    ["a beta after the previous release", "1.8.2", "2.0.0-beta.1"],
+  ])("offers %s", (_case, reported, wanted) => {
+    showBuilds(reported, wanted);
+    expect(text()).toContain(`${wanted} available`);
+  });
+
+  it.each([
+    ["a beta of a release the runner already has", "2.0.0", "2.0.0-beta.4"],
+    ["an older beta", "2.0.0-beta.4", "2.0.0-beta.3"],
+    ["a one-digit beta after a two-digit one", "2.0.0-beta.10", "2.0.0-beta.9"],
+  ])("does not offer %s", (_case, reported, wanted) => {
+    showBuilds(reported, wanted);
+    expect(text()).not.toContain("available");
+  });
+});
+
 describe("the manual command", () => {
   it.each([
     ["without the capability", undefined, 1],
