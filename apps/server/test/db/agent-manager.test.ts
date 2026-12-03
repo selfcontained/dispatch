@@ -3875,7 +3875,15 @@ describe("AgentManager", () => {
                 ? actual.runCommand(command, args, options)
                 : original(command, args, options),
             async () => {
+              // Status reconciliation schedules cleanup in the background. Wait
+              // for that pass itself: the pending DB row is unchanged while it runs.
+              const cleanup = vi.spyOn(
+                manager as unknown as { retryRunnerCleanup(): Promise<void> },
+                "retryRunnerCleanup"
+              );
               await manager.reconcileAgentStatuses();
+              await cleanup.mock.results[0]!.value;
+              cleanup.mockRestore();
               await vi.waitFor(async () => {
                 const {
                   rows: [row],
