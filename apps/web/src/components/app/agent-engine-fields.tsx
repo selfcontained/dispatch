@@ -98,6 +98,11 @@ export function AgentEngineFields({
     engine?.signedIn === false && engine.installed && !engine.compatibilityError
       ? "Sign in on runner"
       : "Set up on runner";
+  const mobileAction = engine?.compatibilityError
+    ? `Update ${engine.label} on ${runnerName}`
+    : engine?.installed
+      ? `Sign in to ${engine.label} on ${runnerName}`
+      : `Set up ${engine?.label} on ${runnerName}`;
   const engineLine = engineSummary(engines, agentType);
   const statusTitle = problem
     ? `${problem} · ${action}${engine?.compatibilityError ? ` · ${engine.compatibilityError}` : ""}`
@@ -147,12 +152,14 @@ export function AgentEngineFields({
       >
         {problem ? (
           <>
-            {problem} ·{" "}
+            <span className="hidden sm:inline">{problem} · </span>
             <Link
               className="underline"
+              aria-label={mobileAction}
               to={target?.engineSettingsUrl ?? runnerEngineSettingsPath()}
             >
-              {action}
+              <span className="hidden sm:inline">{action}</span>
+              <span className="sm:hidden">{mobileAction}</span>
             </Link>
           </>
         ) : (

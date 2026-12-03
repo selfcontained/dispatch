@@ -98,7 +98,7 @@ it.each(["local", "runner-42"])(
     );
     expect(
       screen
-        .getByRole("link", { name: "Set up on runner" })
+        .getByRole("link", { name: `Set up Claude on ${id}` })
         .getAttribute("href")
     ).toBe(url);
   }
