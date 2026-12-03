@@ -606,7 +606,8 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
         "--sort=-version:refname",
       ]);
       const tag =
-        tagsResult.stdout.split("\n").find((t) => t.startsWith("v")) ?? "";
+        tagsResult.stdout.split("\n").find((t) => /^v\d+\.\d+\.\d+$/.test(t)) ??
+        "";
       if (!tag) {
         throw new Error(
           "Could not determine release tag after workflow completed"

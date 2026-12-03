@@ -8,7 +8,10 @@ import { errorMessage } from "./shared/lib/error-message.js";
 import type { ReleaseProgress } from "./server/release-wire.js";
 
 export const RELEASE_CHANNEL_KEY = "release_channel";
-export const RELEASE_CHANNELS = ["stable", "preview"] as const;
+export const RELEASE_CHANNELS = ["stable", "preview", "v2"] as const;
+export const betaTag = /^v\d+\.\d+\.\d+-beta\.(\d+)$/;
+export const plainTag = /^v\d+\.\d+\.\d+$/;
+
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
 /**
@@ -21,6 +24,7 @@ export function resolveReleaseChannel(
   saved: string | null,
   envDefault: string | undefined = process.env.DISPATCH_UPDATE_CHANNEL
 ): ReleaseChannel {
+  if (saved === "v2") return "v2";
   for (const value of [saved, envDefault?.trim()]) {
     if (value === "stable") return "stable";
     if (value === "preview" || value === "latest") return "preview";
@@ -43,6 +47,7 @@ export type ReleaseInfoSnapshot = {
   currentTag: string | null;
   channel: ReleaseChannel;
   latestTag: string | null;
+  hasV2Beta?: boolean;
   absoluteLatestTag: string | null;
   updateAvailable: boolean;
   latestRelease: { tag: string; publishedAt: string; url: string } | null;
@@ -105,6 +110,15 @@ export async function computeReleaseInfo(
     const currentTag = await deriveCurrentTag(deps);
     const channel = await readReleaseChannel(deps.pool);
 
+    const compareVersion = (a: string, b: string) => {
+      const core = deps.compareSemver(a, b);
+      if (core || channel !== "v2") return core;
+      const left = betaTag.exec(a);
+      const right = betaTag.exec(b);
+      if (!left || !right) return Number(!left) - Number(!right);
+      return Number(left[1]) - Number(right[1]);
+    };
+    let hasV2Beta = false;
     let latestTag: string | null = null;
     let absoluteLatestTag: string | null = null;
     try {
@@ -115,14 +129,24 @@ export async function computeReleaseInfo(
       });
       const allReleases = await deps.fetchGitHubReleases();
       const artifactReleases = allReleases.filter(
-        (release) =>
-          release.hasDispatchArtifact && /^v\d+\.\d+\.\d+$/.test(release.tag)
+        (release) => release.hasDispatchArtifact && plainTag.test(release.tag)
       );
+      const betas = allReleases.filter(
+        (r) => r.hasDispatchArtifact && betaTag.test(r.tag)
+      );
+      hasV2Beta = betas.length > 0;
       absoluteLatestTag = artifactReleases[0]?.tag ?? null;
       latestTag =
         channel === "stable"
           ? (artifactReleases.find((r) => !r.prerelease)?.tag ?? null)
           : (artifactReleases[0]?.tag ?? null);
+      if (channel === "v2" && hasV2Beta) {
+        latestTag = [...artifactReleases, ...betas].sort(
+          (a, b) =>
+            compareVersion(b.tag, a.tag) ||
+            Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
+        )[0]!.tag;
+      }
     } catch (err) {
       throw new Error(`Unable to load GitHub Releases: ${errorMessage(err)}`);
     }
@@ -130,7 +154,7 @@ export async function computeReleaseInfo(
     const updateAvailable = !!(
       currentTag &&
       latestTag &&
-      deps.compareSemver(latestTag, currentTag) > 0
+      compareVersion(latestTag, currentTag) > 0
     );
 
     let latestRelease: {
@@ -161,6 +185,7 @@ export async function computeReleaseInfo(
         channel,
         latestTag,
         absoluteLatestTag,
+        hasV2Beta,
         updateAvailable,
         latestRelease,
         computedAt: new Date().toISOString(),
