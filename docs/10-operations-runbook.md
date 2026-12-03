@@ -352,13 +352,12 @@ Hosts run in their own process group, so a Dispatch restart never takes them dow
 
 ## Bin Scripts
 
-| Script                    | Description                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------------------- |
-| `bin/install-dispatch.sh` | First-time artifact install for macOS and Linux; writes the fixed runtime and service definition   |
-| `bin/dispatch-dev`        | Dev environment manager (isolated Docker Postgres + API server + Vite frontend)                    |
-| `bin/dispatch-stream`     | Agent-side CLI for managing browser streams (`start --playwright <port>` / `stop "<description>"`) |
-| `bin/install-dispatch.sh` | Fresh artifact-only installer for macOS and Linux                                                  |
-| `bin/pack-release`        | Packs `dispatch-server.tar.gz` from pre-built Bun binaries; used by the release workflow           |
+| Script                    | Description                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `bin/install-dispatch.sh` | First-time artifact install for macOS and Linux; writes the fixed runtime and service definition |
+| `bin/dispatch-dev`        | Dev environment manager (isolated Docker Postgres + API server + Vite frontend)                  |
+| `bin/install-dispatch.sh` | Fresh artifact-only installer for macOS and Linux                                                |
+| `bin/pack-release`        | Packs `dispatch-server.tar.gz` from pre-built Bun binaries; used by the release workflow         |
 
 ## File Locations
 

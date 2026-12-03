@@ -41,7 +41,7 @@ These control agent state indicators, badges, buttons, and status dots throughou
 | Variable           | Purpose               | Default theme | Example usage                                              |
 | ------------------ | --------------------- | ------------- | ---------------------------------------------------------- |
 | `--status-working` | Active/success state  | Emerald       | Agent working indicator, "running" badge, service OK dot   |
-| `--status-blocked` | Error/blocked state   | Red           | Agent blocked, error badge, live stream indicator          |
+| `--status-blocked` | Error/blocked state   | Red           | Agent blocked, error badge                                 |
 | `--status-waiting` | Warning/pending state | Amber         | Waiting for user, reconnect indicator, full-access warning |
 | `--status-done`    | Info/complete state   | Sky blue      | Agent done, info badge, info buttons                       |
 | `--status-idle`    | Neutral/idle state    | Zinc gray     | Idle agent border                                          |

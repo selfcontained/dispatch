@@ -16,7 +16,7 @@ import type { TaskActor } from "../tasks/types.js";
 
 type TaskRouteDeps = {
   taskService: TaskService;
-  withStreamFlag: (agent: AgentRecord) => AgentRecord & { hasStream: boolean };
+  projectAgentForClient: (agent: AgentRecord) => AgentRecord;
 };
 
 const USER: TaskActor = { kind: "user" };
@@ -325,7 +325,7 @@ export async function registerTaskRoutes(
           input,
           USER
         );
-        return { agent: deps.withStreamFlag(agent) };
+        return { agent: deps.projectAgentForClient(agent) };
       });
     }
   );

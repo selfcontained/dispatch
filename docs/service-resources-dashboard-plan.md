@@ -26,7 +26,7 @@ several kinds of work:
   for 3 seconds;
 - per-job cron schedulers and active-run monitors;
 - an automatic release check after startup and every six hours;
-- SSE clients and optional browser screencast streams;
+- SSE clients;
 - periodic diagnostic capture and log maintenance.
 
 There is no continuously running Git watcher today. The closest unit is
@@ -120,7 +120,6 @@ for that unit.
 | Job schedulers          | enabled schedules, active monitors, next run                      | scheduler error or missed run                          |
 | Update checker          | mode, last result, last duration, next run                        | last attempt failed; `off` is Disabled, not unhealthy  |
 | UI event stream         | connected clients, events sent, write failures                    | repeated write failures                                |
-| Browser streams         | live streams, viewers, frames/second, bytes/second                | CDP disconnect/error                                   |
 | Diagnostics maintenance | last capture/prune, last duration, failure                        | stale or failed beyond expected cadence                |
 
 Rows should use the states `healthy`, `degraded`, `unavailable`, `running`,
@@ -139,7 +138,7 @@ Show operational totals that help explain pressure:
 
 - agents by lifecycle state and number of agent process trees found;
 - Postgres pool use (`total`, `idle`, `waiting`, configured max);
-- active SSE clients and browser streams/viewers;
+- active SSE clients;
 - scheduled jobs and in-flight job monitors;
 - current database size via `pg_database_size(current_database())`;
 - files, logs, diagnostics, and release-cache directory size.
@@ -334,7 +333,6 @@ Components need read-only snapshot methods for current gauges where a counter
 callback would be awkward:
 
 - `UiEventBroker`: connected client count and publish/write counters;
-- `StreamManager`: stream/viewer/frame/byte counts;
 - `CopyModeObserverManager`: observer/viewer/poll counts;
 - `JobService`: scheduler and active monitor counts;
 - `DiffStatsRefresher`: cache/in-flight counts plus run tracker integration.
@@ -397,7 +395,7 @@ This phase delivers a useful dashboard without modifying every subsystem.
 1. Instrument reconciliation.
 2. Instrument Git diff refresh requests, dedupes, durations, and failures.
 3. Instrument job schedulers/monitors and automatic update checks.
-4. Expose UI event and browser stream gauges/counters.
+4. Expose UI event gauges/counters.
 5. Add the runtime-health table and stable health-reason tests.
 
 ### Phase 3: resource attribution and storage

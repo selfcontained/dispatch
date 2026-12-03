@@ -46,8 +46,6 @@ type DrawerSharedProps = {
   animatingFileKeys: Set<string>;
   drawerViewportRef: RefObject<HTMLDivElement>;
   openLightbox: (fileId: number, order?: number[]) => void;
-  hasStream: boolean;
-  streamUrl: string | null;
   unseenFileCount: number;
   onUploadFile?: (agentId: string, file: File) => Promise<void>;
   /** The Inbox tab: open inputs and links derived from the stream. */
@@ -92,8 +90,6 @@ export function DrawerContent({
   animatingFileKeys,
   drawerViewportRef,
   openLightbox,
-  hasStream,
-  streamUrl,
   activeTab,
   visible = true,
   setActiveTab,
@@ -224,8 +220,6 @@ export function DrawerContent({
               animatingFileKeys={animatingFileKeys}
               drawerViewportRef={drawerViewportRef}
               openLightbox={openLightbox}
-              hasStream={hasStream}
-              streamUrl={streamUrl}
               onUploadFile={onUploadFile}
               active={visible && activeTab === "files"}
             />

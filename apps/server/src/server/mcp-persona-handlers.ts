@@ -45,7 +45,7 @@ export type CreatePersonaHandlersDeps = {
   pool: Pool;
   agentManager: AgentManager;
   publishUiEvent: PublishUiEvent;
-  withStreamFlag: (agent: AgentRecord) => AgentRecord & { hasStream: boolean };
+  projectAgentForClient: (agent: AgentRecord) => AgentRecord;
 };
 
 export type PersonaLaunchOptions = {
@@ -80,7 +80,7 @@ export type PreparedPersonaLaunch = {
  * a QA persona, a docs persona and a reviewer all take this path.
  */
 export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
-  const { pool, agentManager, publishUiEvent, withStreamFlag } = deps;
+  const { pool, agentManager, publishUiEvent, projectAgentForClient } = deps;
 
   async function resolveReviewBase(
     parent: AgentRecord,
@@ -224,7 +224,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
     const fresh = await agentManager.getAgent(agent.id);
     publishUiEvent({
       type: "agent.upsert",
-      agent: withStreamFlag(fresh ?? agent),
+      agent: projectAgentForClient(fresh ?? agent),
     });
     return {
       agentId: agent.id,

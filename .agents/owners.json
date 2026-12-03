@@ -183,7 +183,6 @@
         "e2e/pending-interrupt.spec.ts",
         "e2e/progress-text-surfacing.spec.ts",
         "apps/server/test/lead-surfacing.test.ts",
-        "apps/server/src/stream-manager.ts",
         "apps/web/src/hooks/use-sse*",
         "packages/shared/src/conversation-delivery.ts",
         "packages/shared/src/inbox-checklists.ts",

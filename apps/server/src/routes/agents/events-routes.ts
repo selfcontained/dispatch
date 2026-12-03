@@ -54,7 +54,7 @@ export async function registerAgentEventRoutes(
     try {
       const agents = await deps.agentManager.listAgents();
       if (!request.raw.destroyed) {
-        deps.sendUiSnapshot(stream, agents.map(deps.withStreamFlag));
+        deps.sendUiSnapshot(stream, agents.map(deps.projectAgentForClient));
       } else {
         cleanup();
       }

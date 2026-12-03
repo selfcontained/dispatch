@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { buildLaunchEnv } from "../src/agents/acp/launch-env.js";
 
-it("gives dispatch-stream and API tools the selected origin without IPv4 loopback", () => {
+it("gives API tools the selected origin without IPv4 loopback", () => {
   const { env } = buildLaunchEnv({
     agentId: "agt_test",
     filesDir: "/tmp/test",

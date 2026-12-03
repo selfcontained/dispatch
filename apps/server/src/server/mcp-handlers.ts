@@ -101,9 +101,7 @@ type CreateMcpHandlersDeps = {
   templateService: Pick<TemplateService, "getTemplate">;
   slackNotifier: SlackNotifier;
   publishUiEvent: PublishUiEvent;
-  withStreamFlag: <T extends AgentRecord>(
-    agent: T
-  ) => T & { hasStream: boolean };
+  projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
   sendAgentPrompt: SendAgentPrompt;
   /**
    * Enqueue-and-settle delivery: the caller learns the real outcome once
@@ -282,7 +280,7 @@ async function handleRenameSession(
   const agent = await deps.agentManager.renameAgent(agentId, name);
   deps.publishUiEvent({
     type: "agent.upsert",
-    agent: deps.withStreamFlag(agent),
+    agent: deps.projectAgentForClient(agent),
   });
   return { id: agent.id, name: agent.name };
 }
@@ -383,7 +381,7 @@ async function handleLaunchAgent(
       pool: deps.pool,
       agentManager: deps.agentManager,
       publishUiEvent: deps.publishUiEvent,
-      withStreamFlag: deps.withStreamFlag,
+      projectAgentForClient: deps.projectAgentForClient,
     }).launchPersonaAgent(agentId, {
       persona: input.persona!,
       resolvedPersona: selectedPersona,
@@ -539,7 +537,7 @@ async function handleLaunchAgent(
 
   deps.publishUiEvent({
     type: "agent.upsert",
-    agent: deps.withStreamFlag(agent),
+    agent: deps.projectAgentForClient(agent),
   });
 
   // Empty args and misspelled keys are the quiet failure modes of this path, so
@@ -939,7 +937,7 @@ export function createMcpHandlers(deps: CreateMcpHandlersDeps) {
     pool: deps.pool,
     agentManager: deps.agentManager,
     publishUiEvent: deps.publishUiEvent,
-    withStreamFlag: deps.withStreamFlag,
+    projectAgentForClient: deps.projectAgentForClient,
   });
 
   return {

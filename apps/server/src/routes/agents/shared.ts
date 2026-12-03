@@ -28,7 +28,7 @@ export type AgentRouteDeps = {
   ) => () => void;
   sendUiSnapshot: (
     stream: NodeJS.WritableStream,
-    agents: Array<AgentRecord & { hasStream: boolean }>
+    agents: Array<AgentRecord>
   ) => void;
   ackWebNotification: (notificationId: string) => boolean;
   clearFocusedAgents: () => void;
@@ -38,17 +38,8 @@ export type AgentRouteDeps = {
     sessionId: string,
     beat: import("../../presence-tracker.js").PresenceHeartbeat
   ) => void;
-  withStreamFlag: <T extends AgentRecord>(
-    agent: T
-  ) => T & { hasStream: boolean };
+  projectAgentForClient: <T extends AgentRecord>(agent: T) => T;
   handleAgentError: (reply: FastifyReply, error: unknown) => FastifyReply;
-  startStream: (agentId: string, port: number) => Promise<void>;
-  stopStream: (agentId: string, description: string | null) => void;
-  hasStream: (agentId: string) => boolean;
-  addStreamViewer: (
-    agentId: string,
-    stream: NodeJS.WritableStream
-  ) => () => void;
   diffStatsRefresher: DiffStatsRefresher;
   onArchivedAgentsDeleted: (deletedIds: string[]) => void;
   onArchiveError: (agentId: string, error: unknown) => void;
@@ -79,15 +70,6 @@ export type AgentRouteDeps = {
   };
   /** Read per click: the flag is a cold path and must not be cached stale. */
 };
-
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 export function decodeClientMessage(
   buffer: WebSocket.RawData

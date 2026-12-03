@@ -67,8 +67,6 @@ export type HttpRequestToken = {
 export type WorkloadSnapshot = {
   runningAgents: number;
   sseClients: number;
-  streams: number;
-  streamViewers: number;
   scheduledJobs: number;
   jobMonitors: number;
   gitRefreshesInFlight: number;

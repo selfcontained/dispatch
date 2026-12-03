@@ -585,7 +585,7 @@ describe("column capacity", () => {
     await app.register(fastifyMultipart);
     await registerTaskRoutes(app, {
       taskService: service,
-      withStreamFlag: (agent) => ({ ...agent, hasStream: false }),
+      projectAgentForClient: (agent) => ({ ...agent }),
     });
     try {
       for (const capacity of [0, -1, 1.5, "1", 2147483648, true]) {
@@ -4565,7 +4565,7 @@ it("accepts a template ID in multipart creation and rejects malformed IDs", asyn
   await app.register(fastifyMultipart);
   await registerTaskRoutes(app, {
     taskService: service,
-    withStreamFlag: (agent) => ({ ...agent, hasStream: false }),
+    projectAgentForClient: (agent) => ({ ...agent }),
   });
   try {
     const form = new FormData();

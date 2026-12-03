@@ -13,7 +13,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 
@@ -264,20 +263,6 @@ export function AgentsView({
       agents.find((agent) => agent.id === agentId)?.name ?? "Agent",
     [agents]
   );
-
-  const focusedAgentHasStream = focusedAgent?.hasStream ?? false;
-  const focusedAgentStreamUrl = focusedAgentId
-    ? `/api/v1/agents/${focusedAgentId}/stream`
-    : null;
-  const prevFocusedAgentHasStreamRef = useRef(focusedAgentHasStream);
-
-  useEffect(() => {
-    const streamStarted =
-      !prevFocusedAgentHasStreamRef.current && focusedAgentHasStream;
-    prevFocusedAgentHasStreamRef.current = focusedAgentHasStream;
-    if (!streamStarted || threadDrawerOpen) return;
-    setDrawerOpenState(true);
-  }, [focusedAgentHasStream, setDrawerOpenState, threadDrawerOpen]);
 
   const changesVisible =
     (isSplit &&
@@ -693,8 +678,6 @@ export function AgentsView({
               pinned={drawerPinned}
               onTogglePin={toggleDrawerPinned}
               pinnedReserve={pinnedReserve}
-              hasStream={focusedAgentHasStream}
-              streamUrl={focusedAgentStreamUrl}
               openLightbox={openLightbox}
               onUploadFile={uploadFile}
               inbox={inbox}
@@ -752,8 +735,6 @@ export function AgentsView({
             drawerViewportRef={drawerViewportRef}
             activeTab={drawerActiveTab}
             setActiveTab={setDrawerActiveTab}
-            hasStream={focusedAgentHasStream}
-            streamUrl={focusedAgentStreamUrl}
             openLightbox={openLightbox}
             onRequestClose={closeDrawer}
             onUploadFile={uploadFile}
