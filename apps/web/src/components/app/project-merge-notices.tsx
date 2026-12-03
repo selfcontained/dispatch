@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
@@ -16,14 +16,20 @@ export function useProjectMergeReports() {
 export function ProjectMergeNotices() {
   const { data } = useProjectMergeReports();
   const cache = useQueryClient();
+  const dismissing = useRef(new Set<string>());
   useEffect(() => {
     for (const report of data ?? []) {
-      if (report.dismissed) continue;
+      if (report.dismissed) {
+        toast.dismiss(report.id);
+        continue;
+      }
+      if (dismissing.current.has(report.id)) continue;
       toast.info("Projects merged", {
         id: report.id,
         description: report.summary,
         duration: Infinity,
         onDismiss: () => {
+          dismissing.current.add(report.id);
           void api(
             "/api/v1/projects/merge-reports/" +
               encodeURIComponent(report.id) +
@@ -35,7 +41,8 @@ export function ProjectMergeNotices() {
                 queryKey: ["projects", "merge-reports"],
               })
             )
-            .catch(() => toast.error("Couldn’t save dismissal."));
+            .catch(() => toast.error("Couldn’t save dismissal."))
+            .finally(() => dismissing.current.delete(report.id));
         },
       });
     }
