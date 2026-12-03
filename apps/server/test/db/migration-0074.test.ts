@@ -48,6 +48,14 @@ it("preserves staging identities, saved targets and counts and supports main rol
       [id, { templateId: "local", ...(location && { location }) }]
     );
   }
+  for (const table of ["templates", "jobs"]) {
+    await pool.query(
+      `INSERT INTO ${table}(id,name,directory,location) VALUES ('json-null','json-null','/json-null','null'::jsonb)`
+    );
+  }
+  await pool.query(
+    `INSERT INTO job_runs(id,job_id,status,config,location) VALUES ('json-null','json-null','completed','{"directory":"/json-null"}','null'::jsonb)`
+  );
   const tables = [
     "agents",
     "task_columns",
@@ -98,6 +106,7 @@ it("preserves staging identities, saved targets and counts and supports main rol
     expect(
       (await pool.query(`SELECT location FROM ${table} ORDER BY id`)).rows
     ).toEqual([
+      { location: { runner: identity.id, path: "/json-null" } },
       { location: { runner: identity.id, path: "/legacy" } },
       { location: { runner: identity.id, path: "/a" } },
       { location: { runner: "rnr_ubu", projectId: "p" } },

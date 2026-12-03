@@ -50,15 +50,15 @@ BEGIN
     WHERE jsonb_typeof(trigger->'location') = 'object'
       AND (trigger->'location'->>'runner' IS NULL OR trigger->'location'->>'runner' = 'local');
   UPDATE templates SET location = CASE
-    WHEN location IS NULL THEN jsonb_build_object('runner', built_in_id, 'path', directory)
+    WHEN location IS NULL OR location = 'null'::jsonb THEN jsonb_build_object('runner', built_in_id, 'path', directory)
     ELSE jsonb_set(location, '{runner}', to_jsonb(built_in_id)) END
     WHERE location IS NULL OR location->>'runner' IS NULL OR location->>'runner' = 'local';
   UPDATE jobs SET location = CASE
-    WHEN location IS NULL THEN jsonb_build_object('runner', built_in_id, 'path', directory)
+    WHEN location IS NULL OR location = 'null'::jsonb THEN jsonb_build_object('runner', built_in_id, 'path', directory)
     ELSE jsonb_set(location, '{runner}', to_jsonb(built_in_id)) END
     WHERE location IS NULL OR location->>'runner' IS NULL OR location->>'runner' = 'local';
   UPDATE job_runs SET location = CASE
-    WHEN location IS NULL THEN jsonb_build_object('runner', built_in_id, 'path', config->>'directory')
+    WHEN location IS NULL OR location = 'null'::jsonb THEN jsonb_build_object('runner', built_in_id, 'path', config->>'directory')
     ELSE jsonb_set(location, '{runner}', to_jsonb(built_in_id)) END
     WHERE location IS NULL OR location->>'runner' IS NULL OR location->>'runner' = 'local';
 END;
@@ -75,7 +75,7 @@ CREATE OR REPLACE FUNCTION invalidate_legacy_saved_location() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE built_in_id text;
 BEGIN
-  IF NEW.location IS NULL OR (TG_OP = 'UPDATE' AND
+  IF NEW.location IS NULL OR NEW.location = 'null'::jsonb OR (TG_OP = 'UPDATE' AND
      NEW.directory IS DISTINCT FROM OLD.directory AND
      NEW.location IS NOT DISTINCT FROM OLD.location) THEN
     SELECT id INTO STRICT built_in_id FROM runner_registrations WHERE built_in;
@@ -95,7 +95,7 @@ ALTER TABLE pending_agent_stops ALTER COLUMN runner_id SET NOT NULL;
 CREATE FUNCTION fill_legacy_job_run_location() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE built_in_id text;
 BEGIN
-  IF NEW.location IS NULL THEN
+  IF NEW.location IS NULL OR NEW.location = 'null'::jsonb THEN
     SELECT id INTO STRICT built_in_id FROM runner_registrations WHERE built_in;
     NEW.location := jsonb_build_object('runner', built_in_id, 'path', NEW.config->>'directory');
   END IF;
