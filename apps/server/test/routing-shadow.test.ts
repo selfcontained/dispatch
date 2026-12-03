@@ -597,15 +597,58 @@ describe("optional routing shadow", () => {
       () => entered.reject(new Error("Routing provider did not start")),
       5_000
     );
+    // Transparent spies let failed setup drain the real worker and its DB
+    // writes, including the route's fire-and-forget diagnostic update.
+    const worker = vi.spyOn(
+      experiment as unknown as { run(...args: unknown[]): Promise<unknown> },
+      "run"
+    );
+    const queries = vi.spyOn(pool, "query");
+    let routing: ReturnType<RoutingShadow["route"]> | undefined;
+    let completed = false;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const routing = experiment.route(event);
+      routing = experiment.route(event);
       await entered.promise;
       await vi.advanceTimersByTimeAsync(40);
       expect(await routing).toBeUndefined();
+      completed = true;
     } finally {
+      if (!completed) {
+        experiment.cancel(event.agentId);
+        release();
+      }
       vi.useRealTimers();
       clearStartupBudget(startupBudget);
+      try {
+        if (!completed) {
+          let cleanupBudget: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              (async () => {
+                await Promise.allSettled([
+                  routing,
+                  worker.mock.results[0]?.value,
+                ]);
+                await Promise.allSettled(
+                  queries.mock.results.map((result) => result.value)
+                );
+              })(),
+              new Promise<never>((_, reject) => {
+                cleanupBudget = setTimeout(
+                  () => reject(new Error("Routing cleanup did not settle")),
+                  5_000
+                );
+              }),
+            ]);
+          } finally {
+            clearTimeout(cleanupBudget);
+          }
+        }
+      } finally {
+        worker.mockRestore();
+        queries.mockRestore();
+      }
     }
     experiment.frozen(event.turnRow.id, original);
     release();
