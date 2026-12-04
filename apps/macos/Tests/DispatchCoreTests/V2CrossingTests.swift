@@ -24,7 +24,7 @@ final class V2CrossingTests: XCTestCase {
 
     func testNonCrossingUpdatesAlwaysProceed() {
         let gate = V2CrossingGate(defaults: defaults())
-        for check in [V2CrossingGate.Check.manual, .background, .remoteInstall] {
+        for check in [V2CrossingGate.Check.manual, .background, .remoteInstall(requested: "1.8.3")] {
             XCTAssertEqual(gate.decide(current: "1.8.2", target: "1.8.3", check: check), .proceed)
             XCTAssertEqual(gate.decide(current: "2.0.0", target: "2.1.0", check: check), .proceed)
         }
@@ -56,9 +56,16 @@ final class V2CrossingTests: XCTestCase {
         XCTAssertEqual(gate.decide(current: "1.8.2", target: "2.0.0-beta.2", check: .manual), .ask)
     }
 
-    func testWebConfirmedInstallProceeds() {
+    func testWebConfirmedV2InstallProceeds() {
         let gate = V2CrossingGate(defaults: defaults())
-        XCTAssertEqual(gate.decide(current: "1.8.2", target: "2.0.0-beta.1", check: .remoteInstall), .proceed)
+        XCTAssertEqual(gate.decide(current: "1.8.2", target: "2.0.0-beta.1", check: .remoteInstall(requested: "2.0.0-beta.1")), .proceed)
+    }
+
+    func testRemoteInstallConfirmedFor1xNeverLandsOnV2() {
+        let gate = V2CrossingGate(defaults: defaults())
+        // The web confirm named 1.8.5, but the feed now offers 2.0.0.
+        XCTAssertEqual(gate.decide(current: "1.8.2", target: "2.0.0", check: .remoteInstall(requested: "1.8.5")), .decline(offer: true))
+        XCTAssertEqual(gate.decide(current: "1.8.2", target: "2.0.0", check: .remoteInstall(requested: nil)), .decline(offer: true))
     }
 
     func testWordingNamesEveryConsequence() {

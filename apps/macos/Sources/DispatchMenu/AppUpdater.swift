@@ -43,6 +43,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var checking = false
     private var installing = false
     private var remoteInstallRequest = false
+    /// The version the web app's install confirmation named.
+    private var remoteInstallTarget: String?
     private var availableVersion: String?
     private var checkedAt: Date?
     private var remoteError: String?
@@ -330,6 +332,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             updater.checkForUpdateInformation()
         case "install":
             installing = true
+            remoteInstallTarget = availableVersion
             // Sparkle downloads and installs silently only with automatic updates on.
             if !automatic {
                 UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
@@ -731,10 +734,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private func gateV2Crossing(_ item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
         let target = item.displayVersionString
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let check: V2CrossingGate.Check = installing ? .remoteInstall : updateCheck == .updates ? .manual : .background
+        let check: V2CrossingGate.Check = installing ? .remoteInstall(requested: remoteInstallTarget)
+            : updateCheck == .updates ? .manual : .background
         switch crossingGate.decide(current: current, target: target, check: check) {
         case .proceed:
-            if check == .remoteInstall, V2Crossing.isCrossing(current: current, target: target) { crossingGate.confirm(target) }
+            if case .remoteInstall = check, V2Crossing.isCrossing(current: current, target: target) { crossingGate.confirm(target) }
             return
         case .ask:
             if V2CrossingAlert.confirm(target: target) {
@@ -745,6 +749,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         case .decline(let offer):
             if offer { crossingGate.markOffered(target); pendingCrossingOffer = target }
         }
+        // Sparkle skips didFindValidUpdate after a veto; show the web card what was found.
+        availableVersion = target; checkedAt = Date(); onChange?()
         log("v2 update \(target) not confirmed; staying on this version")
         throw NSError(domain: Self.crossingDeclinedDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "Dispatch \(target) was not installed."])
     }
@@ -787,7 +793,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         attemptPolicy.end(); remoteInstallRequest = false
         if Self.isSleepVeto(error) { restoreAutomatic(); checkAfterWake(); return }
         let wasRemote = checking || installing
-        checking = false; installing = false
+        checking = false; installing = false; remoteInstallTarget = nil
         // Sparkle has handed off (or given up on) any install by now.
         restoreAutomatic()
         if wasRemote, !needsRecovery, let error = error as NSError?, error.code != Int(SUError.noUpdateError.rawValue) {
