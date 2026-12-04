@@ -93,7 +93,7 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       hostCommand: [
         "bun",
         fileURLToPath(
-          new URL("./fixtures/engine-host-entry.ts", import.meta.url)
+          new URL("./fixtures/runner-program-entry.ts", import.meta.url)
         ),
         "runner-engine-host",
       ],
@@ -181,7 +181,7 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       hostCommand: [
         "bun",
         fileURLToPath(
-          new URL("./fixtures/engine-host-entry.ts", import.meta.url)
+          new URL("./fixtures/runner-program-entry.ts", import.meta.url)
         ),
         "runner-engine-host",
       ],
