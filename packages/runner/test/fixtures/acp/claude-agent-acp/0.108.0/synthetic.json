@@ -1,5 +1,5 @@
 {
-  "provenance": "Synthetic ACP boundary cases, based on repository fake engine and recorder tests; not a live recording.",
+  "provenance": "Unobserved event kinds and parent/terminal reference edge cases; real cases live in real-session.json.",
   "initialize": {
     "protocolVersion": 1,
     "agentInfo": {
@@ -8,16 +8,6 @@
     }
   },
   "notifications": [
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "agent_message_chunk",
-        "content": {
-          "type": "text",
-          "text": "assistant"
-        }
-      }
-    },
     {
       "sessionId": "fixture-session",
       "update": {
@@ -113,18 +103,6 @@
     {
       "sessionId": "fixture-session",
       "update": {
-        "sessionUpdate": "usage_update",
-        "used": 10,
-        "size": 100,
-        "cost": {
-          "amount": 0.01,
-          "currency": "USD"
-        }
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
         "sessionUpdate": "compaction_update",
         "compactionId": "compact-1",
         "status": "completed",
@@ -150,86 +128,6 @@
     {
       "sessionId": "fixture-session",
       "update": {
-        "sessionUpdate": "notice",
-        "severity": "new",
-        "title": "Notice"
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "available_commands_update",
-        "availableCommands": [
-          {
-            "name": "help",
-            "description": "Help",
-            "input": {
-              "hint": "topic"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "config_option_update",
-        "configOptions": [
-          {
-            "id": "model",
-            "name": "Model",
-            "type": "select",
-            "currentValue": "small",
-            "options": [
-              {
-                "group": "models",
-                "name": "Models",
-                "options": [
-                  {
-                    "value": "small",
-                    "name": "Small"
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "effort",
-            "name": "Effort",
-            "type": "select",
-            "currentValue": "low",
-            "options": [
-              {
-                "value": "low",
-                "name": "Low"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "session_info_update",
-        "title": "Session"
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "user_message_chunk"
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
-        "sessionUpdate": "progress"
-      }
-    },
-    {
-      "sessionId": "fixture-session",
-      "update": {
         "sessionUpdate": "future_update"
       }
     }
@@ -249,14 +147,6 @@
     }
   ],
   "expected": [
-    {
-      "type": "message_chunk",
-      "stream": "assistant",
-      "part": {
-        "type": "text",
-        "text": "assistant"
-      }
-    },
     {
       "type": "message_chunk",
       "stream": "thought",
@@ -325,15 +215,6 @@
       "entries": []
     },
     {
-      "type": "context_usage",
-      "used": 10,
-      "size": 100,
-      "cost": {
-        "amount": 0.01,
-        "currency": "USD"
-      }
-    },
-    {
       "type": "compaction",
       "id": "compact-1",
       "status": "completed",
@@ -343,58 +224,6 @@
       "type": "compaction_summary_chunk",
       "id": "compact-1",
       "text": "chunk"
-    },
-    {
-      "type": "notice",
-      "severity": "info",
-      "title": "Notice"
-    },
-    {
-      "type": "commands",
-      "commands": [
-        {
-          "name": "help",
-          "description": "Help",
-          "inputHint": "topic"
-        }
-      ]
-    },
-    {
-      "type": "settings",
-      "source": "engine",
-      "settings": [
-        {
-          "id": "model",
-          "name": "Model",
-          "role": "model",
-          "kind": "select",
-          "current": "small",
-          "choices": [
-            {
-              "value": "small",
-              "name": "Small",
-              "group": "Models"
-            }
-          ]
-        },
-        {
-          "id": "effort",
-          "name": "Effort",
-          "role": "effort",
-          "kind": "select",
-          "current": "low",
-          "choices": [
-            {
-              "value": "low",
-              "name": "Low"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "type": "session_info",
-      "title": "Session"
     }
   ]
 }
