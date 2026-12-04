@@ -258,3 +258,65 @@ it("offers retry after a failed first inventory read, then accepts reported empt
   await screen.findByText("No engines reported");
   expect(screen.queryByText("Couldn’t load engines")).toBeNull();
 });
+
+it("labels the built-in and default runner, display only", () => {
+  vi.mocked(api).mockReturnValue(new Promise(() => {}));
+  show(
+    <RunnerDetail
+      runner={{ ...runner("fixture-default", true), builtIn: true }}
+    />
+  );
+  expect(
+    screen.getByTestId("runner-label-fixture-default-built-in").textContent
+  ).toBe("Built in");
+  expect(
+    screen.getByTestId("runner-label-fixture-default-default").textContent
+  ).toBe("Default");
+  cleanup();
+  show(
+    <RunnerDetail runner={{ ...runner("rnr_ubu", true), isDefault: false }} />
+  );
+  expect(screen.queryByTestId(/runner-label-/)).toBeNull();
+});
+
+it("says plainly when the runner's snapshot has no GitHub CLI", () => {
+  vi.mocked(api).mockReturnValue(new Promise(() => {}));
+  const base = runner("rnr_ubu", false);
+  show(
+    <RunnerDetail
+      runner={{
+        ...base,
+        lastKnown: {
+          ...base.lastKnown,
+          github: {
+            status: "unavailable",
+            message: "GitHub CLI is missing on this runner.",
+          },
+        },
+      }}
+    />
+  );
+  const github = screen.getByTestId("runner-github");
+  expect(github.textContent).toContain("GitHub CLI not installed");
+  expect(github.textContent).toContain("Install GitHub CLI on Studio");
+  expect(
+    within(github).getByRole("link", { name: /Install guide/ })
+  ).toBeTruthy();
+  expect(github.textContent).not.toContain("missing on this runner");
+});
+
+it("holds the engine rows on a skeleton until their status is known", () => {
+  vi.mocked(api).mockReturnValue(new Promise(() => {}));
+  const base = runner("rnr_ubu", true);
+  show(
+    <RunnerDetail
+      runner={{
+        ...base,
+        lastKnown: { ...base.lastKnown, engineStatus: undefined },
+      }}
+    />
+  );
+  const skeleton = document.querySelector('[aria-busy="true"]');
+  expect(skeleton?.children.length).toBe(1);
+  expect(screen.queryByTestId("runner-engine-claude")).toBeNull();
+});
