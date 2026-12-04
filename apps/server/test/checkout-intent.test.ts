@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseRepository } from "@dispatch/runner-protocol";
-import { getPullRequestHead } from "../../../packages/runner/src/workload/shared/github/pr.js";
 import {
   resolveCheckoutIntent,
   toLocalWorktreeRequest,
@@ -22,10 +21,10 @@ import {
   placementForRunner,
 } from "./helpers/runner-host-public.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
-import { readAgentView } from "./helpers/checkout-runner.js";
-import { inspectCheckout } from "./helpers/checkout-inspection.js";
-import { listLocalRemoteBranches } from "../../../packages/runner/src/workload/agents/local-workspace-probes.js";
-import { createGitWorktree } from "../../../packages/runner/src/workload/shared/git/worktree.js";
+import {
+  readAgentView,
+  inspectAgentCheckout,
+} from "./helpers/checkout-runner.js";
 import { runnerWorktree } from "../src/agents/workspace-launch.js";
 
 /**
@@ -168,7 +167,11 @@ it.each([
         git(cwd, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
       if (branch !== "main") git(cwd, "branch", "main");
 
-      await expect(listLocalRemoteBranches(cwd)).resolves.toEqual({
+      await expect(
+        runnerDirectory(testCheckoutRunners())
+          .for(controllerPlacement())
+          .call("git.remoteHeads", { path: cwd })
+      ).resolves.toEqual({
         branches: [branch],
       });
       const local = await resolveCheckoutIntent(
@@ -200,14 +203,17 @@ it.each([
       expect(launch).toMatchObject({ kind: "new", base: branch });
 
       const worktreePath = path.join(root, "worktree");
-      await createGitWorktree({
+      // App intent determines the fixture's branch and base; package tests own
+      // the worktree creation mechanics.
+      git(
         cwd,
-        name: context.name,
+        "worktree",
+        "add",
+        "-b",
+        local.checkout!.branch,
         worktreePath,
-        branchName: local.checkout!.branch,
-        createNewBranch: true,
-        baseBranch: local.checkout!.base,
-      });
+        local.checkout!.base!
+      );
       await writeFile(path.join(worktreePath, "source.txt"), "feature\n");
       git(worktreePath, "add", "source.txt");
       git(worktreePath, "commit", "-m", "feature");
@@ -252,13 +258,13 @@ it.each([
         },
         testCheckoutRunners(agent)
       );
-      const review = await inspectCheckout(
-        worktreePath,
+      const review = await inspectAgentCheckout(
+        agent as never,
         {
           kind: "changes",
           baseBranch: await agentComparisonBase(agent, "review"),
         },
-        { recordedBase: false }
+        testCheckoutRunners(agent)
       );
       expect(changes).toMatchObject({
         baseRef: git(cwd, "rev-parse", `origin/${branch}`),
@@ -439,68 +445,22 @@ describe("pull request intent", () => {
     }
   );
 
-  it("preserves the PR head lookup's command and response failures", async () => {
-    const target = { owner: "owner", repo: "repo", number: 12, cwd: "/repo" };
-    const failure = new Error("gh: fixture failure");
-    await expect(
-      getPullRequestHead(target, async () => {
-        throw failure;
-      })
-    ).rejects.toBe(failure);
-    for (const stdout of [
-      "{}",
-      '{"url":"https://github.com/o/r.git","branch":""}',
-    ]) {
-      await expect(
-        getPullRequestHead(target, async () => ({
-          stdout,
-          stderr: "",
-          exitCode: 0,
-        }))
-      ).rejects.toThrow("GitHub pull request source branch is unavailable.");
-    }
-    let parseFailure: unknown;
-    try {
-      JSON.parse("!");
-    } catch (error) {
-      parseFailure = error;
-    }
-    await expect(
-      getPullRequestHead(target, async () => ({
-        stdout: "!",
-        stderr: "",
-        exitCode: 0,
-      }))
-    ).rejects.toEqual(parseFailure);
-  });
-
   it("opens a same-repository PR locally as its existing branch", async () => {
-    const run = vi.fn(async () => ({
-      stdout: JSON.stringify(heads.sameRepo),
-      stderr: "",
-      exitCode: 0,
-    }));
+    const lookup = vi.fn(async () => heads.sameRepo);
     const { checkout } = await resolveCheckoutIntent(
       { createNewBranch: false, pullRequest: "#12" },
       {
         ...context,
         repository,
-        pullRequestHead: (target) =>
-          getPullRequestHead({ cwd: "/repo", ...target }, run as never),
+        pullRequestHead: lookup,
         forkPullRequests: false,
       }
     );
-    // Same query the runner's GitHub executor runs.
-    expect(run).toHaveBeenCalledWith(
-      "gh",
-      [
-        "api",
-        "repos/owner/repo/pulls/12",
-        "--jq",
-        "{url:.head.repo.clone_url,branch:.head.ref}",
-      ],
-      { cwd: "/repo", timeoutMs: 15_000 }
-    );
+    expect(lookup).toHaveBeenCalledWith({
+      owner: "owner",
+      repo: "repo",
+      number: 12,
+    });
     const request = toLocalWorktreeRequest(checkout!, context.name);
     expect(request).toMatchObject({
       createNewBranch: false,

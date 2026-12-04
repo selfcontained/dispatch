@@ -1,3 +1,5 @@
+import { startPublicRunner } from "./helpers/public-runner.js";
+import type { RunnerLifecycle } from "@dispatch/runner-host";
 /*
  * T14: a local agent's repo tools and stop hooks run Dispatch → Runners →
  * the local runner session → the child's socket → the core → the workload,
@@ -19,12 +21,6 @@ import {
   sessionFromWire as sessionOf,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { WriteFence } from "../../../packages/runner/src/local/fence.js";
-import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
@@ -39,9 +35,9 @@ const temp = (prefix: string) => {
 
 let repo: string;
 let other: string;
-let socket: { close(): void };
-let session: LocalRunnerSession;
-let fence: WriteFence;
+let running: Awaited<ReturnType<typeof startPublicRunner>>;
+let session: NonNullable<ReturnType<RunnerLifecycle["connection"]>>;
+let fence: { freeze(): Promise<void>; thaw(): Promise<void> };
 const runs: string[] = [];
 const pids: number[] = [];
 const bound = "agt_bound";
@@ -97,62 +93,51 @@ beforeAll(async () => {
   other = temp("child-commands-other-");
   await manifest(repo, {});
   await manifest(other, {});
-  const store = new BindingStore(temp("child-commands-state-"));
-  await store.import([
-    { session: bound, path: repo, currentPath: null, worktree: null },
-  ]);
-  fence = new WriteFence(false);
-  const workload = {
-    run: ((...args: Parameters<typeof checkoutWorkload.run>) => {
-      runs.push(args[0]);
-      return checkoutWorkload.run(...args);
-    }) as typeof checkoutWorkload.run,
-  };
-  const runtime = temp("child-commands-sock-");
-  const socketPath = path.join(runtime, "s");
-  const nonce = randomUUID();
-  socket = await serveSocket(
-    socketPath,
-    nonce,
-    { calls: checkoutHandlers(store, { workload }) },
-    fence
-  );
-  session = new LocalRunnerSession({
-    description: {
-      runnerId: runnerIdFromWire("local"),
-      displayName: "Local",
-      build: { version: "test" },
-      protocol: 1,
-      engines: [],
-      capabilities: {},
-    },
+  running = await startPublicRunner({
+    env: { HOME: temp("commands-home-"), PATH: process.env.PATH! },
+    agents: [agent(bound)],
   });
-  session.setEndpoint({ socket: socketPath, nonce });
-  // Connected, as the app's session is once its child answers describe.
-  await session
-    .call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    )
-    .catch(() => {});
+  const peer = running.lifecycle.connection()!;
+  const call = peer.call.bind(peer);
+  session = {
+    ...peer,
+    call: async (op, input, options) => {
+      let code: string | undefined;
+      try {
+        return await call(op, input, options);
+      } catch (error) {
+        code = (error as { code?: string }).code;
+        throw error;
+      } finally {
+        if (
+          op.startsWith("checkout.") &&
+          (input as any).target?.session === bound &&
+          !["fenced", "not_found"].includes(code!)
+        )
+          runs.push(op);
+      }
+    },
+  };
+  fence = {
+    freeze: () => running.lifecycle.writers.freeze(),
+    thaw: () => running.lifecycle.writers.thaw(),
+  };
 });
 
-afterEach(() => {
+afterEach(async () => {
   runs.length = 0;
-  fence.thaw();
+  await fence.thaw();
   vi.restoreAllMocks();
 });
 
-afterAll(() => {
+afterAll(async () => {
   for (const pid of pids)
     try {
       process.kill(pid, "SIGKILL");
     } catch {
       // Already gone.
     }
-  session?.close();
-  socket?.close();
+  await running?.stop();
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -250,60 +235,26 @@ it("kills only a timed-out stop hook in the child, leaving what it started", asy
       },
     },
   });
-  const store = new BindingStore(temp("child-commands-hook-state-"));
-  await store.import([
-    { session: "agt_hook", path: launch, currentPath: null, worktree: null },
-  ]);
-  const runtime = temp("child-commands-hook-sock-");
-  const socketPath = path.join(runtime, "s");
-  const nonce = randomUUID();
   const hookRuns: string[] = [];
-  const server = await serveSocket(
-    socketPath,
-    nonce,
-    {
-      calls: checkoutHandlers(store, {
-        workload: {
-          run: ((...args: Parameters<typeof checkoutWorkload.run>) => {
-            hookRuns.push(args[0]);
-            return checkoutWorkload.run(...args);
-          }) as typeof checkoutWorkload.run,
-        },
-      }),
-    },
-    new WriteFence(false)
-  );
-  const child = new LocalRunnerSession({
-    description: {
-      runnerId: runnerIdFromWire("local"),
-      displayName: "Local",
-      build: { version: "test" },
-      protocol: 1,
-      engines: [],
-      capabilities: {},
-    },
+  const hook = await startPublicRunner({
+    env: { HOME: temp("commands-hook-home-"), PATH: process.env.PATH! },
+    agents: [agent("agt_hook", launch)],
   });
-  child.setEndpoint({ socket: socketPath, nonce });
-  // Connected, as the app's session is once its child answers describe.
-  await child
-    .call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    )
-    .catch(() => {});
-  // Shorten only the hook's 15 s deadline.
+  const peer = hook.lifecycle.connection()!;
+  const child = {
+    ...peer,
+    call: async (op: any, input: any, options: any) => {
+      if (op === "checkout.exec") hookRuns.push(op);
+      const result = await peer.call(
+        op,
+        op === "checkout.exec" ? { ...input, timeoutMs: 300 } : input,
+        options
+      );
+      if (op === "checkout.read" && result !== null) hookRuns.push(op);
+      return result;
+    },
+  };
   const realSetTimeout = globalThis.setTimeout;
-  vi.spyOn(globalThis, "setTimeout").mockImplementation(((
-    callback: (...args: unknown[]) => void,
-    delay?: number,
-    ...args: unknown[]
-  ) =>
-    realSetTimeout(
-      callback,
-      delay === 15_000 ? 300 : delay,
-      ...args
-    )) as typeof setTimeout);
   const warn = vi.fn();
   try {
     await runLifecycleHook(
@@ -327,8 +278,7 @@ it("kills only a timed-out stop hook in the child, leaving what it started", asy
     await new Promise((resolve) => realSetTimeout(resolve, 200));
     expect(alive(pid)).toBe(true);
   } finally {
-    child.close();
-    server.close();
+    await hook.stop();
   }
 });
 

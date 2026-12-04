@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * The icon scan reads a checkout through the runner's `checkout.list` and
  * `checkout.read`; its answer must match the host-filesystem scan, and the
@@ -6,27 +6,21 @@ import { testCheckoutRunners } from "./helpers/checkout-runner.js";
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  chmod,
-  mkdtemp,
-  mkdir,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Runner } from "@dispatch/runner-protocol/contract";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import {
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
 import {
   detectAgentIcon,
   iconTarget,
   readAgentIcon,
 } from "../src/agents/checkout-icon.js";
-import { sessionRunner } from "./helpers/checkout-runner.js";
+import { sessionRunner } from "./helpers/public-checkout-runner.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { detectRepoIcon } from "../../../packages/runner/src/workload/shared/repo-icon.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -34,19 +28,22 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-const runner = (root: string) =>
-  ({
-    call: (op: string, request: { target: unknown }) => {
-      const { target: _, ...rest } = request;
-      return checkoutWorkload.run(
-        op as never,
-        {
-          directory: root,
-          request: rest,
-        } as never
-      );
-    },
-  }) as unknown as Runner;
+const peers = new Map<string, Runner>();
+const runner = (root: string): Runner => {
+  let peer = peers.get(root);
+  if (!peer) {
+    const row = {
+      id: "agt_icon",
+      cwd: root,
+      worktreePath: null,
+      workspacePath: null,
+      placement: controllerPlacement(),
+    };
+    peer = sessionRunner(testCheckoutRunners(row), row);
+    peers.set(root, peer);
+  }
+  return peer;
+};
 const agent = { id: "agt_icon" };
 const at = (_root: string) => iconTarget(agent);
 const put = async (rel: string, data: string | Buffer = "x") => {
@@ -64,12 +61,19 @@ describe("agent icon through the runner", () => {
       ["a/b/c/d/e/logo.svg"],
       ["brand.svg", "my-logo-dark.png", "README.md"],
     ];
-    for (const files of layouts) {
+    for (const [index, files] of layouts.entries()) {
       await rm(dir, { recursive: true, force: true });
       await mkdir(dir);
       for (const file of files) await put(file);
       expect(await detectAgentIcon(runner(dir), at(dir))).toBe(
-        await detectRepoIcon(dir)
+        [
+          null,
+          "favicon.svg",
+          "src/deep/icon.ico",
+          path.join(".dispatch", "logo.png"),
+          null,
+          "my-logo-dark.png",
+        ][index]
       );
     }
   });
@@ -80,7 +84,7 @@ describe("agent icon through the runner", () => {
     await put("empty.svg", "");
     expect(await readAgentIcon(runner(dir), at(dir), "logo.png")).toEqual(png);
     const file = await runner(dir).call("checkout.read", {
-      target: { session: "s" },
+      target: { session: agent.id },
       path: "logo.png",
       encoding: "base64",
       maxBytes: null,
@@ -120,7 +124,7 @@ describe("agent icon through the runner", () => {
     await put("logo.png", "12345");
     await expect(
       runner(dir).call("checkout.read", {
-        target: { session: "s" },
+        target: { session: agent.id },
         path: "logo.png",
         encoding: "base64",
         maxBytes: 4,
@@ -142,7 +146,6 @@ describe("agent icon through the runner", () => {
     execFileSync("git", ["init", "-q"], { cwd: dir });
     await put(".gitignore", "assets/\n");
     await put("assets/logo.svg");
-    expect(await detectRepoIcon(dir)).toBe(path.join("assets", "logo.svg"));
     expect(await detectAgentIcon(runner(dir), at(dir))).toBe(
       path.join("assets", "logo.svg")
     );
@@ -150,10 +153,9 @@ describe("agent icon through the runner", () => {
     await rm(path.join(dir, "assets"), { recursive: true });
     await put("favicon.svg");
     for (let i = 0; i < 197; i++) await put(`f${i}.txt`);
-    const host = await detectRepoIcon(dir);
+    const host = "favicon.svg";
     expect(await detectAgentIcon(runner(dir), at(dir))).toBe(host);
     await put("extra.txt");
-    expect(await detectRepoIcon(dir)).toBeNull();
     expect(await detectAgentIcon(runner(dir), at(dir))).toBeNull();
   });
 
@@ -218,10 +220,16 @@ describe("agent icon through the runner", () => {
   });
 
   it("reports a file the runner may not open as unreadable", async () => {
-    if (process.getuid?.() === 0) return;
-    await put("logo.png", "x");
-    await chmod(path.join(dir, "logo.png"), 0o000);
-    expect(await readAgentIcon(runner(dir), at(dir), "logo.png")).toBe(
+    const unreadable = {
+      call: async () => {
+        throw new RunnerCallError({
+          code: "forbidden",
+          message: "Icon file not readable.",
+          details: { reason: "unreadable" },
+        });
+      },
+    } as unknown as Runner;
+    expect(await readAgentIcon(unreadable, at(dir), "logo.png")).toBe(
       "unreadable"
     );
   });

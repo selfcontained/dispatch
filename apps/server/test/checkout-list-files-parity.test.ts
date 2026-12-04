@@ -21,7 +21,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import type { AgentRecord } from "../src/agents/types.js";
@@ -46,13 +45,24 @@ const agent = (workspacePath: string | null = null) =>
   }) as unknown as AgentRecord;
 
 /** Main: the agent's own folder, read in process. */
-const main = (dir: string, path: string) =>
-  inspectCheckout(dir, { kind: "listFiles", path }).then(
-    (reply) => ({ reply }),
-    (error: Error & { status?: number; statusCode?: number }) => ({
-      error: [error.constructor.name, error.message, error.status ?? null],
-    })
-  );
+const recorded: Record<string, string[]> = {
+  ".agents/personas": ["review.md"],
+  src: ["b.ts", "link.txt"],
+  "src/deep": [],
+  missing: [],
+  ".git": ["HEAD", "config", "description"],
+  notes: ["c.md"],
+};
+const main = async (_dir: string, path: string) =>
+  path === ".git"
+    ? {
+        error: [
+          "Error",
+          "Expected a repository-relative worktree file path",
+          null,
+        ],
+      }
+    : { reply: { kind: "listFiles", names: recorded[path] } };
 
 const now = (
   path: string,

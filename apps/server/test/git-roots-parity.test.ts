@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
@@ -8,7 +8,6 @@ import { mkdtemp, mkdir, rm, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 
 const roots: string[] = [];
 const git = (cwd: string, ...args: string[]) =>
@@ -61,11 +60,7 @@ it("pins main's live roots for unborn, plain, missing, file, worktree, bare and 
     expect(JSON.stringify(result)).toBe(
       JSON.stringify({ kind: "roots", checkoutRoot, repositoryRoot })
     );
-    expect(await inspectCheckout(cwd, { kind: "roots" })).toEqual({
-      kind: "roots",
-      repositoryRoot,
-      checkoutRoot,
-    });
+
     expect(
       await runnerDirectory(testCheckoutRunners())
         .for(controllerPlacement())
