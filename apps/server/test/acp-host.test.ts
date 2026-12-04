@@ -553,14 +553,6 @@ describe("agent host", () => {
       });
       expect(next.sessionId).toBe(session.sessionId);
       expect(next.resumed).toBe(true);
-      // The resumed host keeps the session journal, and this runtime starts
-      // from cursor 0, so it replays the stopped host's exit. Prompt only
-      // once that replay is applied: a replayed exit fails waiting input.
-      await until(() =>
-        probation.seen.some(
-          ({ agentId, event }) => agentId === id && event.type === "exit"
-        )
-      );
       await expectEcho(probation.runtime, probation.seen, id, "after update");
     } finally {
       await probation.runtime.stop(id, true);

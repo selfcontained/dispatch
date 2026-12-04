@@ -68,7 +68,14 @@ function recordFixtureHostPid(dir: string) {
  * ack and both turn events written to the socket in a single chunk.
  */
 async function fastFailingHost(
-  options: { welcomeDelayMs?: number; dropFirstHello?: boolean } = {}
+  options: {
+    welcomeDelayMs?: number;
+    dropFirstHello?: boolean;
+    /** Journal events from an earlier host incarnation, before this one's. */
+    journal?: unknown[];
+    /** Holds each replay after the welcome until this settles. */
+    replayGate?: Promise<void>;
+  } = {}
 ): Promise<{
   stateRoot: string;
   prompts: string[];
@@ -97,6 +104,7 @@ async function fastFailingHost(
     history.push(frame);
     return frame;
   };
+  for (const e of options.journal ?? []) event(e);
   const server = net.createServer((socket) => {
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {
@@ -108,7 +116,7 @@ async function fastFailingHost(
             socket.destroy();
             continue;
           }
-          setTimeout(() => {
+          setTimeout(async () => {
             if (socket.destroyed) return;
             socket.write(
               encodeMessage({
@@ -131,6 +139,8 @@ async function fastFailingHost(
                 journalId: "fixture-journal",
               } satisfies HostMessage)
             );
+            await options.replayGate;
+            if (socket.destroyed) return;
             const from = message.fromSeq > seq ? 0 : message.fromSeq;
             for (const frame of history)
               if (frame.type === "event" && frame.seq > from)
@@ -232,6 +242,51 @@ describe("AcpRuntime prompt queue", () => {
     await Promise.all([after.accepted, after.settled]);
     expect(fixture.prompts).toEqual(["before restart", "after restart"]);
     second.disownRunnerHost?.(agentId);
+  });
+
+  it("delivers input queued during replay past an earlier host's exit", async () => {
+    // A resumed host keeps the journal, so attaching from a cursor behind the
+    // stopped host's exit replays it. That exit ends nothing this host holds.
+    let releaseReplay!: () => void;
+    const replayGate = new Promise<void>((resolve) => {
+      releaseReplay = resolve;
+    });
+    const fixture = await fastFailingHost({
+      journal: [
+        {
+          type: "exit",
+          agentId,
+          code: 0,
+          signal: null,
+          stderrTail: "",
+          expected: true,
+        },
+      ],
+      replayGate,
+    });
+    const runtime = createAcpRuntime({
+      localRunner: localRunnerIn(fixture.stateRoot),
+      config: {
+        agentStateRoot: fixture.stateRoot,
+        agentRuntime: "acp",
+        dispatchBinDir: "/nonexistent",
+      } as Parameters<typeof createAcpRuntime>[0]["config"],
+      logger,
+      hostSeq: async () => ({ seq: 0, journalId: "fixture-journal" }),
+      syncJournal: async () => {},
+    });
+    const exits: number[] = [];
+    runtime.onEvent((_agentId, event, seq) => {
+      if (event.type === "exit") exits.push(seq);
+    });
+    expect(await runtime.attach(agentId)).toBe(true);
+    const next = runtime.prompt(agentId, "after resume", { userMessage: true });
+    releaseReplay();
+    await Promise.all([next.accepted, next.settled]);
+    expect(fixture.prompts).toEqual(["after resume"]);
+    // Still recorded as history.
+    expect(exits).toEqual([1]);
+    runtime.disownRunnerHost?.(agentId);
   });
 
   it("attaches a surviving remote host on the first prompt after service startup", async () => {
