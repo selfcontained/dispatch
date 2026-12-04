@@ -129,15 +129,28 @@ export function runnerPluginChecker(
       })
     );
     if (outcome.outcome === "unknown_outcome") {
-      const observed = await engines.call("engine.plugin.status", {
-        engine,
-        plugin,
-        refresh: true,
-      });
+      let observed: Res<"engine.plugin.status">;
+      try {
+        observed = await engines.call("engine.plugin.status", {
+          engine,
+          plugin,
+          refresh: true,
+        });
+      } catch {
+        throw new RunnerCallError({
+          code: "unknown_outcome",
+          message:
+            "Plugin operation outcome is unknown. Refresh its status before retrying.",
+        });
+      }
       if (
         observed.installed &&
-        !observed.updateAvailable &&
-        !observed.detectionError
+        !observed.detectionError &&
+        (action === "install" ||
+          (observed.currentVersion != null &&
+            observed.latestVersion != null &&
+            observed.currentVersion === observed.latestVersion &&
+            !observed.updateAvailable))
       )
         return {
           status: status(engine, observed),
@@ -146,7 +159,7 @@ export function runnerPluginChecker(
           probeFailed: false,
         };
       throw new RunnerCallError({
-        code: "unavailable",
+        code: "unknown_outcome",
         message:
           "Plugin operation may have completed. Status was refreshed; review it before retrying.",
       });

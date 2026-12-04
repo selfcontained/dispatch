@@ -205,7 +205,7 @@ export class RetainedRequests {
         throw new RunnerCallError({
           code: "busy",
           message:
-            "Runner request-ID safety ceiling reached; existing IDs remain protected.",
+            "Runner retained-result capacity reached; existing IDs remain protected.",
         });
       this.count++;
       // Write the intent before a side effect: a replacement process must never infer that it did not run.

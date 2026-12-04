@@ -72,7 +72,7 @@ it("reads the same command receipt after a lost acknowledgement", async () => {
         argv: ["task"],
       }
     )
-  ).rejects.toThrow("This request ID is recorded");
+  ).rejects.toThrow("Command outcome is unknown");
   expect(call).toHaveBeenCalledTimes(2);
   expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 });
@@ -112,3 +112,49 @@ it("finishes from the command receipt instead of re-running an uncertain action"
   ).toEqual(result);
   expect(call.mock.calls[0][1].requestId).toBe(call.mock.calls[1][1].requestId);
 });
+
+it("does not confirm a plugin update when the latest version could not be read", async () => {
+  const call = vi
+    .fn()
+    .mockRejectedValueOnce(lost)
+    .mockResolvedValueOnce({
+      installed: true,
+      currentVersion: "1",
+      latestVersion: null,
+      updateAvailable: false,
+    });
+  await expect(
+    runnerPluginChecker({ call }).update("codex")
+  ).rejects.toMatchObject({ code: "unknown_outcome" });
+});
+it.each(["waiting", "unavailable"])(
+  "keeps a lost code submission explicitly uncertain when readback is %s",
+  async (status) => {
+    const call = vi.fn().mockRejectedValueOnce(lost);
+    if (status === "waiting")
+      call.mockResolvedValueOnce({
+        id: "login",
+        status: "waiting",
+        needsCode: true,
+      });
+    else
+      call.mockRejectedValueOnce(
+        new RunnerCallError({ code: "unavailable", message: "offline" })
+      );
+    const manager = new EngineManager({
+      engineActions: { calls: () => ({ call }) },
+    } as never);
+    const result = await manager["sessionLogin"](
+      { runnerId: "runner" },
+      { type: "login_submit", loginId: "login", code: "once" }
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("outcome is unknown"),
+    });
+    expect(call.mock.calls.map(([op]) => op)).toEqual([
+      "engine.login.submit",
+      "engine.login.status",
+    ]);
+  }
+);

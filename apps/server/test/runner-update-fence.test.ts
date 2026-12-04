@@ -101,7 +101,10 @@ vi.mock(
     >()),
     createSessionSupervisor: async (config: unknown) => {
       supervisorConfig(config);
-      return supervisor;
+      return {
+        ...supervisor,
+        stateDirectory: (config as { state: string }).state,
+      };
     },
   })
 );
@@ -144,7 +147,12 @@ const fencedCommands = {
   },
   "files.get": { ...session, path: "notes.md" },
   "checkout.watch": sessionTarget,
-  "terminal.open": { ...sessionTarget, rows: 24, cols: 80 },
+  "terminal.open": {
+    requestId: "terminal-before-update",
+    ...sessionTarget,
+    rows: 24,
+    cols: 80,
+  },
   "checkout.list": { ...sessionTarget, path: "" },
   "git.roots": sessionTarget,
   "workspace.describe": session,
@@ -628,7 +636,10 @@ describe("runner update fence", () => {
       });
       const reopened = shell();
       spawnChild.mockReturnValue(reopened);
-      request("reopened", "terminal.open", fencedCommands["terminal.open"]);
+      request("reopened", "terminal.open", {
+        ...fencedCommands["terminal.open"],
+        requestId: "terminal-after-update",
+      });
       await vi.waitFor(() => expect(spawnChild).toHaveBeenCalledTimes(2));
       reopened.stderr.end(
         JSON.stringify({ cwd: "/fixture", host: "runner", user: "fixture" })

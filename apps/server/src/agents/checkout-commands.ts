@@ -88,7 +88,7 @@ export async function requestCheckoutCommand(
     throw new RunnerCallError({
       code: "unknown_outcome",
       message:
-        "The command result is unavailable. This request ID is recorded and will not execute again.",
+        "Command outcome is unknown. The runner de-duplicates this request ID; its result could not be read back.",
       details: { requestId: request.requestId },
     });
   }

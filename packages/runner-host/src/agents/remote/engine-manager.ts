@@ -673,9 +673,29 @@ export class EngineManager {
           );
           if (outcome.outcome === "confirmed") login = outcome.value;
           else {
-            login = await engines.call("engine.login.status", {
-              loginId: operation.loginId,
-            });
+            const uncertain = {
+              ok: false as const,
+              error:
+                "Code submission outcome is unknown. Refresh sign-in status before submitting another code or restart sign-in.",
+              failure: {
+                code: "unknown_outcome" as const,
+                message: "Code submission could not be confirmed.",
+                details: { loginId: operation.loginId },
+              },
+            };
+            try {
+              const observed = await engines.call("engine.login.status", {
+                loginId: operation.loginId,
+              });
+              if (
+                observed.status === "starting" ||
+                observed.status === "waiting"
+              )
+                return uncertain;
+              login = observed;
+            } catch {
+              return uncertain;
+            }
             // Never resubmit a potentially consumed one-time code.
           }
           break;
