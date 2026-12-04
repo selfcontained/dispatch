@@ -68,7 +68,11 @@ export function useRunnerEngines(runner: Runner): {
     [];
   return {
     engines: engineViews(entries, statuses),
-    loading: live && inventory.isPending && !runner.engines,
+    // Rows wait for what they will show, so they don't shift as it arrives.
+    loading:
+      live &&
+      ((inventory.isPending && !runner.engines) ||
+        (status.isPending && !runner.lastKnown?.engineStatus)),
     error: live && inventory.isError && !entries ? inventory.error : null,
     live,
     refetch: () => {

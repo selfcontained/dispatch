@@ -1,3 +1,4 @@
+import { RUNNER_ENGINES } from "@dispatch/shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Ellipsis, Loader2 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
   Meter,
   Row,
   RowList,
+  RunnerLabels,
   sharedName,
   StepBar,
   TONE_TEXT,
@@ -108,6 +110,7 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
                     {status.label}
                   </Badge>
                 )}
+                <RunnerLabels runner={runner} />
               </div>
               <p className="min-h-5 text-body-sm text-muted-foreground">
                 {runner.healthReceivedAt &&
@@ -150,16 +153,27 @@ function EnginesGroup({ runner }: { runner: Runner }) {
   return (
     <Group title="Engines" id="engines">
       {loading ? (
+        // As many rows as last reported, each the height of an engine row.
         <RowList aria-busy="true">
-          {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="flex min-h-14 items-center gap-3 px-3">
-              <Skeleton className="size-9 rounded-lg" />
-              <div className="flex-1 space-y-1.5">
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-3 w-40" />
+          {Array.from(
+            { length: runner.engines?.length || RUNNER_ENGINES.length },
+            (_, index) => (
+              <div
+                key={index}
+                className="flex min-h-14 items-center gap-3 px-3 py-2.5"
+              >
+                <Skeleton className="size-9 rounded-lg" />
+                <div className="flex-1">
+                  <div className="flex h-5 items-center">
+                    <Skeleton className="h-4 w-28" />
+                  </div>
+                  <div className="mt-0.5 flex h-4 items-center">
+                    <Skeleton className="h-3 w-40" />
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          )}
         </RowList>
       ) : error ? (
         <RowList>
@@ -334,7 +348,7 @@ function ActivityGroup({ runner }: { runner: Runner }) {
     <Group title="Activity" id="activity">
       <RowList>
         {health && (
-          <div className="grid grid-cols-2 gap-4 px-3 py-3 text-body-sm">
+          <div className="grid grid-cols-1 gap-4 px-3 py-3 text-body-sm sm:grid-cols-2">
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <span className="text-muted-foreground">CPU</span>
@@ -351,7 +365,7 @@ function ActivityGroup({ runner }: { runner: Runner }) {
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <span className="text-muted-foreground">Memory</span>
-                <span>
+                <span className="whitespace-nowrap">
                   {gib(health.memoryUsed).toFixed(1)} of{" "}
                   {gib(health.memoryTotal).toFixed(1)} GiB
                 </span>

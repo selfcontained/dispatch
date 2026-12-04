@@ -13,7 +13,14 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { runnersQueryKey, type Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import { Row, RowList, sharedName, TONE_TEXT } from "./parts";
+import {
+  Row,
+  RowList,
+  RunnerLabels,
+  runnerLabels,
+  sharedName,
+  TONE_TEXT,
+} from "./parts";
 import { runnerAttention } from "./summary";
 import { useRunnerHref } from "./use-runner-href";
 
@@ -106,9 +113,17 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
       data-status={runner.status}
       icon={<RunnerIcon id={runner.id} />}
       title={
-        <span style={sharedName("runner-name", runner.id)}>{runner.name}</span>
+        <span className="inline-flex max-w-full items-center gap-1.5 align-top">
+          <span
+            className="min-w-0 truncate"
+            style={sharedName("runner-name", runner.id)}
+          >
+            {runner.name}
+          </span>
+          <RunnerLabels runner={runner} />
+        </span>
       }
-      label={runner.name}
+      label={[runner.name, ...runnerLabels(runner)].join(", ")}
       to={to}
       viewTransition
       linkId={`runner-select-${encodeURIComponent(runner.id)}`}
