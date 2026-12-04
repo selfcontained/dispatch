@@ -31,10 +31,10 @@ import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
-import { createRunnerLifecycle } from "../../../packages/runner-host/src/runners/lifecycle.js";
-import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
+import { createRunnerLifecycle } from "../src/runners/host.js";
+import { loadRunnerDirectory } from "./helpers/runner-host-public.js";
+import { SEEDED_RUNNER_IDENTITIES } from "./setup-runner-identity.js";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
-import { readLocalSession } from "../../../packages/runner-host/src/runners/local.js";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import {
   startTestLocalRunner,
@@ -159,9 +159,9 @@ async function launchInApp(agentId: string) {
 }
 
 async function removeRunnerRegistrations() {
-  const original = runnerIdentities.current;
+  const original = SEEDED_RUNNER_IDENTITIES;
   cleanups.push(async () => {
-    await runnerIdentities.load({
+    await loadRunnerDirectory({
       query: async () => ({
         rows: original.runners.map((row) => ({
           id: row.id,
@@ -173,7 +173,7 @@ async function removeRunnerRegistrations() {
       }),
     } as never);
   });
-  await runnerIdentities.load({ query: async () => ({ rows: [] }) } as never);
+  await loadRunnerDirectory({ query: async () => ({ rows: [] }) } as never);
 }
 
 function runtimeWith(child: () => TestLocalRunner["session"] | undefined) {
@@ -416,7 +416,11 @@ describe("local hosts tracked by the runner child", () => {
     const { runtime } = runtimeWith(() => runner.session);
     const session = sessionFromWire(agentId);
     expect(
-      await readLocalSession(runner.session, "session.alive", { session })
+      await runner.session.call(
+        "session.alive",
+        { session },
+        { wait: true, signal: AbortSignal.timeout(15_000) }
+      )
     ).toEqual({ state: "stale" });
     expect(await runtime.listHosted()).not.toContain(agentId);
     expect(await runtime.isAlive(agentId)).toBe(false);

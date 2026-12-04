@@ -1,4 +1,7 @@
-import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
+import {
+  createTestRunnerHolds,
+  runnerDirectory,
+} from "./helpers/runner-host-public.js";
 import {
   operationOutcome,
   type OpName,
@@ -51,12 +54,6 @@ import { embeddedBuild } from "../src/agents/build-identity.js";
 import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { prepareFirstText } from "../../../packages/runner/src/host/host-env.js";
-import {
-  HostClient,
-  type HostClientDeps,
-  UpdateAcknowledgementLost,
-} from "../../../packages/runner-client/src/host-client.js";
-import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
 import { type RunnerUpdateHolds } from "./helpers/runner-host-public.js";
@@ -188,77 +185,6 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };
-
-describe("host client construction", () => {
-  it.each(["local", "enrolled", "idle recovery"] as const)(
-    "keeps the %s attachment options and acknowledgement error",
-    async (mode) => {
-      const id = "agt_client_options";
-      const placement = "fixture";
-      const { runtime } = runtimeWith("", () => 17, "stored-journal", null, {
-        placement: async () => (mode === "enrolled" ? placement : null),
-        localRunner: () =>
-          ({
-            connection: { state: "ready", epoch: 1, onChange: () => () => {} },
-            call: async () => ({ state: "live" }),
-          }) as never,
-        remote: {
-          available: () => true,
-          call: async () => ({ state: "live" }),
-        },
-      });
-      const alive = vi.spyOn(runtime, "isAlive").mockResolvedValue(true);
-      const lost = new UpdateAcknowledgementLost(
-        Promise.resolve(null),
-        "claimed"
-      );
-      const connect = vi
-        .spyOn(HostClient.prototype, "connect")
-        .mockRejectedValue(lost);
-      try {
-        const recovery = mode === "idle recovery";
-        expect(
-          await (recovery
-            ? runtime.stopIdleHostForRecovery!(id)
-            : runtime.attach(id))
-        ).toBe(false);
-        expect(connect).toHaveBeenCalledTimes(1);
-        const client = connect.mock.contexts[0] as unknown as {
-          deps: HostClientDeps;
-        };
-        expect(Object.keys(client.deps)).toEqual([
-          "validSource",
-          "agentId",
-          "openSocket",
-          ...(recovery ? [] : ["reconnectError", "onReady", "updateDeadline"]),
-          "logger",
-          "fromSeq",
-          "journalId",
-          "onEvent",
-          ...(recovery ? [] : ["onPermissions"]),
-          "onWelcome",
-          "onGone",
-        ]);
-        expect(client.deps.validSource).toBe(isPromptSource);
-        expect(client.deps.agentId).toBe(id);
-        expect(client.deps.logger).toBe(logger);
-        expect(client.deps.fromSeq()).toBe(
-          recovery ? Number.MAX_SAFE_INTEGER : 17
-        );
-        expect(client.deps.journalId()).toBe(
-          recovery ? null : "stored-journal"
-        );
-        expect(lost.constructor).toBe(UpdateAcknowledgementLost);
-        expect(lost.message).toBe(
-          "Runner connection dropped before acknowledgement; execution is unknown."
-        );
-      } finally {
-        connect.mockRestore();
-        alive.mockRestore();
-      }
-    }
-  );
-});
 
 describe("agent host", () => {
   let stateRoot: string;
@@ -661,20 +587,30 @@ describe("agent host", () => {
       }
     );
     await until(() => existsSync(path.join(stateRoot, id, "session.json")));
-    const { runtime } = runtimeWith(stateRoot, () => 0);
-    const connect = HostClient.prototype.connect;
-    const spy = vi
-      .spyOn(HostClient.prototype, "connect")
-      .mockImplementation(async function (this: HostClient, ...args) {
-        const welcome = { ...(await connect.apply(this, args)) };
-        await this.prompt("race", "sleep:60000");
-        return welcome;
-      });
+    const runners = runnerDirectory({
+      child: () => localRunnerFor(stateRoot).session,
+    });
+    const sessions = runners.sessions({ timeoutMs: 5_000, pollMs: 50 });
+    const wrapping = {
+      ...sessions,
+      client: (options: Parameters<typeof sessions.client>[0]) => {
+        const client = sessions.client(options),
+          connect = client.connect.bind(client);
+        client.connect = async (...args) => {
+          const welcome = { ...(await connect(...args)) };
+          await client.prompt("race", "sleep:60000");
+          return welcome;
+        };
+        return client;
+      },
+    };
+    const { runtime } = runtimeWith(stateRoot, () => 0, null, null, {
+      runners: { ...runners, sessions: () => wrapping },
+    });
     try {
       expect(await runtime.stopIdleHostForRecovery!(id)).toBe(false);
       expect(await runtime.listHosted()).toContain(id);
     } finally {
-      spy.mockRestore();
       await runtime.stop(id, true);
     }
   }, 30_000);

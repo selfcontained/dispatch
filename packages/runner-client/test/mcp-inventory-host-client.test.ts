@@ -1,11 +1,11 @@
-import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostClient } from "../../../packages/runner-client/src/host-client.js";
+import { HostClient } from "../src/host-client.js";
 import type { HostMessage } from "@dispatch/runner-protocol/host";
 
 function fixture(supported = true) {
   const client = new HostClient({
-    validSource: isPromptSource,
+    // Caller-source validation is not involved in request settlement fixtures.
+    validSource: () => true,
     agentId: "a",
     openSocket: async () => {
       throw new Error("unused");

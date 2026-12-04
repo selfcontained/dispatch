@@ -1,4 +1,4 @@
-import { isPromptSource } from "../src/agents/acp/prompt-source.js";
+import { isPromptSource } from "../../runner-host/src/prompt-source.js";
 /**
  * The agent host is generic: a client that knows only the session contract
  * (`@dispatch/runner-protocol/contract` and the v1 codec in
@@ -21,10 +21,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { decodeHostFrame } from "../../../packages/runner-client/src/v1/host.js";
+import { decodeHostFrame } from "../../runner-client/src/v1/host.js";
 import { hostMessage } from "@dispatch/runner-protocol/contract";
 
-import { HostClient } from "../../../packages/runner-client/src/host-client.js";
+import { HostClient } from "../../runner-client/src/host-client.js";
 import {
   type HostLaunch,
   type JournalEntry,
@@ -33,12 +33,13 @@ import {
   encodeMessage,
   HOST_FILES,
   ndjsonDecoder,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "../../runner-client/src/host-framing.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
-const serverSrc = path.resolve(here, "../src");
-const mainTs = path.join(serverSrc, "main.ts");
+const mainTs = fileURLToPath(
+  new URL("./fixtures/public-runner-entry.ts", import.meta.url)
+);
 const fakeAgent = path.join(repoRoot, "e2e/fixtures/fake-acp-agent.mjs");
 
 const until = async (check: () => boolean, ms = 15_000) => {

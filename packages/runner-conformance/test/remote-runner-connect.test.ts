@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { connect, createServer, type TLSSocket } from "node:tls";
-import type { Pool } from "pg";
+type Pool = Awaited<ReturnType<typeof setupTestDb>>;
 import {
   afterAll,
   afterEach,

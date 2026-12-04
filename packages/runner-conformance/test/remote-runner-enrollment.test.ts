@@ -8,7 +8,7 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { connect, createServer, type TLSSocket } from "node:tls";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Pool } from "pg";
+type Pool = Awaited<ReturnType<typeof setupTestDb>>;
 import {
   afterAll,
   afterEach,

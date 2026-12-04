@@ -13,7 +13,10 @@ import os from "node:os";
 import path from "node:path";
 import { Duplex } from "node:stream";
 import type { UpdateStatusFrame } from "@dispatch/runner-protocol";
-import type { FastifyBaseLogger } from "fastify";
+type FastifyBaseLogger = NonNullable<
+  import("@dispatch/runner-host").RunnerHostPorts["updates"]
+>["logger"] &
+  import("@dispatch/runner-protocol/host").DriverLogger;
 import { vi } from "vitest";
 
 import {

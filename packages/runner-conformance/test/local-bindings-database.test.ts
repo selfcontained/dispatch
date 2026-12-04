@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Pool } from "pg";
+type Pool = Awaited<ReturnType<typeof setupTestDb>>;
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   superviseRunner,
