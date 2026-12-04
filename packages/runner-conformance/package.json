@@ -16,7 +16,7 @@
   },
   "scripts": {
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
-    "test": "vitest run --root .",
+    "test": "bash ../../scripts/server-tests-isolated.sh run --root .",
     "lane": "tsx src/cli.ts"
   },
   "devDependencies": {
