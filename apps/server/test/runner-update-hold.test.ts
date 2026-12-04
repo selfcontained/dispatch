@@ -12,8 +12,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { fileRunnerHoldStore } from "./helpers/runner-host-public.js";
 import {
-  fileRunnerHoldStore,
   RUNNER_HOLD_BOUND_MS,
   RunnerHoldConflict,
   RunnerUpdateHolds,

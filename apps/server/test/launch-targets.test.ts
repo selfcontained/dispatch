@@ -3,12 +3,12 @@ import { sameRunner } from "@dispatch/runner-protocol/contract";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import { vi } from "vitest";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
+import { resolveSavedTarget } from "./helpers/runner-host-public.js";
 import {
   setAgentModelAvailability,
   forgetLearnedAgentModels,

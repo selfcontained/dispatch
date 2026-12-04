@@ -7,7 +7,7 @@ import {
 import { shouldSkipAutomaticMacPathProbe } from "../../src/shared/mac-path-privacy.js";
 
 import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
-import { operationChannel } from "../../../../packages/runner-client/src/session/local-runner.js";
+import { operationChannel } from "@dispatch/runner-client/session";
 import {
   checkoutOpens,
   checkoutHandlers,
@@ -18,8 +18,8 @@ import type {
 } from "../../../../packages/runner/src/local/bindings.js";
 import { checkoutWorkload, workspaceWorkload } from "./checkout-workload.js";
 import { createLaunchFolderProbes } from "../../../../packages/runner/src/workload/agents/local-workspace-probes.js";
-import type { CheckoutCommandRunners } from "../../../../packages/runner-host/src/runners/directory.js";
-import type { CheckoutSession } from "../../../../packages/runner-host/src/runners/local.js";
+import type { CheckoutCommandRunners } from "@dispatch/runner-host";
+import type { CheckoutSession } from "@dispatch/runner-host";
 /** Unit-test transport serving core handlers; production has no controller workload. */
 export function testCheckoutRunners(
   agent?:

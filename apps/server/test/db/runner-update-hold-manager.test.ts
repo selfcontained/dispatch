@@ -1,5 +1,5 @@
 import { hostPrivateState } from "../helpers/runner-host-ports.js";
-import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
+import { defaultRunnerId } from "../helpers/runner-host-public.js";
 import {
   enrolledTarget,
   seedEnrolledProject,

@@ -9,8 +9,8 @@ import {
 import {
   runnerDirectory,
   type RunnerDirectoryPorts,
-  type CheckoutDirectory,
-} from "../../../../packages/runner-host/src/runners/directory.js";
+} from "./runner-host-public.js";
+import { type CheckoutDirectory } from "@dispatch/runner-host";
 import type { SessionTransport } from "../../../../packages/runner-host/src/runners/session.js";
 export * from "../../src/agents/acp/runtime.js";
 export type AcpRuntimeDeps = Omit<ActualDeps, "runners"> & {

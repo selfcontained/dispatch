@@ -32,11 +32,11 @@ import {
   type ClientMessage,
   type HostMessage,
   type JournalEntry,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";
+import { RunnerUnavailable } from "@dispatch/runner-host";
 import {
-  RunnerUnavailable,
   type RemoteRunnerService,
   type RunnerUpdateEvent,
 } from "../../../../packages/runner-host/src/runners/enrolled/service.js";

@@ -14,11 +14,11 @@ import type { Runner } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { archiveCheckout } from "./helpers/archive.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 
 let root: string;
 let worktree: string;

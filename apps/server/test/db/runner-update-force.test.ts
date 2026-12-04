@@ -21,10 +21,8 @@ import {
 } from "vitest";
 
 import { RECONNECT_WARNING } from "../../src/agents/reconciler.js";
-import {
-  fileRunnerUpdateStore,
-  UPDATE_TIMING,
-} from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+import { fileRunnerUpdateStore } from "../helpers/runner-host-public.js";
+import { UPDATE_TIMING } from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
   continuationId,
   UPDATE_CONTINUATION_MESSAGE,

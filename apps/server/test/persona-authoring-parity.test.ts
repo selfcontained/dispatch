@@ -30,7 +30,7 @@ import {
   validatePersonas,
 } from "./helpers/native-persona-authoring.js";
 import { sessionPersonaFiles } from "../src/personas/checkout-files.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 const roots: string[] = [];
 afterEach(async () => {

@@ -43,19 +43,19 @@ import {
   type HostLaunch,
   type ClientMessage,
   type HostMessage,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 import { embeddedBuild } from "../src/agents/build-identity.js";
-import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
+import type { DriverEvent } from "@dispatch/runner/host/driver";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { preparePromptContext } from "../../../packages/runner/src/host/host-env.js";
+import { preparePromptContext } from "@dispatch/runner/host/host-env";
 import {
   HostClient,
   type HostClientDeps,
   UpdateAcknowledgementLost,
-} from "../../../packages/runner-client/src/host-client.js";
+} from "@dispatch/runner-client/host-client";
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
-import { RunnerUnavailable } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerUnavailable } from "@dispatch/runner-host";
 import { RunnerUpdateHolds } from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 import { buildSystemPrompt } from "../src/agents/acp/system-prompt.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";

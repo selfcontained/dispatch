@@ -2,7 +2,7 @@ import {
   startTestLocalRunner,
   type TestLocalRunner,
 } from "./helpers/local-runner-child.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 
 /*
  * The comparison base a local agent's Changes and review read, pinned on real

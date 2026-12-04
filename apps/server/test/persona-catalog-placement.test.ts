@@ -7,8 +7,8 @@ import {
 import {
   placementForRunner,
   runnerIdForPlacement,
-} from "../../../packages/runner-host/src/runners/placement.js";
-import type { CheckoutDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+} from "./helpers/runner-host-public.js";
+import type { CheckoutDirectory } from "@dispatch/runner-host";
 
 const original = runnerIdentities.current;
 async function identities(snapshot: RunnerIdentitySnapshot) {

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
-import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 import type { EngineUpdateOperations } from "../src/agents/engine-update-operations.js";
 
 const scopes: EngineScope[] = [{ runnerId: "local" }, { runnerId: "r1" }];

@@ -36,7 +36,7 @@ import type { AgentRecord } from "../src/agents/types.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 
 vi.mock("node:child_process", async (load) => {
   const child = await load<typeof import("node:child_process")>();

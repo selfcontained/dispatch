@@ -1,7 +1,7 @@
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import { gitSha, packageVersion } from "../src/generated/runtime-assets.js";
 import { issueAuthority } from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
-import { channelStreams } from "../../../packages/runner-client/src/transport/local-socket.js";
+import { channelStreams } from "@dispatch/runner-client/transport/local-socket";
 
 import { EventEmitter } from "node:events";
 import {

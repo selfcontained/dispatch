@@ -26,8 +26,8 @@ import {
 import {
   superviseRunner,
   type LaunchedRunner,
-} from "../../../packages/runner-client/src/launcher/index.js";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
+} from "@dispatch/runner-client/launcher";
+import { LocalRunnerSession } from "@dispatch/runner-client/session";
 import { resolveLaunchDirectory as resolveWorkloadDirectory } from "../../../packages/runner/src/workload/agents/workspace.js";
 import {
   prepareLocalWorkspace,

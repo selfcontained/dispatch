@@ -1,10 +1,8 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import {
-  runnerDirectory,
-  type CheckoutDirectory,
-} from "../../../packages/runner-host/src/runners/directory.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { type CheckoutDirectory } from "@dispatch/runner-host";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import {
   RunnerCallError,
   type Runner,

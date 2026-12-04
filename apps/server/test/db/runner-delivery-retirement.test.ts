@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunnerRegistry } from "../../../../packages/runner-host/src/runners/registrations.js";
 import { createAcpRuntime } from "../../src/agents/acp/runtime.js";
-import { runnerDirectory } from "../../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "../helpers/runner-host-public.js";
 import { managerFixture } from "../helpers/agent-manager.js";
 import { setupTestDb, runTestMigrations, teardownTestDb } from "./setup.js";
 const roots: string[] = [];

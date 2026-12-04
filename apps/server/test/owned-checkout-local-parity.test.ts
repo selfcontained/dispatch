@@ -11,8 +11,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import {
   ownedCheckoutFixture,
   ownerEvidence,

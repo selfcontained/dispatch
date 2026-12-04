@@ -1,4 +1,4 @@
-import { RunnerRevoked } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerRevoked } from "@dispatch/runner-host";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

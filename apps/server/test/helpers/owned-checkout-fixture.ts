@@ -3,7 +3,7 @@ import { json } from "node:stream/consumers";
 import { isCheckoutReadRequest } from "@dispatch/runner-protocol";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { enrolledCheckouts } from "../../../../packages/runner/src/workload/agents/remote/checkout-operations.js";
-import { createSessionCore } from "../../../../packages/runner/src/cli.js";
+import { createSessionCore } from "@dispatch/runner/cli";
 import { execFileSync } from "node:child_process";
 import {
   mkdir,

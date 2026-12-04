@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
+import { defaultRunnerId } from "../helpers/runner-host-public.js";
 import { attachedHost } from "../runner-update-hold-fixtures.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -29,7 +29,7 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 

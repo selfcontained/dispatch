@@ -20,7 +20,7 @@ import { launchDirectory } from "../src/agents/workspace-launch.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 
 type Launch = Parameters<AgentManager["createAgent"]>[0];
 type Options = NonNullable<Parameters<AgentManager["createAgent"]>[1]>;

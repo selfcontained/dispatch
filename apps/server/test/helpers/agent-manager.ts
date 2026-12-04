@@ -4,7 +4,7 @@ import { AgentManager as ActualAgentManager } from "../../src/agents/manager.js"
 import {
   runnerDirectory,
   type RunnerDirectoryPorts,
-} from "../../../../packages/runner-host/src/runners/directory.js";
+} from "./runner-host-public.js";
 import { dispatchMcpUrl } from "../../src/agents/acp/mcp-url.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 export * from "../../src/agents/manager.js";

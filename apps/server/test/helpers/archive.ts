@@ -2,9 +2,9 @@
 import * as actual from "../../src/agents/archive.js";
 import {
   runnerDirectory,
-  type CheckoutDirectory,
   type RunnerDirectoryPorts,
-} from "../../../../packages/runner-host/src/runners/directory.js";
+} from "./runner-host-public.js";
+import { type CheckoutDirectory } from "@dispatch/runner-host";
 export * from "../../src/agents/archive.js";
 type LegacyPorts = {
   runners?: CheckoutDirectory;

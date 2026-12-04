@@ -16,7 +16,7 @@ import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
   RunnerUpdateFenced,
-} from "../../../packages/runner-host/src/runners/enrolled/service.js";
+} from "@dispatch/runner-host";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,

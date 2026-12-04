@@ -16,7 +16,7 @@ import {
   engineUpdatePort,
   type EngineOperationStore,
 } from "./helpers/native-engine-updates.js";
-import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 import { EngineRunnerExecutor } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 
 describe("persistent workload engine port", () => {

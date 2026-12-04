@@ -3,7 +3,7 @@ import {
   type Req,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import type { CheckoutCommandRunners } from "../../../../packages/runner-host/src/runners/directory.js";
+import type { CheckoutCommandRunners } from "@dispatch/runner-host";
 import type { CommandRunner } from "../../src/shared/lib/run-command.js";
 import { PersonaCatalogCache as Catalog } from "../../src/personas/catalog.js";
 import { DefaultBranchFiles } from "./default-branch-files.js";

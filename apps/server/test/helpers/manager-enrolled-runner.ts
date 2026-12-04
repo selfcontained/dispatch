@@ -9,7 +9,7 @@ import { vi } from "vitest";
 import type { Pool } from "pg";
 
 import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
-import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./runner-host-public.js";
 
 export const enrolledProject = "manager-runner-fixture";
 export const enrolledTarget = (id: string) => ({

@@ -9,10 +9,7 @@
  *   RUNNER_DIE_AFTER_RELEASE  after removing it, before the reply
  */
 import { appendFileSync, existsSync, rmSync } from "node:fs";
-import {
-  createSessionCore,
-  runCli,
-} from "../../../../packages/runner/src/cli.js";
+import { createSessionCore, runCli } from "@dispatch/runner/cli";
 import { embeddedBuild } from "../../src/agents/build-identity.js";
 import {
   checkoutWorkload,

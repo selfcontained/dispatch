@@ -13,7 +13,7 @@ import {
   runnerIdFromWire,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
+import { LocalRunnerSession } from "@dispatch/runner-client/session";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
 import {
   createLocalRunnerFence,

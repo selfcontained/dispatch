@@ -3,7 +3,7 @@ import { createRunnerUsage } from "../../src/agents/codex-reset.js";
 import { engineScopeKey } from "@dispatch/runner-protocol/engine-management";
 /** Legacy wire fixtures projected into the current engine-call dependency. */
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import type { EngineCalls } from "../../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 import type { EngineManager } from "../../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 import type {

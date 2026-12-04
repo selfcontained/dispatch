@@ -7,11 +7,9 @@ import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import {
-  runnerDirectory,
-  type CheckoutSession,
-} from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { type CheckoutSession } from "@dispatch/runner-host";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 const roots: string[] = [];
 function repository(branch: string) {

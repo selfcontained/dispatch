@@ -1,6 +1,17 @@
 /** Unit adapters use an explicit synthetic registration; production has no sentinel fallback. */
-import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
-await runnerIdentities.load({
+import { createRunnerDirectory } from "@dispatch/runner-host";
+const unused = () => {
+  throw new Error("Identity setup does not use service ports");
+};
+const { loadRunnerDirectory } = createRunnerDirectory({
+  privateState: {
+    readPrivate: unused,
+    writeAtomic: unused,
+    syncDirectory: unused,
+  },
+  engines: { runnerPluginChecker: unused, engineStatusPresentation: unused },
+});
+await loadRunnerDirectory({
   query: async () => ({
     rows: [
       {

@@ -8,8 +8,8 @@ import {
 } from "@dispatch/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { fileRunnerUpdateStore } from "./helpers/runner-host-public.js";
 import {
-  fileRunnerUpdateStore,
   UPDATE_HOLD_BOUND_MS,
   UPDATE_TIMING,
 } from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";

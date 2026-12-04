@@ -1,10 +1,10 @@
 import { managerFixture } from "./helpers/agent-manager.js";
 import { expect, it } from "vitest";
-import { repositoryRecord } from "../../../packages/runner-host/src/runners/repository-identity.js";
+import { repositoryRecord } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 
 it("preserves main local repository object and serialized bytes", () => {
   const raw = {

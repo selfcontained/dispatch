@@ -18,11 +18,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
-import { checkoutRunners } from "../../../packages/runner-host/src/runners/directory.js";
+import { checkoutRunners } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 
 const agent = {
   id: "agt_123",

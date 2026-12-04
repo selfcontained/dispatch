@@ -1,4 +1,4 @@
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import { describe, expect, it, vi } from "vitest";
 import { readAgentStats, readAgentView } from "./helpers/checkout-runner.js";
 import {

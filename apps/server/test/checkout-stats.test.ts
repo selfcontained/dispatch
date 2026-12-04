@@ -1,5 +1,5 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { readAgentStats } from "./helpers/checkout-runner.js";

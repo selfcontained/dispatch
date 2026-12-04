@@ -6,7 +6,7 @@ import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { inferProjectRepository } from "../../../packages/runner-host/src/agents/remote/repository.js";
+import { inferProjectRepository } from "./helpers/runner-host-public.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { matchingProjects } from "./helpers/project-matching.js";
 import { backfillProjectRepositories } from "../src/projects/repository-backfill.js";

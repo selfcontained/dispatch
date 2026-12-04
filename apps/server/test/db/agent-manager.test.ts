@@ -4,8 +4,8 @@ import {
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { runnerIdForPlacement } from "../../../../packages/runner-host/src/runners/placement.js";
-import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
+import { runnerIdForPlacement } from "../helpers/runner-host-public.js";
+import { defaultRunnerId } from "../helpers/runner-host-public.js";
 import {
   classifyStartError,
   withLaunchFailure,
@@ -13,7 +13,7 @@ import {
 import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
-} from "../../../../packages/runner-host/src/agents/remote/errors.js";
+} from "@dispatch/runner-host";
 
 import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
 import { createMcpHandlers } from "../../src/server/mcp-handlers.js";
@@ -51,7 +51,7 @@ import {
   seedEnrolledProject,
   managerEnrolledRunner,
 } from "../helpers/manager-enrolled-runner.js";
-import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "../helpers/runner-host-public.js";
 import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";

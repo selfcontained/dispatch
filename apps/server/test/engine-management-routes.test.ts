@@ -20,13 +20,13 @@ class EngineManager extends ActualEngineManager {
     });
   }
 }
-import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
 import type { AgentRecord } from "@dispatch/shared";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import { agentForClient } from "../src/server/agent-client-view.js";
 
 function fakeEngines(): EngineCalls {

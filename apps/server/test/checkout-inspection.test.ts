@@ -44,7 +44,7 @@ import {
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import {
   sessionFromWire,
   type Runner,

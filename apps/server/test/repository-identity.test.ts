@@ -1,4 +1,4 @@
-import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
+import { resolveSavedTarget } from "./helpers/runner-host-public.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -11,24 +11,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import {
-  projectRepositoryUrl,
-  repositoryUrl,
-} from "../../../packages/runner-host/src/agents/remote/repository.js";
+import { projectRepositoryUrl } from "./helpers/runner-host-public.js";
+import { repositoryUrl } from "../../../packages/runner-host/src/agents/remote/repository.js";
 import { iconCacheKey } from "../src/agents/checkout-icon.js";
 import { JobService } from "../src/jobs/service.js";
 import { resolveProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import {
   identityKey,
   projectIdentities,
-  projectKey,
   repositoryKey,
   SESSION_REPOSITORY_SQL,
-} from "../../../packages/runner-host/src/runners/repository-identity.js";
+} from "./helpers/runner-host-public.js";
+import { projectKey } from "../../../packages/runner-host/src/runners/repository-identity.js";
 import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
 
 const runner = placementForRunner("rnr_identity");

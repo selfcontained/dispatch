@@ -27,7 +27,7 @@ import {
   it,
   vi,
 } from "vitest";
-import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
+import type { DriverEvent } from "@dispatch/runner/host/driver";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";

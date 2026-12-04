@@ -1,5 +1,5 @@
 import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
-import { storedLocation } from "../../../../packages/runner-host/src/runners/saved-location.js";
+import { storedLocation } from "../helpers/runner-host-public.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";
 import { beforeEach as beforeKnownCatalog } from "vitest";
@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import * as personaResolver from "../../src/personas/resolve.js";
 import type { AgentRecord } from "../../src/agents/types.js";
-import { resolveSavedTarget } from "../../../../packages/runner-host/src/runners/saved-location.js";
+import { resolveSavedTarget } from "../helpers/runner-host-public.js";
 import { TemplateService } from "../../src/templates/service.js";
 import type { TemplateRecord } from "../../src/templates/store.js";
 

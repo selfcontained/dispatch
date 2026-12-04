@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { parseMcpInventory } from "../../../packages/runner/src/host/mcp-inventory.js";
+import { parseMcpInventory } from "@dispatch/runner/host/mcp-inventory";
 import { registerAgentPromptRoutes } from "../src/routes/agents/prompt-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 

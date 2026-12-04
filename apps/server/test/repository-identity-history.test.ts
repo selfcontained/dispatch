@@ -1,7 +1,7 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import Fastify from "fastify";
 import { beforeAll, afterAll, beforeEach, expect, it } from "vitest";
 import { setupTestDb, teardownTestDb } from "./db/setup.js";

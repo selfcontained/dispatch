@@ -18,12 +18,12 @@ import { childProcessEnv } from "../../src/shared/process/child-environment.js";
 import {
   hostCommand,
   loginShellCommand,
-} from "../../../../packages/runner/src/host/host-command.js";
-import { preparePromptContext } from "../../../../packages/runner/src/host/host-env.js";
+} from "@dispatch/runner/host/host-command";
+import { preparePromptContext } from "@dispatch/runner/host/host-env";
 import {
   hostFile,
   type HostLaunch,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 
 export type MainLaunchSettings = Pick<
   HostLaunch,

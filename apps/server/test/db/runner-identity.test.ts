@@ -4,7 +4,7 @@ import {
 } from "../../../../packages/runner-host/src/runners/registrations.js";
 import { afterEach, expect, it } from "vitest";
 import { RunnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
-import { runnerIdForPlacement } from "../../../../packages/runner-host/src/runners/placement.js";
+import { runnerIdForPlacement } from "../helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 afterEach(teardownTestDb);
 it("keeps built-in identity separate from a moveable default and permits absent built-in", async () => {

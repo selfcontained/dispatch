@@ -21,17 +21,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { decodeHostFrame } from "../../../packages/runner-client/src/v1/host.js";
+import { decodeHostFrame } from "@dispatch/runner-client/v1/host";
 import { hostMessage } from "@dispatch/runner-protocol/contract";
 
-import { HostClient } from "../../../packages/runner-client/src/host-client.js";
+import { HostClient } from "@dispatch/runner-client/host-client";
 import {
   encodeMessage,
   HOST_FILES,
   ndjsonDecoder,
   type HostLaunch,
   type JournalEntry,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");

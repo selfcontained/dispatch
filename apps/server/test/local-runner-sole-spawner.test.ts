@@ -4,7 +4,7 @@ import {
   sessionFromWire,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { LocalSocketConnection } from "../../../packages/runner-client/src/transport/local-socket.js";
+import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 /*
  * The local runner child as the only spawner and stopper of local hosts,
  * with real processes: the child killed right after it spawned a host and

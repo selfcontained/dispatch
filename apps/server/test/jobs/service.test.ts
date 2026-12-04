@@ -11,7 +11,7 @@ import {
   vi,
 } from "vitest";
 import type { Pool } from "pg";
-import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "../helpers/runner-host-public.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "../db/setup.js";
 import { JobService, WebhookNotFoundError } from "../../src/jobs/service.js";

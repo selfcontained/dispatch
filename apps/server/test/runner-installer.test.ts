@@ -16,7 +16,7 @@ import {
   issueAuthority,
   publicKeyPin,
 } from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
-import { RunnerRequestError } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerRequestError } from "@dispatch/runner-host";
 import {
   registerRunnerInstaller,
   runnerInstallCommand,

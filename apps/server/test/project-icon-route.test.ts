@@ -19,7 +19,7 @@ import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import { registerAgentCrudRoutes } from "../src/routes/agents/crud-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 import { registerProjectRoutes } from "../src/routes/projects.js";

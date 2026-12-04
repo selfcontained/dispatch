@@ -1,5 +1,5 @@
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
@@ -23,15 +23,17 @@ import {
   type EnrollmentRequest,
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
+import { wireFrames } from "@dispatch/runner-client/v1/node";
 import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
 import {
   advertisedHost,
   RemoteRunnerService,
+} from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import {
   RunnerRequestError,
   RunnerUnavailable,
   RunnerRevoked,
-} from "../../../packages/runner-host/src/runners/enrolled/service.js";
+} from "@dispatch/runner-host";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,

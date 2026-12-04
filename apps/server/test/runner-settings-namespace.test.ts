@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   localRunnerSettings,
   enrolledRunnerSettings,
-  namespaced,
 } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { namespaced } from "./helpers/runner-host-public.js";
 
 const keys = [
   "agent_models:codex",

@@ -24,7 +24,7 @@ import {
   superviseRunner,
   type LaunchedRunner,
   type RunnerSupervisor,
-} from "../../../../packages/runner-client/src/launcher/index.js";
+} from "@dispatch/runner-client/launcher";
 import { readLocalBindings } from "../../../../packages/runner-host/src/runners/local-bindings.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 

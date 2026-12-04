@@ -32,12 +32,12 @@ import {
   workspaceWorkload,
 } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { putSessionFile } from "../src/files/session-file.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import {
   startLocalRunnerProcess,
   type LocalRunnerProcess,
 } from "../../../packages/runner-host/src/runners/local.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 const entry = fileURLToPath(
   new URL("./fixtures/local-runner-entry.ts", import.meta.url)

@@ -25,7 +25,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import { discoverRepoTools } from "../src/server/mcp-checkout.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 function nativeCatalog(root: string) {
   const agent = {

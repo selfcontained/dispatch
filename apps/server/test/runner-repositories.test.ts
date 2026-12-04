@@ -1,5 +1,5 @@
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { runnerIdForPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { runnerIdForPlacement } from "./helpers/runner-host-public.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";

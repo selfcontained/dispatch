@@ -1,7 +1,7 @@
 import {
   decodeSessionFrame,
   mapIncomingFrames,
-} from "../../../packages/runner-client/src/v1/host.js";
+} from "@dispatch/runner-client/v1/host";
 import type { Duplex } from "node:stream";
 export function attachedHost(channel: Duplex, session: string) {
   return {
@@ -23,7 +23,7 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 
 /** A host for one agent that accepts and settles every prompt at once. */
 export async function scriptedHost(

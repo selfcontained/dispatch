@@ -96,7 +96,7 @@ vi.mock(
   }
 );
 
-import { createSessionCore } from "../../../packages/runner/src/cli.js";
+import { createSessionCore } from "@dispatch/runner/cli";
 import {
   runnerStorageKey,
   runRemoteRunner,

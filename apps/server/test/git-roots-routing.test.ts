@@ -8,8 +8,8 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 
 it("asks a ready local child for the verbatim roots path", async () => {

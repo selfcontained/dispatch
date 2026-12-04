@@ -1,6 +1,6 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { resolveSavedTarget } from "./helpers/runner-host-public.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import path from "node:path";
 import {
   setLearnedAgentModels,

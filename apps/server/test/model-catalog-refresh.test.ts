@@ -1,8 +1,8 @@
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import { validateAgentEffort } from "../src/shared/agent-effort.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 import {
   ModelCatalogRefresh,
   MODEL_REFRESH_AGE_MS,
@@ -12,8 +12,8 @@ import { observeModelUpdates } from "./helpers/native-engine-updates.js";
 import {
   enrolledRunnerSettings,
   localRunnerSettings,
-  namespaced,
 } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { namespaced } from "./helpers/runner-host-public.js";
 import {
   forgetLearnedAgentModels,
   getAgentModelOptions,

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerAgentEventRoutes } from "../src/routes/agents/events-routes.js";
 import { UiEventBroker } from "../src/server/ui-events.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 
 type EventHandler = (request: any, reply: any) => Promise<void>;
 

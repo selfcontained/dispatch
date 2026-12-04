@@ -40,7 +40,7 @@ it("keeps plugin completion uncertain when its retained result is unavailable", 
 
 import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
-import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
+import { terminalBackendFor } from "./helpers/runner-host-public.js";
 it("reads the same login submission receipt after a lost acknowledgement", async () => {
   const login = { id: "login", status: "succeeded", needsCode: false };
   const call = vi.fn().mockRejectedValueOnce(lost).mockResolvedValueOnce(login);

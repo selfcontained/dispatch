@@ -7,7 +7,7 @@ import {
 } from "./helpers/checkout-inspection.js";
 import { createPersonaHandlers } from "../src/server/mcp-persona-handlers.js";
 import { DefaultBranchFiles } from "./helpers/default-branch-files.js";
-import { RunnerCapabilityUnavailable } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerCapabilityUnavailable } from "@dispatch/runner-host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   mkdtemp,

@@ -16,11 +16,11 @@ import {
 } from "../src/agents/checkout-intent.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
 import { readAgentView } from "./helpers/checkout-runner.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";

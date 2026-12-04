@@ -17,7 +17,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 it("manager roots read identically when a bound child dies during its Git command", async () => {

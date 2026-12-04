@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { engineSpecFor } from "../../../packages/runner/src/host/engine-spec.js";
+import { engineSpecFor } from "@dispatch/runner/host/engine-spec";
 
 describe("engineSpecFor", () => {
   it.each([true, false])(

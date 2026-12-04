@@ -2,9 +2,9 @@
 import * as actual from "../../src/agents/checkout-runner.js";
 import {
   runnerDirectory,
-  type CheckoutCommandRunners,
   type RunnerDirectoryPorts,
-} from "../../../../packages/runner-host/src/runners/directory.js";
+} from "./runner-host-public.js";
+import { type CheckoutCommandRunners } from "@dispatch/runner-host";
 export * from "../../src/agents/checkout-runner.js";
 type FixtureRunners =
   | CheckoutCommandRunners

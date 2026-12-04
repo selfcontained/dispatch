@@ -18,7 +18,7 @@ import {
   resolveCheckoutIntent,
   toRunnerCheckout,
 } from "../src/agents/checkout-intent.js";
-import { storedLocation } from "../../../packages/runner-host/src/runners/saved-location.js";
+import { storedLocation } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
 import { resolveTemplateLaunch } from "../src/templates/resolve-launch.js";
 import type { TemplateRecord } from "../src/templates/store.js";

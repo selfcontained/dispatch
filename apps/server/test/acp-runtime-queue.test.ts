@@ -18,7 +18,7 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 import type {
   PromptSource,
   PromptImage,

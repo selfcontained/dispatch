@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { vi } from "vitest";
-import { createSessionCore } from "../../../../packages/runner/src/cli.js";
+import { createSessionCore } from "@dispatch/runner/cli";
 
 import { createSessionSupervisor } from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
 import { enrolledSessions } from "../../../../packages/runner/src/workload/agents/remote/session-operations.js";
@@ -39,7 +39,7 @@ import { createInertRuntime } from "../../src/agents/runtime.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../../packages/runner-host/src/runners/placement.js";
+} from "./runner-host-public.js";
 import type { ArchiveDeps } from "./archive.js";
 import type {
   AgentRecord,

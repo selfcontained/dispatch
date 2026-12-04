@@ -14,16 +14,13 @@ import {
   superviseRunner,
   type LaunchedRunner,
   type RunnerSupervisor,
-} from "../../../../packages/runner-client/src/launcher/index.js";
-import { LocalRunnerSession } from "../../../../packages/runner-client/src/session/local-runner.js";
-import type { LocalEndpoint } from "../../../../packages/runner-client/src/transport/local-socket.js";
+} from "@dispatch/runner-client/launcher";
+import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import type { LocalEndpoint } from "@dispatch/runner-client/transport/local-socket";
 
-import {
-  createSessionCore,
-  localSessionHandlers,
-} from "../../../../packages/runner/src/cli.js";
+import { createSessionCore, localSessionHandlers } from "@dispatch/runner/cli";
 import { embeddedBuild } from "../../src/agents/build-identity.js";
-import { hostCommand } from "../../../../packages/runner/src/host/host-command.js";
+import { hostCommand } from "@dispatch/runner/host/host-command";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
 import { localHostEntry } from "../../../../packages/runner/src/host/local-host-entry.js";
 import type { LocalSessionRunner } from "../../../../packages/runner-host/src/runners/local.js";

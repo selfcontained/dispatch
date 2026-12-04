@@ -11,10 +11,8 @@ import {
   RunnerGitHubAccounts,
 } from "../src/routes/runner-github.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
-import {
-  RunnerSnapshots,
-  runnerReports,
-} from "../../../packages/runner-host/src/runners/snapshots.js";
+import { RunnerSnapshots } from "../../../packages/runner-host/src/runners/snapshots.js";
+import { runnerReports } from "./helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const SCOPES: Array<[string, EngineScope, string]> = [

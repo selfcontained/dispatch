@@ -11,10 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { launchListenerEnv } from "../src/agents/acp/launch-env.js";
-import {
-  buildHostEnv,
-  buildLaunchEnv,
-} from "../../../packages/runner/src/host/host-env.js";
+import { buildHostEnv, buildLaunchEnv } from "@dispatch/runner/host/host-env";
 import { hostSearchPath } from "../../../packages/runner/src/host/host-search-path.js";
 import {
   pathFromWire,
@@ -25,7 +22,7 @@ import {
   writeLocalHostLaunch,
 } from "../../../packages/runner/src/host/local-host-entry.js";
 import type { HostLaunch } from "@dispatch/runner-protocol/host";
-import { loginShellCommand } from "../../../packages/runner/src/host/host-command.js";
+import { loginShellCommand } from "@dispatch/runner/host/host-command";
 
 const roots: string[] = [];
 afterEach(() => {

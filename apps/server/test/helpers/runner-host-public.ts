@@ -1,0 +1,81 @@
+/** Existing runner-host public composition, configured with application test ports. */
+import {
+  createRunnerDirectory,
+  type RunnerDirectory,
+} from "@dispatch/runner-host";
+import {
+  placementOf,
+  runnerIdFromWire,
+} from "@dispatch/runner-protocol/contract";
+import { hostEnginePorts, hostPrivateState } from "./runner-host-ports.js";
+const directory = createRunnerDirectory({
+  privateState: hostPrivateState,
+  engines: hostEnginePorts,
+});
+export const {
+  isPromptSource,
+  isPromptImageMimeType,
+  systemPromptSource,
+  recordedCheckoutDirectory,
+  resolveLaunchLocation,
+  storedLocation,
+  sessionFolderLocation,
+  sessionLaunchTarget,
+  targetPlacement,
+  defaultSavedTarget,
+  resolveSavedTarget,
+  savedLaunchTarget,
+  normalizeSavedDirectory,
+  mapSavedLocation,
+  requestedRunnerPlacement,
+  HISTORY_IDENTITY_SQL,
+  PROJECT_IDENTITY_SQL,
+  RUNNER_INSTALL_PATH,
+  RUNNER_LISTENER_INSTALL_PATH,
+  RUNNER_LISTENER_ORIGIN_HEADER,
+  SESSION_REPOSITORY_SQL,
+  checkoutRunners,
+  defaultEngineScope,
+  defaultRunnerId,
+  defaultRunnerPlacement,
+  defaultRunnerSettings,
+  engineScopeForRunner,
+  fileRunnerHoldStore,
+  fileRunnerUpdateStore,
+  historyProjectFields,
+  identityKey,
+  inferProjectRepository,
+  isOnRunner,
+  isUpdateAcknowledgementLost,
+  loadRunnerDirectory,
+  namespaced,
+  parseRepositoryTarget,
+  placementForRunner,
+  placementFromRow,
+  projectIdentities,
+  projectRepositoryUrl,
+  readSessionFileBlob,
+  refreshRunnerHealth,
+  repositoryKey,
+  repositoryRecord,
+  runnerDirectory,
+  runnerIdForPlacement,
+  runnerReports,
+  runnerResumeAgentSchema,
+  sessionFileBlob,
+  sessionFileBytesBlob,
+  sessionHostChannel,
+  sessionRepositoryKey,
+  snapshotRunnerId,
+  supportsDirectory,
+  takeSessionFileBytes,
+  terminalBackendFor,
+  unavailableEngineCalls,
+  withSessionFileBlob,
+} = directory;
+/** The built-in registration explicitly seeded by setup-runner-identity. */
+export const controllerPlacement = () => placementOf(runnerIdFromWire("local"));
+export type RunnerDirectoryPorts = Exclude<
+  NonNullable<Parameters<RunnerDirectory["runnerDirectory"]>[0]>,
+  import("@dispatch/runner-host").CheckoutDirectory
+>;

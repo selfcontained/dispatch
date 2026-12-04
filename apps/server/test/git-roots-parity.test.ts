@@ -1,7 +1,7 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { AgentManager } from "./helpers/agent-manager.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile, realpath } from "node:fs/promises";

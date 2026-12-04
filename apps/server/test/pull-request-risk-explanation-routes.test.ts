@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { it, expect, vi } from "vitest";
 import { registerAgentPullRequestRoutes } from "../src/routes/agents/pull-request-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 it("validates the click contract, rejects agent bearer requests and scopes calls to the route agent", async () => {
   const app = Fastify();
   const explain = vi.fn().mockResolvedValue({ state: "unavailable" });

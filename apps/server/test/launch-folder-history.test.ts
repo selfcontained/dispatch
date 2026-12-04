@@ -1,4 +1,4 @@
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
 import { registerActivityHistoryRoutes } from "../src/routes/activity/history-routes.js";
@@ -6,7 +6,7 @@ import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 const apps: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();

@@ -22,7 +22,7 @@ import {
   passwdShell,
 } from "./helpers/enrolled-runner-mocks.js";
 
-import { createSessionCore } from "../../../packages/runner/src/cli.js";
+import { createSessionCore } from "@dispatch/runner/cli";
 import { runRemoteRunner } from "../../../packages/runner/src/workload/agents/remote/runner.js";
 
 let root: string;

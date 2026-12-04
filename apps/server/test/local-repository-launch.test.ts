@@ -12,12 +12,12 @@ import {
   savedLaunchTarget,
   normalizeSavedDirectory,
   storedLocation,
-} from "../../../packages/runner-host/src/runners/saved-location.js";
+} from "./helpers/runner-host-public.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../../packages/runner-host/src/runners/placement.js";
+} from "./helpers/runner-host-public.js";
 import {
   archiveRunner,
   withRepositorySource,

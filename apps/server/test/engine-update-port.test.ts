@@ -55,7 +55,7 @@ import {
   EngineUpdateHost,
   engineUpdatePort,
 } from "./helpers/native-engine-updates.js";
-import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import type { EngineCalls } from "@dispatch/runner-host";
 
 function fixture() {
   const command = vi.fn();

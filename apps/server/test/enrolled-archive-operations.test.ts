@@ -5,7 +5,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
-import type { CheckoutSession } from "../../../packages/runner-host/src/runners/directory.js";
+import type { CheckoutSession } from "@dispatch/runner-host";
 
 const placement = { runner: "runner-a", workspace: "@managed" };
 const agentId = "agt_archive1";

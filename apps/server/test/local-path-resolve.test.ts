@@ -21,8 +21,8 @@ import {
   type Res,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { resolveProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";

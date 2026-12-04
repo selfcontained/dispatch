@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { RunnerUpdateIneligible } from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+import { RunnerUpdateIneligible } from "@dispatch/runner-host";
 import { RunnerSnapshots } from "../../../packages/runner-host/src/runners/snapshots.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
 

@@ -6,11 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { launchPersonaScope } from "../src/personas/persona-scope.js";
 import { parseDefaultBranchPersonas } from "../src/personas/catalog.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 import { enrolledCheckouts } from "../../../packages/runner/src/workload/agents/remote/checkout-operations.js";
 

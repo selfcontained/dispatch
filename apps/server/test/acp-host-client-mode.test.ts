@@ -8,13 +8,13 @@ import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
-import { HostClient } from "../../../packages/runner-client/src/host-client.js";
+import { HostClient } from "@dispatch/runner-client/host-client";
 import {
   encodeMessage,
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "@dispatch/runner-client/host-framing";
 import { hostReconnectDisposition } from "./helpers/acp-runtime.js";
 
 const agentId = "agt_mode_test";

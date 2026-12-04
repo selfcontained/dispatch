@@ -1,6 +1,6 @@
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostClient } from "../../../packages/runner-client/src/host-client.js";
+import { HostClient } from "@dispatch/runner-client/host-client";
 import type { HostMessage } from "@dispatch/runner-protocol/host";
 
 function fixture(supported = true) {

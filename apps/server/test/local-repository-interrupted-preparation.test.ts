@@ -30,7 +30,7 @@ import {
 } from "./helpers/archive.js";
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";

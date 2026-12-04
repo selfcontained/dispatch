@@ -7,8 +7,8 @@ import type {
 } from "@dispatch/runner-protocol/contract";
 import { TERMINAL_UPDATE_MESSAGE } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
 import { HumanTerminalManager } from "../src/terminal/manager.js";
-import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { terminalBackendFor } from "./helpers/runner-host-public.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 
 let manager: HumanTerminalManager;
 afterEach(() => manager.shutdown());

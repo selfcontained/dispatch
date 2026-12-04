@@ -10,8 +10,8 @@ import { readFile, rm } from "node:fs/promises";
 
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
-import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 it.each([false, true])(

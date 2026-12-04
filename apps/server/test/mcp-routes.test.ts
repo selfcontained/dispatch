@@ -1,6 +1,6 @@
-import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
-import { PROJECT_IDENTITY_SQL } from "../../../packages/runner-host/src/runners/repository-identity.js";
-import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
+import { resolveSavedTarget } from "./helpers/runner-host-public.js";
+import { PROJECT_IDENTITY_SQL } from "./helpers/runner-host-public.js";
+import { placementForRunner } from "./helpers/runner-host-public.js";
 import {
   afterAll,
   beforeAll,
@@ -12,7 +12,7 @@ import {
 } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 
-import { RunnerCapabilityUnavailable } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerCapabilityUnavailable } from "@dispatch/runner-host";
 import { personaScopeFor } from "./helpers/persona-scope.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { handleMcpRequest } from "../src/shared/mcp/server.js";
