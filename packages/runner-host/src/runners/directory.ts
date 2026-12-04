@@ -325,7 +325,8 @@ export function runnerDirectory(
               ...entry,
               ...reported,
               status:
-                runner.connection.state === "ready"
+                runner.connection.state === "ready" &&
+                healthReportFresh(reported)
                   ? ("online" as const)
                   : ("offline" as const),
             };
@@ -370,7 +371,8 @@ export function runnerDirectory(
             ...entry,
             ...healthCache.get(entry.id),
             status:
-              runner.connection.state === "ready"
+              runner.connection.state === "ready" &&
+              healthReportFresh(healthCache.get(entry.id))
                 ? ("online" as const)
                 : ("offline" as const),
           };
@@ -506,4 +508,12 @@ export function supportsDirectory(
     runnerDirectory(runners).for(placement).describe().capabilities.sources
       ?.directory === true
   );
+}
+
+/** A live socket alone does not establish runner liveness, on either carrier. */
+export function healthReportFresh(
+  report: RunnerHealthReport | undefined,
+  now = Date.now()
+): boolean {
+  return !!report && now - Date.parse(report.healthReceivedAt) < 90_000;
 }

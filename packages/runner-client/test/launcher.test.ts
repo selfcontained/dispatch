@@ -4,6 +4,7 @@ import { socketRequest } from "../src/transport/local-socket.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import {
   launchRunner,
+  superviseRunner,
   launcherSurface,
   LauncherError,
 } from "../src/launcher/index.js";
@@ -67,5 +68,49 @@ describe("binding import is launcher-only", () => {
           command: { workspace: "w", agentId: "s", kind, bindings },
         })
       ).toBe(false);
+  });
+});
+
+describe("supervisor health", () => {
+  it("restarts an unresponsive child with increasing backoff and stops probing on shutdown", async () => {
+    const waits: number[] = [];
+    let probes = 0;
+    const supervisor = superviseRunner({
+      command: [
+        process.execPath,
+        "-e",
+        `process.stdin.once('data', data => { const start = JSON.parse(data); console.log(JSON.stringify({type:'ready', protocol:start.protocol, nonce:start.nonce, build:start.build, socket:'/tmp/fake-runner-health', frozen:false})); }); setInterval(() => {}, 1000);`,
+      ],
+      env: {},
+      start: {
+        build: { version: "test" },
+        roots: { state: "/tmp", files: "/tmp" },
+        config: { runnerId: "test", displayName: "test", engines: [] },
+      },
+      health: {
+        intervalMs: 5,
+        timeoutMs: 5,
+        misses: 2,
+        probe: async () => {
+          probes++;
+          await new Promise(() => {});
+        },
+      },
+      backoff: { initialMs: 10, maxMs: 100, stableMs: 1 },
+      onState: (state) => {
+        if (state.state === "waiting") waits.push(state.retryInMs);
+      },
+    });
+    try {
+      await expect
+        .poll(() => waits.length, { timeout: 5000 })
+        .toBeGreaterThanOrEqual(2);
+      expect(waits.slice(0, 2)).toEqual([10, 20]);
+    } finally {
+      await supervisor.stop(0);
+    }
+    const stopped = probes;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(probes).toBe(stopped);
   });
 });
