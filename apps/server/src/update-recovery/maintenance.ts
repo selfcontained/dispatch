@@ -7,7 +7,7 @@ import {
   type ProbationConfig,
 } from "./protocol.js";
 import type { DatabaseProbe } from "./database-probe.js";
-import { sameVersion } from "./control.js";
+import { namesRunningVersion, sameVersion } from "./control.js";
 const DEFAULT_LEASE_MS = 120_000;
 const DRAIN_TIMEOUT_MS = 10_000;
 export type RecoveryMode = "normal" | "fenced" | "probation";
@@ -433,7 +433,7 @@ export class RecoveryMaintenance {
     if (
       (probation.expectedVersion !== undefined &&
         !sameVersion(input.expectedVersion, probation.expectedVersion)) ||
-      !sameVersion(input.expectedVersion, this.deps.version)
+      !namesRunningVersion(input.expectedVersion, this.deps.version)
     )
       return { ok: false, status: 409, code: "VERSION_MISMATCH" };
     if (!this.probationReady)
