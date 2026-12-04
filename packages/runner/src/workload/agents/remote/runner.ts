@@ -1,3 +1,5 @@
+import { BUNDLED_ADAPTERS } from "../../../session-events/adapters.generated.js";
+import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { X509Certificate } from "node:crypto";
 import { serveOperationSocket } from "../../../local/socket-server.js";
 import { enrolledSessions } from "./session-operations.js";
@@ -952,6 +954,10 @@ export async function runRemoteRunner(
                   protocol: RUNNER_WIRE_VERSION,
                   engines: [],
                   capabilities: {
+                    sessionEvents: {
+                      version: SESSION_EVENTS_VERSION,
+                      adapters: BUNDLED_ADAPTERS,
+                    },
                     ...(advert && { selfUpdate: advert }),
                     repositoryPicker: true,
                     revoke: true,

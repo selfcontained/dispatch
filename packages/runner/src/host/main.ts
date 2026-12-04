@@ -398,6 +398,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
         greeted.add(socket);
         send(socket, {
           type: "welcome",
+          session: driver.getSessionIdentity(agentId),
           sessionProtocolVersion: HOST_SESSION_PROTOCOL_VERSION,
           ...hostIdentity,
           agentId,
@@ -776,6 +777,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     // one that has not yet will get it in reply to its hello.
     send(client && greeted.has(client) ? client : null, {
       type: "welcome",
+      session: driver.getSessionIdentity(agentId),
       sessionProtocolVersion: HOST_SESSION_PROTOCOL_VERSION,
       ...hostIdentity,
       agentId,

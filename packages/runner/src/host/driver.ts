@@ -1,3 +1,11 @@
+import {
+  SESSION_EVENTS_VERSION,
+  type SessionIdentity,
+} from "@dispatch/runner-protocol/contract";
+import {
+  BUNDLED_ADAPTERS,
+  TESTED_ADAPTERS,
+} from "../session-events/adapters.generated.js";
 import type { ServiceMcp } from "@dispatch/runner-protocol";
 import {
   backgroundIngress,
@@ -467,6 +475,7 @@ function isCodexSqliteInitializationExit(message: string): boolean {
 class InitializationExit extends Error {}
 
 export class AcpDriver {
+  private readonly identities = new Map<string, SessionIdentity>();
   private readonly starting = new Map<string, AbortController>();
   private readonly permissions: PermissionRequests;
   private readonly live = new Map<string, Live>();
@@ -803,6 +812,21 @@ export class AcpDriver {
       });
       if (abandoned) throw new Error("Startup attempt abandoned");
       signal.throwIfAborted();
+      const bundled =
+        BUNDLED_ADAPTERS[engine.id as keyof typeof BUNDLED_ADAPTERS];
+      const info = initialized.agentInfo ?? bundled;
+      this.identities.set(launch.agentId, {
+        eventsVersion: SESSION_EVENTS_VERSION,
+        adapter: info
+          ? {
+              name: info.name,
+              version: info.version,
+              patched: !!bundled,
+              tested: TESTED_ADAPTERS.includes(`${info.name}@${info.version}`),
+            }
+          : null,
+        engineProtocol: { name: "acp", version: initialized.protocolVersion },
+      });
       initializing = false;
       supportsImages =
         initialized.agentCapabilities?.promptCapabilities?.image === true;
@@ -1105,6 +1129,10 @@ export class AcpDriver {
       "acp session ready"
     );
     return outcome.session;
+  }
+
+  getSessionIdentity(agentId: string): SessionIdentity | undefined {
+    return this.identities.get(agentId);
   }
 
   getConfigOptions(agentId: string): acp.SessionConfigOption[] | null {

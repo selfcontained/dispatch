@@ -5,11 +5,13 @@ import { isNullableString, isRecord, isSequence } from "./validation.js";
 export type ReplayHello = {
   type: "hello";
   fromSeq: number;
+  events?: { version: number };
   journalId?: string | null;
   replayComplete?: boolean;
 };
 
 export type HostWelcome = {
+  session?: import("./contract/session-events.js").SessionIdentity;
   /** Absent only on a host binary predating the strict journal protocol. */
   sessionProtocolVersion?: 1 | 2;
   type: "welcome";

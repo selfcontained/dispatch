@@ -6,6 +6,7 @@ import {
   literal,
   object,
   optional,
+  record,
   string,
   type Infer,
 } from "./schema.js";
@@ -40,6 +41,12 @@ export const runnerDescription = object({
   protocol: integer,
   engines: array(string),
   capabilities: object({
+    sessionEvents: optional(
+      object({
+        version: integer,
+        adapters: record(object({ name: string, version: string })),
+      })
+    ),
     selfUpdate: optional(selfUpdateCapability),
     repositoryPicker: optional(boolean),
     revoke: optional(boolean),

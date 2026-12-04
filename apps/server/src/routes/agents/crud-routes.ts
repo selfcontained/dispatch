@@ -142,7 +142,10 @@ export async function registerAgentCrudRoutes(
     if (!agent) {
       return reply.code(404).send({ error: "Agent not found." });
     }
-    return { agent: deps.projectAgentForClient(agent) };
+    return {
+      agent: deps.projectAgentForClient(agent),
+      session: deps.agentManager.getSessionIdentity(id),
+    };
   });
 
   app.get("/api/v1/agents/:id/repo-icon", async (request, reply) => {
