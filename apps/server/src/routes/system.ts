@@ -1,15 +1,12 @@
-import {
-  unavailableEngineCalls,
-  type EngineCalls,
-} from "../runners/engine-calls.js";
+import { unavailableEngineCalls, type EngineCalls } from "../runners/host.js";
 import { displayPath } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
-import { requestedRunnerPlacement } from "../runners/saved-location.js";
-import { projectRepositoryUrl } from "../agents/remote/repository.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
+import { requestedRunnerPlacement } from "../runners/host.js";
+import { projectRepositoryUrl } from "../runners/host.js";
 import {
   isAllowedSlackLinkOrigin,
   type SlackLinkOrigins,

@@ -1,9 +1,9 @@
-import { defaultRunnerPlacement } from "./placement.js";
+import { defaultRunnerPlacement } from "./host.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import type { LaunchAgentInput } from "../shared/mcp/agent-launch-tools.js";
-import { runnerDirectory } from "./directory.js";
-import { placementForRunner } from "./placement.js";
+import { runnerDirectory } from "./host.js";
+import { placementForRunner } from "./host.js";
 
 /** Thin discovery from the same directory as the launch-target UI. */
 export async function listLaunchRunners(

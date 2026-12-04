@@ -8,9 +8,9 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { bindingFromRow } from "../src/runners/local-bindings.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import {
   ownedCheckoutFixture,
   ownerEvidence,

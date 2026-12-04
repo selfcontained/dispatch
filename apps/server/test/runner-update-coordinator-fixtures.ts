@@ -15,16 +15,16 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner-client/src/host-framing.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { enrolledUpdates } from "../../../packages/runner/src/workload/agents/remote/update-operations.js";
 import { serveOperationSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { frameWriter } from "@dispatch/runner-client/v1/node";
+import { frameWriter } from "../../../packages/runner-client/src/v1/node.js";
 import {
   RemoteRunnerService,
   RunnerUnavailable,
-} from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { UpdateAdmission } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
 import {
   createRunnerUpdateAgent,
@@ -35,12 +35,12 @@ import {
 import {
   RunnerUpdateCoordinator,
   type RunnerUpdateRecord,
-} from "../src/agents/remote/update-coordinator.js";
+} from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../src/agents/remote/update-hold.js";
-import { placementForRunner } from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import type { TrialRecord } from "../../../packages/runner/src/workload/agents/remote/update-trial.js";
 import { identity, memoryStore, target } from "./runner-update-fixtures.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";

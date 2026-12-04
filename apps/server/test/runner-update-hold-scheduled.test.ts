@@ -26,7 +26,7 @@ import type { AgentManager } from "./helpers/agent-manager.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../src/agents/remote/update-hold.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 import type { StreamService } from "../src/chat/service.js";
 import { ScheduledMessageService } from "../src/scheduled-messages/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";

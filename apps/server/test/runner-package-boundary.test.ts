@@ -11,7 +11,7 @@ async function sources(directory: string): Promise<string[]> {
         const file = path.join(directory, entry.name);
         return entry.isDirectory()
           ? sources(file)
-          : file.endsWith(".ts")
+          : /\.tsx?$/.test(file)
             ? [file]
             : [];
       })
@@ -32,11 +32,50 @@ it("application modules cannot select runner implementations or legacy identity 
     "LocalRunner",
     "LocalSessionRunner",
   ]);
-  for (const file of await sources(root)) {
-    if (file.startsWith(path.join(root, "runners") + path.sep)) continue;
+  for (const file of [
+    ...(await sources(root)),
+    ...(await sources(path.resolve("../web/src"))),
+  ]) {
+    if (/\.(?:test|spec)\.tsx?$/.test(file)) continue;
     const source = await readFile(file, "utf8");
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     function visit(node: ts.Node) {
+      // builtIn is an intentional identity label, never an application policy input.
+      if (
+        (ts.isStringLiteral(node) ||
+          (ts.isIdentifier(node) &&
+            ((ts.isPropertyAccessExpression(node.parent) &&
+              node.parent.name === node) ||
+              (ts.isPropertyAssignment(node.parent) &&
+                node.parent.name === node) ||
+              (ts.isBindingElement(node.parent) &&
+                (node.parent.propertyName ?? node.parent.name) === node)))) &&
+        node.text === "builtIn"
+      ) {
+        let parent: ts.Node | undefined = node.parent;
+        let display = false;
+        while (parent && !ts.isStatement(parent)) {
+          if (
+            ts.isPropertyAssignment(parent) &&
+            parent.name.getText(ast) === "builtIn" &&
+            file === path.join(root, "routes/runners.ts")
+          )
+            display = true;
+          // A label rendered directly in JSX may choose its literal wording.
+          if (
+            ts.isConditionalExpression(parent) &&
+            ts.isStringLiteralLike(parent.whenTrue) &&
+            ts.isStringLiteralLike(parent.whenFalse) &&
+            ts.isJsxExpression(parent.parent)
+          )
+            display = true;
+          parent = parent.parent;
+        }
+        if (!display)
+          violations.push(
+            `${path.relative(root, file)}: builtIn is display-only`
+          );
+      }
       if (ts.isIdentifier(node) && removed.has(node.text))
         violations.push(`${path.relative(root, file)}: ${node.text}`);
       if (

@@ -14,7 +14,7 @@ import {
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { createLocalCheckoutRunner } from "../src/runners/local.js";
+import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MAX_CHECKOUT_WRITE_BYTES,

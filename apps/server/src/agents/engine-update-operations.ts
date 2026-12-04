@@ -5,7 +5,7 @@ import {
   defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
-} from "../runners/settings-namespace.js";
+} from "../runners/host.js";
 import {
   RunnerCallError,
   type Req,

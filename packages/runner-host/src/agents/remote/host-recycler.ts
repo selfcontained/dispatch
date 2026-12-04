@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { RunnerHostIdentity } from "../runtime.js";
+import type { RunnerHostIdentity } from "../../ports.js";
 
 const SETTLEMENT_DELAY_MS = 1_000;
 const RESCAN_DELAY_MS = 5_000;

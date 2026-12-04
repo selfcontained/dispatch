@@ -1,11 +1,16 @@
 import type { FastifyBaseLogger } from "fastify";
 
-import type { RunnerResumeAgent } from "../../update-recovery/resume-receipt.js";
-import type { PromptSource } from "../acp/prompt-source.js";
-import type { StreamRecorder } from "../acp/stream-recorder.js";
-import type { StreamStore, TurnPayload } from "../acp/stream-store.js";
-import type { AgentRuntime, RunnerHostIdentity } from "../runtime.js";
-import type { AgentRecord } from "../types.js";
+import type { RunnerResumeAgent } from "../../resume-schema.js";
+import type { PromptSource } from "../../prompt-source.js";
+import type {
+  StreamRecorder,
+  StreamStore,
+  TurnPayload,
+  AgentRuntime,
+  RunnerHostIdentity,
+} from "../../ports.js";
+
+import type { AgentRecord } from "@dispatch/shared";
 import { isOnRunner } from "../../runners/placement.js";
 
 /*

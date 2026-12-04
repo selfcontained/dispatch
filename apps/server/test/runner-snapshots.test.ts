@@ -1,16 +1,20 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 
-import { EngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import {
   registerRunnerGitHub,
   RunnerGitHubAccounts,
 } from "../src/routes/runner-github.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
-import { RunnerSnapshots, runnerReports } from "../src/runners/snapshots.js";
+import {
+  RunnerSnapshots,
+  runnerReports,
+} from "../../../packages/runner-host/src/runners/snapshots.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const SCOPES: Array<[string, EngineScope, string]> = [
@@ -98,6 +102,7 @@ function manager(
 ) {
   const updates = { read: async () => operations };
   return new EngineManager({
+    ...hostEnginePorts,
     snapshots,
     local: { engines: runner, updates } as never,
     engineActions: {

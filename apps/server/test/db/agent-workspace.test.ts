@@ -83,7 +83,7 @@ const { workspaceHandlers } =
 const { workspaceWorkload } =
   await import("../../../../packages/runner/src/workload/agents/checkout-worker.js");
 const { readLocalBindings } =
-  await import("../../src/runners/local-bindings.js");
+  await import("../../../../packages/runner-host/src/runners/local-bindings.js");
 
 const noopLogger = {
   info: () => {},
@@ -353,7 +353,7 @@ describe("set_workspace parity", () => {
     );
     const remote = {
       call,
-    } as unknown as import("../../src/runners/enrolled/service.js").RemoteRunnerService;
+    } as unknown as import("../../../../packages/runner-host/src/runners/enrolled/service.js").RemoteRunnerService;
     const runnerManager = new BaseManager(pool, noopLogger, inertConfig, {
       remote,
     });

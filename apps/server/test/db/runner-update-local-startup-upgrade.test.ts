@@ -43,8 +43,10 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   await expect(
     pool.query("SELECT runner_id FROM agents")
   ).rejects.toMatchObject({ code: "42703" });
-  const local = await import("../../src/runners/local.js");
-  const bindings = await import("../../src/runners/local-bindings.js");
+  const local =
+    await import("../../../../packages/runner-host/src/runners/local.js");
+  const bindings =
+    await import("../../../../packages/runner-host/src/runners/local-bindings.js");
   let migrated = false;
   const readTimes: boolean[] = [];
   const stopTimes: boolean[] = [];

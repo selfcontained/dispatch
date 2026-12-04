@@ -6,22 +6,16 @@ import {
   readStoredModelCatalog,
 } from "../shared/agent-models.js";
 import type { AgentType } from "../shared/agent-types.js";
-import { identityKey } from "../runners/repository-identity.js";
+import { identityKey } from "../runners/host.js";
 import type { AgentManager } from "../agents/manager.js";
 import { pathFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { TemplateService } from "../templates/service.js";
 import type { TaskService } from "../tasks/service.js";
-import type { CheckoutDirectory } from "../runners/directory.js";
-import {
-  placementForRunner,
-  runnerIdForPlacement,
-} from "../runners/placement.js";
-import {
-  resolveSavedTarget,
-  targetPlacement,
-} from "../runners/saved-location.js";
+import type { CheckoutDirectory } from "../runners/host.js";
+import { placementForRunner, runnerIdForPlacement } from "../runners/host.js";
+import { resolveSavedTarget, targetPlacement } from "../runners/host.js";
 
 type Target = {
   key: string;

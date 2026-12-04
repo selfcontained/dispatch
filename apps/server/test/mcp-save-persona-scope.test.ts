@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../src/runners/placement.js";
+import { defaultRunnerId } from "../../../packages/runner-host/src/runners/placement.js";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ import {
 } from "vitest";
 
 import type { AgentManager } from "./helpers/agent-manager.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { JobService } from "../src/jobs/service.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { TemplateService } from "../src/templates/service.js";

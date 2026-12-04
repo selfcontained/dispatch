@@ -1,4 +1,4 @@
-import { enrolledRunnerSettings } from "../src/runners/settings-namespace.js";
+import { enrolledRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

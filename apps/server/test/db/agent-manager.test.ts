@@ -1,5 +1,5 @@
-import { runnerIdForPlacement } from "../../src/runners/placement.js";
-import { defaultRunnerId } from "../../src/runners/placement.js";
+import { runnerIdForPlacement } from "../../../../packages/runner-host/src/runners/placement.js";
+import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
 import {
   classifyStartError,
   withLaunchFailure,
@@ -7,7 +7,7 @@ import {
 import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
-} from "../../src/agents/remote/errors.js";
+} from "../../../../packages/runner-host/src/agents/remote/errors.js";
 import {
   RunnerCallError,
   sessionFromWire,
@@ -48,8 +48,8 @@ import {
   seedEnrolledProject,
   managerEnrolledRunner,
 } from "../helpers/manager-enrolled-runner.js";
-import { placementForRunner } from "../../src/runners/placement.js";
-import type { RemoteRunnerService } from "../../src/runners/enrolled/service.js";
+import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
+import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 import type {

@@ -22,13 +22,13 @@ import {
   agentComparisonBase,
   type ComparisonBaseAgent,
 } from "./effective-base.js";
-import { sessionLaunchTarget } from "../runners/saved-location.js";
+import { sessionLaunchTarget } from "../runners/host.js";
 import {
   checkoutRunners,
   type CheckoutCommandRunners,
   type CheckoutSession,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import { TEST_FILE_PATTERNS } from "@dispatch/runner-protocol";
 import { WorkspaceError } from "@dispatch/runner-protocol";
 

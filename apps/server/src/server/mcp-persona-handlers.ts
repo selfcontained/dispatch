@@ -3,7 +3,7 @@ import { validateAgentEffort } from "../shared/agent-effort.js";
 import type { Pool } from "pg";
 
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
-import { sessionLaunchTarget } from "../runners/saved-location.js";
+import { sessionLaunchTarget } from "../runners/host.js";
 import {
   CLI_AGENT_TYPES,
   getEnabledAgentTypes,

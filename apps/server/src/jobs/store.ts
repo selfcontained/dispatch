@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../runners/placement.js";
+import { defaultRunnerId } from "../runners/host.js";
 import type { Effort } from "@dispatch/shared";
 import { randomUUID } from "node:crypto";
 import {
@@ -6,7 +6,7 @@ import {
   normalizeSavedDirectory,
   storedLocation,
   type Location,
-} from "../runners/saved-location.js";
+} from "../runners/host.js";
 
 import type { Pool } from "pg";
 

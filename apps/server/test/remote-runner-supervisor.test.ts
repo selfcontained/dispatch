@@ -1,6 +1,6 @@
 import { enrolledWorkspace } from "../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
 import { enrolledSessions } from "../../../packages/runner/src/workload/agents/remote/session-operations.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -26,17 +26,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import Fastify from "fastify";
-import { createSessionCore } from "@dispatch/runner/cli";
-import { buildHostEnv } from "@dispatch/runner/host/host-env";
+import { createSessionCore } from "../../../packages/runner/src/cli.js";
+import { buildHostEnv } from "../../../packages/runner/src/host/host-env.js";
 import { hostSearchPath } from "../../../packages/runner/src/host/host-search-path.js";
 import {
   HOST_FILES,
   type HostLaunch,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner-client/src/host-framing.js";
 import {
   issueAuthority,
   issueServer,
-} from "../src/agents/remote/certificate-authority.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import { createAgentMcpToken, validateAgentMcpToken } from "../src/auth.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { assertAccessCeiling } from "../src/shared/access-ceiling.js";
@@ -67,7 +67,7 @@ import {
   startTerminalWorker,
   streamCommandOutput,
 } from "../../../packages/runner/src/workload/agents/remote/runner.js";
-import { FlowStreams } from "@dispatch/runner-client/v1/node";
+import { FlowStreams } from "../../../packages/runner-client/src/v1/node.js";
 
 import {
   observeGitCheckout,

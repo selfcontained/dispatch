@@ -1,8 +1,8 @@
-import { supportsDirectory } from "../runners/directory.js";
+import { supportsDirectory } from "../runners/host.js";
 import type { Placement } from "@dispatch/runner-protocol/contract";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+import { runnerDirectory } from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import type { Effort } from "@dispatch/shared";
 import { validateAgentEffort } from "../shared/agent-effort.js";
 import { listPersonas } from "../personas/resolve.js";
@@ -11,7 +11,7 @@ import {
   personaCheckoutRoot,
   personaScopeFor,
 } from "../personas/persona-scope.js";
-import { requestedRunnerPlacement } from "../runners/saved-location.js";
+import { requestedRunnerPlacement } from "../runners/host.js";
 import type { ProjectStore } from "../projects/store.js";
 import { errorMessage } from "../shared/lib/error-message.js";
 import type { FastifyInstance, FastifyReply } from "fastify";

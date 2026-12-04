@@ -7,9 +7,9 @@ import {
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
-import { identityKey } from "../runners/repository-identity.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
+import { identityKey } from "../runners/host.js";
 
 type ScopedAgent = WorkspaceTargetAgent & {
   id: string;

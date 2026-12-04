@@ -1,4 +1,4 @@
-import { defaultRunnerPlacement } from "../runners/placement.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import type { RunnerRepository } from "@dispatch/runner-protocol";
 import {
   pathFromWire,
@@ -8,7 +8,7 @@ import {
   runnerDirectory,
   supportsDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 
 import {
   recordedDiffDirectory,

@@ -3,8 +3,8 @@ import { createRunnerUsage } from "../../src/agents/codex-reset.js";
 import { engineScopeKey } from "@dispatch/runner-protocol/engine-management";
 /** Legacy wire fixtures projected into the current engine-call dependency. */
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import type { EngineCalls } from "../../src/runners/local.js";
-import type { EngineManager } from "../../src/agents/remote/engine-manager.js";
+import type { EngineCalls } from "../../../../packages/runner-host/src/runners/local.js";
+import type { EngineManager } from "../../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 import type {
   EngineOperation,
@@ -41,7 +41,7 @@ export interface RunnerEngineTransport {
 
 export type FixtureEngineDeps = Omit<
   ConstructorParameters<typeof EngineManager>[0],
-  "engineActions"
+  "engineActions" | "runnerPluginChecker" | "engineStatusPresentation"
 > & {
   remote: RunnerEngineTransport;
   local: {

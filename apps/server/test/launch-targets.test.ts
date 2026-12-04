@@ -1,14 +1,14 @@
-import { runnerIdentities } from "../src/runners/identity.js";
+import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { vi } from "vitest";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { resolveSavedTarget } from "../src/runners/saved-location.js";
+import { resolveSavedTarget } from "../../../packages/runner-host/src/runners/saved-location.js";
 import {
   setAgentModelAvailability,
   forgetLearnedAgentModels,

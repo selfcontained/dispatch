@@ -23,7 +23,7 @@ import { type RepositoryCheckout } from "../../../packages/runner/src/workload/a
 import {
   parseRepository,
   repositoryUrl,
-} from "../src/agents/remote/repository.js";
+} from "../../../packages/runner-host/src/agents/remote/repository.js";
 
 const execute = promisify(execFile);
 

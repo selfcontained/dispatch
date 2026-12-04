@@ -1,3 +1,4 @@
+import { lifecycleCarrier } from "./lifecycle.js";
 import { createHostSessionClient } from "./session-client.js";
 import { runnerIdentities } from "./identity.js";
 import { localEngineCalls, scopedEngineCalls } from "./local.js";
@@ -33,7 +34,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import type { RemoteRunnerService } from "./enrolled/service.js";
 import { LOCAL_RUNNER_ID } from "./placement.js";
-import { typedTerminal } from "../terminal/typed.js";
+import { typedTerminal } from "../terminal.js";
 import { createLocalCheckoutRunner, type CheckoutSession } from "./local.js";
 export type { CheckoutSession } from "./local.js";
 import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
@@ -136,7 +137,8 @@ export function runnerDirectory(
   agent?: CheckoutSession
 ): CheckoutDirectory {
   if ("for" in input) return agent ? input.bind(agent) : input;
-  const { remote, child, snapshots, controllerMcpUrl } = input;
+  const { remote, child: suppliedChild, snapshots, controllerMcpUrl } = input;
+  const child = suppliedChild && (() => lifecycleCarrier(suppliedChild()));
   const healthCache = new Map<
     string,
     {

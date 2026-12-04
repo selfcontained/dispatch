@@ -84,7 +84,7 @@ import { observeGitCheckout } from "../../../packages/runner/src/workload/agents
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 
 const cleanCheckout = {
   path: "/tmp/wt",

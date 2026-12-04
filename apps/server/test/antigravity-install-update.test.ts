@@ -14,7 +14,7 @@ import {
   engineUpdatePort,
   type EngineOperationStore,
 } from "../src/agents/engine-update-operations.js";
-import type { EngineCalls } from "../src/runners/local.js";
+import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 
 afterEach(() => {
   vi.restoreAllMocks();

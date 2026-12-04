@@ -4,15 +4,15 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchRunner } from "@dispatch/runner-client/launcher";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { launchRunner } from "../../../packages/runner-client/src/launcher/index.js";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import {
   pathFromWire,
   runnerIdFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { embeddedBuild } from "../src/agents/build-identity.js";
-import { terminalBackendFor } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 
 it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
   "runs a real terminal in the child and reaps its shell and job on channel close and lifeline EOF",

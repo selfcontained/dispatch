@@ -1,4 +1,4 @@
-import { runnerIdentities } from "../../src/runners/identity.js";
+import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   describe,
@@ -11,7 +11,7 @@ import {
   vi,
 } from "vitest";
 import type { Pool } from "pg";
-import { placementForRunner } from "../../src/runners/placement.js";
+import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "../db/setup.js";
 import { JobService, WebhookNotFoundError } from "../../src/jobs/service.js";

@@ -1,4 +1,5 @@
-import { localRunnerSettings } from "../src/runners/settings-namespace.js";
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
+import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import {
   PLUGIN_ENGINES,
   PLUGIN_ID,
@@ -261,8 +262,9 @@ it.each([{ runnerId: "local" } as const, { runnerId: "ubu" } as const])(
   "reads live inventory after mutations on $runnerId",
   async (scope) => {
     const { EngineManager } =
-      await import("../src/agents/remote/engine-manager.js");
-    const { scopedEngineCalls } = await import("../src/runners/local.js");
+      await import("../../../packages/runner-host/src/agents/remote/engine-manager.js");
+    const { scopedEngineCalls } =
+      await import("../../../packages/runner-host/src/runners/local.js");
     const stale = [{ id: "antigravity", installed: false }];
     const fresh = [
       { id: "antigravity", installed: true, version: "1.5.0", signedIn: true },
@@ -277,6 +279,7 @@ it.each([{ runnerId: "local" } as const, { runnerId: "ubu" } as const])(
       scope
     );
     const manager = new EngineManager({
+      ...hostEnginePorts,
       engineActions: { calls: () => calls },
     } as never);
     expect(await manager.inventory(scope)).toEqual(fresh);
@@ -293,8 +296,9 @@ it.each(["builtin-fixture", "enrolled-fixture"])(
   "retains the snapshot and returns the same unavailable error on explicit refresh for %s",
   async (runnerId) => {
     const { EngineManager } =
-      await import("../src/agents/remote/engine-manager.js");
-    const { RunnerSnapshots } = await import("../src/runners/snapshots.js");
+      await import("../../../packages/runner-host/src/agents/remote/engine-manager.js");
+    const { RunnerSnapshots } =
+      await import("../../../packages/runner-host/src/runners/snapshots.js");
     const { RunnerCallError } =
       await import("@dispatch/runner-protocol/contract");
     const snapshots = new RunnerSnapshots(null);
@@ -309,6 +313,7 @@ it.each(["builtin-fixture", "enrolled-fixture"])(
       });
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       snapshots,
       engineActions: { calls: () => ({ call }) },
     } as never);

@@ -67,7 +67,7 @@ function dockerArch(): "arm64" | "x64" {
   }
 }
 
-/** Today's runner is the server entry point compiled for Linux; the adapter is the e2e fixture. */
+/** Compile the standalone runner, without the controller UI payload; use the deterministic ACP fixture adapter. */
 function compile(dir: string, arch: "arm64" | "x64") {
   const build = (entry: string, outfile: string) =>
     run("bun", [
@@ -83,8 +83,8 @@ function compile(dir: string, arch: "arm64" | "x64") {
   const prebuilt = process.env.RUNNER_CONFORMANCE_BINARY;
   if (prebuilt) return { runner: prebuilt, adapter };
   const runner = join(dir, "runner");
-  run("bun", ["scripts/generate-server-runtime-assets.mjs"]);
-  build("apps/server/src/main.ts", runner);
+  run("bun", ["scripts/generate-runner-runtime-assets.mjs"]);
+  build("packages/runner/src/standalone.ts", runner);
   return { runner, adapter };
 }
 

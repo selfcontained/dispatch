@@ -1,3 +1,4 @@
+import type { PrivateStatePort } from "../../ports.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
@@ -127,11 +128,13 @@ export type RunnerHoldStore = {
 /** A private file, replaced atomically; absent when nothing is held. */
 export function fileRunnerHoldStore(
   file: string,
-  logger?: Pick<FastifyBaseLogger, "warn">
+  logger: Pick<FastifyBaseLogger, "warn"> | undefined,
+  io: PrivateStatePort
 ): RunnerHoldStore {
   // An unreadable record holds nothing: held work then takes its ordinary
   // path (a still-fenced runner refuses it visibly). Kept for inspection.
   const state = privateStateFile({
+    io,
     file,
     schema: holdFile,
     unreadable: "runner update hold state is unreadable; holding nothing",

@@ -7,10 +7,7 @@ import {
   type EngineLogin,
 } from "@dispatch/shared";
 
-import type {
-  EngineManager,
-  EngineScope,
-} from "../agents/remote/engine-manager.js";
+import type { EngineManager, EngineScope } from "../runners/host.js";
 
 const startBodySchema = z.object({ restart: z.boolean().optional() });
 const codeBodySchema = z.object({ code: z.string().min(1).max(2000) });

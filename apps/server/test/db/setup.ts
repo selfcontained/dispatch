@@ -1,4 +1,4 @@
-import { runnerIdentities } from "../../src/runners/identity.js";
+import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
 /**
  * Test database helpers.
  *

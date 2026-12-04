@@ -1,3 +1,4 @@
+import { hostPrivateState } from "./helpers/runner-host-ports.js";
 import {
   chmod,
   mkdtemp,
@@ -16,7 +17,7 @@ import {
   RUNNER_HOLD_BOUND_MS,
   RunnerHoldConflict,
   RunnerUpdateHolds,
-} from "../src/agents/remote/update-hold.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";
@@ -39,7 +40,7 @@ async function holdFile() {
 
 function open(file: string, now?: () => number, boundMs?: number) {
   const holds = new RunnerUpdateHolds({
-    store: fileRunnerHoldStore(file, logger),
+    store: fileRunnerHoldStore(file, logger, hostPrivateState),
     logger,
     ...(now ? { now } : {}),
     ...(boundMs ? { boundMs } : {}),
@@ -155,7 +156,7 @@ describe("runner update holds", () => {
   it("reads a held create written without startup references, and keeps them when present", async () => {
     logger.warn.mockClear();
     const file = await holdFile();
-    const store = fileRunnerHoldStore(file, logger);
+    const store = fileRunnerHoldStore(file, logger, hostPrivateState);
     const launch = (extra: object) => ({
       id: "33333333-3333-4333-8333-333333333333",
       agentId: "agt_a",

@@ -1,6 +1,6 @@
 import type { AgentRecord } from "../agents/manager.js";
 import { PERSONA_CONTEXT_ARG } from "../agents/acp/persona-context.js";
-import { runnerIdForPlacement } from "../runners/placement.js";
+import { runnerIdForPlacement } from "../runners/host.js";
 
 /** API responses and SSE share this projection; launch metadata stays server-side. */
 export function agentForClient<T extends AgentRecord>(

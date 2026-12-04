@@ -1,4 +1,4 @@
-import { enrolledRunnerSettings } from "../src/runners/settings-namespace.js";
+import { enrolledRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import {
   afterAll,
   beforeAll,

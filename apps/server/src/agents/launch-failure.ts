@@ -4,7 +4,7 @@ import type { BlockLaunchFailure } from "@dispatch/shared";
 import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
-} from "./remote/errors.js";
+} from "../runners/host.js";
 
 export type LaunchFailureKind = BlockLaunchFailure["kind"];
 export type ClassifiedLaunchFailure = {

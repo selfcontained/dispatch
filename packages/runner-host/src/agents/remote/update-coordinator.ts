@@ -1,3 +1,4 @@
+import type { PrivateStatePort } from "../../ports.js";
 import { randomUUID } from "node:crypto";
 import {
   RUNNER_UPDATE_RESULT_REASONS,
@@ -8,12 +9,12 @@ import {
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 
-import type { RunnerArtifactSource } from "../../server/runner-artifacts.js";
+import type { RunnerArtifactSource, CoordinatorAgents } from "../../ports.js";
 import {
   runnerResumeAgentSchema,
   type RunnerResumeAgent,
-} from "../../update-recovery/resume-receipt.js";
-import type { AgentManager } from "../manager.js";
+} from "../../resume-schema.js";
+
 import {
   endsUpdateAttempt,
   type RetainedSession,
@@ -207,9 +208,11 @@ export type RunnerUpdateStore = {
  */
 export function fileRunnerUpdateStore(
   file: string,
-  logger?: Pick<FastifyBaseLogger, "warn">
+  logger: Pick<FastifyBaseLogger, "warn"> | undefined,
+  io: PrivateStatePort
 ): RunnerUpdateStore {
   const state = privateStateFile({
+    io,
     file,
     schema: stateFile,
     unreadable:
@@ -321,34 +324,6 @@ type CoordinatorService = Pick<
   | "onUpdateStatus"
   | "selfUpdate"
 >;
-
-type CoordinatorAgents = Pick<
-  AgentManager,
-  | "attachRunnerSession"
-  | "isRunnerSessionAttached"
-  | "runnerHostRecycleProgress"
-  | "settleRunnerHostRecycling"
-  | "startRunnerHostRecycling"
-  | "stopRunnerHostRecycling"
-  | "runnerDrainHosts"
-  | "stopRunnerHostForDrain"
-  | "resumeRunnerDrainHost"
-  | "abandonRunnerResume"
-  | "setRunnerDrainReceipt"
-  | "endedRunnerResumes"
-  | "onRunnerResumeEnded"
-> & {
-  runnerForce: Pick<
-    AgentManager["runnerForce"],
-    | "hold"
-    | "release"
-    | "snapshot"
-    | "interrupt"
-    | "prepareStop"
-    | "stop"
-    | "continue"
-  >;
-};
 
 export class RunnerUpdateCoordinator {
   private readonly records = new Map<string, RunnerUpdateRecord>();

@@ -11,8 +11,8 @@ import {
   resolveWorktreeRoot,
   resolveRepoRoot,
 } from "../../../packages/runner/src/workload/shared/git/git-context.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 
 it("pins the independent worktree probe when common-directory probing fails", async () => {

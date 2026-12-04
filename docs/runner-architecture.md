@@ -10,7 +10,8 @@ Dispatch records which runner owns a session. To inspect its checkout, for examp
 | `packages/runner-client`      | Owns Runner transport adapters, checkout binding reconciliation and recovery, file transfers, framing, backpressure, and host attachment. The local launcher starts the child process.                        |
 | `packages/runner`             | The standalone runner program and workload implementations. It owns engine processes, terminal sessions, filesystem operations, and Git commands on the session machine.                                      |
 | `packages/runner-conformance` | Exercises the same contract against runner implementations.                                                                                                                                                   |
-| `apps/server/src/runners`     | Selects the transport and supplies metadata, workload ports, settings, and policy. Dispatch owns admission, persistent agent and project records, archive decisions, and update coordination.                 |
+| `packages/runner-host`        | Owns the directory, built-in child supervision, enrolled transport, enrollment, snapshots and runner update coordination behind a factory and typed controller ports.                                         |
+| `apps/server`                 | Owns admission, persistent agent/project policy, archive decisions and HTTP routes; consumes the host facade.                                                                                                 |
 
 The local adapter normally calls the child over an authenticated socket. The server entry also supplies the same workload implementation in process for local recovery. A read already sent to a connected child waits for its reply, cancellation, or connection loss. The adapter can repeat eligible reads after a lost connection, even though a disconnect alone does not prove the child exited. A live but hung child can stall reads. The supervisor logs unanswered health checks and leaves the child running.
 
@@ -22,9 +23,9 @@ The checkout adapters live behind `packages/runner-client/src/checkout.ts`. Serv
 
 ## Keeping the boundary intact
 
-Run `node scripts/check-runner-boundary.mjs --strict` to check placement reads, controller access to workload resources, local side channels, package imports, web dependencies on runner internals, and known restrictions. Use `--print` to locate a violation. The baseline and move ledger must remain empty. CI checks the source and baseline history. Behavioral coverage comes from [the conformance package](../packages/runner-conformance) and the local parity oracle, which compares the head with [pinned main](../scripts/runner-local-parity/main-pin.json).
+The application consumes `@dispatch/runner-host` through its root factory and public contract types. Child supervision, enrollment transports, registration identity, update holds and recovery stay behind that package's exports. The only other export path is `/cli`, used for binary mode dispatch. Controller services enter through typed ports; the host package has no imports from `apps/server`.
 
-An exception identifies the owning file, capability, import, or compatibility token and the reason it belongs there. Examples include reading controller-held attachments for delivery, composing workload ports at the server entry, retaining a persisted host field, and using an engine scope key in runner management. Add a regression case proving the capability still counts elsewhere. Keep deferred exceptions attached to their owner decision. See [the scanner](../scripts/check-runner-boundary.mjs) and [restriction anchors](../scripts/runner-restrictions.mjs).
+Workspace packages are not hoisted. Both pnpm 9's `.npmrc` and modern pnpm's workspace settings exclude `@dispatch/*` from public hoisting and disable workspace hoisting. The small public-surface test exercises real package resolution with this installation's links in an isolated temporary directory, avoiding unrelated ancestor installations around nested worktrees. Type checks, engine-action parity and conformance provide the remaining coverage.
 
 ## Known differences from main and deferred gaps
 

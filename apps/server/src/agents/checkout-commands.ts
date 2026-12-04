@@ -9,9 +9,9 @@ import {
   checkoutRunners,
   type CheckoutCommandRunners,
   type CheckoutSession,
-} from "../runners/directory.js";
+} from "../runners/host.js";
 
-export type { CheckoutCommandRunners } from "../runners/directory.js";
+export type { CheckoutCommandRunners } from "../runners/host.js";
 
 /** Main's lifecycle hook deadline. Repo tools have none. */
 const HOOK_TIMEOUT_MS = 15_000;

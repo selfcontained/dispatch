@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { localEngineCalls } from "../src/runners/local.js";
+import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 const roots: string[] = [];
@@ -48,7 +48,7 @@ import {
   EngineUpdateHost,
   engineUpdatePort,
 } from "./helpers/native-engine-updates.js";
-import type { EngineCalls } from "../src/runners/local.js";
+import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 
 function fixture() {
   const command = vi.fn();

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { vi } from "vitest";
-import { createSessionCore } from "@dispatch/runner/cli";
+import { createSessionCore } from "../../../../packages/runner/src/cli.js";
 import {
   displayPath,
   sessionFromWire,
@@ -34,7 +34,7 @@ import { createInertRuntime } from "../../src/agents/runtime.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../../src/runners/placement.js";
+} from "../../../../packages/runner-host/src/runners/placement.js";
 import type { ArchiveDeps } from "./archive.js";
 import type {
   AgentRecord,

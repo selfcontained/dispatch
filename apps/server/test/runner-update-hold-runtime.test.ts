@@ -15,11 +15,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PromptImage } from "../src/agents/acp/prompt-source.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { scriptedHost } from "./runner-update-hold-fixtures.js";
-import { RunnerUpdateFenced } from "../src/runners/enrolled/service.js";
+import { RunnerUpdateFenced } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../src/agents/remote/update-hold.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";
 
 const logger = {

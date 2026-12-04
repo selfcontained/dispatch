@@ -1,4 +1,4 @@
-import { connectCliCommand } from "../src/agents/remote/enrollment-commands.js";
+import { connectCliCommand } from "../../../packages/runner-host/src/agents/remote/enrollment-commands.js";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
@@ -18,20 +18,20 @@ import {
   vi,
 } from "vitest";
 import { runRunnerConnect } from "../../../packages/runner/src/workload/agents/remote/enrollment.js";
-import { RunnerRegistry } from "../src/runners/registrations.js";
-import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
+import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
+import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,
   issueServer,
   runnerPublicKey,
-} from "../src/agents/remote/certificate-authority.js";
+} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import {
   type EnrollmentRequest,
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "@dispatch/runner-client/v1/node";
-import type { StreamFrame } from "@dispatch/runner-client/v1/node";
+import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
+import type { StreamFrame } from "../../../packages/runner-client/src/v1/node.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const HOST = "127.0.0.1";

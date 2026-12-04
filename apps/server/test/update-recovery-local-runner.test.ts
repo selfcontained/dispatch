@@ -13,12 +13,12 @@ import {
   runnerIdFromWire,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
 import {
   createLocalRunnerFence,
   type LocalRunnerFence,
-} from "../src/runners/local.js";
+} from "../../../packages/runner-host/src/runners/local.js";
 
 const TX = "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11";
 const roots: string[] = [];

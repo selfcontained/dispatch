@@ -14,7 +14,7 @@ import { listPersonas, resolvePersona } from "../src/personas/resolve.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 import { BUILT_IN_PERSONAS } from "../src/personas/built-in.js";
 
 const RUNNER_WARNING = "Could not read default-branch files from the runner.";

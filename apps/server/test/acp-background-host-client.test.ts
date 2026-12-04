@@ -1,6 +1,6 @@
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { HostClient } from "@dispatch/runner-client/host-client";
+import { HostClient } from "../../../packages/runner-client/src/host-client.js";
 function fixture(supported = true) {
   const client = new HostClient({
     validSource: isPromptSource,

@@ -15,8 +15,8 @@ import {
   type CommandRunner,
 } from "../src/shared/lib/run-command.js";
 import { detectDefaultBranch } from "../../../packages/runner/src/workload/shared/git/default-branch.js";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 
 /** origin/main `apps/server/src/agents/workspace-target.ts`, verbatim. */
 async function mainDetectDefaultBranch(

@@ -19,7 +19,7 @@ import {
   sessionFromWire as sessionOf,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { WriteFence } from "../../../packages/runner/src/local/fence.js";
@@ -27,7 +27,7 @@ import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js"
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import type { AgentRecord } from "../src/agents/types.js";
 
 const dirs: string[] = [];

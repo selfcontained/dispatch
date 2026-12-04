@@ -4,7 +4,7 @@ import {
   validRepositorySearch,
 } from "@dispatch/runner-protocol";
 import type { Runners } from "@dispatch/runner-protocol/contract";
-import { placementForRunner } from "../runners/placement.js";
+import { placementForRunner } from "../runners/host.js";
 
 export function registerRunnerRepositorySearch(
   app: FastifyInstance,

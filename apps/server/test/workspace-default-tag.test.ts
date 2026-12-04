@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 
 it("preserves main's shorthand lookup when main is a tag and feature is the only branch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "default-branch-tag-"));

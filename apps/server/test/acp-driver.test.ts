@@ -2,7 +2,7 @@ import {
   ownedEnvironment,
   killOwnedProcesses,
 } from "../src/shared/process/owned-processes.js";
-import { firstPromptContext } from "@dispatch/runner/host/first-prompt";
+import { firstPromptContext } from "../../../packages/runner/src/host/first-prompt.js";
 import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import recordedOptions from "./fixtures/antigravity/config-options.json";
 import recordedUsage from "./fixtures/antigravity/usage.json";
@@ -19,16 +19,16 @@ import { describe, expect, it, vi } from "vitest";
 import {
   engineSpecFor,
   type EngineBins,
-} from "@dispatch/runner/host/engine-spec";
+} from "../../../packages/runner/src/host/engine-spec.js";
 import {
   AcpDriver,
   type DriverEvent,
   type DriverLaunch,
   resolveExecutable,
   unstableSessionCapabilities,
-} from "@dispatch/runner/host/driver";
+} from "../../../packages/runner/src/host/driver.js";
 import { isPackageBinDir } from "../../../packages/runner/src/host/package-bin-dir.js";
-import { selfCommand } from "@dispatch/runner/host/host-command";
+import { selfCommand } from "../../../packages/runner/src/host/host-command.js";
 import {
   replayAntigravity,
   type RecordedTrace,

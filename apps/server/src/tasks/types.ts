@@ -1,4 +1,4 @@
-import type { Location } from "../runners/saved-location.js";
+import type { Location } from "../runners/host.js";
 import type { CliAgentType, Effort } from "@dispatch/shared";
 /**
  * Task wire types — what the API returns and the web client reads. Kept

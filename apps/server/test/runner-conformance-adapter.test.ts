@@ -21,8 +21,8 @@ import {
   runLane,
   scenarios,
 } from "@dispatch/runner-conformance";
-import { checkoutRunners } from "../src/runners/directory.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { checkoutRunners } from "../../../packages/runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 
 const logger = { info: vi.fn(), warn: vi.fn() } as unknown as FastifyBaseLogger;
 const root = mkdtempSync(path.join(os.tmpdir(), "runner-conformance-adapter-"));

@@ -4,7 +4,7 @@ import {
   RUNNER_LISTENER_INSTALL_PATH,
   RUNNER_LISTENER_ORIGIN_HEADER,
   RunnerRequestError,
-} from "../runners/management.js";
+} from "../runners/host.js";
 import {
   RUNNER_ARCHES,
   runnerArchiveName,

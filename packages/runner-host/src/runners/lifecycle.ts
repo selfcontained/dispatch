@@ -1,3 +1,5 @@
+import type { Runner } from "@dispatch/runner-protocol/contract";
+import type { RunnerSessionConnection } from "./session.js";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { runnerIdentities } from "./identity.js";
@@ -17,6 +19,21 @@ export type RunnerWriterFence = {
   frozenSessions(): Promise<number>;
 };
 
+// File-transfer optimizations are private carrier operations. Directory composition
+// can recover them without placing endpoint ownership on the application facade.
+const carriers = new WeakMap<Runner, LocalRunnerProcess["runner"]>();
+export function lifecycleCarrier<T extends Runner | undefined>(runner: T): T {
+  return (runner && (carriers.get(runner) ?? runner)) as T;
+}
+
+/** The application can supervise writers, but never own or retarget their carrier. */
+export interface RunnerLifecycle {
+  writers: RunnerWriterFence;
+  connection(): RunnerSessionConnection | undefined;
+  start(input: { command?: string[]; frozen: boolean; onReady(): void }): void;
+  stop(): Promise<void>;
+}
+
 /** Child supervision and update fencing belong to the runner layer. */
 export function createRunnerLifecycle(options: {
   pool: Pool;
@@ -26,8 +43,11 @@ export function createRunnerLifecycle(options: {
   build: { version: string; revision: string | null };
   log: LocalRunnerLog;
   databaseReady(): Promise<void>;
-}) {
+}): RunnerLifecycle {
   let process: LocalRunnerProcess | undefined;
+  let publicConnection:
+    | { carrier: LocalRunnerProcess["runner"]; runner: RunnerSessionConnection }
+    | undefined;
   // With no child to inventory/fence hosts, persistent native host records
   // are possible residual writers, even if their registration was removed.
   // Do not declare them idle or delete evidence: recovery must fail closed.
@@ -85,7 +105,24 @@ export function createRunnerLifecycle(options: {
   };
   return {
     writers,
-    connection: () => process?.runner,
+    connection() {
+      const carrier = process?.runner;
+      if (!carrier) return undefined;
+      if (publicConnection?.carrier !== carrier) {
+        publicConnection = {
+          carrier,
+          runner: {
+            describe: () => carrier.describe(),
+            connection: carrier.connection,
+            call: carrier.call.bind(carrier),
+            open: carrier.open.bind(carrier),
+            openStream: carrier.openStream.bind(carrier),
+          },
+        };
+      }
+      carriers.set(publicConnection.runner, carrier);
+      return publicConnection.runner;
+    },
     start(input: { command?: string[]; frozen: boolean; onReady(): void }) {
       const identity = runnerIdentities.builtIn();
       if (process || !identity) return;
@@ -104,6 +141,8 @@ export function createRunnerLifecycle(options: {
     async stop() {
       await process?.stop();
       process = undefined;
+      if (publicConnection) carriers.delete(publicConnection.runner);
+      publicConnection = undefined;
     },
   };
 }

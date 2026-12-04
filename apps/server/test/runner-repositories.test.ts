@@ -1,8 +1,8 @@
-import { runnerDirectory } from "../src/runners/directory.js";
-import { runnerIdForPlacement } from "../src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
+import { runnerIdForPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
-import { createEnrolledCheckoutRunner } from "../src/runners/enrolled/checkout.js";
+import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerRunnerRepositorySearch } from "../src/routes/runner-repositories.js";

@@ -1,4 +1,4 @@
-import { defaultRunnerId } from "../runners/placement.js";
+import { defaultRunnerId } from "../runners/host.js";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
@@ -7,7 +7,7 @@ import {
   defaultRunnerSettings,
   namespaced,
   type RunnerSettings,
-} from "../runners/settings-namespace.js";
+} from "../runners/host.js";
 import { getSetting, setSetting } from "../db/settings.js";
 import {
   getAgentModelOptions,

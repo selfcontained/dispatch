@@ -17,7 +17,7 @@ import {
   watchLocalTls,
 } from "../src/local-tls.js";
 import { registerLocalTrustRoutes } from "../src/routes/local-trust.js";
-import { localAgentCaBundle } from "@dispatch/runner/host/host-env";
+import { localAgentCaBundle } from "../../../packages/runner/src/host/host-env.js";
 
 const roots: string[] = [];
 function directory() {

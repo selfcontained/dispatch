@@ -1,7 +1,7 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
-import { placementForRunner } from "../src/runners/placement.js";
+import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import Fastify from "fastify";
 import { beforeAll, afterAll, beforeEach, expect, it } from "vitest";
 import { setupTestDb, teardownTestDb } from "./db/setup.js";
@@ -129,8 +129,10 @@ it("agrees with TypeScript identities for stored rows, including borrowed reposi
     projectKey,
     repositoryRecord,
     sessionRepositoryKey,
-  } = await import("../src/runners/repository-identity.js");
-  const { placementForRunner } = await import("../src/runners/placement.js");
+  } =
+    await import("../../../packages/runner-host/src/runners/repository-identity.js");
+  const { placementForRunner } =
+    await import("../../../packages/runner-host/src/runners/placement.js");
   const cases = [
     {
       id: "local-folder",

@@ -36,7 +36,8 @@
         "apps/web/src/components/app/automations-pane.test.tsx",
         "apps/server/test/system-routes.test.ts",
         "e2e/engine-updates.spec.ts",
-        "apps/server/test/launch-persona-config.test.ts"
+        "apps/server/test/launch-persona-config.test.ts",
+        "packages/runner-host/src/runners/workspace-selection.ts"
       ],
       "personas": ["code-review"]
     },
@@ -129,17 +130,9 @@
         "packages/runner-client/**",
         "packages/runner-conformance/**",
         ".husky/pre-commit",
-        "scripts/check-runner-boundary*.mjs",
-        "scripts/runner-move-proof.mjs",
-        "scripts/runner-move-proof.test.mjs",
-        "scripts/fixtures/runner-workload-move.json",
         "scripts/runner-local-parity*.mjs",
         "scripts/runner-local-parity/**",
-        "scripts/runner-boundary-baseline.json",
-        "scripts/runner-boundary-rekeys.json",
-        "scripts/fixtures/runner-boundary-rekey-policy.json",
         "scripts/opencode-v2-smoke.mjs",
-        "scripts/runner-restrictions.mjs",
         "docs/04-agent-lifecycle.md",
         "scripts/e2e-remote-runners.sh",
         "scripts/remote-runner/codex-offline-preflight.sh",
@@ -300,7 +293,11 @@
         "apps/server/test/helpers/fifo.ts",
         "apps/server/test/helpers/engine-runner.ts",
         "apps/server/test/helpers/enrolled-runner-mocks.ts",
-        "apps/server/test/helpers/real-repository.ts"
+        "apps/server/test/helpers/real-repository.ts",
+        "packages/runner-host/**",
+        "packages/runner-host/src/runners/**",
+        "packages/runner-host/src/runners/enrolled/engine-ack.ts",
+        "packages/runner-host/src/runners/enrolled/host-session-client.ts"
       ],
       "personas": ["agent-runtime-owner"]
     },
@@ -606,7 +603,8 @@
         "apps/server/test/plugin-status*.test.ts",
         "apps/server/test/plugin-routes.test.ts",
         "apps/web/src/components/app/plugin-update-settings*",
-        "apps/web/src/hooks/use-plugin-status.ts"
+        "apps/web/src/hooks/use-plugin-status.ts",
+        "packages/runner-host/src/agents/remote/update-*.ts"
       ],
       "personas": ["release-update-owner"]
     },
@@ -675,7 +673,11 @@
         "packages/runner/src/workload/agents/remote/enrollment.ts",
         "packages/runner/src/workload/agents/remote/github-runner-executor.ts",
         "packages/runner/src/workload/agents/remote/workload-identity.ts",
-        "packages/runner/src/workload/agents/remote/x509.ts"
+        "packages/runner/src/workload/agents/remote/x509.ts",
+        "packages/runner-host/src/agents/remote/certificate-authority.ts",
+        "packages/runner-host/src/agents/remote/enrollment-commands.ts",
+        "packages/runner-host/src/agents/remote/registry.ts",
+        "packages/runner-host/src/agents/remote/service.ts"
       ],
       "personas": ["auth-trust-owner"]
     },

@@ -1,9 +1,10 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { EngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
-import type { EngineCalls } from "../src/runners/local.js";
+import type { EngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import type { EngineUpdateOperations } from "../src/agents/engine-update-operations.js";
 
 const scopes: EngineScope[] = [{ runnerId: "local" }, { runnerId: "r1" }];
@@ -70,6 +71,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
       return { call } as unknown as EngineCalls;
     });
     const manager = new EngineManager({
+      ...hostEnginePorts,
       local: {
         engines: { call } as unknown as EngineCalls,
         updates: updates as unknown as EngineUpdateOperations,

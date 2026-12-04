@@ -4,7 +4,7 @@ import {
   recordedCheckoutDirectory,
   resolveLaunchLocation,
   type WorkspaceTargetAgent,
-} from "../agents/workspace-target.js";
+} from "../workspace-metadata.js";
 import {
   isBuiltInRunner,
   defaultRunnerPlacement,

@@ -19,7 +19,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import type { CheckoutQuery, CheckoutView } from "@dispatch/runner-protocol";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { WriteFence } from "../../../packages/runner/src/local/fence.js";
@@ -37,8 +37,8 @@ import {
 } from "./helpers/checkout-runner.js";
 import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
 import { inspectCheckout } from "./helpers/checkout-inspection.js";
-import { controllerPlacement } from "../src/runners/placement.js";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { detectAgentIcon, readAgentIcon } from "../src/agents/checkout-icon.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import type { AgentRecord } from "../src/agents/types.js";

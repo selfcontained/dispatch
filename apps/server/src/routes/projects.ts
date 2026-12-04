@@ -7,7 +7,7 @@ import * as z from "zod/v4";
 import {
   inferProjectRepository,
   projectRepositoryUrl,
-} from "../agents/remote/repository.js";
+} from "../runners/host.js";
 import type { AgentManager } from "../agents/manager.js";
 import {
   detectAgentIcon,
@@ -18,8 +18,8 @@ import { sessionRunner } from "../agents/checkout-runner.js";
 import {
   runnerDirectory,
   type CheckoutCommandRunners,
-} from "../runners/directory.js";
-import { defaultRunnerPlacement } from "../runners/placement.js";
+} from "../runners/host.js";
+import { defaultRunnerPlacement } from "../runners/host.js";
 import {
   pathFromWire,
   displayPath,

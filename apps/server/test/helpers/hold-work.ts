@@ -1,4 +1,4 @@
-import type { RunnerUpdateHolds } from "../../src/agents/remote/update-hold.js";
+import type { RunnerUpdateHolds } from "../../../../packages/runner-host/src/agents/remote/update-hold.js";
 
 /**
  * What a test can await of the work holds run in the background. Create it

@@ -3,9 +3,9 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
-import type { RemoteRunnerService } from "../src/runners/enrolled/service.js";
-import { createEnrolledCheckoutRunner } from "../src/runners/enrolled/checkout.js";
-import type { CheckoutSession } from "../src/runners/directory.js";
+import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
+import type { CheckoutSession } from "../../../packages/runner-host/src/runners/directory.js";
 
 const placement = { runner: "runner-a", workspace: "@managed" };
 const agentId = "agt_archive1";

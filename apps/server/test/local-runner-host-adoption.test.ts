@@ -27,14 +27,14 @@ import {
   it,
   vi,
 } from "vitest";
-import type { DriverEvent } from "@dispatch/runner/host/driver";
+import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { mainLocalHosts } from "./helpers/main-local-hosts.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
-import { createRunnerLifecycle } from "../src/runners/lifecycle.js";
-import { runnerIdentities } from "../src/runners/identity.js";
+import { createRunnerLifecycle } from "../../../packages/runner-host/src/runners/lifecycle.js";
+import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
-import { readLocalSession } from "../src/runners/local.js";
+import { readLocalSession } from "../../../packages/runner-host/src/runners/local.js";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import {
   startTestLocalRunner,

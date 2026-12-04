@@ -16,11 +16,11 @@ import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
   RunnerUpdateFenced,
-} from "../src/runners/enrolled/service.js";
+} from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import {
   RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../src/agents/remote/update-hold.js";
+} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";

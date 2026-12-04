@@ -12,12 +12,12 @@ import {
   type Req,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
-import { checkoutRunners } from "../src/runners/directory.js";
+import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { checkoutRunners } from "../../../packages/runner-host/src/runners/directory.js";
 import {
   controllerPlacement,
   placementForRunner,
-} from "../src/runners/placement.js";
+} from "../../../packages/runner-host/src/runners/placement.js";
 
 const agent = {
   id: "agt_123",

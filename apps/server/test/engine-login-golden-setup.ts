@@ -1,3 +1,4 @@
+import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import {
   fixtureEngineActions,
   type FixtureEngineDeps,
@@ -10,25 +11,26 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 
 import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
 import type { Platform } from "../../../packages/runner/src/platform/types.js";
 
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
 class EngineManager extends ActualEngineManager {
   constructor(deps: FixtureEngineDeps) {
     super({
+      ...hostEnginePorts,
       ...deps,
       engineActions: fixtureEngineActions(deps),
     });
   }
 }
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls } from "../src/runners/local.js";
+import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
 
@@ -93,6 +95,7 @@ export async function buildEngineLoginApp(
     };
   }
   const manager = new EngineManager({
+    ...hostEnginePorts,
     local: {
       // Through the child, nothing may reach the in-process port.
       engines: localEngineCalls(() => child),

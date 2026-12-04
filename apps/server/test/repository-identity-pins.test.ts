@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "./helpers/agent-manager.js";
 import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
 import { JobService } from "../src/jobs/service.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
 import { agentTaskProject } from "./helpers/task-scope.js";
 

@@ -1,4 +1,4 @@
-import { checkoutRunners } from "../runners/directory.js";
+import { checkoutRunners } from "../runners/host.js";
 import {
   displayPath,
   pathFromWire,

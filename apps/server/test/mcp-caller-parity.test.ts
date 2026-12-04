@@ -1,6 +1,6 @@
-import { defaultRunnerId } from "../src/runners/placement.js";
+import { defaultRunnerId } from "../../../packages/runner-host/src/runners/placement.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { readLocalBindings } from "../src/runners/local-bindings.js";
+import { readLocalBindings } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
 import {
@@ -14,7 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
-import { createSessionCore } from "@dispatch/runner/cli";
+import { createSessionCore } from "../../../packages/runner/src/cli.js";
 import {
   createSessionSupervisor,
   runnerStorageKey,

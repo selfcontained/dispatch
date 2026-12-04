@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { expect, it, vi } from "vitest";
-import { runnerDirectory } from "../src/runners/directory.js";
+import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import { registerRunnerGitHub } from "../src/routes/runner-github.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 

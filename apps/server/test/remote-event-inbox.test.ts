@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { RemoteEventInbox } from "../src/agents/remote/event-inbox.js";
+import { RemoteEventInbox } from "../../../packages/runner-host/src/agents/remote/event-inbox.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 let pool: Pool;

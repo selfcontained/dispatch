@@ -21,7 +21,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
-import { controllerPlacement } from "../src/runners/placement.js";
+import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
   startTestLocalRunner,
