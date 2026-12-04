@@ -1,3 +1,4 @@
+import type { EngineCalls } from "@dispatch/runner-host";
 import {
   chmodSync,
   mkdirSync,
@@ -22,7 +23,7 @@ import {
  * Pins main's `/api/v1/system/engines/*` responses: bodies byte for byte
  * (ids and times masked), status codes, error text and when each login state
  * shows. Fixture CLIs and a fixture HOME only: no real CLI, credential or
- * login shell is touched.
+ * developer login shell profile is touched.
  */
 
 const CLAUDE_OUTPUT = `Opening browser to sign in…
@@ -75,6 +76,7 @@ if (args === "--version") {
   });
 } else if (args === "login --device-auth") {
   process.stdout.write(${JSON.stringify(CODEX_OUTPUT)});
+  const fs=require("node:fs");fs.mkdirSync(process.env.CODEX_HOME,{recursive:true});fs.writeFileSync(process.env.CODEX_HOME+"/auth.json",JSON.stringify({tokens:{access_token:"fixture"}}));
   setTimeout(() => process.exit(0), 200);
 } else {
   process.exit(2);
@@ -105,7 +107,7 @@ afterEach(async () => {
 let via: GoldenVia = "child";
 
 async function build(
-  opts: { installed?: boolean; mode?: string; linkTimeoutMs?: number } = {}
+  opts: { installed?: boolean; mode?: string; calls?: EngineCalls } = {}
 ) {
   const installed = opts.installed ?? true;
   await cleanup?.();
@@ -124,7 +126,7 @@ async function build(
       FAKE_LOGIN_MODE: opts.mode,
       FAKE_PID_FILE: path.join(dir, "login.pid"),
     },
-    ...(opts.linkTimeoutMs ? { linkTimeoutMs: opts.linkTimeoutMs } : {}),
+    calls: opts.calls,
   });
   return app;
 }
@@ -410,8 +412,18 @@ describe.each(["child"] as const)(
       });
     });
 
-    it("gives up on a CLI that never prints its link", async () => {
-      await build({ mode: "slow-link", linkTimeoutMs: 100 });
+    it("preserves a runner-reported missing-link failure", async () => {
+      const login = {
+        id: "fixture-expired",
+        engine: "claude",
+        status: "failed",
+        needsCode: true,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        error:
+          "The CLI did not print a sign-in link. Run the login in a terminal on the machine running this runner.",
+        finishedAt: new Date().toISOString(),
+      };
+      await build({ calls: { call: async () => login } as never });
       expect(
         (await call("POST", "/api/v1/system/engines/claude/login", {})).body
       ).toBe(

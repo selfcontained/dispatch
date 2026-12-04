@@ -11,13 +11,18 @@ import {
 export async function startPublicRunner(
   options: PublicRunnerConfiguration & { launchEnvironment?: string }
 ) {
+  if (!options.env.HOME)
+    throw new Error("Public runner fixture requires an isolated HOME");
   // Keep the Unix socket name below macOS's path limit.
   const root = await mkdtemp("/tmp/app-public-runner-");
   const configuration = join(root, "fixture.json");
   await writeFile(
     configuration,
     JSON.stringify({
-      env: options.env,
+      env: {
+        ...options.env,
+        CODEX_HOME: options.env.CODEX_HOME ?? join(options.env.HOME, ".codex"),
+      },
       providerOrigin: options.providerOrigin,
     }),
     { mode: 0o600 }

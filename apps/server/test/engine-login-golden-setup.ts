@@ -1,44 +1,14 @@
-import { createTestEngineManager } from "./helpers/runner-host-public.js";
-import { hostEnginePorts } from "./helpers/runner-host-ports.js";
-import {
-  fixtureEngineActions,
-  type FixtureEngineDeps,
-} from "./helpers/engine-actions.js";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
 import type { FastifyInstance } from "fastify";
-
-import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
-import type { Platform } from "../../../packages/runner/src/platform/types.js";
-
-import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-
-// T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
-function EngineManager(deps: FixtureEngineDeps) {
-  return createTestEngineManager({
-    ...hostEnginePorts,
-    ...deps,
-    engineActions: fixtureEngineActions(deps),
-  });
-}
-import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls } from "./helpers/runner-host-public.js";
+import type { EngineCalls } from "@dispatch/runner-host";
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
+import { startPublicRunner } from "./helpers/public-runner.js";
+import { localLaunchSettings } from "../src/agents/acp/launch-env.js";
+import { createRunnerUsage } from "../src/agents/codex-reset.js";
+import { readStoredModelCatalog } from "../src/agents/engine-models.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
-
 export type GoldenVia = "child";
-
-/**
- * The app's wiring of the engine sign-in routes on fixture CLIs: the local
- * placement's runner child serving the core's engine handlers over its
- * socket, or the same port in process while the child is away.
- */
+/** App routes over a real public runner; scripted calls cover response projection. */
 export async function buildEngineLoginApp(
   app: FastifyInstance,
   opts: {
@@ -49,61 +19,60 @@ export async function buildEngineLoginApp(
       antigravity: string;
     };
     env: NodeJS.ProcessEnv;
-    linkTimeoutMs?: number;
     via?: GoldenVia;
+    calls?: EngineCalls;
   }
 ): Promise<() => Promise<void>> {
-  const port = () =>
-    localEngineWorkload(opts.bins, {
-      // Straight to the fixture CLI: no login shell, so no real HOME.
-      command: (bin, args) => ({ bin, args }),
-      env: opts.env,
-      ...(opts.linkTimeoutMs ? { linkTimeoutMs: opts.linkTimeoutMs } : {}),
-    });
-  let child: LocalRunnerSession | undefined;
-  let close = async () => {};
-  {
-    const served = port();
-    const runtime = mkdtempSync(path.join(tmpdir(), "engine-golden-sock-"));
-    const socketPath = path.join(runtime, "s");
-    const nonce = randomUUID();
-    const socket = await serveSocket(socketPath, nonce, {
-      calls: engineHandlers({
-        workload: {} as Platform["workload"],
-        engines: served,
+  if (!opts.env.HOME)
+    throw new Error("Login fixture requires an isolated HOME");
+  const env = Object.fromEntries(
+    Object.entries(opts.env).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string"
+    )
+  );
+  const runner = opts.calls
+    ? undefined
+    : await startPublicRunner({
+        env,
+        launchEnvironment: JSON.stringify(
+          localLaunchSettings({
+            filesRoot: opts.env.HOME,
+            dispatchBinDir: opts.env.HOME,
+            tls: undefined,
+            claudeBin: opts.bins.claude,
+            codexBin: opts.bins.codex,
+            opencodeBin: opts.bins.opencode,
+            antigravityBin: opts.bins.antigravity,
+            acpAdapter: undefined,
+          })
+        ),
+      });
+  const calls = opts.calls ?? runner!.engines;
+  const usage = createRunnerUsage(calls);
+  const manager = createTestEngineManager({
+    engineActions: {
+      calls: () => calls,
+      models: (scope, engine, model) =>
+        readStoredModelCatalog(scope.runnerId, engine, model),
+      usage: () => usage,
+      updates: () => ({
+        read: async () => ({}),
+        start: async () => {
+          throw new Error("Unexpected update in login fixture");
+        },
       }),
-    });
-    child = new LocalRunnerSession({
-      description: {
-        runnerId: runnerIdFromWire("local"),
-        displayName: "Local",
-        build: { version: "test" },
-        protocol: 1,
-        engines: [],
-        capabilities: {},
-      },
-    });
-    child.setEndpoint({ socket: socketPath, nonce });
-    await child.call("runner.describe", {}, { wait: true }).catch(() => {});
-    close = async () => {
-      child?.close();
-      socket.close();
-      served.close();
-      rmSync(runtime, { recursive: true, force: true });
-    };
-  }
-  const manager = EngineManager({
-    ...hostEnginePorts,
-    local: {
-      // Through the child, nothing may reach the in-process port.
-      engines: localEngineCalls(() => child),
-      updates: {} as EngineUpdateOperations,
     },
-    remote: { send: async () => ({ ok: false, error: "No runners." }) },
   });
-  await registerEngineLoginRoutes(app, manager, () => ({ runnerId: "local" }));
-  await registerEngineManagementRoutes(app, manager);
-  return async () => {
-    await close();
-  };
+  try {
+    await registerEngineLoginRoutes(app, manager, () => ({
+      runnerId: "local",
+    }));
+    await registerEngineManagementRoutes(app, manager);
+    return async () => {
+      await runner?.stop();
+    };
+  } catch (error) {
+    await runner?.stop();
+    throw error;
+  }
 }
