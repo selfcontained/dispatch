@@ -313,6 +313,7 @@
         "apps/server/src/routes/streams.ts",
         "apps/web/src/components/app/*review*",
         "apps/server/test/codeowners.test.ts",
+        "packages/runner/test/owner-change-files.test.ts",
         "docs/code-owner-reviews.md",
         "apps/server/test/*review*",
         "e2e/*review*",

@@ -27,28 +27,6 @@ vi.mock("../src/agents/merge-risk/sources.js", async (original) => ({
   loadReviewEvidence: async () => [],
   loadBriefing: async () => "fixture briefing",
 }));
-vi.mock(
-  "../../../packages/runner/src/workload/agents/remote/github-runner-executor.js",
-  async (original) => ({
-    ...(await original<
-      typeof import("../../../packages/runner/src/workload/agents/remote/github-runner-executor.js")
-    >()),
-    readPullRequestDetails: async () => ({
-      number: 1,
-      title: "Fixture PR",
-      body: "Fixture body",
-      baseRefName: "main",
-      headRefName: "topic",
-      headRefOid: "a".repeat(40),
-      additions: 1,
-      deletions: 0,
-      state: "OPEN",
-      mergedAt: null,
-      statusCheckRollup: [],
-      files: [{ path: "src/service.ts", additions: 1, deletions: 0 }],
-    }),
-  })
-);
 it("pins maintenance output with an explicit own-machine ownership fixture", async () => {
   const root = await mkdtemp("/tmp/backfill-owners-");
   const out = path.join(root, "output.json");
@@ -59,6 +37,30 @@ it("pins maintenance output with an explicit own-machine ownership fixture", asy
       version: 1,
       rules: [{ paths: ["src/**"], personas: ["fixture-owner"] }],
     })
+  );
+  const cli = path.join(root, "fake-gh.mjs");
+  const fixturePR = {
+    number: 1,
+    title: "Fixture PR",
+    body: "Fixture body",
+    baseRefName: "main",
+    headRefName: "topic",
+    headRefOid: "a".repeat(40),
+    additions: 1,
+    deletions: 0,
+    state: "OPEN",
+    mergedAt: null,
+    statusCheckRollup: [],
+    files: [{ path: "src/service.ts", additions: 1, deletions: 0 }],
+  };
+  await writeFile(
+    cli,
+    `const args=process.argv.slice(2);if(args[0]!=="pr"||args[1]!=="view")throw new Error("Unexpected fake gh command");console.log(${JSON.stringify(JSON.stringify(fixturePR))});`
+  );
+  await writeFile(
+    path.join(root, "gh"),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} "$@"\n`,
+    { mode: 0o755 }
   );
   const argv = process.argv;
   let stdout = "",
@@ -76,6 +78,7 @@ it("pins maintenance output with an explicit own-machine ownership fixture", asy
       return true;
     });
   try {
+    vi.stubEnv("PATH", root);
     vi.setSystemTime(new Date("2026-01-02T03:04:05.000Z"));
     process.argv = [
       argv[0]!,
@@ -206,6 +209,7 @@ it("pins maintenance output with an explicit own-machine ownership fixture", asy
     `);
   } finally {
     process.argv = argv;
+    vi.unstubAllEnvs();
     vi.useRealTimers();
     writes.mockRestore();
     errors.mockRestore();
