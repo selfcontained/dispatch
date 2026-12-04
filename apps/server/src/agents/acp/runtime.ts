@@ -158,7 +158,7 @@ type Live = {
   client: HostSessionClient;
   commands: AvailableCommand[];
   sessionIdentity?: import("@dispatch/runner-protocol/contract").SessionIdentity;
-  warnedUntestedAdapter?: boolean;
+  warnedUntestedAdapter?: string;
   configOptions: SessionConfigOption[];
   /** Serializes submission/acceptance, not the lifetime of a turn. */
   pumping: boolean;
@@ -1130,9 +1130,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         );
         if (
           welcome.session?.adapter?.tested === false &&
-          !entry.warnedUntestedAdapter
+          entry.warnedUntestedAdapter !== welcome.sessionId
         ) {
-          entry.warnedUntestedAdapter = true;
+          entry.warnedUntestedAdapter = welcome.sessionId;
           logger.warn(
             { agentId, adapter: welcome.session.adapter },
             "runner adapter has no golden fixtures"

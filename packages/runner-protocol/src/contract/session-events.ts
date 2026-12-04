@@ -112,11 +112,12 @@ export const tokenUsage = object({
   cachedReadTokens: optional(integer),
   cachedWriteTokens: optional(integer),
 });
+export const settingRole = literal("model", "effort", "mode", "other");
 const settingFields = {
   id: string,
   name: string,
   description: optional(string),
-  role: literal("model", "effort", "mode", "other"),
+  role: settingRole,
 };
 export const sessionSetting = union(
   object({

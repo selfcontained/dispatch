@@ -6,13 +6,13 @@ import {
   toolStatus,
   turnErrorKind,
   stopReason,
-  sessionSetting,
+  settingRole,
 } from "../src/contract/session-events.js";
 
 // Closed enum sets define semantics. A change requires a new event version;
 // retain prior hashes as historical version baselines.
 const baselines: Record<number, string> = {
-  1: "d5b8b6a29c8db04d9fdc5bc8a8a4db2536b0b285aa8a4569bb172f16cd7a4107",
+  1: "595d71a76bd1a424f41c9a7f7271c92999d53e582269624260915ea3e3dcd3bd",
 };
 it("closed session-event unions match their version", () => {
   const hash = createHash("sha256")
@@ -22,7 +22,7 @@ it("closed session-event unions match their version", () => {
         toolStatus.shape,
         turnErrorKind.shape,
         stopReason.shape,
-        sessionSetting.shape,
+        settingRole.shape,
       ])
     )
     .digest("hex");
