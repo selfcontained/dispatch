@@ -354,6 +354,16 @@ export async function forceWorld(pool: Pool) {
     };
     const channels = new Set<Duplex>();
     const remote = {
+      runnerDescriptions: () => [
+        {
+          runnerId: RUNNER,
+          displayName: RUNNER,
+          protocol: 1,
+          build: installed,
+          engines: [],
+          capabilities: { sessionEvents: { version: 1, adapters: {} } },
+        },
+      ],
       available,
       connectionEpoch: () => (dead ? undefined : epoch),
       lastConnectionEpoch: () => 1,
