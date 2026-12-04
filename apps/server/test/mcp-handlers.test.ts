@@ -1,4 +1,44 @@
-import type { Runner } from "@dispatch/runner-protocol/contract";
+import { runCommand } from "../src/shared/lib/run-command.js";
+import {
+  pathFromWire,
+  operationOutcome,
+  RunnerCallError,
+  type Runner,
+  type OpName,
+} from "@dispatch/runner-protocol/contract";
+import type { CheckoutCommandRunners } from "@dispatch/runner-host";
+const resolveRepoRoot = vi.fn(
+  async (_directory: string): Promise<string | null> => "/repo"
+);
+const resolveWorktreeRoot = vi.fn(
+  async (_directory: string): Promise<string | null> => "/repo"
+);
+function testCheckoutRunners(): CheckoutCommandRunners {
+  const peer = {
+    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+    call: (async (op, request) =>
+      operationOutcome(op as OpName, async () => {
+        if (op === "git.roots") {
+          const directory = String(
+            (request as { target: { path: string } }).target.path
+          );
+          return {
+            repositoryRoot: (await resolveRepoRoot(directory)) as ReturnType<
+              typeof pathFromWire
+            > | null,
+            checkoutRoot: (await resolveWorktreeRoot(directory)) as ReturnType<
+              typeof pathFromWire
+            > | null,
+          };
+        }
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: `Unexpected fixture operation: ${op}`,
+        });
+      })) as Runner["call"],
+  } as Runner;
+  return { child: () => peer };
+}
 import { resolveSavedTarget } from "./helpers/runner-host-public.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import path from "node:path";
@@ -52,7 +92,6 @@ vi.mock("../src/agent-type-settings.js", () => ({
     ["claude", "codex", "cursor", "opencode", "antigravity"].includes(t)
   ),
 }));
-
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
 }));
@@ -78,12 +117,6 @@ import {
   createMcpHandlers,
   mcpMethodNotAllowed,
 } from "../src/server/mcp-handlers.js";
-const fixtureRepositoryRoot = vi.fn(
-  async (_cwd?: string): Promise<string | null> => "/repo"
-);
-const fixtureWorktreeRoot = vi.fn(
-  async (_cwd?: string): Promise<string | null> => "/repo"
-);
 import {
   assemblePersonaPrompt,
   loadPersonaBySlug,
@@ -121,21 +154,7 @@ function createMockDeps() {
     pool: { query: vi.fn(async () => ({ rows: [] })) } as any,
     filesRoot: "/tmp/files",
     agentManager: {
-      checkoutReadRunners: () => ({
-        child: () =>
-          ({
-            call: async (op: string, input: any) => {
-              if (op === "git.roots")
-                return {
-                  repositoryRoot: await fixtureRepositoryRoot(
-                    input.target.path
-                  ),
-                  checkoutRoot: await fixtureWorktreeRoot(input.target.path),
-                };
-              throw new Error(`Unexpected fixture operation ${op}`);
-            },
-          }) as unknown as Runner,
-      }),
+      checkoutReadRunners: () => testCheckoutRunners(),
       deliverSessionFile: vi.fn(
         async (_agent, source, _name, _purpose) => source
       ),
@@ -171,7 +190,7 @@ function createMockDeps() {
           return {
             kind: "roots",
             checkoutRoot: "/repo",
-            repositoryRoot: await fixtureRepositoryRoot(
+            repositoryRoot: await resolveRepoRoot(
               _agent.workspacePath ?? _agent.cwd
             ),
           };
@@ -989,11 +1008,7 @@ describe("createMcpHandlers", () => {
         persona: "security",
         context: "Review the supplied document",
       });
-      expect(
-        deps.agentManager.inspectCheckout.mock.calls.every(
-          ([, query]) => query.kind !== "changes"
-        )
-      ).toBe(true);
+      expect(runCommand).not.toHaveBeenCalled();
       expect(assemblePersonaPrompt).toHaveBeenCalledWith(
         expect.anything(),
         "Review the supplied document"
@@ -1748,7 +1763,7 @@ describe("createMcpHandlers", () => {
     });
 
     it("resolves a template task persona from the workspace where the helper will run", async () => {
-      vi.mocked(fixtureWorktreeRoot).mockResolvedValueOnce("/template-repo");
+      vi.mocked(resolveWorktreeRoot).mockResolvedValueOnce("/template-repo");
       vi.mocked(loadPersonaBySlug).mockResolvedValueOnce({
         slug: "builder",
         name: "Builder",
@@ -1765,7 +1780,7 @@ describe("createMcpHandlers", () => {
         templateId: "tmpl_123",
         persona: "builder",
       });
-      expect(fixtureWorktreeRoot).toHaveBeenLastCalledWith("/template-repo");
+      expect(resolveWorktreeRoot).toHaveBeenLastCalledWith("/template-repo");
       expect(loadPersonaBySlug).toHaveBeenLastCalledWith(
         "/template-repo",
         "builder",
@@ -2897,7 +2912,7 @@ describe("createMcpHandlers", () => {
           status: "running",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -2939,7 +2954,7 @@ describe("createMcpHandlers", () => {
         },
         { id: "agt_local", name: "local", cwd: "/repo", status: "running" },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
       const urls: Record<string, string> = {
@@ -2981,7 +2996,7 @@ describe("createMcpHandlers", () => {
           status: "running",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
       const result = await handlers.listAgentsForAgent("agt_self", null);
@@ -3015,7 +3030,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: null,
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3042,7 +3057,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_parent",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3077,7 +3092,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_parent",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3108,7 +3123,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_parent",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3151,7 +3166,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: null,
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3192,7 +3207,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_hidden",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3241,7 +3256,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_subplanner",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3275,7 +3290,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_self",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 
@@ -3313,7 +3328,7 @@ describe("createMcpHandlers", () => {
           parentAgentId: "agt_parent",
         },
       ]);
-      vi.mocked(fixtureRepositoryRoot).mockImplementation(
+      vi.mocked(resolveRepoRoot).mockImplementation(
         async (cwd) => cwd as string
       );
 

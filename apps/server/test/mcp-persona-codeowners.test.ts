@@ -16,7 +16,6 @@ import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPersonaRoutes } from "../src/routes/personas.js";
 import { createPersonaHandlers } from "../src/server/mcp-persona-handlers.js";
-
 import { getBuiltInPersona } from "../src/personas/built-in.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
@@ -33,7 +32,6 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
     throw new Error("Unexpected checkout filesystem listing");
   }),
 }));
-
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(() => {
     throw new Error("Unexpected local process");

@@ -7,4 +7,5 @@ export const fixtureAssets = {
 export type PublicRunnerConfiguration = {
   env: Record<string, string>;
   providerOrigin?: string;
+  build?: { version: string; revision: string | null };
 };
