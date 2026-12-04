@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 /** Real runner for app integration tests, through public host composition only. */
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -54,7 +55,14 @@ export async function startPublicRunner(
       );
       lifecycle.start({
         command: [
-          process.env.BUN_BINARY ?? "bun",
+          "/usr/bin/env",
+          ...Object.entries(options.env).map(
+            ([key, value]) => `${key}=${value}`
+          ),
+          process.env.BUN_BINARY ??
+            execFileSync("/usr/bin/which", ["bun"], {
+              encoding: "utf8",
+            }).trim(),
           fileURLToPath(
             new URL("../fixtures/public-runner-entry.ts", import.meta.url)
           ),
