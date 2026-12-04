@@ -72,9 +72,7 @@ it.each(cases)(
       expect(Boolean(observed.checkout?.uncommittedFiles.length)).toBe(
         state === "uncommitted"
       );
-      expect(existsSync(f.host)).toBe(true);
-      expect(existsSync(f.binding)).toBe(true);
-      expect(existsSync(f.receipt)).toBe(true);
+      expect(await f.retired()).toBe(false);
 
       if (origin === "UI/API") {
         // Real HTTP route. UI choice presentation is covered by the unchanged
@@ -147,15 +145,7 @@ it.each(cases)(
       expect([0, 1], ref.stderr?.toString()).toContain(ref.status);
       expect(ref.status === 0, "Dispatch-created branch").toBe(kept);
       if (kept) expect(git(f.dir, "rev-parse", "HEAD")).toBe(head);
-      expect(
-        {
-          host: existsSync(f.host),
-          binding: existsSync(f.binding),
-          sidecars: await f.leftovers(),
-          receipt: existsSync(f.receipt),
-        },
-        "only the deliberately kept checkout may survive"
-      ).toEqual({ host: false, binding: false, sidecars: [], receipt: false });
+      expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
     }
@@ -174,12 +164,7 @@ it.each(["Local folder", "Local repository", "runner"] as Kind[])(
       expect(
         git(f.common, "show-ref", "--verify", `refs/heads/${f.branch}`)
       ).toContain(`refs/heads/${f.branch}`);
-      expect({
-        host: existsSync(f.host),
-        binding: existsSync(f.binding),
-        sidecars: await f.leftovers(),
-        receipt: existsSync(f.receipt),
-      }).toEqual({ host: false, binding: false, sidecars: [], receipt: false });
+      expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
     }

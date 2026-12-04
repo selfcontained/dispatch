@@ -137,15 +137,7 @@ it.each(
       JSON.stringify(row.expected)
     );
     expect(await fixture.main(row)).toEqual(row.expected);
-    if (mode === "enrolled")
-      expect(
-        ownerEvidence(
-          await fixture
-            .read(row, "current")
-            .then(ownerReply)
-            .catch(() => null)
-        )
-      ).toEqual(old);
+    // Legacy enrolled binding/storage selection is pinned in conformance.
   }
 );
 it("does not select legacy when the chosen primary disappears during its read", async () => {
