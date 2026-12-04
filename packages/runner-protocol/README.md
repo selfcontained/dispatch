@@ -2,6 +2,12 @@
 
 `@dispatch/runner-protocol/contract` defines the runner operations, inputs, results, errors, channels and events. The controller uses these operations with both its local child and enrolled runners. The package also defines enrollment, host journaling, and protected update messages.
 
+## Embedding and distribution
+
+The runner packages name no product. What an embedding product supplies to every runner process (profile files, the environment scrubbed from children, excluded directories, managed engine plugins) is a `RunnerEmbedding` (`./embedding`), passed once to `runRunnerMode` by the process entry. Per-session values, such as the agent's environment, come from the controller in `session.launch`.
+
+`./distribution` is the one place that names the distributing product: its embedding, the runner's command name, the Linux account, directories and systemd units, and the release artifact names (kept in `update-format.ts`, which the release signer runs on its own). Another product distributing the runner replaces that file. A test fails if any other runner source names the product.
+
 ## Addressing and transport
 
 The controller selects a runner from the session row's placement. The local child uses its authenticated Unix socket. Enrolled runners initiate an outbound TLS connection using their enrollment certificate. The controller takes the registration identity from that connection and checks the session's placement before writing. The runner resolves session handles against its own stored bindings.

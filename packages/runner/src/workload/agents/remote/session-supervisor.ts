@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import type { CheckoutCommand } from "@dispatch/runner-protocol";
 import { randomUUID } from "node:crypto";
 import { closeSync, readFileSync, constants, type Stats } from "node:fs";
@@ -223,7 +224,7 @@ export async function createSessionSupervisor(
   await ownedDirectory(config.state, checkoutAncestorMode, config.gid);
   const storage = await realpath(config.state);
   const installRoot = path.dirname(storage);
-  if (process.getuid?.() === 0 && installRoot === "/var/lib/dispatch-runner") {
+  if (process.getuid?.() === 0 && installRoot === LINUX.stateDir) {
     // Upgrading with an older installer still repairs the shared Linux root
     // when the new supervisor starts.
     await ownedDirectory(installRoot, 0o755);
@@ -255,7 +256,9 @@ export async function createSessionSupervisor(
     const retiredHelperDir = path.join(storage, "bin");
     try {
       await ownedDirectory(retiredHelperDir, 0o755);
-      await rm(path.join(retiredHelperDir, "dispatch-stream"), { force: true });
+      await rm(path.join(retiredHelperDir, LINUX.retiredHelper), {
+        force: true,
+      });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }

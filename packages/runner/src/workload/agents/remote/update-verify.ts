@@ -1,3 +1,4 @@
+import { ARTIFACTS, LINUX } from "@dispatch/runner-protocol/distribution";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
 import {
@@ -36,7 +37,11 @@ import {
  * here renames, stops or starts the installed runner.
  */
 
-export const RUNNER_UPDATE_UNIT_PREFIX = "dispatch-runner-update@";
+const STAGED_NAME = new RegExp(
+  `^${ARTIFACTS.stagedPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[a-f0-9]{64}(?:\\.manifest\\.json)?$`
+);
+
+export const RUNNER_UPDATE_UNIT_PREFIX = LINUX.updateUnitPrefix;
 /** Far above the ~130 MB executable; bounds a decompression bomb. */
 export const RUNNER_UPDATE_EXECUTABLE_LIMIT = 512 * 1024 * 1024;
 const IDLE_TIMEOUT_MS = 60_000;
@@ -119,10 +124,10 @@ export type RunnerUpdateLayout = {
 };
 
 export const RUNNER_UPDATE_LAYOUT: RunnerUpdateLayout = {
-  config: "/etc/dispatch-runner/runner.json",
-  installed: "/opt/dispatch-runner/dispatch",
-  staging: "/opt/dispatch-runner/update",
-  state: "/var/lib/dispatch-runner/update",
+  config: path.join(LINUX.configDir, "runner.json"),
+  installed: path.join(LINUX.installDir, LINUX.executable),
+  staging: path.join(LINUX.installDir, "update"),
+  state: path.join(LINUX.stateDir, "update"),
 };
 
 export type StageRunnerUpdateOptions = {
@@ -142,7 +147,7 @@ export type StageRunnerUpdateResult = {
 };
 
 export function candidatePath(layout: RunnerUpdateLayout, sha256: string) {
-  return path.join(layout.staging, `dispatch-${sha256}`);
+  return path.join(layout.staging, `${ARTIFACTS.stagedPrefix}${sha256}`);
 }
 
 export async function trusted(
@@ -444,7 +449,7 @@ async function pruneStaging(layout: RunnerUpdateLayout, keep?: string) {
         continue;
       if (
         writer ||
-        (/^dispatch-[a-f0-9]{64}(?:\.manifest\.json)?$/.test(name) &&
+        (STAGED_NAME.test(name) &&
           name !== keep &&
           name !== `${keep}.manifest.json`)
       )
@@ -583,7 +588,7 @@ export async function stageRunnerUpdate(
     const executable = await fetchControllerFile(
       controller,
       request,
-      "dispatch-runner.gz"
+      ARTIFACTS.compressed
     );
     const digest = await downloadExecutable(executable.body, handle);
     if (digest !== manifest.sha256)

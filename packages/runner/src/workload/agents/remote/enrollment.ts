@@ -1,3 +1,4 @@
+import { LINUX, RUNNER_BINARY } from "@dispatch/runner-protocol/distribution";
 import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -99,9 +100,9 @@ function parseArgs(argv: string[]): PairOptions {
   const code = values.get("code");
   if (!endpoint || !pin || !code)
     throw new Error(
-      "Usage: dispatch-runner remote-runner-pair --endpoint https://HOST:PORT --ca-sha256 HEX --code CODE [--dir /etc/dispatch-runner] [--config FILE]"
+      `Usage: ${RUNNER_BINARY} remote-runner-pair --endpoint https://HOST:PORT --ca-sha256 HEX --code CODE [--dir ${LINUX.configDir}] [--config FILE]`
     );
-  const dir = path.resolve(values.get("dir") ?? "/etc/dispatch-runner");
+  const dir = path.resolve(values.get("dir") ?? LINUX.configDir);
   return {
     endpoint,
     pin,
@@ -287,7 +288,7 @@ async function persistRunnerCredentials(input: {
   return { files, configFile };
 }
 
-/** `dispatch-runner remote-runner-pair …`: enroll this host as a runner. */
+/** `<runner> remote-runner-pair …`: enroll this host as a runner. */
 export async function runRunnerPairing(argv: string[]) {
   const options = parseArgs(argv);
   const { key, publicKey } = generateRunnerKey();
@@ -356,7 +357,7 @@ function parseConnectArgs(argv: string[]): ConnectOptions {
   const address = positional ?? values.get("service");
   if (!address)
     throw new Error(
-      "Usage: dispatch-runner connect <https-service-url> [--dir DIR] [--config FILE]"
+      `Usage: ${RUNNER_BINARY} connect <https-service-url> [--dir DIR] [--config FILE]`
     );
   const service = new URL(address);
   let pin = values.get("ca-sha256");
@@ -385,7 +386,7 @@ function parseConnectArgs(argv: string[]): ConnectOptions {
   return {
     service: service.href,
     pin,
-    dir: path.resolve(values.get("dir") ?? "/etc/dispatch-runner"),
+    dir: path.resolve(values.get("dir") ?? LINUX.configDir),
     config: values.get("config"),
     approvalUrl,
   };
@@ -567,7 +568,7 @@ function verifyIssuedConnectCredentials(
     throw new Error("The issued CA does not match the pinned runner CA.");
 }
 
-/** `dispatch-runner connect …`: ask an operator to approve this runner. */
+/** `<runner> connect …`: ask an operator to approve this runner. */
 export async function runRunnerConnect(argv: string[]) {
   const options = parseConnectArgs(argv);
   const { key, publicKey } = generateRunnerKey();

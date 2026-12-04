@@ -1,3 +1,7 @@
+import {
+  CONTROLLER_CHANGED_REASON,
+  WITH_CONTROLLER_MODE,
+} from "./distribution.js";
 export type RunnerUpdateAction = "update" | "retry";
 
 export type RunnerUpdatePhaseView =
@@ -30,7 +34,7 @@ export const RUNNER_UPDATE_RESULT_REASONS = [
   "suppressed",
   // The update was no longer wanted, or there was nothing to update.
   "automatic_disabled",
-  "dispatch_changed",
+  CONTROLLER_CHANGED_REASON,
   "runner_newer",
   "revoked",
   // It didn't finish.
@@ -59,8 +63,8 @@ export type RunnerUpdateResultReason =
 
 /** A runner's controller-driven update, as the runner list reports it. */
 export type RunnerUpdateView = {
-  mode?: "self" | "with-dispatch";
-  /** An update Dispatch can run now, and the action that starts it. */
+  mode?: "self" | typeof WITH_CONTROLLER_MODE;
+  /** An update the controller can run now, and the action that starts it. */
   available?: { version: string; action: RunnerUpdateAction };
   attempt?: {
     id: string;

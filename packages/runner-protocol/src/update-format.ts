@@ -1,6 +1,23 @@
 export const RUNNER_ARCHES = ["x64", "arm64"] as const;
 export type RunnerArch = (typeof RUNNER_ARCHES)[number];
 
+/**
+ * Release artifact names the release pipeline, controller and updater share
+ * (part of `distribution.ts`). Kept here because the release signer runs
+ * this file alone from a sparse checkout, so it imports nothing.
+ */
+export const RUNNER_ARTIFACTS = {
+  binary: "dispatch-runner",
+  compressed: "dispatch-runner.gz",
+  manifest: (arch: string) => `dispatch-runner-linux-${arch}.manifest.json`,
+  bunExecutable: (version: string, arch: string) =>
+    `dist/bun/dispatch-${version}-bun-linux-${arch}`,
+  /** A staged build is `<stagedPrefix><sha256>`. */
+  stagedPrefix: "dispatch-",
+  /** The development signing key's id. */
+  devKeyId: "dispatch-local-dev",
+} as const;
+
 export const RUNNER_UPDATE_VERSION =
   /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?$/;
 export const RUNNER_UPDATE_DIGEST = /^[a-f0-9]{64}$/;
@@ -15,11 +32,11 @@ export type RunnerUpdateManifest = {
 };
 
 export function runnerManifestName(arch: RunnerArch) {
-  return `dispatch-runner-linux-${arch}.manifest.json` as const;
+  return RUNNER_ARTIFACTS.manifest(arch);
 }
 
 export function runnerExecutableMember(version: string, arch: RunnerArch) {
-  return `dist/bun/dispatch-${version}-bun-linux-${arch}`;
+  return RUNNER_ARTIFACTS.bunExecutable(version, arch);
 }
 
 /** UTF-8 JSON, fixed field order, no whitespace or trailing newline. */
@@ -104,8 +121,8 @@ export const RUNNER_UPDATE_PREFIX = "/api/v1/runner-artifacts";
 
 export const RUNNER_UPDATE_FILES = [
   "manifest.json",
-  "dispatch-runner",
-  "dispatch-runner.gz",
+  RUNNER_ARTIFACTS.binary,
+  RUNNER_ARTIFACTS.compressed,
 ] as const;
 export type RunnerUpdateFile = (typeof RUNNER_UPDATE_FILES)[number];
 
@@ -117,15 +134,18 @@ export function runnerUpdateFilePath(
   return `${RUNNER_UPDATE_PREFIX}/update/${update.version}/linux/${update.arch}/${update.sha256}/${file}`;
 }
 
+const UPDATE_PATH = new RegExp(
+  String.raw`^\/api\/v1\/runner-artifacts\/(?:([a-f0-9]{7,40})\/)?update\/([^/]{1,128})\/linux\/(x64|arm64)\/([a-f0-9]{64})\/(manifest\.json|` +
+    RUNNER_ARTIFACTS.binary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+    String.raw`(?:\.gz)?)$`
+);
+
 /**
  * The revision segment is optional. The installed updater knows only the
  * signed version, platform and digest, which already identify one build.
  */
 export function resolveRunnerUpdatePath(url: string) {
-  const match =
-    /^\/api\/v1\/runner-artifacts\/(?:([a-f0-9]{7,40})\/)?update\/([^/]{1,128})\/linux\/(x64|arm64)\/([a-f0-9]{64})\/(manifest\.json|dispatch-runner(?:\.gz)?)$/.exec(
-      url
-    );
+  const match = UPDATE_PATH.exec(url);
   if (!match || !RUNNER_UPDATE_VERSION.test(match[2]!)) return undefined;
   const [, revision, version, arch, sha256, file] = match;
   return {
@@ -200,4 +220,4 @@ MCowBQYDK2VwAyEAO5jnkFbo1BvfJAdjdoRLOFFw3+YenAuBhW2O5rB8KnI=
   ],
 ]);
 
-export const RUNNER_UPDATE_DEV_KEY_ID = "dispatch-local-dev";
+export const RUNNER_UPDATE_DEV_KEY_ID = RUNNER_ARTIFACTS.devKeyId;

@@ -1,12 +1,13 @@
+import { LOGO_DIRECTORY } from "@dispatch/runner-protocol/distribution";
 import path from "node:path";
 
 const ICON_EXTENSIONS = new Set([".svg", ".png", ".ico"]);
 
-// Conventional repo-supplied logo, e.g. `.dispatch/logo.png`. Checked before
+// Conventional repo-supplied logo, e.g. `<LOGO_DIRECTORY>/logo.png`. Checked before
 // the generic scan below (which skips dot-directories entirely) so a repo
 // can deliberately opt in without relying on incidental favicon/logo naming
 // elsewhere in the tree.
-const CONVENTIONAL_LOGO_DIR = ".dispatch";
+const CONVENTIONAL_LOGO_DIR = LOGO_DIRECTORY;
 const CONVENTIONAL_LOGO_BASENAME = "logo";
 // Same svg > png > ico preference as EXT_PRIORITY below.
 const CONVENTIONAL_LOGO_EXTENSIONS = [".svg", ".png", ".ico"];

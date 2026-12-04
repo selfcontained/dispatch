@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import {
   GitHubPullRequestEvidence,
   nativeGitHubEvidence,
@@ -47,8 +48,7 @@ const codePattern = /one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})\r?\n/i;
  * this file, included from its global configuration while it is signed in.
  * Only the helper command is written; the token stays in gh's own store.
  */
-export const githubCredentialInclude =
-  ".config/dispatch-runner/github-credential.gitconfig";
+export const githubCredentialInclude = `${LINUX.userConfigDir}/github-credential.gitconfig`;
 
 /** A literal value as a POSIX extended regular expression. */
 function exactPattern(value: string) {

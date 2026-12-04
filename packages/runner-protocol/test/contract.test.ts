@@ -153,10 +153,7 @@ describe("vocabulary (E8)", () => {
       vocabularyHits(root, `${root}/src`).filter(
         (hit) => !hit.startsWith("src/distribution.ts: ")
       )
-    ).toEqual([
-      // Existing persisted update reason moved from shared; keep its public value.
-      "src/runner-update-types.ts: dispatch_changed",
-    ]);
+    ).toEqual([]);
   });
 
   it("detects a planted term", () => {

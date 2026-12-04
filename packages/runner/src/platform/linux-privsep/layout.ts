@@ -13,7 +13,7 @@
  * preparation receipts and plans are in `bindings/`, root-only 0700. Clones
  * may be the workload's: only the workload (Git) ever touches them.
  *
- * The layout is today's `/var/lib/dispatch-runner/<state>`; nothing moves.
+ * The layout is today's `<LINUX.stateDir>/<state>`; nothing moves.
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";

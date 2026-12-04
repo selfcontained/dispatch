@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { RetainedRequests } from "../../../local/request-results.js";
 import { BUNDLED_ADAPTERS } from "../../../session-events/adapters.generated.js";
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
@@ -591,8 +592,8 @@ export async function runRemoteRunner(
     }),
     credentials.key,
     tools,
-    username === "dispatch-runner" &&
-      config.home === "/var/lib/dispatch-runner/home" &&
+    username === LINUX.user &&
+      config.home === path.join(LINUX.stateDir, "home") &&
       passwdShell === "/usr/sbin/nologin"
   );
   // Hosts and catalog reads take an adapter override only through their bins.

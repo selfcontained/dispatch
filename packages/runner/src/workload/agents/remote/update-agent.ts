@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
@@ -739,7 +740,7 @@ export function createRunnerUpdateAgent(options: {
   };
 }
 
-const UPDATER_UNIT = "/etc/systemd/system/dispatch-runner-update@.service";
+const UPDATER_UNIT = `/etc/systemd/system/${LINUX.updateUnitPrefix}.service`;
 const STAGE_TIMEOUT_MS = 41 * 60_000;
 const execute = promisify(execFile);
 

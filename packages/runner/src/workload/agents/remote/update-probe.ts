@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
@@ -214,7 +215,7 @@ export async function probeStagedRunner(
     const executable = layout.installed;
     // A successful unit is collected on exit. A failed one is kept for its
     // result, then reset.
-    const unit = `dispatch-runner-probe-${randomBytes(8).toString("hex")}.service`;
+    const unit = `${LINUX.probeUnitPrefix}${randomBytes(8).toString("hex")}.service`;
     return await readRunnerCompatibility(
       "/usr/bin/systemd-run",
       [
