@@ -50,6 +50,7 @@ import {
   Meter,
   Row,
   RowList,
+  RunnerLabels,
   sharedName,
   StepBar,
   TONE_TEXT,
@@ -108,6 +109,7 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
                     {status.label}
                   </Badge>
                 )}
+                <RunnerLabels runner={runner} />
               </div>
               <p className="min-h-5 text-body-sm text-muted-foreground">
                 {runner.healthReceivedAt &&
