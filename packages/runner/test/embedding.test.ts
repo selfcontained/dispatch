@@ -4,9 +4,13 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { NEUTRAL_EMBEDDING } from "@dispatch/runner-protocol/embedding";
 import { runnerEmbedding, type RunnerEmbedding } from "../src/embedding.js";
 import { useRunnerEmbedding } from "../src/use-embedding.js";
-import { childProcessEnv } from "../src/workload/shared/process/child-environment.js";
+import {
+  childProcessEnv,
+  configureChildEnvironment,
+} from "../src/workload/shared/process/child-environment.js";
 import { loginShellCommand } from "../src/host/host-command.js";
 import { buildHostEnv } from "../src/host/host-env.js";
 
@@ -19,10 +23,11 @@ const other: RunnerEmbedding = {
   plugins: [],
 };
 
-afterEach(() => useRunnerEmbedding(EMBEDDING));
+afterEach(() => useRunnerEmbedding(NEUTRAL_EMBEDDING));
+afterEach(() => configureChildEnvironment(EMBEDDING.scrubEnv));
 
-describe("the distribution's embedding", () => {
-  it("keeps the controller's secrets and settings from every child", () => {
+describe("before an entry passes an embedding", () => {
+  it("still keeps the distribution's secrets from every child (fail closed)", () => {
     const env = childProcessEnv({
       PATH: "/usr/bin",
       HOME: "/home/agent",
@@ -43,8 +48,10 @@ describe("the distribution's embedding", () => {
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/agent" });
   });
 
-  it("is what the runner uses until its entry passes another", () => {
-    expect(runnerEmbedding()).toBe(EMBEDDING);
+  it("is neutral: no product profile, excludes or plugins", () => {
+    expect(runnerEmbedding()).toBe(NEUTRAL_EMBEDDING);
+    const shell = loginShellCommand(["true"], "/bin/sh").args.join(" ");
+    expect(shell).not.toMatch(/\.dispatch/);
   });
 });
 

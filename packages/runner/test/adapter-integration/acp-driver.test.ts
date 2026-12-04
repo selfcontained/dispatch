@@ -991,7 +991,7 @@ describe("AcpDriver", () => {
         })
       )
     ).rejects.toThrow(
-      /definitely-not-a-real-binary-xyz was not found on PATH \([^)]+\); configure PATH in ~\/\.dispatch\/env/
+      /definitely-not-a-real-binary-xyz was not found on PATH \([^)]+\); configure PATH in the login shell profile/
     );
   });
 

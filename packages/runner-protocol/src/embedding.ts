@@ -39,3 +39,17 @@ export type RunnerEmbedding = {
   /** Engine plugins the runner manages. */
   plugins: PluginDescriptor[];
 };
+
+/**
+ * No product: no profile files, nothing scrubbed beyond the runner's own
+ * variables, no excluded directories, no plugins. What library and test use
+ * gets until an entry passes a product's embedding.
+ */
+export const NEUTRAL_EMBEDDING: RunnerEmbedding = {
+  profileFiles: [],
+  scrubEnv: { prefixes: [], keys: [] },
+  engineEnvExcludes: [],
+  excludedDirectories: [],
+  engineBinSetting: (engine) => `the ${engine} CLI setting`,
+  plugins: [],
+};
