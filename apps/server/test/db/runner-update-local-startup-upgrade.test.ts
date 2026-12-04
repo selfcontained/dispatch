@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -100,7 +101,9 @@ it("imports main-era live rows only after the opaque runner identity has migrate
     JSON.stringify({
       env: {
         HOME: root,
-        PATH: process.env.PATH!,
+        // Workspace import needs system tools, not ambient engine CLIs whose
+        // version probes can outlive the runner and write into this HOME.
+        PATH: "/usr/bin:/bin",
         CODEX_HOME: join(root, ".codex"),
       },
       build: embeddedBuild,
@@ -111,7 +114,8 @@ it("imports main-era live rows only after the opaque runner identity has migrate
     reconcileState: false,
     superviseRunners: {
       command: [
-        "bun",
+        process.env.BUN_BINARY ??
+          execFileSync("/usr/bin/which", ["bun"], { encoding: "utf8" }).trim(),
         fileURLToPath(
           new URL("../fixtures/public-runner-entry.ts", import.meta.url)
         ),
