@@ -1,3 +1,8 @@
+import {
+  sessionSetting,
+  hostEvent,
+  SESSION_EVENTS_VERSION,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -91,7 +96,13 @@ export async function replay(
 ) {
   const messages = await exchange(
     channel,
-    { type: "hello", fromSeq, journalId, replayComplete: true },
+    {
+      type: "hello",
+      events: { version: SESSION_EVENTS_VERSION },
+      fromSeq,
+      journalId,
+      replayComplete: true,
+    },
     (message) => message.type === "replay_complete"
   );
   const [welcome, ...frames] = messages;
@@ -101,6 +112,10 @@ export async function replay(
     !welcome.replayCompleteSupported
   )
     throw new Error("Expected a host welcome with replay completion support.");
+  if (welcome.session.eventsVersion !== SESSION_EVENTS_VERSION)
+    throw new Error("Expected current session events version.");
+  if (!welcome.settings.every((setting) => sessionSetting.check(setting)))
+    throw new Error("Session settings are not typed.");
   if (welcome.sessionProtocolVersion !== 2)
     throw new Error("Expected current strict host session protocol v2.");
   if (journalId !== undefined && welcome.journalId !== journalId)
@@ -119,11 +134,25 @@ function checkPositions(
   fromSeq: number,
   journalId: string
 ) {
-  for (const [index, entry] of events.entries())
+  for (const [index, entry] of events.entries()) {
+    if (entry.v !== SESSION_EVENTS_VERSION || !hostEvent.check(entry.event))
+      throw new Error("Session event did not validate.");
+    const check = (value: unknown): void => {
+      if (!value || typeof value !== "object") return;
+      for (const [key, child] of Object.entries(value)) {
+        if (["sessionUpdate", "_meta", "configOptions"].includes(key))
+          throw new Error(
+            `Raw engine field ${key} crossed the event boundary.`
+          );
+        check(child);
+      }
+    };
+    check(entry.event);
     if (entry.seq !== fromSeq + index + 1 || entry.journalId !== journalId)
       throw new Error(
         `Unexpected journal entry ${entry.seq} after cursor ${fromSeq + index}.`
       );
+  }
 }
 
 export async function promptSession(
@@ -170,7 +199,7 @@ export async function promptSession(
       throw new Error(
         `The turn did not finish successfully: ${JSON.stringify(settled)}`
       );
-    return { events, journalId, fromSeq: welcome.journalSeq };
+    return { welcome, events, journalId, fromSeq: welcome.journalSeq };
   } finally {
     channel.close();
   }
@@ -211,22 +240,10 @@ async function attachReady(runner: Runner, session: SessionHandle) {
 export function turnText(events: readonly JournalEvent[]): string {
   return events
     .map(({ event }) => {
-      if (event.type !== "update") return "";
-      const update = event.update;
-      if (
-        !update ||
-        typeof update !== "object" ||
-        Array.isArray(update) ||
-        update.sessionUpdate !== "agent_message_chunk"
-      )
-        return "";
-      const { content } = update;
-      return content &&
-        typeof content === "object" &&
-        !Array.isArray(content) &&
-        content.type === "text" &&
-        typeof content.text === "string"
-        ? content.text
+      return event.type === "message_chunk" &&
+        event.stream === "assistant" &&
+        event.part.type === "text"
+        ? event.part.text
         : "";
     })
     .join("");

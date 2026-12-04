@@ -54,6 +54,7 @@ function fixture(socketUrlAppId = "A1") {
     queueMicrotask(() =>
       socket.onmessage?.({
         data: JSON.stringify({
+          events: { version: 1 },
           type: "hello",
           connection_info: { app_id: "A1" },
           num_connections: 1,
@@ -715,7 +716,11 @@ it("candidate validation failure leaves a connected installation healthy", async
   await f.app.validate(credentials);
   await f.app.enable("C1", "http://lan");
   f.socket.onmessage!({
-    data: JSON.stringify({ type: "hello", connection_info: { app_id: "A1" } }),
+    data: JSON.stringify({
+      events: { version: 1 },
+      type: "hello",
+      connection_info: { app_id: "A1" },
+    }),
   } as MessageEvent);
   f.transport.mockResolvedValueOnce(
     Response.json({ ok: false, error: "invalid_auth" })
@@ -1066,6 +1071,7 @@ it("uses authenticated hello identity when the connection URL app_id is opaque",
   await f.app.enable("C1", "http://lan");
   f.socket.onmessage!({
     data: JSON.stringify({
+      events: { version: 1 },
       type: "hello",
       connection_info: { app_id: "A1" },
       num_connections: 1,
@@ -1092,6 +1098,7 @@ it("refuses callbacks when canonical socket identity changes", async () => {
   f.app.setInboundHandler(handler);
   f.socket.onmessage!({
     data: JSON.stringify({
+      events: { version: 1 },
       type: "hello",
       connection_info: { app_id: "AOTHER" },
     }),

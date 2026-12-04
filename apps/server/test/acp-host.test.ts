@@ -161,17 +161,17 @@ async function expectEcho(
       .some(
         ({ agentId: id, event }) =>
           id === agentId &&
-          event.type === "update" &&
-          event.update.sessionUpdate === "agent_message_chunk" &&
-          event.update.content.type === "text" &&
-          event.update.content.text.includes(text)
+          event.type === "message_chunk" &&
+          event.stream === "assistant" &&
+          event.part.type === "text" &&
+          event.part.text.includes(text)
       )
   );
 }
 
-const until = async (check: () => boolean, ms = 10_000) => {
+const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
   const deadline = Date.now() + ms;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -299,8 +299,7 @@ describe("agent host", () => {
       expect(session.sessionId).toMatch(/^fake_opencode_/);
       await until(() =>
         seen.some(
-          ({ event }) =>
-            event.type === "config" && event.catalogSource === "engine"
+          ({ event }) => event.type === "settings" && event.source === "engine"
         )
       );
     } finally {
@@ -383,7 +382,7 @@ describe("agent host", () => {
       await until(() =>
         seen.some(
           ({ event }) =>
-            event.type === "config" && event.catalogSource === "override"
+            event.type === "settings" && event.source === "override"
         )
       );
     } finally {
@@ -416,13 +415,13 @@ describe("agent host", () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: "model",
-            currentValue: "fixture-default",
+            current: "fixture-default",
           }),
           expect.objectContaining({
             id: "thought_level",
-            currentValue: "high",
+            current: "high",
           }),
-          expect.objectContaining({ id: "mode", currentValue: "default" }),
+          expect.objectContaining({ id: "mode", current: "default" }),
         ])
       );
       await expectEcho(runtime, seen, id, "after settings changed");
@@ -455,10 +454,10 @@ describe("agent host", () => {
       if (event.state === "settled" && finalTurnStarted) resolveFinalTurn();
     });
     const text = (event: DriverEvent) =>
-      event.type === "update" &&
-      event.update.sessionUpdate === "agent_message_chunk" &&
-      event.update.content.type === "text"
-        ? event.update.content.text
+      event.type === "message_chunk" &&
+      event.stream === "assistant" &&
+      event.part.type === "text"
+        ? event.part.text
         : "";
     try {
       await runtime.launch({
@@ -816,11 +815,8 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       } finally {
         rmSync(broken, { force: true });
       }
-      // The host exits before residual enumeration fails, but its socket-close event
-      // can still be queued on the controller when the rejected stop reply arrives.
-      await expect
-        .poll(() => runtime.isAlive(target), { timeout: 5_000 })
-        .toBe(false);
+      // The runner may shut down this binding before residual enumeration fails.
+      await until(async () => !(await runtime.isAlive(target)));
       expect(await runtime.isAlive(peer)).toBe(true);
       await expectEcho(
         runtime,
@@ -862,8 +858,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       await until(() =>
         seen.some(
           ({ event }) =>
-            event.type === "update" &&
-            event.update.sessionUpdate === "agent_message_chunk"
+            event.type === "message_chunk" && event.stream === "assistant"
         )
       );
       const urgent = runtime.prompt(
@@ -936,10 +931,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       await cancelled.settled;
       expect(runtime.getPermissions(id).requests).toEqual([]);
       const results = seen.flatMap(({ event }) =>
-        event.type === "update" &&
-        event.update.sessionUpdate === "agent_message_chunk" &&
-        event.update.content.type === "text"
-          ? [event.update.content.text]
+        event.type === "message_chunk" &&
+        event.stream === "assistant" &&
+        event.part.type === "text"
+          ? [event.part.text]
           : []
       );
       expect(results).toContain("Permission result: once");
@@ -980,10 +975,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
           );
           const answer = seen
             .flatMap(({ event }) =>
-              event.type === "update" &&
-              event.update.sessionUpdate === "agent_message_chunk" &&
-              event.update.content.type === "text"
-                ? [event.update.content.text]
+              event.type === "message_chunk" &&
+              event.stream === "assistant" &&
+              event.part.type === "text"
+                ? [event.part.text]
                 : []
             )
             .join("");
@@ -1029,10 +1024,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       );
       const answer = seen
         .flatMap(({ event }) =>
-          event.type === "update" &&
-          event.update.sessionUpdate === "agent_message_chunk" &&
-          event.update.content.type === "text"
-            ? [event.update.content.text]
+          event.type === "message_chunk" &&
+          event.stream === "assistant" &&
+          event.part.type === "text"
+            ? [event.part.text]
             : []
         )
         .join("");
@@ -1085,13 +1080,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const text = first.seen
       .map((s) => s.event)
       .filter(
-        (e): e is Extract<DriverEvent, { type: "update" }> =>
-          e.type === "update" &&
-          e.update.sessionUpdate === "agent_message_chunk"
+        (e): e is Extract<DriverEvent, { type: "message_chunk" }> =>
+          e.type === "message_chunk" && e.stream === "assistant"
       )
-      .map((e) =>
-        e.update.content.type === "text" ? e.update.content.text : ""
-      )
+      .map((e) => (e.part.type === "text" ? e.part.text : ""))
       .join("");
     expect(text).toBe("You said: hello there");
     const lastSeq = Math.max(...first.seen.map((s) => s.seq));
@@ -1267,10 +1259,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         parent.seen.some(
           ({ agentId, event }) =>
             agentId === parentId &&
-            event.type === "update" &&
-            event.update.sessionUpdate === "agent_message_chunk" &&
-            event.update.content.type === "text" &&
-            event.update.content.text.includes("Checkout marker native-handoff")
+            event.type === "message_chunk" &&
+            event.stream === "assistant" &&
+            event.part.type === "text" &&
+            event.part.text.includes("Checkout marker native-handoff")
         )
       );
     } finally {
@@ -1337,7 +1329,12 @@ mock.module("node:fs/promises", () => ({
       socket.on("data", (chunk) => messages.push(...decode(chunk)));
       await once(socket, "connect");
       socket.write(
-        encodeMessage({ type: "hello", fromSeq: 0, replayComplete: true })
+        encodeMessage({
+          events: { version: 1 },
+          type: "hello",
+          fromSeq: 0,
+          replayComplete: true,
+        })
       );
       await until(() => messages.some((m) => m.type === "replay_complete"));
 
@@ -1405,7 +1402,12 @@ mock.module("node:fs/promises", () => ({
       writeFileSync(release, "");
       await until(() => existsSync(started), 5000);
       socket.write(
-        encodeMessage({ type: "hello", fromSeq: 0, replayComplete: true })
+        encodeMessage({
+          events: { version: 1 },
+          type: "hello",
+          fromSeq: 0,
+          replayComplete: true,
+        })
       );
       await until(() => messages.some((m) => m.type === "replay_complete"));
       expect(
@@ -1451,7 +1453,9 @@ mock.module("node:fs/promises", () => ({
         const decode = ndjsonDecoder<HostMessage>();
         socket.on("data", (chunk) => messages.push(...decode(chunk)));
         await once(socket, "connect");
-        socket.write(encodeMessage({ type: "hello", fromSeq: 0 }));
+        socket.write(
+          encodeMessage({ events: { version: 1 }, type: "hello", fromSeq: 0 })
+        );
         await until(() =>
           messages.some((m) => m.type === "welcome" && m.running)
         );
@@ -1506,7 +1510,9 @@ mock.module("node:fs/promises", () => ({
       const decode = ndjsonDecoder<HostMessage>();
       socket.on("data", (chunk) => messages.push(...decode(chunk)));
       await once(socket, "connect");
-      socket.write(encodeMessage({ type: "hello", fromSeq: 0 }));
+      socket.write(
+        encodeMessage({ events: { version: 1 }, type: "hello", fromSeq: 0 })
+      );
       await until(() =>
         messages.some(
           (message) => message.type === "welcome" && message.running
@@ -1530,7 +1536,9 @@ mock.module("node:fs/promises", () => ({
       passive.end();
       await once(passive, "close");
 
-      first.socket.write(encodeMessage({ type: "hello", fromSeq: 0 }));
+      first.socket.write(
+        encodeMessage({ events: { version: 1 }, type: "hello", fromSeq: 0 })
+      );
       await until(
         () => first.messages.filter((m) => m.type === "welcome").length === 2
       );
@@ -1580,7 +1588,7 @@ mock.module("node:fs/promises", () => ({
       await once(socket, "connect");
       const send = (...commands: ClientMessage[]) =>
         socket.write(commands.map(encodeMessage).join(""));
-      send({ type: "hello", fromSeq: 0 });
+      send({ events: { version: 1 }, type: "hello", fromSeq: 0 });
       await until(() =>
         messages.some(
           (m) =>
@@ -1707,7 +1715,7 @@ mock.module("node:fs/promises", () => ({
             m.type === "event" &&
             m.event.type === "turn" &&
             m.event.state === "started" &&
-            m.event.source?.source === "engine"
+            m.event.origin === "engine"
         )
       );
       await a.shutdown("before-self-turn", false);
@@ -2311,7 +2319,12 @@ mock.module("node:fs/promises", () => ({
       socket.on("data", (chunk) => messages.push(...decode(chunk)));
       await once(socket, "connect");
       socket.write(
-        encodeMessage({ type: "hello", fromSeq: 0, replayComplete: true })
+        encodeMessage({
+          events: { version: 1 },
+          type: "hello",
+          fromSeq: 0,
+          replayComplete: true,
+        })
       );
       await until(() =>
         messages.some((message) => message.type === "replay_complete")
@@ -2434,24 +2447,22 @@ mock.module("node:fs/promises", () => ({
     const model = () =>
       first.runtime.getConfigOptions(id)?.find((o) => o.id === "model");
     await until(() => model() !== undefined);
-    expect(model()?.currentValue).toBe("default-model");
+    expect(model()?.current).toBe("default-model");
 
     const options = await first.runtime.setConfigOption(
       id,
       "model",
       "other-model"
     );
-    expect(options.find((o) => o.id === "model")?.currentValue).toBe(
-      "other-model"
-    );
-    expect(model()?.currentValue).toBe("other-model");
+    expect(options.find((o) => o.id === "model")?.current).toBe("other-model");
+    expect(model()?.current).toBe("other-model");
     // The engine's config event follows, so the server records the model.
     await until(() =>
       first.seen.some(
         (s) =>
-          s.event.type === "config" &&
-          s.event.options.some(
-            (o) => o.id === "model" && o.currentValue === "other-model"
+          s.event.type === "settings" &&
+          s.event.settings.some(
+            (o) => o.id === "model" && o.current === "other-model"
           )
       )
     );
@@ -2463,7 +2474,7 @@ mock.module("node:fs/promises", () => ({
     expect(await second.runtime.attach(id)).toBe(true);
     expect(
       second.runtime.getConfigOptions(id)?.find((o) => o.id === "model")
-        ?.currentValue
+        ?.current
     ).toBe("other-model");
 
     await second.runtime.stop(id, false);
@@ -2473,7 +2484,20 @@ mock.module("node:fs/promises", () => ({
     const id = "agt_reset";
     const stateDir = path.join(stateRoot, id);
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(path.join(stateDir, "journal.jsonl"), "");
+    writeFileSync(
+      path.join(stateDir, "journal.jsonl"),
+      JSON.stringify({
+        seq: 80,
+        journalId: "previous-journal",
+        event: {
+          type: "update",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "obsolete-journal-output" },
+          },
+        },
+      }) + "\n"
+    );
     writeFileSync(path.join(stateDir, "journal.id"), "previous-journal\n");
     const { runtime, seen, synced } = runtimeWith(
       stateRoot,
@@ -2484,6 +2508,11 @@ mock.module("node:fs/promises", () => ({
     expect(
       readFileSync(path.join(stateDir, "journal.id"), "utf8").trim()
     ).not.toBe("previous-journal");
+    expect(
+      seen.some(({ event }) =>
+        JSON.stringify(event).includes("obsolete-journal-output")
+      )
+    ).toBe(false);
     const turn = runtime.prompt(id, "can you hear me?");
     await Promise.race([
       turn.accepted,

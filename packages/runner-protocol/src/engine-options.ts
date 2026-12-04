@@ -1,28 +1,6 @@
 import type { EngineChoice } from "./engine-management.js";
 
-/** Only the option fields consumed by the pure catalog parsers. */
-export type EngineConfigOption = {
-  id: string;
-  category?: string | null;
-} & (
-  | { type: "boolean" }
-  | {
-      type: "select";
-      currentValue: string;
-      options: Array<
-        | { value: string; name: string; description?: string | null }
-        | {
-            group: string;
-            name: string;
-            options: Array<{
-              value: string;
-              name: string;
-              description?: string | null;
-            }>;
-          }
-      >;
-    }
-);
+import type { SessionSetting } from "./contract/session-events.js";
 
 export type EngineModelChoice = {
   id: string;
@@ -56,12 +34,10 @@ function modelLabel(value: string, name: string): string {
  * category; either counts, and the first match wins.
  */
 export function modelOptionOf(
-  options: readonly EngineConfigOption[]
+  options: readonly SessionSetting[]
 ): EngineModelReport | null {
-  const option = options.find(
-    (o) => o.type === "select" && (o.id === "model" || o.category === "model")
-  );
-  if (!option || option.type !== "select") return null;
+  const option = options.find((o) => o.kind === "select" && o.role === "model");
+  if (!option || option.kind !== "select") return null;
   const choices: EngineModelChoice[] = [];
   const add = (o: { value: string; name: string }, group?: string) => {
     // The picker has its own "Default" (no override); the engine's entry
@@ -76,29 +52,22 @@ export function modelOptionOf(
         : name;
     choices.push({ id: o.value, label });
   };
-  for (const entry of option.options) {
-    if ("group" in entry) entry.options.forEach((o) => add(o, entry.name));
-    else add(entry);
-  }
-  const current = String(option.currentValue);
+  for (const entry of option.choices) add(entry, entry.group);
+  const current = option.current;
   return { current, choices };
 }
 
-export function engineEffortOption(options: readonly EngineConfigOption[]) {
+export function engineEffortOption(options: readonly SessionSetting[]) {
   const effortOption = options.find(
-    (o) =>
-      o.type === "select" &&
-      (o.category === "thought_level" ||
-        /effort|reasoning|thinking/i.test(o.id))
+    (o) => o.kind === "select" && o.role === "effort"
   );
-  return effortOption?.type === "select"
-    ? effortOption.options
-        .flatMap((entry) => ("options" in entry ? entry.options : [entry]))
-        .filter((choice) => choice.value !== "default")
-        .map((choice) => ({
-          value: choice.value,
-          name: choice.name,
-          ...(choice.description ? { description: choice.description } : {}),
+  return effortOption?.kind === "select"
+    ? effortOption.choices
+        .filter((c) => c.value !== "default")
+        .map(({ value, name, description }) => ({
+          value,
+          name,
+          ...(description ? { description } : {}),
         }))
     : [];
 }

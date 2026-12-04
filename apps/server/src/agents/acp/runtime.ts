@@ -21,9 +21,9 @@ import { defaultRunnerId, placementForRunner } from "../../runners/host.js";
 
 import type { FastifyBaseLogger } from "fastify";
 import type {
-  AvailableCommand,
-  SessionConfigOption,
-} from "@agentclientprotocol/sdk";
+  SessionCommand,
+  SessionSetting,
+} from "@dispatch/runner-protocol/contract";
 
 import type { AppConfig } from "../../config.js";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
@@ -89,7 +89,8 @@ export function hostReconnectDisposition(
     return "gone";
   if (isSessionUnavailable(error)) return "retry";
   if (error instanceof RunnerCallError) {
-    if (error.code === "host_gone") return "gone";
+    if (error.code === "host_gone" || error.code === "host_replaced")
+      return "gone";
   }
   return undefined;
 }
@@ -156,10 +157,10 @@ type Live = {
   /** The runner connection the host's newest channel was opened over. */
   channelEpoch?: number;
   client: HostSessionClient;
-  commands: AvailableCommand[];
+  commands: SessionCommand[];
   sessionIdentity?: import("@dispatch/runner-protocol/contract").SessionIdentity;
   warnedUntestedAdapter?: string;
-  configOptions: SessionConfigOption[];
+  configOptions: SessionSetting[];
   /** Serializes submission/acceptance, not the lifetime of a turn. */
   pumping: boolean;
   /** Prompts not yet sent, oldest first. */
@@ -443,6 +444,7 @@ export type AcpRuntimeDeps = {
  */
 export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   const { config, logger } = deps;
+  const replacedHosts = new Set<string>();
   // Assigned below; launch() refers back to it to tear down a failed host.
   let runtime: AgentRuntime;
   const live = new Map<string, Live>();
@@ -992,13 +994,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         void pump(agentId, entry);
       }
     }
-    if (
-      event.type === "update" &&
-      event.update.sessionUpdate === "available_commands_update"
-    ) {
-      entry.commands = event.update.availableCommands ?? [];
+    if (event.type === "commands") {
+      entry.commands = event.commands ?? [];
     }
-    if (event.type === "config") entry.configOptions = event.options;
+    if (event.type === "settings") entry.configOptions = event.settings;
     if (event.type === "exit") {
       entry.turnOpen = false;
       if (!preserving(entry))
@@ -1182,7 +1181,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         entry.turnBlockIds = new Set(sourceBlockIds(welcome.turn?.source));
         entry.conversation = welcome.turn?.source?.conversation;
         entry.commands = welcome.commands;
-        if (welcome.configOptions) entry.configOptions = welcome.configOptions;
+        if (welcome.settings) entry.configOptions = welcome.settings;
         // Input held before negotiation can flow under this host's policy now.
         void pump(agentId, entry);
       },
@@ -1827,6 +1826,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       }
     },
 
+    takeHostReplacement(agentId) {
+      const replaced = replacedHosts.has(agentId);
+      replacedHosts.delete(agentId);
+      return replaced;
+    },
     async attach(agentId) {
       if (connecting.has(agentId)) {
         try {
@@ -1846,6 +1850,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         await connect(agentId, ATTACH_TIMEOUT_MS);
         return true;
       } catch (err) {
+        if (err instanceof RunnerCallError && err.code === "host_replaced")
+          replacedHosts.add(agentId);
         logger.warn({ err, agentId }, "could not attach to the agent host");
         return false;
       }

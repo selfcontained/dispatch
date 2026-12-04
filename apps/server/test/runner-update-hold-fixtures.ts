@@ -44,13 +44,18 @@ export async function scriptedHost(
   const steers: string[] = [];
   const prompts: { text: string; images?: unknown }[] = [];
   let seq = 0;
-  const event = (e: unknown): HostMessage =>
-    ({
+  const journal: HostMessage[] = [];
+  const event = (e: unknown): HostMessage => {
+    const entry = {
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
       event: e,
-    }) as HostMessage;
+    } as HostMessage;
+    journal.push(entry);
+    return entry;
+  };
   const server = net.createServer((socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
@@ -60,7 +65,15 @@ export async function scriptedHost(
         if (message.type === "hello") {
           socket.write(
             encodeMessage({
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              settings: [],
               type: "welcome",
+              sessionProtocolVersion: 2,
+              replayCompleteSupported: true,
               agentId,
               engine: "claude",
               sessionId: "sess",
@@ -73,6 +86,9 @@ export async function scriptedHost(
               ...(message.replayComplete && { journalId: "journal" }),
             } satisfies HostMessage)
           );
+          for (const entry of journal)
+            if (entry.type === "event" && entry.seq > message.fromSeq)
+              socket.write(encodeMessage(entry));
           if (message.replayComplete)
             socket.write(encodeMessage({ type: "replay_complete" }));
         } else if (message.type === "steer") {
@@ -88,7 +104,14 @@ export async function scriptedHost(
           prompts.push({ text: message.text, images: message.images });
           socket.write(
             [
-              event({ type: "turn", agentId, state: "started" }),
+              event({
+                origin: "prompt",
+                type: "turn",
+                agentId,
+                state: "started",
+                text: message.text,
+                ...(message.source ? { source: message.source } : {}),
+              }),
               { type: "prompt_accepted", id: message.id } satisfies HostMessage,
               event({ type: "turn", agentId, state: "settled" }),
             ]
@@ -114,7 +137,18 @@ export async function scriptedHost(
     socket: hostFile(dir, "socket"),
     turn(state: "started" | "settled", source?: unknown) {
       const message = encodeMessage(
-        event({ type: "turn", agentId, state, source })
+        event(
+          state === "started"
+            ? {
+                type: "turn",
+                agentId,
+                state,
+                origin: "prompt",
+                text: "fixture",
+                ...(source ? { source } : {}),
+              }
+            : { type: "turn", agentId, state, stopReason: "end_turn" }
+        )
       );
       for (const socket of sockets) socket.write(message);
     },

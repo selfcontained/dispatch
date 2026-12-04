@@ -11,26 +11,20 @@ async function applyStrictLaunchEffort(
   if (effort == null) return;
   const option = driver
     .getConfigOptions(agentId)
-    ?.find(
-      (item) =>
-        item.category === "thought_level" ||
-        /effort|reasoning|thinking/i.test(item.id)
-    );
-  if (!option || option.type !== "select") {
+    ?.find((item) => item.role === "effort");
+  if (!option || option.kind !== "select") {
     throw new Error(
       `${engine} does not expose effort for this model. Leave effort at Default.`
     );
   }
-  const values = option.options.flatMap((item) =>
-    "options" in item ? item.options.map((entry) => entry.value) : [item.value]
-  );
+  const values = option.choices.map((item) => item.value);
   if (!values.includes(effort)) {
     throw new Error(
       `${engine} does not support effort "${effort}" for this model. Choose ${values.join(", ") || "another model"}.`
     );
   }
   const result = await driver.setConfigOption(agentId, option.id, effort);
-  if (result.find((item) => item.id === option.id)?.currentValue !== effort) {
+  if (result.find((item) => item.id === option.id)?.current !== effort) {
     throw new Error(
       `${engine} did not apply effort "${effort}". Choose a supported model and effort.`
     );

@@ -251,6 +251,7 @@ describe("answerer binding", () => {
       queueMicrotask(() =>
         socket.onmessage?.({
           data: JSON.stringify({
+            events: { version: 1 },
             type: "hello",
             connection_info: { app_id: "A1" },
             num_connections: 1,

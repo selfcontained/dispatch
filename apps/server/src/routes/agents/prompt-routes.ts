@@ -49,7 +49,7 @@ export async function registerAgentPromptRoutes(
       commands: (deps.agentManager.getCommands(id) ?? []).map((command) => ({
         name: command.name,
         description: command.description,
-        ...(command.input?.hint ? { inputHint: command.input.hint } : {}),
+        ...(command.inputHint ? { inputHint: command.inputHint } : {}),
       })),
     };
   });

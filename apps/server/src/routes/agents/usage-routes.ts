@@ -63,9 +63,9 @@ export async function registerAgentUsageRoutes(
     const option = deps.agentManager
       .getConfigOptions(id)
       ?.find((candidate) => candidate.id === configId);
-    if (option && (option.id === "model" || option.category === "model")) {
+    if (option && option.role === "model") {
       try {
-        assertModelSelectable(agent.type, value, String(option.currentValue));
+        assertModelSelectable(agent.type, value, String(option.current));
       } catch (error) {
         return reply.code(400).send({ error: errorMessage(error) });
       }

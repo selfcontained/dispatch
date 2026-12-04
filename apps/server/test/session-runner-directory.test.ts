@@ -187,7 +187,20 @@ it.each([controllerPlacement(), placementForRunner("r1")])(
     const directory = sessionRunnerDirectory(
       {
         child: () => ({ openStream: open }) as never,
-        remote: { available: () => true, openStream: open } as never,
+        remote: {
+          available: () => true,
+          openStream: open,
+          runnerDescriptions: () => [
+            {
+              runnerId: "r1",
+              displayName: "Fixture",
+              build: { version: "fixture" },
+              protocol: 1,
+              engines: [],
+              capabilities: { sessionEvents: { version: 1, adapters: {} } },
+            },
+          ],
+        } as never,
       },
       watch
     );
@@ -200,9 +213,16 @@ it.each([controllerPlacement(), placementForRunner("r1")])(
         channel.once("data", (chunk) => resolve(chunk.toString()))
       );
       raw.write(
-        JSON.stringify({ type: "welcome", sessionId: "engine" }) + "\n"
+        JSON.stringify({
+          session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+          commands: [],
+          settings: [],
+          type: "welcome",
+          sessionId: "engine",
+        }) + "\n"
       );
       expect(JSON.parse(await received)).toMatchObject({
+        session: { eventsVersion: 1, adapter: null, engineProtocol: null },
         type: "welcome",
         agentId: "agt_session",
         sessionId: "engine",
@@ -212,3 +232,29 @@ it.each([controllerPlacement(), placementForRunner("r1")])(
     }
   }
 );
+
+it("refuses only the session attach of an outdated enrolled runner", async () => {
+  const openStream = vi.fn();
+  const remote = {
+    available: () => true,
+    openStream,
+    runnerDescriptions: () => [
+      {
+        runnerId: "r1",
+        displayName: "Old fixture",
+        build: { version: "old" },
+        protocol: 1,
+        engines: [],
+        capabilities: {},
+      },
+    ],
+  };
+  const runner = sessionRunnerDirectory({ remote: remote as never }, watch).for(
+    placementForRunner("r1")
+  );
+  await expect(sessionHostChannel(runner, "agt_session")).rejects.toMatchObject(
+    { code: "unsupported", message: "Update this runner to open its sessions." }
+  );
+  expect(runner.connection.state).toBe("ready");
+  expect(openStream).not.toHaveBeenCalled();
+});

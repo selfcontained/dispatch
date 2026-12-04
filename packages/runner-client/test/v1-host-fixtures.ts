@@ -18,20 +18,27 @@ const permission = {
     { optionId: "reject", name: "Reject", kind: "reject_once" },
   ],
 };
-const configOptions = [
+const settings = [
   {
     id: "model",
     name: "Model",
-    type: "select",
-    currentValue: "opus",
-    options: [{ value: "opus", name: "Opus" }],
+    kind: "select",
+    role: "model",
+    current: "opus",
+    choices: [{ value: "opus", name: "Opus" }],
   },
 ];
 
 export const clientFrames: Record<string, unknown>[] = [
-  { type: "hello", fromSeq: 0 },
-  { type: "hello", fromSeq: 12, journalId, replayComplete: true },
-  { type: "hello", fromSeq: 0, journalId: null },
+  { events: { version: 1 }, type: "hello", fromSeq: 0 },
+  {
+    events: { version: 1 },
+    type: "hello",
+    fromSeq: 12,
+    journalId,
+    replayComplete: true,
+  },
+  { events: { version: 1 }, type: "hello", fromSeq: 0, journalId: null },
   { type: "prompt", id: "p-1", text: "hi" },
   {
     type: "prompt",
@@ -63,6 +70,7 @@ const event = (
   e: Record<string, unknown>,
   withJournal = true
 ) => ({
+  v: 1,
   type: "event",
   seq,
   at,
@@ -73,6 +81,9 @@ const event = (
 export const hostFrames: Record<string, unknown>[] = [
   // A runtime test's minimal welcome, and the host's full one.
   {
+    session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+    commands: [],
+    settings: [],
     type: "welcome",
     agentId,
     engine: "claude",
@@ -83,6 +94,7 @@ export const hostFrames: Record<string, unknown>[] = [
     journalSeq: 0,
   },
   {
+    session: { eventsVersion: 1, adapter: null, engineProtocol: null },
     type: "welcome",
     hostInstanceId: "host-1",
     hostBuild: { version: "1.2.3", revision: null },
@@ -101,10 +113,11 @@ export const hostFrames: Record<string, unknown>[] = [
     journalSeq: 9,
     journalId,
     commands: [{ name: "review", description: "Review", input: null }],
-    configOptions,
+    settings,
     permissions: [permission],
   },
   event(1, {
+    origin: "prompt",
     type: "turn",
     state: "started",
     text: "hi",
@@ -113,16 +126,14 @@ export const hostFrames: Record<string, unknown>[] = [
     sessionId: "sess",
   }),
   event(2, {
-    type: "update",
-    update: {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "hello" },
-    },
+    type: "message_chunk",
+    stream: "assistant",
+    part: { type: "text", text: "hello" },
   }),
   event(3, { type: "steered", text: "also", source, receiptId: "s-1", at }),
   event(4, { type: "prompt_delivered", receiptId: "p-1", source, at }),
   event(5, { type: "steering_picked_up", receiptId: "s-1", at }),
-  event(6, { type: "config", options: configOptions, catalogSource: "engine" }),
+  event(6, { type: "settings", settings, source: "engine" }),
   event(7, {
     type: "turn",
     state: "settled",
@@ -166,7 +177,7 @@ export const hostFrames: Record<string, unknown>[] = [
   },
   { type: "quiesce_result", id: "q-1", state: "idle" },
   { type: "quiesce_shutdown_result", id: "q-1", accepted: false },
-  { type: "config_set", id: "c-1", options: configOptions },
+  { type: "config_set", id: "c-1", settings },
   { type: "permissions", requests: [permission] },
   {
     type: "mcp_inventory_result",

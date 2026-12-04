@@ -8,7 +8,7 @@ import {
   modelChoicesForRunner,
 } from "../src/shared/agent-models.js";
 import { enrolledRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -45,18 +45,22 @@ const logger = {
 
 const modelOption = (
   currentValue: string,
-  options: SessionConfigOption extends infer T
-    ? T extends { type: "select" }
-      ? T["options"]
+  options: SessionSetting extends infer T
+    ? T extends { kind: "select" }
+      ? T["choices"]
       : never
     : never
-): SessionConfigOption => ({
+): SessionSetting => ({
   id: "model",
   name: "Model",
-  category: "model",
-  type: "select",
-  currentValue,
-  options,
+  kind: "select",
+  role: "model",
+  current: currentValue,
+  choices: options.flatMap((entry) =>
+    "options" in entry
+      ? entry.options.map((choice) => ({ ...choice, group: entry.name }))
+      : [entry]
+  ),
 });
 
 describe("modelOptionOf", () => {
@@ -66,10 +70,10 @@ describe("modelOptionOf", () => {
         {
           id: "mode",
           name: "Mode",
-          category: "mode",
-          type: "select",
-          currentValue: "code",
-          options: [{ value: "code", name: "Code" }],
+          kind: "select",
+          role: "mode",
+          current: "code",
+          choices: [{ value: "code", name: "Code" }],
         },
         modelOption("gpt-5.5", [
           { value: "gpt-5.5", name: "GPT-5.5" },
@@ -129,14 +133,14 @@ describe("modelOptionOf", () => {
     // codex-acp 1.12's createModelConfigOption, verbatim in shape: a flat
     // list whose names come from formatModelDisplayName, which drops the
     // leading "gpt-" ("gpt-5.6-sol" -> "5.6 Sol").
-    const published: SessionConfigOption = {
+    const published: SessionSetting = {
       id: "model",
       name: "Model",
       description: "Model Codex uses for the session",
-      category: "model",
-      type: "select",
-      currentValue: "gpt-6-astra",
-      options: [
+      kind: "select",
+      role: "model",
+      current: "gpt-6-astra",
+      choices: [
         { value: "gpt-6-astra", name: "6 Astra", description: "Flagship" },
         { value: "gpt-5.6-sol", name: "5.6 Sol", description: null },
         {
@@ -157,7 +161,13 @@ describe("modelOptionOf", () => {
     expect(modelOptionOf([])).toBeNull();
     expect(
       modelOptionOf([
-        { id: "model", name: "Model", type: "boolean", currentValue: true },
+        {
+          id: "model",
+          name: "Model",
+          kind: "boolean",
+          role: "model",
+          current: true,
+        },
       ])
     ).toBeNull();
   });
@@ -180,12 +190,13 @@ describe("recordEngineModels", () => {
         };
       }),
     };
-    const effort: SessionConfigOption = {
+    const effort: SessionSetting = {
       id: "effort",
       name: "Effort",
-      type: "select",
-      currentValue: "high",
-      options: [
+      kind: "select",
+      role: "effort",
+      current: "high",
+      choices: [
         {
           value: "high",
           name: "High",
@@ -421,7 +432,7 @@ describe("recordEngineModels", () => {
         applyEngineConfig(
           this: unknown,
           id: string,
-          options: SessionConfigOption[],
+          options: SessionSetting[],
           learn: boolean
         ): Promise<void>;
       }
@@ -504,7 +515,7 @@ describe("recordEngineModels", () => {
           applyEngineConfig(
             this: unknown,
             id: string,
-            options: SessionConfigOption[],
+            options: SessionSetting[],
             learn: boolean
           ): Promise<void>;
         }
@@ -688,13 +699,19 @@ describe("recordEngineModels", () => {
       { value: "a", name: "A" },
       { value: "b", name: "B" },
     ];
-    const effort = (values: string[]): SessionConfigOption => ({
+    const effort = (values: string[]): SessionSetting => ({
       id: "reasoning",
-      category: "thought_level",
-      type: "select",
       name: "Effort",
-      currentValue: values[0]!,
-      options: values.map((value) => ({ value, name: `Engine ${value}` })),
+      kind: "select",
+      role: "effort",
+      current: values[0]!,
+      choices: values
+        .map((value) => ({ value, name: `Engine ${value}` }))
+        .flatMap((entry) =>
+          "options" in entry
+            ? entry.options.map((choice) => ({ ...choice, group: entry.name }))
+            : [entry]
+        ),
     });
     await recordEngineModels(
       deps,
@@ -749,9 +766,10 @@ it("persists changed live effort and clears it when the model stops offering eff
     {
       id: "effort",
       name: "Effort",
-      type: "select",
-      currentValue: "low",
-      options: [{ value: "low", name: "Low" }],
+      kind: "select",
+      role: "effort",
+      current: "low",
+      choices: [{ value: "low", name: "Low" }],
     },
   ]);
   expect(pool.query).toHaveBeenLastCalledWith(

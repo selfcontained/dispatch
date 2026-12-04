@@ -32,9 +32,22 @@ describe("wire v1 session host frames", () => {
   );
 
   it("rejects frames outside the vocabulary", () => {
-    expect(hostMessage.check({ type: "welcome" })).toBe(false);
     expect(
-      hostMessage.check({ type: "event", seq: 1, at: "", event: { type: "x" } })
+      hostMessage.check({
+        session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+        commands: [],
+        settings: [],
+        type: "welcome",
+      })
+    ).toBe(false);
+    expect(
+      hostMessage.check({
+        v: 1,
+        type: "event",
+        seq: 1,
+        at: "",
+        event: { type: "x" },
+      })
     ).toBe(false);
     expect(clientMessage.check({ type: "prompt", id: "p" })).toBe(false);
   });

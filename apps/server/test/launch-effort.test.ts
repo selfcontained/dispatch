@@ -1,28 +1,35 @@
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
 import { applyLaunchEffort } from "../../../packages/runner/src/host/launch-effort.js";
 
-function driver(options: SessionConfigOption[] = []) {
+function driver(options: SessionSetting[] = []) {
   return {
     getConfigOptions: vi.fn(() => options),
     setConfigOption: vi.fn(
       async (_id: string, configId: string, value: string) =>
         options.map((option) =>
-          option.id === configId ? { ...option, currentValue: value } : option
+          option.id === configId ? { ...option, current: value } : option
         )
     ),
   };
 }
 
-const reasoning: SessionConfigOption = {
+const reasoning: SessionSetting = {
   id: "reasoning_effort",
   name: "Reasoning effort",
-  type: "select",
-  currentValue: "medium",
-  options: ["low", "medium", "high", "xhigh"].map((value) => ({
-    value,
-    name: value,
-  })),
+  kind: "select",
+  role: "effort",
+  current: "medium",
+  choices: ["low", "medium", "high", "xhigh"]
+    .map((value) => ({
+      value,
+      name: value,
+    }))
+    .flatMap((entry) =>
+      "options" in entry
+        ? entry.options.map((choice) => ({ ...choice, group: entry.name }))
+        : [entry]
+    ),
 };
 
 describe("launch effort", () => {

@@ -5,7 +5,7 @@ import { isNullableString, isRecord, isSequence } from "./validation.js";
 export type ReplayHello = {
   type: "hello";
   fromSeq: number;
-  events?: { version: number };
+  events: { version: number };
   journalId?: string | null;
   replayComplete?: boolean;
 };
@@ -29,6 +29,7 @@ export type HostWelcome = {
 };
 
 export type JournalEntry<Event> = {
+  v: number;
   seq: number;
   at: string;
   event: Event;
@@ -115,6 +116,8 @@ function isSessionCommand(value: unknown): value is SessionCommand {
   switch (value.type) {
     case "hello":
       return (
+        isRecord(value.events) &&
+        isSequence(value.events.version) &&
         isSequence(value.fromSeq) &&
         (value.journalId === undefined || isNullableString(value.journalId)) &&
         (value.replayComplete === undefined ||

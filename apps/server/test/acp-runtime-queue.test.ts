@@ -85,13 +85,18 @@ async function fastFailingHost(
   });
   let dropped = false;
   let seq = 0;
-  const event = (e: unknown): HostMessage =>
-    ({
+  const history: HostMessage[] = [];
+  const event = (e: unknown): HostMessage => {
+    const frame = {
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
       event: e,
-    }) as HostMessage;
+    } as HostMessage;
+    history.push(frame);
+    return frame;
+  };
   const server = net.createServer((socket) => {
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {
@@ -107,6 +112,14 @@ async function fastFailingHost(
             if (socket.destroyed) return;
             socket.write(
               encodeMessage({
+                sessionProtocolVersion: 2,
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                commands: [],
+                settings: [],
                 type: "welcome",
                 agentId,
                 engine: "claude",
@@ -115,9 +128,13 @@ async function fastFailingHost(
                 running: true,
                 turn: null,
                 journalSeq: seq,
-                ...(message.replayComplete && { journalId: "fixture-journal" }),
+                journalId: "fixture-journal",
               } satisfies HostMessage)
             );
+            const from = message.fromSeq > seq ? 0 : message.fromSeq;
+            for (const frame of history)
+              if (frame.type === "event" && frame.seq > from)
+                socket.write(encodeMessage(frame));
             if (message.replayComplete)
               socket.write(encodeMessage({ type: "replay_complete" }));
           }, options.welcomeDelayMs ?? 0);
@@ -126,6 +143,7 @@ async function fastFailingHost(
           socket.write(
             [
               event({
+                origin: "prompt",
                 type: "turn",
                 agentId,
                 state: "started",
@@ -160,7 +178,7 @@ async function fastFailingHost(
 
 describe("AcpRuntime prompt queue", () => {
   it.each([false, true])(
-    "queues input before a legacy welcome, preserving order (disconnect=%s)",
+    "queues input before the host welcome, preserving order (disconnect=%s)",
     async (dropFirstHello) => {
       const fixture = await fastFailingHost({
         welcomeDelayMs: 40,
@@ -189,7 +207,7 @@ describe("AcpRuntime prompt queue", () => {
     }
   );
 
-  it("reattaches to a still-running legacy host after replacing the server runtime", async () => {
+  it("reattaches to a still-running host after replacing the server runtime", async () => {
     const fixture = await fastFailingHost();
     const makeRuntime = () =>
       createAcpRuntime({
@@ -288,6 +306,7 @@ describe("AcpRuntime prompt queue", () => {
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -304,6 +323,14 @@ describe("AcpRuntime prompt queue", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -312,6 +339,7 @@ describe("AcpRuntime prompt queue", () => {
               running: true,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage);
           } else if (message.type === "prompt") {
             prompts.push(message.text);
@@ -319,6 +347,7 @@ describe("AcpRuntime prompt queue", () => {
               // The engine's own turn opened just before the prompt arrived.
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -330,6 +359,7 @@ describe("AcpRuntime prompt queue", () => {
             } else {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -394,6 +424,7 @@ describe("AcpRuntime user post priority", () => {
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -410,6 +441,14 @@ describe("AcpRuntime user post priority", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -418,6 +457,7 @@ describe("AcpRuntime user post priority", () => {
               running: true,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage);
           } else if (message.type === "prompt") {
             // The first is held unanswered; the test defers it below.
@@ -425,6 +465,7 @@ describe("AcpRuntime user post priority", () => {
             if (prompts.length > 1) {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -466,6 +507,7 @@ describe("AcpRuntime user post priority", () => {
     // The engine's own turn wins the race: the nudge goes back ahead of one.
     write(
       event({
+        origin: "prompt",
         type: "turn",
         agentId,
         state: "started",
@@ -500,8 +542,8 @@ describe("AcpRuntime user post priority", () => {
   });
 });
 
-describe("AcpRuntime legacy host replay", () => {
-  it("reconnects with sequence zero when an old host's journal is behind the stored cursor", async () => {
+describe("AcpRuntime journal reset", () => {
+  it("resets the stored cursor when the host journal is behind it", async () => {
     const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-legacy-"));
     const dir = path.join(stateRoot, agentId);
     mkdirSync(dir, { recursive: true });
@@ -509,10 +551,12 @@ describe("AcpRuntime legacy host replay", () => {
     const hellos: number[] = [];
     const entries: HostMessage[] = [
       {
+        v: 1,
         type: "event",
         seq: 1,
         at: new Date().toISOString(),
         event: {
+          origin: "prompt",
           type: "turn",
           agentId,
           state: "started",
@@ -520,6 +564,7 @@ describe("AcpRuntime legacy host replay", () => {
         },
       },
       {
+        v: 1,
         type: "event",
         seq: 2,
         at: new Date().toISOString(),
@@ -538,10 +583,18 @@ describe("AcpRuntime legacy host replay", () => {
           hellos.push(message.fromSeq);
           socket.write(
             encodeMessage({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
-              sessionId: "legacy",
+              sessionId: "session",
+              journalId: "fixture-journal",
               resumed: true,
               running: true,
               turn: null,
@@ -550,7 +603,10 @@ describe("AcpRuntime legacy host replay", () => {
             } satisfies HostMessage)
           );
           for (const entry of entries) {
-            if (entry.type === "event" && entry.seq > message.fromSeq) {
+            if (
+              entry.type === "event" &&
+              entry.seq > (message.fromSeq > 2 ? 0 : message.fromSeq)
+            ) {
               socket.write(encodeMessage(entry));
             }
           }
@@ -582,7 +638,7 @@ describe("AcpRuntime legacy host replay", () => {
     runtime.onEvent((_id, _event, seq) => seen.push(seq));
     expect(await runtime.attach(agentId)).toBe(true);
     await untilPrompts(seen, 2);
-    expect(hellos).toEqual([10, 0]);
+    expect(hellos).toEqual([Number.MAX_SAFE_INTEGER, 10]);
     expect(syncs).toEqual([true]);
     expect(seen).toEqual([1, 2]);
   });
@@ -634,6 +690,7 @@ async function heldTurnHost(
   let live: net.Socket | null = null;
   const event = (e: unknown): HostMessage =>
     ({
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
@@ -647,6 +704,14 @@ async function heldTurnHost(
         if (message.type === "hello") {
           socket.write(
             encodeMessage({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -657,6 +722,7 @@ async function heldTurnHost(
               interruptSupported: !!interrupt,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage)
           );
         } else if (message.type === "interrupt") {
@@ -717,6 +783,7 @@ async function heldTurnHost(
           socket.write(
             encodeMessage(
               event({
+                origin: "prompt",
                 type: "turn",
                 agentId,
                 state: "started",
@@ -753,10 +820,11 @@ async function heldTurnHost(
       live?.write(
         encodeMessage(
           event({
+            origin: "engine",
             type: "turn",
             agentId,
             state: "started",
-            source: { source: "engine", text: "engine turn" },
+            text: "engine turn",
           })
         )
       ),
@@ -2140,7 +2208,7 @@ describe("AcpRuntime explicit interruption", () => {
     host.disconnect();
     await expect(
       withinSeconds(urgent.accepted, "disconnected cancel")
-    ).rejects.toThrow("connection closed");
+    ).rejects.toThrow("execution is unknown");
     await urgent.settled;
     expect(host.prompts).toHaveLength(1);
   });

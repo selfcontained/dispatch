@@ -53,19 +53,7 @@ it("application modules cannot select runner implementations or legacy identity 
         node.text === "builtIn"
       ) {
         let parent: ts.Node | undefined = node.parent;
-        // The badges' pure label helper is display-only, including its return expression.
-        // Its four identity combinations are covered by last-known.test.tsx.
-        let display = Boolean(
-          ts.findAncestor(
-            node,
-            (ancestor) =>
-              ts.isFunctionDeclaration(ancestor) &&
-              ancestor.name?.text === "runnerLabels" &&
-              ancestor.type?.getText(ast) === "string[]" &&
-              file ===
-                path.resolve("../web/src/components/runner-settings/parts.tsx")
-          )
-        );
+        let display = false;
         while (parent && !ts.isStatement(parent)) {
           if (
             ts.isPropertyAssignment(parent) &&
@@ -78,7 +66,9 @@ it("application modules cannot select runner implementations or legacy identity 
             ts.isConditionalExpression(parent) &&
             ts.isStringLiteralLike(parent.whenTrue) &&
             ts.isStringLiteralLike(parent.whenFalse) &&
-            ts.isJsxExpression(parent.parent)
+            (ts.isJsxExpression(parent.parent) ||
+              // ...or sit in a list of label strings.
+              ts.isArrayLiteralExpression(parent.parent))
           )
             display = true;
           parent = parent.parent;

@@ -235,12 +235,26 @@ async function v1Host(socket: string, agentId: string) {
       while ((index = buffer.indexOf("\n")) >= 0) {
         const message = JSON.parse(buffer.slice(0, index));
         buffer = buffer.slice(index + 1);
-        received.push(message);
+        if (
+          message.type !== "hello" ||
+          message.fromSeq !== Number.MAX_SAFE_INTEGER
+        )
+          received.push(message);
         if (message.type === "hello")
           connection.write(
             [
               {
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                commands: [],
+                settings: [],
                 type: "welcome",
+                sessionProtocolVersion: 2,
+                engine: "claude",
+                resumed: false,
                 agentId,
                 sessionId: "s1",
                 running: true,
@@ -250,6 +264,7 @@ async function v1Host(socket: string, agentId: string) {
               "",
               "not json",
               {
+                v: 1,
                 type: "event",
                 seq: 1,
                 at: "now",
@@ -315,7 +330,12 @@ describe("the local runner's session family", () => {
     expect(info).toEqual({});
     const received = lines(channel, 4);
     channel.write(
-      JSON.stringify({ type: "hello", fromSeq: 0, journalId: null }) + "\n"
+      JSON.stringify({
+        events: { version: 1 },
+        type: "hello",
+        fromSeq: 0,
+        journalId: null,
+      }) + "\n"
     );
     const frames = await received;
     expect(frames.map((frame) => frame.type)).toEqual([
@@ -332,7 +352,7 @@ describe("the local runner's session family", () => {
     });
     // The client's frames reach the host as written.
     expect(host.received).toEqual([
-      { type: "hello", fromSeq: 0, journalId: null },
+      { events: { version: 1 }, type: "hello", fromSeq: 0, journalId: null },
     ]);
     // Closing the channel closes the host connection.
     channel.destroy();
@@ -387,7 +407,12 @@ describe("the local runner's session family", () => {
       context
     );
     const send = (frame: object) => channel.write(JSON.stringify(frame) + "\n");
-    send({ type: "hello", fromSeq: 0, journalId: null });
+    send({
+      events: { version: 1 },
+      type: "hello",
+      fromSeq: 0,
+      journalId: null,
+    });
     await until(() => host.received.length === 1);
     fence.frozen = true;
     send({ type: "prompt", id: "p1", text: "work" });
