@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { loadCodeowners, parseCodeowners } from "./helpers/codeowners.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
 import { ownerEvidence } from "./helpers/owned-checkout-fixture.js";
 
 it("pins main's FIFO owner map against ordinary and native checkout reads", async () => {
@@ -25,7 +25,7 @@ it("pins main's FIFO owner map against ordinary and native checkout reads", asyn
     await writeFifo(owners, content);
     expect(ownerEvidence(await main)).toEqual({ "fifo-owner": 1 });
     // Ordinary checkout.read rejects non-regular entries before reading them.
-    const ordinary = await checkoutWorkload
+    const ordinary = await checkoutOperations
       .run("checkout.read", {
         directory: root,
         request: {
@@ -37,7 +37,7 @@ it("pins main's FIFO owner map against ordinary and native checkout reads", asyn
       .then((reply) => (reply ? parseCodeowners(reply.data) : null))
       .catch(() => null);
     expect(ownerEvidence(ordinary)).toEqual({});
-    const native = checkoutWorkload.run("checkout.read", {
+    const native = checkoutOperations.run("checkout.read", {
       directory: root,
       request: {
         path: ".agents/owners.json",

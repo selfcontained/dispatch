@@ -20,7 +20,10 @@ const cases: [string, string[]][] = [
     "packages/runner-utils/src/shared/lib/error-message.ts",
     ["agent-runtime-owner"],
   ],
-  ["apps/server/test/helpers/child-recovery.ts", ["agent-runtime-owner"]],
+  [
+    "packages/runner-conformance/test/helpers/child-recovery-slice-g.ts",
+    ["agent-runtime-owner"],
+  ],
   [
     "packages/runner-utils/src/files/file-type.ts",
     ["agent-runtime-owner", "workspace-files-owner"],

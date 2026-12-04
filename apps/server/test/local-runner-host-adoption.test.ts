@@ -1,23 +1,10 @@
-/*
- * Local hosts tracked by the runner child, with real processes: a host the
- * app started (main's in-app launch code) is adopted from its records by a
- * child started after it; the child dies and restarts under an attached
- * host; the child stays down past the 25 s bound; a stale pid record; and
- * the app killed with hosts running. Each proof checks there is still one
- * host and that nothing was killed or rewritten that was not asked for.
- */
-import { execFileSync, spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+/** App recovery policy and queued delivery over the public lifecycle.
+ * Native legacy launch, PID ownership, SIGKILL and lifeline proofs live in
+ * runner-conformance/test/local-host-adoption-slice-g.test.ts. */
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   afterAll,
   afterEach,
@@ -29,17 +16,18 @@ import {
 } from "vitest";
 import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { mainLocalHosts } from "./helpers/main-local-hosts.js";
+import { publicHostFixture } from "./helpers/public-host-fixture.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
 import { createRunnerLifecycle } from "../src/runners/host.js";
 import { loadRunnerDirectory } from "./helpers/runner-host-public.js";
 import { SEEDED_RUNNER_IDENTITIES } from "./setup-runner-identity.js";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import {
-  startTestLocalRunner,
-  type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+  publicSessionRunnerFor,
+  stopPublicSessionRunners,
+} from "./helpers/public-session-runner.js";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
@@ -67,26 +55,6 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 15_000) => {
   }
 };
 
-const pidAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Processes whose command line ends like the host's for `dir`. */
-function hostProcesses(dir: string): number[] {
-  const out = execFileSync("/bin/ps", ["-axo", "pid=,args="], {
-    encoding: "utf8",
-  });
-  return out
-    .split("\n")
-    .filter((line) => line.trim().endsWith(`agent-host --state ${dir}`))
-    .map((line) => Number(line.trim().split(/\s+/)[0]));
-}
-
 let stateRoot: string;
 let cwd: string;
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -103,6 +71,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   for (const run of cleanups.splice(0).reverse()) await run();
+  await stopPublicSessionRunners();
 });
 
 afterAll(() => {
@@ -130,9 +99,9 @@ function launchFor(agentId: string): RuntimeLaunch {
   };
 }
 
-/** Start a host with main's in-app launch code, as an earlier app did. */
+/** Launch through the public host fixture before attaching an app client. */
 async function launchInApp(agentId: string) {
-  const local = mainLocalHosts(stateRoot);
+  const local = publicHostFixture(stateRoot);
   const { bins, cwd: dir, env, pathPrefix, ...launch } = launchFor(agentId);
   await local.requestSession(
     { kind: "launch", agentId, launch: { ...launch, agentId } as never },
@@ -143,19 +112,9 @@ async function launchInApp(agentId: string) {
       bins: { ...bins, adapter: { bin: fakeAgent } },
     }
   );
-  const pidFile = path.join(stateRoot, agentId, "host.pid");
-  // Legacy hosts open/truncate the pid file before writing it. Existence alone
-  // can expose an empty file (Number("") === 0) during a busy full-suite run.
-  await until(
-    () =>
-      existsSync(pidFile) &&
-      /^[1-9][0-9]*$/.test(readFileSync(pidFile, "utf8").trim())
-  );
-  const pid = Number(readFileSync(pidFile, "utf8"));
   cleanups.push(async () => {
     await local.requestSession({ kind: "stop", agentId, force: true });
   });
-  return pid;
 }
 
 async function removeRunnerRegistrations() {
@@ -176,7 +135,11 @@ async function removeRunnerRegistrations() {
   await loadRunnerDirectory({ query: async () => ({ rows: [] }) } as never);
 }
 
-function runtimeWith(child: () => TestLocalRunner["session"] | undefined) {
+function runtimeWith(
+  child: () =>
+    | ReturnType<typeof startPublicSessionRunner>["session"]
+    | undefined
+) {
   const seen: Seen[] = [];
   const runtime: AgentRuntime = createAcpRuntime({
     config: {
@@ -207,16 +170,15 @@ function echoed(seen: Seen[], agentId: string, text: string) {
   ).length;
 }
 
-function child(options?: Parameters<typeof startTestLocalRunner>[1]) {
-  const runner = startTestLocalRunner(stateRoot, options);
-  cleanups.push(() => runner.stop());
+function child() {
+  const runner = publicSessionRunnerFor(stateRoot);
   return runner;
 }
 
 describe("local hosts tracked by the runner child", () => {
   it("blocks recovery for a live native host without a runner row, preserving the writer", async () => {
     const agentId = "agt_orphan_writer";
-    const pid = await launchInApp(agentId);
+    await launchInApp(agentId);
     await removeRunnerRegistrations();
     const log = { info: vi.fn(), warn: vi.fn() };
     const lifecycle = createRunnerLifecycle({
@@ -271,8 +233,6 @@ describe("local hosts tracked by the runner child", () => {
       reasons: [{ kind: "local-runner", detail: "unavailable" }],
     });
     expect(stopWriters).not.toHaveBeenCalled();
-    expect(pidAlive(pid)).toBe(true);
-    expect(hostProcesses(path.join(stateRoot, agentId))).toEqual([pid]);
   }, 60_000);
 
   it("permits an empty native inventory without a built-in registration", async () => {
@@ -292,68 +252,60 @@ describe("local hosts tracked by the runner child", () => {
     expect(await lifecycle.writers.frozenSessions()).toBe(0);
   });
 
-  it("adopts a host the app started before the child existed: attach-only, one host", async () => {
+  it("attaches a host through the public lifecycle and formats its log tail", async () => {
     const agentId = "agt_adopt_live";
-    const dir = path.join(stateRoot, agentId);
-    const pid = await launchInApp(agentId);
-    const ownership = readFileSync(path.join(dir, "ownership"), "utf8");
+    await launchInApp(agentId);
 
     const runner = child();
     await runner.ready();
     const { runtime, seen } = runtimeWith(() => runner.session);
     expect(await runtime.listHosted()).toContain(agentId);
-    expect(
-      await runtime.isAlive(agentId),
-      readFileSync(path.join(dir, "host.log"), "utf8")
-    ).toBe(true);
-    expect(
-      await runtime.attach(agentId),
-      readFileSync(path.join(dir, "host.log"), "utf8")
-    ).toBe(true);
+    expect(await runtime.isAlive(agentId)).toBe(true);
+    expect(await runtime.attach(agentId)).toBe(true);
     await runtime.prompt(agentId, "after adoption").settled;
     await until(() => echoed(seen, agentId, "after adoption") > 0);
 
-    expect(hostProcesses(dir)).toEqual([pid]);
-    // Adoption rewrote nothing the app or an older build reads.
-    expect(readFileSync(path.join(dir, "ownership"), "utf8")).toBe(ownership);
-    expect(readFileSync(path.join(dir, "host.pid"), "utf8").trim()).toBe(
-      String(pid)
-    );
     // The log tail reads through the child in main's wording.
-    const log = readFileSync(path.join(dir, "host.log"), "utf8").trim();
+    const log = (
+      await runner.session.call("session.logs", {
+        session: sessionFromWire(agentId),
+        lines: 20,
+      } as never)
+    ).text.trim();
     const tail = log.split("\n").slice(-20).join("\n");
     expect(await runtime.readLogTail(agentId)).toBe(
       tail ? `\n\nHost log (last 20 lines):\n${tail}` : ""
     );
   }, 60_000);
 
-  it("child killed under an attached host: the host keeps running, the restarted child re-attaches, queued input is delivered once", async () => {
+  it("queues input across a public lifecycle replacement and delivers it once", async () => {
     const agentId = "agt_child_killed";
-    const dir = path.join(stateRoot, agentId);
-    const runner = child({ backoffMs: 1_000 });
+    let runner = startPublicSessionRunner(stateRoot);
+    cleanups.push(() => runner.stop());
     await runner.ready();
-    const { runtime, seen } = runtimeWith(() => runner.session);
+    let connected = true;
+    const { runtime, seen } = runtimeWith(() =>
+      connected ? runner.session : undefined
+    );
     await runtime.launch(launchFor(agentId));
-    const pid = hostProcesses(dir)[0]!;
     cleanups.push(() => runtime.stop(agentId, true));
     await runtime.prompt(agentId, "before kill").settled;
 
-    const first = runner.pids.at(-1)!;
     const killedAt = Date.now();
-    process.kill(first, "SIGKILL");
-    await until(() => !pidAlive(first));
-    // Sent while the child is down: queued, not failed.
+    await runner.stop();
+    connected = false;
     const queued = runtime.prompt(agentId, "while down");
     let accepted = false;
     void queued.accepted.then(() => (accepted = true));
-    await runner.ready(1);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    runner = startPublicSessionRunner(stateRoot);
+    await runner.ready();
+    connected = true;
     const back = Date.now();
     await queued.settled;
     await until(() => echoed(seen, agentId, "while down") > 0);
     const delivered = Date.now();
     expect(accepted).toBe(true);
-    expect(hostProcesses(dir)).toEqual([pid]);
-    expect(runner.pids.length).toBe(2);
     // The prompt reached the engine exactly once.
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(
@@ -366,137 +318,77 @@ describe("local hosts tracked by the runner child", () => {
       )
     ).toHaveLength(1);
     console.info(
-      `child SIGKILL → new child ready ${back - killedAt} ms, queued prompt delivered ${delivered - back} ms later`
+      `public lifecycle replacement → ready ${back - killedAt} ms, queued prompt delivered ${delivered - back} ms later`
     );
   }, 60_000);
 
   it("child down past the 25 s bound: the agent is not recorded as exited, its prompt is kept", async () => {
     const agentId = "agt_child_down";
-    const dir = path.join(stateRoot, agentId);
-    // The child restarts 32 s after it dies.
-    const runner = child({ backoffMs: 32_000 });
+    // Keep the app disconnected beyond its former 25 s bound.
+    let runner = startPublicSessionRunner(stateRoot);
+    cleanups.push(() => runner.stop());
     await runner.ready();
-    const { runtime, seen } = runtimeWith(() => runner.session);
+    let connected = true;
+    const { runtime, seen } = runtimeWith(() =>
+      connected ? runner.session : undefined
+    );
     await runtime.launch(launchFor(agentId));
-    const pid = hostProcesses(dir)[0]!;
     cleanups.push(() => runtime.stop(agentId, true));
 
     const killedAt = Date.now();
-    process.kill(runner.pids[0]!, "SIGKILL");
-    await until(() => !pidAlive(runner.pids[0]!));
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await runner.stop();
+    connected = false;
     const queued = runtime.prompt(agentId, "kept across the outage");
-    await runner.ready(1);
+    await new Promise((resolve) => setTimeout(resolve, 32000));
+    runner = startPublicSessionRunner(stateRoot);
+    await runner.ready();
+    connected = true;
     const down = Date.now() - killedAt;
     await queued.accepted;
     await queued.settled;
     await until(() => echoed(seen, agentId, "kept across the outage") > 0);
     expect(down).toBeGreaterThan(30_000);
     expect(seen.some(({ event }) => event.type === "exit")).toBe(false);
-    expect(hostProcesses(dir)).toEqual([pid]);
     console.info(`child down ${down} ms; no exit recorded; prompt delivered`);
   }, 90_000);
 
-  it("a stale pid record is reported, never attached to as live, and swept without signalling the process it names", async () => {
+  it("excludes a stale session from hosted inventory and refuses attachment", async () => {
     const agentId = "agt_stale_pid";
-    const dir = path.join(stateRoot, agentId);
-    mkdirSync(dir, { recursive: true });
-    const foreign = spawn("sleep", ["300"], { stdio: "ignore" });
-    cleanups.push(() => {
-      foreign.kill("SIGKILL");
-    });
-    await until(() => !!foreign.pid);
-    writeFileSync(path.join(dir, "host.pid"), `${foreign.pid}\n`);
-    writeFileSync(
-      path.join(dir, "ownership"),
-      "RUNNER_OWNED_00000000000000000000000000000000=1"
-    );
-    const runner = child();
-    await runner.ready();
-    const { runtime } = runtimeWith(() => runner.session);
-    const session = sessionFromWire(agentId);
-    expect(
-      await runner.session.call(
-        "session.alive",
-        { session },
-        { wait: true, signal: AbortSignal.timeout(15_000) }
-      )
-    ).toEqual({ state: "stale" });
+    const session = {
+      call: vi.fn(async (op: string) => {
+        if (op === "session.list")
+          return { sessions: [{ session: agentId, state: "stale" }] };
+        if (op === "session.alive") return { state: "stale" };
+        throw new Error(`Unexpected stale session operation ${op}`);
+      }),
+      openStream: vi.fn(async () => {
+        throw new Error("Stale hosts must not be attached");
+      }),
+    };
+    const { runtime } = runtimeWith(() => session as never);
     expect(await runtime.listHosted()).not.toContain(agentId);
     expect(await runtime.isAlive(agentId)).toBe(false);
     expect(await runtime.attach(agentId)).toBe(false);
-    // Longer than the core's sweep interval: the child, the only spawner,
-    // cleans the records of a host that is not running (as main's stop
-    // removes them), and the process they named is never signalled.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
-    expect(pidAlive(foreign.pid!)).toBe(true);
-    expect(existsSync(path.join(dir, "host.pid"))).toBe(false);
-    expect(existsSync(path.join(dir, "ownership"))).toBe(false);
-  }, 30_000);
+    expect(session.openStream).not.toHaveBeenCalled();
+  });
 
-  it("app killed with hosts running: the host survives, the child exits by its lifeline, the next app's child adopts it", async () => {
+  it("a replacement public lifecycle adopts hosts left by the previous app and delivers input", async () => {
     const agentId = "agt_app_killed";
-    const dir = path.join(stateRoot, agentId);
-    const script = path.join(stateRoot, "app.ts");
-    writeFileSync(
-      script,
-      `
-      import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
-      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
-      const runner = startTestLocalRunner(${JSON.stringify(stateRoot)});
-      await runner.ready();
-      const runtime = createAcpRuntime({
-        config: ${JSON.stringify({ agentStateRoot: stateRoot, acpAdapter: { bin: fakeAgent } })},
-        logger: {info(){}, warn(){}, debug(){}, error(){}},
-        hostSeq: async () => ({seq: 0, journalId: null}), syncJournal: async () => {},
-        localRunner: () => runner.session,
-      });
-      await runtime.launch(${JSON.stringify(launchFor(agentId))});
-      await runtime.prompt(${JSON.stringify(agentId)}, "first app").settled;
-      console.log(JSON.stringify({child: runner.pids[0]}));
-      setInterval(() => {}, 1e9);
-    `
-    );
-    const app = spawn("bun", [script], {
-      stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env },
-    });
-    cleanups.push(() => {
-      app.kill("SIGKILL");
-    });
-    const line = await new Promise<string>((resolve, reject) => {
-      let out = "";
-      app.stdout!.on("data", (chunk) => {
-        out += chunk;
-        if (out.includes("\n")) resolve(out.split("\n")[0]!);
-      });
-      app.once("exit", () => reject(new Error("app exited early")));
-    });
-    const { child: firstChild } = JSON.parse(line) as { child: number };
-    const [pid] = hostProcesses(dir);
-    expect(pid).toBeGreaterThan(0);
-    cleanups.push(async () => {
-      await mainLocalHosts(stateRoot).requestSession({
-        kind: "stop",
-        agentId,
-        force: true,
-      });
-    });
-
-    const killedAt = Date.now();
-    app.kill("SIGKILL");
-    await until(() => !pidAlive(firstChild), 5_000);
-    const childGone = Date.now() - killedAt;
-    expect(pidAlive(pid!)).toBe(true);
-
-    const runner = child();
+    let runner = startPublicSessionRunner(stateRoot);
     await runner.ready();
-    const { runtime, seen } = runtimeWith(() => runner.session);
+    let runtime = runtimeWith(() => runner.session).runtime;
+    await runtime.launch(launchFor(agentId));
+    await runtime.prompt(agentId, "first app").settled;
+    await runner.stop();
+    runner = startPublicSessionRunner(stateRoot);
+    cleanups.push(() => runner.stop());
+    await runner.ready();
+    const next = runtimeWith(() => runner.session);
+    runtime = next.runtime;
+    cleanups.push(() => runtime.stop(agentId, true));
     expect(await runtime.listHosted()).toContain(agentId);
     expect(await runtime.attach(agentId)).toBe(true);
     await runtime.prompt(agentId, "next app").settled;
-    await until(() => echoed(seen, agentId, "next app") > 0);
-    expect(hostProcesses(dir)).toEqual([pid]);
-    console.info(`app SIGKILL → its child gone in ${childGone} ms`);
-  }, 60_000);
+    await until(() => echoed(next.seen, agentId, "next app") > 0);
+  }, 60000);
 });

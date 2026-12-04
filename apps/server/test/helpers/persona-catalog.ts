@@ -7,7 +7,7 @@ import type { CheckoutCommandRunners } from "@dispatch/runner-host";
 import type { CommandRunner } from "../../src/shared/lib/run-command.js";
 import { PersonaCatalogCache as Catalog } from "../../src/personas/catalog.js";
 import { DefaultBranchFiles } from "./default-branch-files.js";
-import { checkoutWorkload } from "./checkout-workload.js";
+import { checkoutOperations } from "./public-checkout-operations.js";
 export * from "../../src/personas/catalog.js";
 
 /** Test-only port wiring retains controlled Git/time inputs across the reroute. */
@@ -42,7 +42,7 @@ export class PersonaCatalogCache extends Catalog {
           >;
           if (!("path" in target))
             throw new Error("Catalog fixture requires a folder target.");
-          return checkoutWorkload.run(
+          return checkoutOperations.run(
             op,
             { directory: displayPath(target.path), request } as never,
             options ?? {}

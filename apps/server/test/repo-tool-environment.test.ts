@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { checkoutEnvironment } from "./helpers/public-checkout-environment-slice-g.js";
 import {
   chmod,
   mkdir,
@@ -118,7 +118,10 @@ describe("repo command environment", () => {
           placement: controllerPlacement(),
         } as AgentRecord,
         logger,
-        testCheckoutRunners({ id: "agt_probe", cwd: root })
+        await checkoutEnvironment(
+          { id: "agt_probe", cwd: root },
+          { HOME: root, PATH: process.env.PATH! }
+        )
       )
     ).resolves.toBeUndefined();
   });
@@ -221,7 +224,10 @@ describe("repo command environment", () => {
           workspacePath: null,
         } as AgentRecord,
         logger,
-        testCheckoutRunners({ id: "agt_path", cwd: root })
+        await checkoutEnvironment(
+          { id: "agt_path", cwd: root },
+          { HOME: root, PATH: process.env.PATH! }
+        )
       )
     ).resolves.toBeUndefined();
     expect(logger.info).toHaveBeenCalled();
