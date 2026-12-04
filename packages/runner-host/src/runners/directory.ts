@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lifecycleCarrier } from "./lifecycle.js";
+import { waitsForStartup } from "./startup-window.js";
 import { createHostSessionClient } from "./session-client.js";
 import { runnerIdentities } from "./identity.js";
 import { localEngineCalls, scopedEngineCalls } from "./local.js";
@@ -153,6 +154,58 @@ export function runnerDirectory(
     string,
     { revision: string; at: number; pending?: Promise<void> }
   >();
+  const resolveFor = (selected: Placement): Runner & RunnerComposition => {
+    const boundAgent =
+      agent && samePlacement(selected, agent.placement) ? agent : undefined;
+    if (
+      runnerIdentities.builtIn()?.id ===
+      runnerIdToWire(placementRunner(selected))
+    )
+      return Object.assign(
+        createLocalCheckoutRunner(boundAgent, localDescription(), child?.()),
+        {
+          settings: localRunnerSettings,
+        }
+      );
+
+    const id = placementRunner(selected);
+    return Object.assign(
+      createEnrolledCheckoutRunner(
+        remote,
+        runnerIdToWire(id),
+        boundAgent,
+        () => {
+          const description = remote
+            ?.runnerDescriptions?.()
+            .find((runner) => runner.runnerId === id) ?? {
+            runnerId: id,
+            displayName: runnerIdToWire(id),
+            build: { version: "" },
+            protocol: RUNNER_WIRE_VERSION,
+            engines: [],
+            capabilities: {},
+          };
+          // The operation-channel transport cannot launch an IDE.
+          // A peer advertisement cannot grant access to controller-local tools.
+          return {
+            ...description,
+            builtIn: runnerIdentities.current.runners.some(
+              (identity) =>
+                identity.id === runnerIdToWire(id) && identity.builtIn
+            ),
+            capabilities: {
+              ...description.capabilities,
+              ideOpen: false,
+            },
+          };
+        }
+      ),
+      {
+        settings: enrolledRunnerSettings(runnerIdToWire(id)),
+      }
+    );
+  };
+
   return {
     bind(selectedAgent) {
       return runnerDirectory(input, selectedAgent);
@@ -206,54 +259,11 @@ export function runnerDirectory(
       );
     },
     for(selected: Placement): Runner & RunnerComposition {
-      const boundAgent =
-        agent && samePlacement(selected, agent.placement) ? agent : undefined;
-      if (
-        runnerIdentities.builtIn()?.id ===
-        runnerIdToWire(placementRunner(selected))
-      )
-        return Object.assign(
-          createLocalCheckoutRunner(boundAgent, localDescription(), child?.()),
-          {
-            settings: localRunnerSettings,
-          }
-        );
-
-      const id = placementRunner(selected);
-      return Object.assign(
-        createEnrolledCheckoutRunner(
-          remote,
-          runnerIdToWire(id),
-          boundAgent,
-          () => {
-            const description = remote
-              ?.runnerDescriptions?.()
-              .find((runner) => runner.runnerId === id) ?? {
-              runnerId: id,
-              displayName: runnerIdToWire(id),
-              build: { version: "" },
-              protocol: RUNNER_WIRE_VERSION,
-              engines: [],
-              capabilities: {},
-            };
-            // The operation-channel transport cannot launch an IDE.
-            // A peer advertisement cannot grant access to controller-local tools.
-            return {
-              ...description,
-              builtIn: runnerIdentities.current.runners.some(
-                (identity) =>
-                  identity.id === runnerIdToWire(id) && identity.builtIn
-              ),
-              capabilities: {
-                ...description.capabilities,
-                ideOpen: false,
-              },
-            };
-          }
-        ),
-        {
-          settings: enrolledRunnerSettings(runnerIdToWire(id)),
-        }
+      return waitsForStartup(
+        resolveFor(selected),
+        () => resolveFor(selected),
+        registered(selected),
+        ["call", "open"]
       );
     },
     async managementList(includeCleared = false) {
@@ -444,34 +454,50 @@ export function sessionRunnerDirectory(
         .map((entry) => entry.session);
     },
     for(placement: Placement): SessionRunner {
-      if (
-        runnerIdentities.builtIn()?.id ===
-        runnerIdToWire(placementRunner(placement))
-      )
-        return local;
-      const id = runnerIdToWire(placementRunner(placement));
-      let runner = enrolled.get(id);
-      if (!runner) {
-        runner = enrolledSessionRunner(
-          remote,
-          id,
-          () =>
-            remote
-              ?.runnerDescriptions?.()
-              .find((entry) => runnerIdToWire(entry.runnerId) === id) ?? {
-              build: { version: "" },
-              protocol: RUNNER_WIRE_VERSION,
-              engines: [],
-              capabilities: {},
-              runnerId: placementRunner(placement),
-              displayName: id,
-            }
-        );
-        enrolled.set(id, runner);
-      }
-      return runner;
+      const resolved = resolveSession(placement);
+      return waitsForStartup(resolved, () => resolved, registered(placement), [
+        "call",
+        "open",
+        "openStream",
+      ]);
     },
   };
+  function resolveSession(placement: Placement): SessionRunner {
+    if (
+      runnerIdentities.builtIn()?.id ===
+      runnerIdToWire(placementRunner(placement))
+    )
+      return local;
+    const id = runnerIdToWire(placementRunner(placement));
+    let runner = enrolled.get(id);
+    if (!runner) {
+      runner = enrolledSessionRunner(
+        remote,
+        id,
+        () =>
+          remote
+            ?.runnerDescriptions?.()
+            .find((entry) => runnerIdToWire(entry.runnerId) === id) ?? {
+            build: { version: "" },
+            protocol: RUNNER_WIRE_VERSION,
+            engines: [],
+            capabilities: {},
+            runnerId: placementRunner(placement),
+            displayName: id,
+          }
+      );
+      enrolled.set(id, runner);
+    }
+    return runner;
+  }
+}
+
+/** A runner Dispatch knows and has not revoked; only those are waited for. */
+function registered(placement: Placement): boolean {
+  const id = runnerIdToWire(placementRunner(placement));
+  return runnerIdentities.current.runners.some(
+    (runner) => runner.id === id && !runner.revoked
+  );
 }
 
 export function terminalBackendFor(
