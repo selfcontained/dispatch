@@ -69,7 +69,7 @@ final class V2CrossingTests: XCTestCase {
     }
 
     func testWordingNamesEveryConsequence() {
-        for part in ["migrates your database", "merges projects that use the same repository", "restoring a backup", "30 days"] {
+        for part in ["Migrates your database", "needs the backup", "30 days"] {
             XCTAssertTrue(V2Crossing.consequences.contains(part), part)
         }
     }

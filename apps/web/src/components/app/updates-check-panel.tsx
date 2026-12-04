@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isV2Crossing, v2UpdateWarning } from "./release-utils";
+import { isV2Crossing } from "./release-utils";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -125,7 +125,6 @@ export function UpdatesCheckPanel({
                   </a>
                 )}
 
-                {crossing && <Alert tone="warning" title={v2UpdateWarning} />}
                 {updateError && (
                   <Alert
                     title="Couldn’t start the update."

@@ -157,8 +157,16 @@ export function progressPercent(
   return Math.min(100, (progress.bytesReceived / progress.totalBytes) * 100);
 }
 
+/** One line where v2 is chosen but not yet confirmed (the channel picker). */
 export const v2UpdateWarning =
-  "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup. Dispatch keeps a backup from before the update for 30 days.";
+  "Migrates your database. Going back needs a backup.";
+
+/** The confirmation's facts, one short row each. */
+export const v2UpdateFacts = {
+  database: "Database is migrated",
+  projects: "Projects sharing a repository are merged",
+  backup: "Going back needs the backup, kept 30 days",
+} as const;
 
 function majorVersion(tag: string | null | undefined): number | null {
   const match = /^v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.exec(

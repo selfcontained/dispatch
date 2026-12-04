@@ -1,4 +1,4 @@
-import { isV2Crossing, v2UpdateWarning } from "./release-utils";
+import { isV2Crossing } from "./release-utils";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 import {
   useCallback,
@@ -116,7 +116,6 @@ export function ReleaseAvailableToast(): JSX.Element {
     const crossing = isV2Crossing(currentTag, tag);
     toast.info(`Dispatch ${tag} is available.`, {
       id: toastId,
-      description: crossing ? v2UpdateWarning : undefined,
       duration: Infinity,
       icon: ArrowDownToLine,
       action: {

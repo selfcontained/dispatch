@@ -198,8 +198,8 @@ describe("installing an available update", () => {
     fireEvent.click(screen.getByTestId("update-button"));
     expect(handlers.handleUpdate).not.toHaveBeenCalled();
     const dialog = screen.getByTestId("v2-update-confirm");
-    expect(dialog.textContent).toContain("restoring a backup");
-    expect(dialog.textContent).toContain("30 days");
+    expect(dialog.textContent).toContain("Database is migrated");
+    expect(dialog.textContent).toContain("kept 30 days");
 
     fireEvent.click(
       screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })

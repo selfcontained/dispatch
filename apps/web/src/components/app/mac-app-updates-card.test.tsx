@@ -84,7 +84,9 @@ it("names what moving onto v2 changes before installing it", async () => {
   });
   fireEvent.click(await screen.findByTestId("mac-app-install-button"));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("merges projects");
+  expect(dialog.textContent).toContain(
+    "Projects sharing a repository are merged"
+  );
   expect(dialog.textContent).toContain("30 days");
 });
 

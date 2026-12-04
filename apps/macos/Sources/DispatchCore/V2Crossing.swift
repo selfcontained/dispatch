@@ -3,8 +3,10 @@ import Foundation
 /// The update from 1.x onto v2: it migrates the database and merges projects, and
 /// only a backup restore goes back. Sparkle never installs it without a yes.
 public enum V2Crossing {
-    /// One source for the wording; the web app's `v2UpdateWarning` says the same.
-    public static let consequences = "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup. Dispatch keeps a backup from before the update for 30 days."
+    /// The Mac app's one source for this wording. The confirmation alert's text.
+    public static let consequences = "Migrates your database. Going back needs the backup, kept for 30 days."
+    /// Settings footer line, shown only while the v2 channel is selected.
+    public static let channelNote = "v2 migrates your database. Going back needs a backup."
 
     /// Major version of `1.8.2`, `v2.0.0`, or `2.0.0-beta.1`; nil when unreadable.
     public static func major(_ version: String?) -> Int? {

@@ -42,6 +42,7 @@ final class SettingsWindowController: NSWindowController {
     private let fingerprintToggle = NSButton(title: "Show", target: nil, action: nil)
     private var fingerprintRow: NSView?
     private var trustButtons: [NSButton] = []
+    private let channelFooter = Form.note()
 
     init(configuration: Configuration) {
         self.configuration = configuration; displayedURL = configuration.serverURL; fields = SetupFields(configuration: configuration)
@@ -164,7 +165,7 @@ final class SettingsWindowController: NSWindowController {
         let path = Form.value(AppPaths.root.path)
         return Form.page([
             Form.section(nil, [header]),
-            Form.section("Updates", [Form.row("Channel", channel)], footer: "Stable gets promoted releases. Preview gets early releases. " + V2Crossing.consequences),
+            updatesSection(),
             Form.section("Data", [Form.valueRow("Location", path), Form.actions([button("Copy Path", #selector(copyDataPath)), button("Show in Finder", #selector(showData))])],
                          footer: "Your database, sessions, settings, and logs."),
         ])
@@ -232,8 +233,28 @@ final class SettingsWindowController: NSWindowController {
     }
     private func button(_ title: String, _ action: Selector) -> NSButton { NSButton(title: title, target: self, action: action) }
     private func copy(_ text: String) { copyText(text) }
-    func refreshChannel() { channel.selectItem(at: UpdateChannel.allCases.firstIndex(of: updateChannels.get()) ?? 0) }
-    @objc private func changeChannel() { updateChannels.set(UpdateChannel.allCases[max(channel.indexOfSelectedItem, 0)]) }
+    private func updatesSection() -> NSView {
+        let section = Form.section("Updates", [Form.row("Channel", channel)])
+        let footer = Form.inset(channelFooter)
+        section.addArrangedSubview(footer)
+        footer.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true
+        return section
+    }
+    /// The v2 line shows only while v2 is the selected channel.
+    private func showChannelFooter(_ selected: UpdateChannel) {
+        channelFooter.stringValue = "Stable gets promoted releases. Preview gets early releases."
+            + (selected == .v2 ? "\n" + V2Crossing.channelNote : "")
+    }
+    func refreshChannel() {
+        let selected = updateChannels.get()
+        channel.selectItem(at: UpdateChannel.allCases.firstIndex(of: selected) ?? 0)
+        showChannelFooter(selected)
+    }
+    @objc private func changeChannel() {
+        let selected = UpdateChannel.allCases[max(channel.indexOfSelectedItem, 0)]
+        updateChannels.set(selected)
+        showChannelFooter(selected)
+    }
     @objc private func changeLogin() { onLoginChange?() }
     @objc private func changeServerLogin() { onServerLoginChange?(serverLogin.state == .on) }
     @objc private func saveSettings() { onSave?(fields) }

@@ -97,14 +97,14 @@ describe("updating from 1.x onto v2", () => {
     mount({});
     const { options, preventDefault } = await clickUpdateNow();
 
-    expect(options.description).toContain("30 days");
+    expect(options.description).toBeUndefined();
     expect(preventDefault).toHaveBeenCalled();
     expect(api).not.toHaveBeenCalledWith(
       "/api/v1/release/update",
       expect.anything()
     );
     expect(screen.getByTestId("v2-update-confirm").textContent).toContain(
-      "merges projects that use the same repository"
+      "Projects sharing a repository are merged"
     );
 
     fireEvent.click(
