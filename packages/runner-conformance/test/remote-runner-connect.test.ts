@@ -681,8 +681,11 @@ describe("runner-initiated connect enrollment", () => {
 
   it("refreshes the idle bound on writes but still caps a progressing download", async () => {
     const service = makeService();
-    Object.defineProperty(service, "artifactIdleTimeout", { value: 100 });
-    Object.defineProperty(service, "artifactDownloadTimeout", { value: 500 });
+    // Upstream writes every 20 ms. The idle bound leaves room for an event
+    // loop stall under a loaded full-suite run; surviving 2× that bound is
+    // only possible if writes refresh it, and the total cap still ends it.
+    Object.defineProperty(service, "artifactIdleTimeout", { value: 250 });
+    Object.defineProperty(service, "artifactDownloadTimeout", { value: 1000 });
     const { origin } = await service.artifactEndpoint(HOST);
     const { request, response } = artifactRequest(origin, "feed123");
     try {
@@ -690,7 +693,8 @@ describe("runner-initiated connect enrollment", () => {
       let received = 0;
       reply.on("data", (chunk: Buffer) => (received += chunk.length));
       await waitFor(() => reply.destroyed);
-      expect(received).toBeGreaterThanOrEqual(50);
+      // 5-byte chunks every 20 ms: 125 bytes is 500 ms, twice the idle bound.
+      expect(received).toBeGreaterThanOrEqual(125);
     } finally {
       request.destroy();
     }
