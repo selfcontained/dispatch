@@ -123,7 +123,7 @@ export function enrolledSessions(
         const id = sessionToWire(session);
         if (!(await supervisor.isBound(id)))
           throw new RunnerCallError({
-            code: "not_found",
+            code: "host_gone",
             message: "Session is not bound to this runner.",
           });
         const socket = await supervisor.attach(id);
