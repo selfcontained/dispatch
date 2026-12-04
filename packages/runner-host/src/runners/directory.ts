@@ -21,6 +21,8 @@ import {
   parseRunnerHealth,
 } from "@dispatch/runner-protocol";
 import {
+  mutationOutcome,
+  RunnerCallError,
   runnerIdFromWire,
   placementOf,
   sessionFromWire,
@@ -475,15 +477,25 @@ export function terminalBackendFor(
   runners: CheckoutCommandRunners,
   agent: CheckoutSession
 ) {
-  return typedTerminal(() =>
-    runnerDirectory(runners, agent)
-      .for(agent.placement)
-      .open("terminal.open", {
-        target: { session: sessionFromWire(agent.id) },
-        cols: 80,
-        rows: 24,
-      })
-  );
+  return typedTerminal(async () => {
+    const outcome = await mutationOutcome(
+      runnerDirectory(runners, agent)
+        .for(agent.placement)
+        .open("terminal.open", {
+          target: { session: sessionFromWire(agent.id) },
+          cols: 80,
+          rows: 24,
+        })
+    );
+    if (outcome.outcome === "unknown_outcome") {
+      throw new RunnerCallError({
+        code: "unavailable",
+        message:
+          "Terminal connection was lost while opening. Retry to open a new terminal.",
+      });
+    }
+    return outcome.value;
+  });
 }
 
 /** Default selection is directory policy; routes receive only an ordinary engine address. */

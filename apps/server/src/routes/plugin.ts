@@ -1,3 +1,7 @@
+import {
+  mutationOutcome,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 import type { Req, Res } from "@dispatch/runner-protocol/contract";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -116,12 +120,38 @@ export function runnerPluginChecker(
     engine: "claude" | "codex" | "antigravity",
     action: "install" | "update"
   ) => {
-    const result = await engines.call("engine.plugin.apply", {
-      engine,
-      plugin,
-      action,
-      requestId: randomUUID(),
-    });
+    const outcome = await mutationOutcome(
+      engines.call("engine.plugin.apply", {
+        engine,
+        plugin,
+        action,
+        requestId: randomUUID(),
+      })
+    );
+    if (outcome.outcome === "unknown_outcome") {
+      const observed = await engines.call("engine.plugin.status", {
+        engine,
+        plugin,
+        refresh: true,
+      });
+      if (
+        observed.installed &&
+        !observed.updateAvailable &&
+        !observed.detectionError
+      )
+        return {
+          status: status(engine, observed),
+          ranCommands: [],
+          error: null,
+          probeFailed: false,
+        };
+      throw new RunnerCallError({
+        code: "unavailable",
+        message:
+          "Plugin operation may have completed. Status was refreshed; review it before retrying.",
+      });
+    }
+    const result = outcome.value;
     if (
       result.ranCommands === undefined ||
       result.error === undefined ||

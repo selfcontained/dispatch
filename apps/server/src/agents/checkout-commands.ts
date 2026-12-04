@@ -4,7 +4,11 @@ import {
   type CheckoutCommandFile,
   type CheckoutCommandResult,
 } from "@dispatch/runner-protocol";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  mutationOutcome,
+  RunnerCallError,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import {
   checkoutRunners,
   type CheckoutCommandRunners,
@@ -61,19 +65,30 @@ export async function requestCheckoutCommand(
     if (!file.digest) throw new Error("Missing checkout command guard.");
     return { content: file.data, state: file.digest };
   }
-  return runner.call(
-    "checkout.exec",
-    {
-      target,
-      guard: { path: operation.path, digest: operation.state },
-      argv: operation.argv,
-      // Dispatch's terms for every runner: main's environment addition and
-      // deadline, no caller truncation within the shared collection ceiling, direct spawn.
-      env: { DISPATCH_AGENT_ID: agent.id },
-      timeoutMs: operation.checkout === "effective" ? null : timeoutMs,
-      maxOutput: null,
-      shell: "direct",
-    },
-    { signal }
+  const outcome = await mutationOutcome(
+    runner.call(
+      "checkout.exec",
+      {
+        target,
+        guard: { path: operation.path, digest: operation.state },
+        argv: operation.argv,
+        // Dispatch's terms for every runner: main's environment addition and
+        // deadline, no caller truncation within the shared collection ceiling, direct spawn.
+        env: { DISPATCH_AGENT_ID: agent.id },
+        timeoutMs: operation.checkout === "effective" ? null : timeoutMs,
+        maxOutput: null,
+        shell: "direct",
+      },
+      { signal }
+    )
   );
+  if (outcome.outcome === "unknown_outcome") {
+    // There is no command receipt in this contract; a manifest re-read cannot prove execution.
+    throw new RunnerCallError({
+      code: "unknown_outcome",
+      message:
+        "The command may have run, but its result was lost. Check its effects before retrying; retrying can run it twice.",
+    });
+  }
+  return outcome.value;
 }

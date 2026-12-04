@@ -1,3 +1,4 @@
+import { mutationOutcome } from "@dispatch/runner-protocol/contract";
 import type {
   AgentModelOption,
   RunnerUsage,
@@ -663,12 +664,22 @@ export class EngineManager {
           );
           this.track(scope, login as EngineLogin);
           break;
-        case "login_submit":
-          login = await engines.call("engine.login.submit", {
-            loginId: operation.loginId,
-            code: operation.code,
-          });
+        case "login_submit": {
+          const outcome = await mutationOutcome(
+            engines.call("engine.login.submit", {
+              loginId: operation.loginId,
+              code: operation.code,
+            })
+          );
+          if (outcome.outcome === "confirmed") login = outcome.value;
+          else {
+            login = await engines.call("engine.login.status", {
+              loginId: operation.loginId,
+            });
+            // Never resubmit a potentially consumed one-time code.
+          }
           break;
+        }
         case "login_status":
           login = await engines.call("engine.login.status", {
             loginId: operation.loginId,

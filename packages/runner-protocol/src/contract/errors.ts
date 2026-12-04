@@ -82,3 +82,20 @@ export class RunnerCallError extends Error {
     this.details = error.details;
   }
 }
+
+/** Lost acknowledgements are values at mutation call sites, requiring an explicit branch. */
+export type MutationOutcome<T> =
+  | { outcome: "confirmed"; value: T }
+  | { outcome: "unknown_outcome"; error: RunnerCallError };
+
+export async function mutationOutcome<T>(
+  call: Promise<T>
+): Promise<MutationOutcome<T>> {
+  try {
+    return { outcome: "confirmed", value: await call };
+  } catch (error) {
+    if (error instanceof RunnerCallError && error.code === "unknown_outcome")
+      return { outcome: "unknown_outcome", error };
+    throw error;
+  }
+}
