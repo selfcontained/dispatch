@@ -19,6 +19,7 @@ export {
   compareReleaseTags,
   plainReleaseTag,
 } from "./release-version.js";
+export { compareLooseVersions } from "@dispatch/runner-protocol/version-order";
 export type {
   AgentArchivePreview,
   AgentType,
