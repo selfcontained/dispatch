@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "sessionEvents": {
     "version": 1,
     "event": {
@@ -2015,7 +2015,10 @@
             ]
           },
           "cols": "integer",
-          "rows": "integer"
+          "rows": "integer",
+          "requestId": {
+            "optional": "string"
+          }
         }
       },
       "response": {
@@ -2025,9 +2028,10 @@
           "user": "string"
         }
       },
-      "errors": ["not_found", "busy"],
+      "errors": ["not_found", "busy", "conflict"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "default",
       "capability": "baseline",
@@ -3720,6 +3724,9 @@
                   }
                 ]
               },
+              "requestId": {
+                "optional": "string"
+              },
               "guard": {
                 "object": {
                   "path": "string",
@@ -3745,6 +3752,9 @@
           },
           {
             "object": {
+              "requestId": {
+                "optional": "string"
+              },
               "target": {
                 "union": [
                   {
@@ -3803,9 +3813,10 @@
           }
         }
       },
-      "errors": ["stale", "busy", "too_large"],
+      "errors": ["stale", "busy", "too_large", "conflict"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "request",
       "capability": "baseline",

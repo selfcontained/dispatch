@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 /*
  * The caller's side of a local runner: one connection at a time to the
  * endpoint its supervisor reports, and the reconnect rules.
@@ -239,6 +240,11 @@ export class LocalRunnerSession implements Runner {
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
   ): Promise<Res<K>> {
+    if (op === "checkout.exec")
+      req = {
+        ...req,
+        requestId: (req as Req<"checkout.exec">).requestId ?? randomUUID(),
+      } as Req<K>;
     const spec = operations[op] as OperationSpec;
     const repeatable = spec.retry.kind !== "none";
     for (;;) {
@@ -253,7 +259,9 @@ export class LocalRunnerSession implements Runner {
         if (!(error instanceof RunnerCallError)) throw error;
         const again =
           error.code === "unavailable" ||
-          (error.code === "unknown_outcome" && repeatable);
+          (error.code === "unknown_outcome" &&
+            repeatable &&
+            !connection.connected);
         if (!again || opts.wait !== true || opts.signal?.aborted) throw error;
       }
     }
@@ -319,6 +327,7 @@ function typedChannel(
   const dataListeners = new Set<(data: unknown) => void>();
   const closeListeners = new Set<(error?: RunnerError) => void>();
   let failure: RunnerError | undefined;
+  let closed = duplex.destroyed;
   const fail = (error: RunnerError) => {
     failure ??= error;
     duplex.destroy();
@@ -335,6 +344,7 @@ function typedChannel(
     });
   duplex.on("error", () => {});
   duplex.once("close", () => {
+    closed = true;
     for (const listener of closeListeners) listener(failure);
   });
   return {
@@ -353,6 +363,15 @@ function typedChannel(
       return () => dataListeners.delete(listener);
     },
     onClose(listener: (error?: RunnerError) => void) {
+      if (closed || duplex.destroyed) {
+        let listening = true;
+        queueMicrotask(() => {
+          if (listening) listener(failure);
+        });
+        return () => {
+          listening = false;
+        };
+      }
       closeListeners.add(listener);
       return () => closeListeners.delete(listener);
     },

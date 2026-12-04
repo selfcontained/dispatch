@@ -447,24 +447,16 @@ describe("local runner child (real processes)", () => {
         },
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
-    const exec = (key: string) =>
+    const submit = (key: string) =>
       session.call(
-        "checkout.exec",
-        {
-          target: { path: pathFromWire("/tmp") },
-          guard: { path: "/tmp", digest: "d" },
-          argv: [key],
-          env: {},
-          timeoutMs: null,
-          maxOutput: null,
-          shell: "direct",
-        },
+        "engine.login.submit",
+        { loginId: key, code: "once" },
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
 
     // Two calls in flight when the child dies: a keyed one and a `none` one.
     const keyed = launch("hang-keyed");
-    const unkeyed = exec("hang-unkeyed").catch((error: unknown) => error);
+    const unkeyed = submit("hang-unkeyed").catch((error: unknown) => error);
     await until(() => received().length === 2);
     process.kill(first.pid!, "SIGKILL");
     await a.next(waiting);

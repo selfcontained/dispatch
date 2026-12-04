@@ -114,3 +114,16 @@ describe("supervisor health", () => {
     expect(probes).toBe(stopped);
   });
 });
+
+it("notifies subscribers added after a channel has already closed", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { operationChannel } = await import("../src/session/local-runner.js");
+  const duplex = new PassThrough();
+  const channel = operationChannel("terminal.open", duplex);
+  duplex.destroy();
+  await new Promise((resolve) => setImmediate(resolve));
+  const closed = new Promise<void>((resolve) =>
+    channel.onClose(() => resolve())
+  );
+  await closed;
+});

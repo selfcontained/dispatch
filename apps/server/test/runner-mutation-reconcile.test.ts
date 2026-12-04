@@ -58,7 +58,7 @@ function directory(runner: unknown): any {
     },
   };
 }
-it("warns that a repo command may already have run instead of automatically retrying", async () => {
+it("reads the same command receipt after a lost acknowledgement", async () => {
   const call = vi.fn().mockRejectedValue(lost);
   await expect(
     requestCheckoutCommand(
@@ -72,8 +72,9 @@ it("warns that a repo command may already have run instead of automatically retr
         argv: ["task"],
       }
     )
-  ).rejects.toThrow("retrying can run it twice");
-  expect(call).toHaveBeenCalledTimes(1);
+  ).rejects.toThrow("This request ID is recorded");
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 });
 it("surfaces a retryable terminal-open loss without opening another terminal automatically", async () => {
   const open = vi.fn().mockRejectedValue(lost);
@@ -86,5 +87,28 @@ it("surfaces a retryable terminal-open loss without opening another terminal aut
       () => {}
     )
   ).rejects.toThrow("Retry to open a new terminal");
-  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open.mock.calls[1][1]).toEqual(open.mock.calls[0][1]);
+});
+
+it("finishes from the command receipt instead of re-running an uncertain action", async () => {
+  const result = { stdout: "once", stderr: "", exitCode: 0 };
+  const call = vi
+    .fn()
+    .mockRejectedValueOnce(lost)
+    .mockResolvedValueOnce(result);
+  expect(
+    await requestCheckoutCommand(
+      directory({ call }),
+      { id: "agent", placement: "runner" } as never,
+      {
+        kind: "run",
+        checkout: "effective",
+        path: "tools",
+        state: "digest",
+        argv: ["task"],
+      }
+    )
+  ).toEqual(result);
+  expect(call.mock.calls[0][1].requestId).toBe(call.mock.calls[1][1].requestId);
 });

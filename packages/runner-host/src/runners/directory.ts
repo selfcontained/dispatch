@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lifecycleCarrier } from "./lifecycle.js";
 import { createHostSessionClient } from "./session-client.js";
 import { runnerIdentities } from "./identity.js";
@@ -478,14 +479,16 @@ export function terminalBackendFor(
   agent: CheckoutSession
 ) {
   return typedTerminal(async () => {
+    const runner = runnerDirectory(runners, agent).for(agent.placement);
+    const request = {
+      target: { session: sessionFromWire(agent.id) },
+      cols: 80,
+      rows: 24,
+      requestId: randomUUID(),
+    };
     const outcome = await mutationOutcome(
-      runnerDirectory(runners, agent)
-        .for(agent.placement)
-        .open("terminal.open", {
-          target: { session: sessionFromWire(agent.id) },
-          cols: 80,
-          rows: 24,
-        })
+      runner.open("terminal.open", request),
+      (signal) => runner.open("terminal.open", request, { signal })
     );
     if (outcome.outcome === "unknown_outcome") {
       throw new RunnerCallError({
