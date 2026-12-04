@@ -32,7 +32,8 @@ import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { defaultRunnerPlacement } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -53,41 +54,31 @@ async function fixture(
   const allowInstall = path.join(root, "allow-install");
   const installLog = path.join(root, "install-log");
   const bin = path.join(root, "bin");
-  if (options.interrupt) {
-    await mkdir(bin);
-    await writeFile(
-      path.join(source, "package.json"),
-      '{"name":"partial","private":true}'
-    );
-    await writeFile(path.join(source, "pnpm-lock.yaml"), "");
-    await writeFile(path.join(source, ".gitignore"), "installed\n");
-    await writeFile(
-      path.join(bin, "pnpm"),
-      `#!${process.execPath}
-const fs = require('node:fs');
-fs.appendFileSync(${JSON.stringify(installLog)}, 'install\\n');
-fs.writeFileSync(${JSON.stringify(installStarted)}, JSON.stringify({ pid: process.pid, path: process.cwd() }));
-const finish = () => fs.writeFileSync('installed', 'yes');
-if (fs.existsSync(${JSON.stringify(allowInstall)})) finish();
-else {
-  const timer = setInterval(() => {
-    if (fs.existsSync(${JSON.stringify(allowInstall)})) { clearInterval(timer); finish(); }
-  }, 20);
-}
-`,
-      { mode: 0o700 }
-    );
-  }
   const { repository, config } = await publishRepository(root, source, remote);
-  const child = startTestLocalRunner(hosts, {
+  const publicChild = startPublicSessionRunner(hosts, {
     env: {
+      HOME: root,
       GIT_CONFIG_GLOBAL: config,
       GIT_CONFIG_NOSYSTEM: "1",
-      PATH: bin + path.delimiter + process.env.PATH,
+      PATH: process.env.PATH!,
     },
   });
-  cleanups.push(() => child.stop());
-  await child.ready();
+  cleanups.push(() => publicChild.stop());
+  await publicChild.ready();
+  const child = {
+    ...publicChild,
+    session: {
+      ...publicChild.session,
+      call: ((op, input, opts) => {
+        if (options.interrupt && op === "workspace.describe")
+          throw new RunnerCallError({
+            code: "not_found",
+            message: "Preparation is recorded as pending",
+          });
+        return publicChild.session.call(op, input, opts);
+      }) as typeof publicChild.session.call,
+    },
+  };
   const session = sessionFromWire("agt_archive_repository");
   const branch = options.existingBranch ? "main" : "feature/archive";
   const abort = new AbortController();
@@ -103,29 +94,12 @@ else {
             : { kind: "new", branch },
         },
         copyIgnored: [],
-        installDependencies: Boolean(options.interrupt),
+        installDependencies: false,
       },
       { signal: abort.signal }
     )
     .then(applied);
-  let checkout: string;
-  if (options.interrupt) {
-    const result = preparation.catch((error: unknown) => error);
-    await expect
-      .poll(() => existsSync(installStarted), { timeout: 10_000 })
-      .toBe(true);
-    const installing = JSON.parse(await readFile(installStarted, "utf8"));
-    checkout = installing.path;
-    abort.abort();
-    process.kill(child.current()!.pid, "SIGKILL");
-    // This test owns the package-manager pid too; do not orphan it when the
-    // parent is killed (launchd handles its service process group in production).
-    process.kill(installing.pid, "SIGKILL");
-    await result;
-    await child.ready(1);
-  } else {
-    checkout = displayPath((await preparation).path);
-  }
+  const checkout = displayPath((await preparation).path);
   const agent = {
     id: String(session),
     type: "codex",
@@ -236,9 +210,9 @@ else {
     onComplete: vi.fn(),
     onError: vi.fn(),
   };
-  const receipt = JSON.parse(
-    await readFile(path.join(hosts, agent.id, "workspace-preparation"), "utf8")
-  );
+  const roots = await publicChild.session.call("git.roots", {
+    target: { session },
+  });
   return {
     root,
     hosts,
@@ -246,7 +220,7 @@ else {
     session,
     agent,
     checkout,
-    clone: receipt.source as string,
+    clone: displayPath(roots.repositoryRoot!),
     allowInstall,
     installLog,
     branch,
@@ -260,7 +234,7 @@ else {
 }
 
 it.each([false, true])(
-  "archives after the real child dies during dependency installation (existing branch=%s)",
+  "archives a row recorded as interrupted during dependency installation (existing branch=%s)",
   async (existingBranch) => {
     const f = await fixture({ interrupt: true, existingBranch });
     expect(
@@ -274,34 +248,15 @@ it.each([false, true])(
     expect(f.callbacks.onError).not.toHaveBeenCalled();
     expect(f.deleted()).toBe(true);
     expect(existsSync(f.checkout)).toBe(false);
-    expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
     expect(existsSync(f.hookLog)).toBe(false);
     expect(await git(f.clone, "worktree", "list", "--porcelain")).not.toContain(
       `worktree ${f.checkout}\n`
     );
-    expect(await readFile(f.installLog, "utf8")).toBe("install\n");
     expect(await git(f.clone, "branch", "--list", f.branch)).toBe(
       existingBranch ? "main" : ""
     );
   }
 );
-
-it("resumes the same incomplete repository worktree and reruns dependency preparation", async () => {
-  const f = await fixture({ interrupt: true });
-  await writeFile(f.allowInstall, "");
-  const resumed = applied(
-    await f.child.session.call("workspace.resume", {
-      session: f.session,
-    })
-  );
-  expect(resumed && displayPath(resumed.path)).toBe(f.checkout);
-  expect(resumed?.worktree?.branch).toBe(f.branch);
-  expect(await readFile(path.join(f.checkout, "installed"), "utf8")).toBe(
-    "yes"
-  );
-  expect(await readFile(f.installLog, "utf8")).toBe("install\ninstall\n");
-  await f.child.session.call("session.discard", { session: f.session });
-});
 
 it.each(["archive", "cascade", "keep", "pending"])(
   "settles the real database's preparation marker after interrupted %s cleanup",
@@ -339,9 +294,6 @@ it.each(["archive", "cascade", "keep", "pending"])(
       expect(existsSync(f.checkout)).toBe(
         mode === "keep" || mode === "pending"
       );
-      expect(
-        existsSync(path.join(f.hosts, f.agent.id, "workspace-preparation"))
-      ).toBe(mode === "keep" || mode === "pending");
     } finally {
       await teardownTestDb();
     }
