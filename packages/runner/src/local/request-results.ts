@@ -131,11 +131,15 @@ export class RetainedRequests {
     // Retry keys are scoped to the operation and, for session operations, its session.
     const key = createHash("sha256")
       .update(
-        canonical([
-          op,
-          spec.scope === "session" ? request.session : null,
-          spec.retry.key.map((field) => request[field] ?? null),
-        ])
+        // Request IDs are globally unique within their operation. Preserve their
+        // original receipt identity across upgrades from the exec/terminal cache.
+        spec.retry.key.length === 1 && spec.retry.key[0] === "requestId"
+          ? op + "\0" + request.requestId
+          : canonical([
+              op,
+              spec.scope === "session" ? request.session : null,
+              spec.retry.key.map((field) => request[field] ?? null),
+            ])
       )
       .digest("hex");
     // A blob is a connection-local transfer handle. Its content is identified by digest/size.

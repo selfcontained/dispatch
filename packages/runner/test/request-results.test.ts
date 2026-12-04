@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
@@ -320,4 +321,35 @@ it("retains protected-update acknowledgements across the operation's own fence t
   });
   expect(run).toHaveBeenCalledTimes(1);
   expect(write).not.toHaveBeenCalled();
+});
+
+it("preserves request-ID receipt identity when replacing the earlier exec/terminal dispatcher", async () => {
+  const root = await fixture();
+  const input = { requestId: "prior", argv: ["once"] };
+  const hash = (value: string) =>
+    createHash("sha256").update(value).digest("hex");
+  const key = hash("checkout.exec\0prior");
+  const fingerprint = hash(
+    JSON.stringify({ argv: ["once"], requestId: "prior" })
+  );
+  const finishedAt = Date.now();
+  const body = JSON.stringify({
+    value: { stdout: "saved", stderr: "", exitCode: 0 },
+  });
+  const name = `${finishedAt}-${Buffer.byteLength(body)}-${key}.json`;
+  await mkdir(join(root, "request-results", "results"), { recursive: true });
+  await writeFile(
+    join(root, "request-results", key + ".json"),
+    JSON.stringify({ fingerprint, finishedAt, result: name })
+  );
+  await writeFile(join(root, "request-results", "results", name), body);
+  const run = vi.fn(async () => ({
+    stdout: "duplicate",
+    stderr: "",
+    exitCode: 0,
+  }));
+  expect(
+    await new RetainedRequests(root).result("checkout.exec", input, run)
+  ).toEqual({ stdout: "saved", stderr: "", exitCode: 0 });
+  expect(run).not.toHaveBeenCalled();
 });
