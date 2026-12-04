@@ -9,7 +9,6 @@ const sdkPrefix = ["@agentclientprotocol", "/"].join("");
 const updateKey = ["session", "Update"].join("");
 // These programs impersonate engines; application code must never interpret their wire format.
 const fakeEngines = new Set([
-  "apps/server/test/helpers/remote-acp-fixture.ts",
   "apps/server/test/helpers/recycle-acp-fixture.ts",
 ]);
 function sources(directory: string): string[] {

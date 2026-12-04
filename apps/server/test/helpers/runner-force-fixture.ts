@@ -507,7 +507,12 @@ export async function forceWorld(pool: Pool) {
       acpAdapter: {
         bin: "bun",
         args: [
-          fileURLToPath(new URL("./recycle-acp-fixture.ts", import.meta.url)),
+          fileURLToPath(
+            new URL(
+              "../../../../packages/runner/test/helpers/recycle-acp-fixture.ts",
+              import.meta.url
+            )
+          ),
         ],
       },
       tls: null,
