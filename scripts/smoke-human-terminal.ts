@@ -1,6 +1,10 @@
 /** Run with Bun: real PTY smoke, never requests sudo or uses real credentials. */
 import assert from "node:assert/strict";
 import { spawnTerminal } from "../packages/runner/src/workload/terminal/pty.js";
+import { EMBEDDING } from "../packages/runner-protocol/src/distribution.js";
+import { useRunnerEmbedding } from "../packages/runner/src/use-embedding.js";
+// As Dispatch's runner processes run it.
+useRunnerEmbedding(EMBEDDING);
 let output = "";
 const decoder = new TextDecoder();
 const proc = spawnTerminal("/tmp", (data) => {

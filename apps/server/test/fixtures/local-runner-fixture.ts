@@ -14,6 +14,8 @@ import {
   runCli,
 } from "../../../../packages/runner/src/cli.js";
 import { embeddedBuild } from "../../src/agents/build-identity.js";
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { useRunnerEmbedding } from "../../../../packages/runner/src/use-embedding.js";
 import {
   checkoutWorkload,
   localEnginePort,
@@ -25,6 +27,10 @@ import { localHostEntry } from "../../../../packages/runner/src/host/local-host-
 
 import { createLaunchFolderProbes } from "../../../../packages/runner/src/workload/agents/local-workspace-probes.js";
 import { shouldSkipAutomaticMacPathProbe } from "../../src/shared/mac-path-privacy.js";
+
+// The app's local runner child gets Dispatch's embedding from main.ts's
+// runRunnerMode; this fixture child stands in for it.
+useRunnerEmbedding(EMBEDDING);
 
 const dieOnce = (marker: string | undefined) => {
   if (marker && existsSync(marker)) {

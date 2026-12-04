@@ -13,6 +13,7 @@ import {
 } from "../src/workload/shared/process/child-environment.js";
 import { loginShellCommand } from "../src/host/host-command.js";
 import { buildHostEnv } from "../src/host/host-env.js";
+import { defaultPluginSource } from "../src/workload/shared/plugin-status.js";
 
 const other: RunnerEmbedding = {
   profileFiles: ["$HOME/.other/profile"],
@@ -50,6 +51,9 @@ describe("before an entry passes an embedding", () => {
 
   it("is neutral: no product profile, excludes or plugins", () => {
     expect(runnerEmbedding()).toBe(NEUTRAL_EMBEDDING);
+    expect(() => defaultPluginSource()).toThrow(
+      "This runner's embedding manages no plugin; pass a plugin source."
+    );
     const shell = loginShellCommand(["true"], "/bin/sh").args.join(" ");
     expect(shell).not.toMatch(/\.dispatch/);
   });

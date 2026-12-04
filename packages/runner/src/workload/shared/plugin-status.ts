@@ -75,9 +75,17 @@ export type PluginSource = {
   repo?: string;
 };
 
+/**
+ * The embedding's plugin and its checkout. An embedding that manages no
+ * plugin has none: callers then pass a source of their own.
+ */
 export function defaultPluginSource(
-  plugin: PluginDescriptor = runnerEmbedding().plugins[0]!
+  plugin: PluginDescriptor | undefined = runnerEmbedding().plugins[0]
 ): PluginSource {
+  if (!plugin)
+    throw new Error(
+      "This runner's embedding manages no plugin; pass a plugin source."
+    );
   return { plugin, dir: path.join(os.homedir(), plugin.checkout), git: "git" };
 }
 
