@@ -6,7 +6,6 @@ import {
   operationOutcome,
   type OpName,
 } from "@dispatch/runner-protocol/contract";
-import { hostFixtureUpdates } from "../../../packages/runner/test/helpers/host-fixture-updates.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
@@ -45,23 +44,20 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-protocol/host";
-import {
-  encodeMessage,
-  ndjsonDecoder,
-} from "../../../packages/runner-client/src/host-framing.js";
+import { encodeMessage, ndjsonDecoder } from "./runner-update-hold-fixtures.js";
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { mainLocalHosts } from "./helpers/main-local-hosts.js";
+import { publicHostFixture as mainLocalHosts } from "./helpers/public-host-fixture.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
 import { type RunnerUpdateHolds } from "./helpers/runner-host-public.js";
 import { buildSystemPrompt } from "../src/agents/acp/system-prompt.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
 import {
-  localRunnerFor,
-  startTestLocalRunner,
-  stopLocalRunners,
-} from "./helpers/local-runner-child.js";
+  publicSessionRunnerFor as localRunnerFor,
+  startPublicSessionRunner as startTestLocalRunner,
+  stopPublicSessionRunners as stopLocalRunners,
+} from "./helpers/public-session-runner.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
@@ -188,6 +184,7 @@ describe("agent host", () => {
   let stateRoot: string;
   let cwd: string;
   const agentId = "agt_host_test_1";
+  const additionalRoots: string[] = [];
 
   beforeAll(async () => {
     // Keep the socket path within macOS’s Unix socket path limit.
@@ -205,9 +202,13 @@ describe("agent host", () => {
 
   afterAll(async () => {
     // Preserve the owned state until all hosts are stopped, even on assertion failure.
-    const { runtime } = runtimeWith(stateRoot, () => 0);
-    for (const id of await runtime.listHosted()) await runtime.stop(id, true);
+    for (const root of [stateRoot, ...additionalRoots]) {
+      const { runtime } = runtimeWith(root, () => 0);
+      for (const id of await runtime.listHosted()) await runtime.stop(id, true);
+    }
     await stopLocalRunners();
+    for (const root of additionalRoots)
+      rmSync(root, { recursive: true, force: true });
     delete process.env.RUNNER_HOST_COMMAND;
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
@@ -1092,6 +1093,8 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const id = "agt_native_handoff";
     const parentId = "agt_native_parent";
     const folder = mkdtempSync(path.join(cwd, "session-"));
+    const handoffRoot = mkdtempSync("/tmp/app-host-handoff-");
+    additionalRoots.push(handoffRoot);
     const input = launchFor(id, folder);
     input.fullAccess = false;
     const adapter = {
@@ -1103,21 +1106,20 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         ),
       ],
     };
-    const controller = path.join(stateRoot, "handoff.ts");
+    const controller = path.join(handoffRoot, "handoff.ts");
     // The earlier app reaches the same local runner child as the next one.
-    const child = localRunnerFor(stateRoot);
-    await child.ready();
     // Exit only after the engine has begun the turn. Nothing in this process
     // runs the host's stop path or can resolve a promise in the new controller.
     writeFileSync(
       controller,
       `
       import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
-      import {sessionFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
-      const child = sessionFor(${JSON.stringify(child.endpoint())});
+      import {publicSessionRunnerFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/public-session-runner.ts")).href)};
+      process.env.RUNNER_HOST_COMMAND = ${JSON.stringify(JSON.stringify(["bun", mainTs, "agent-host"]))};
+      const child = publicSessionRunnerFor(${JSON.stringify(handoffRoot)}).session;
       await child.call("runner.describe", {}, {wait:true, signal:AbortSignal.timeout(5000)});
       const runtime = createAcpRuntime({
-        config: ${JSON.stringify({ agentStateRoot: stateRoot, acpAdapter: adapter })},
+        config: ${JSON.stringify({ agentStateRoot: handoffRoot, acpAdapter: adapter })},
         logger: {info(){}, warn(){}, debug(){}, error(){}},
         hostSeq:async()=>({seq:0,journalId:null}), syncJournal:async()=>{},
         localRunner: () => child,
@@ -1125,7 +1127,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       const input = ${JSON.stringify(input)};
       await runtime.launch({...input, agentId: ${JSON.stringify(parentId)}});
       const {sessionId}=await runtime.launch(input);
-      const pid=Number(await Bun.file(${JSON.stringify(path.join(stateRoot, id, "host.pid"))}).text());
+      const pid=Number(await Bun.file(${JSON.stringify(path.join(handoffRoot, id, "host.pid"))}).text());
       let cursor = 0;
       runtime.onEvent((id, _, seq) => {
         if (id === input.agentId) cursor = Math.max(cursor, seq);
@@ -1149,15 +1151,15 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const checkpoint = JSON.parse(result.trim());
     expect(checkpoint.pid).toBeGreaterThan(0);
     const journalId = readFileSync(
-      path.join(stateRoot, id, "journal.id"),
+      path.join(handoffRoot, id, "journal.id"),
       "utf8"
     ).trim();
     const { runtime, seen } = runtimeWith(
-      stateRoot,
+      handoffRoot,
       () => checkpoint.seq,
       journalId
     );
-    const parent = runtimeWith(stateRoot, () => 0);
+    const parent = runtimeWith(handoffRoot, () => 0);
     try {
       expect(await runtime.listHosted()).toContain(id);
       expect(await runtime.inspectHost!(id)).toMatchObject({
@@ -1175,7 +1177,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         cursor: { journalId },
       });
       expect(
-        Number(readFileSync(path.join(stateRoot, id, "host.pid"), "utf8"))
+        Number(readFileSync(path.join(handoffRoot, id, "host.pid"), "utf8"))
       ).toBe(checkpoint.pid);
       expect(runtime.getPermissions(id).requests[0]?.id).toBe(
         checkpoint.permissionId
@@ -1226,8 +1228,8 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       processState: "gone",
       attached: false,
     });
-    mkdirSync(path.join(stateRoot, id));
-    writeFileSync(path.join(stateRoot, id, "host.pid"), String(process.pid));
+    mkdirSync(path.join(handoffRoot, id));
+    writeFileSync(path.join(handoffRoot, id, "host.pid"), String(process.pid));
     expect(await runtime.inspectHost!(id)).toMatchObject({
       processState: "stale",
       attached: false,
@@ -1990,8 +1992,9 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         seq: 80,
         journalId: "previous-journal",
         event: {
-          type: "update",
-          update: hostFixtureUpdates.obsoleteJournalMessage,
+          type: "message_chunk",
+          stream: "assistant",
+          part: { type: "text", text: "obsolete-journal-output" },
         },
       }) + "\n"
     );

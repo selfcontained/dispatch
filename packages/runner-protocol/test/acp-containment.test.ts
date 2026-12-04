@@ -7,10 +7,6 @@ import { expect, it } from "vitest";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const sdkPrefix = ["@agentclientprotocol", "/"].join("");
 const updateKey = ["session", "Update"].join("");
-// These programs impersonate engines; application code must never interpret their wire format.
-const fakeEngines = new Set([
-  "apps/server/test/helpers/recycle-acp-fixture.ts",
-]);
 function sources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     if (
@@ -69,8 +65,7 @@ it("contains ACP dependencies and update interpretation inside the runner", () =
     sources(path.join(root, directory))
   )) {
     const relative = path.relative(root, file).split(path.sep).join("/");
-    if (relative.startsWith("packages/runner/") || fakeEngines.has(relative))
-      continue;
+    if (relative.startsWith("packages/runner/")) continue;
     const source = readFileSync(file, "utf8");
     if (
       !source.includes("@agentclientprotocol") &&
