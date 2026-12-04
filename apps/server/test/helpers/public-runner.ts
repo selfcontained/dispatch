@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   createRunnerDirectory,
   type CheckoutSession,
+  type RunnerHostPorts,
 } from "@dispatch/runner-host";
 import { hostPrivateState, hostEnginePorts } from "./runner-host-ports.js";
 import {
@@ -16,6 +17,7 @@ export async function startPublicRunner(
   options: PublicRunnerConfiguration & {
     launchEnvironment?: string;
     stateRoot?: string;
+    pool?: NonNullable<RunnerHostPorts["lifecycle"]>["pool"];
     agents?: Array<Partial<CheckoutSession>>;
   }
 ) {
@@ -46,16 +48,18 @@ export async function startPublicRunner(
     privateState: hostPrivateState,
     engines: hostEnginePorts,
     lifecycle: {
-      pool: {
-        query: async (sql: string) => ({
-          rows: sql.includes("FROM agents")
-            ? (options.agents ?? []).map((row) => ({
-                ...row,
-                repositoryRoot: row.gitContext?.repoRoot ?? null,
-              }))
-            : [],
-        }),
-      } as never,
+      pool:
+        options.pool ??
+        ({
+          query: async (sql: string) => ({
+            rows: sql.includes("FROM agents")
+              ? (options.agents ?? []).map((row) => ({
+                  ...row,
+                  repositoryRoot: row.gitContext?.repoRoot ?? null,
+                }))
+              : [],
+          }),
+        } as never),
       stateRoot: options.stateRoot ?? root,
       filesRoot: options.stateRoot ?? root,
       build: options.build ?? fixtureAssets.build,

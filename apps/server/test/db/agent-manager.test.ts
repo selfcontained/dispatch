@@ -1,4 +1,10 @@
 import {
+  fixturePrepareWorktree,
+  fixtureReleaseCheckout,
+  recordedCheckoutObservation,
+  worktreeReply,
+} from "../helpers/manager-workspace-controls.js";
+import {
   operationOutcome,
   type OpName,
   RunnerCallError,
@@ -17,10 +23,8 @@ import {
 
 import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
 import { createMcpHandlers } from "../../src/server/mcp-handlers.js";
-import { sessionFilesWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { TemplateService } from "../../src/templates/service.js";
 import { personaCatalog } from "../../src/personas/catalog.js";
-import * as gitContext from "../../../../packages/runner/src/workload/shared/git/git-context.js";
 import { upsertPersona } from "../helpers/native-persona-authoring.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -32,7 +36,6 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { observeGitCheckout } from "../../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -60,33 +63,9 @@ import type {
   RuntimeEventListener,
   RuntimeLaunch,
 } from "../../src/agents/runtime.js";
-
-// Git context and lifecycle hooks shell out; keep them off the host.
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../../src/shared/lib/run-command.js")
-);
 vi.mock("../../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
-
-// Worktree creation is mocked per test; the rest of the module is real.
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/worktree.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/worktree.js")
-    >("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    return { ...actual, createGitWorktree: vi.fn() };
-  }
-);
-
-vi.mock(
-  "../../../../packages/runner/src/workload/agents/workspace-prep.js",
-  () => ({
-    installWorkspaceDependencies: vi.fn(async () => {}),
-  })
-);
 
 // We need to dynamically import AgentManager AFTER the mocks are in place
 const {
@@ -98,6 +77,9 @@ const {
 } = await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager, {
   recordedArchiveFixture: true,
+  prepareWorktree: fixturePrepareWorktree,
+  observeCheckout: recordedCheckoutObservation,
+  releaseCheckout: fixtureReleaseCheckout,
 });
 const { StreamService, launchBlockId } =
   await import("../../src/chat/service.js");
@@ -107,8 +89,6 @@ const { JobStore } = await import("../../src/jobs/store.js");
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { forgetLearnedAgentModels } =
   await import("../../src/shared/agent-models.js");
-const { createGitWorktree, GitWorktreeError } =
-  await import("../../../../packages/runner/src/workload/shared/git/worktree.js");
 
 let pool: Pool;
 
@@ -274,13 +254,9 @@ beforeEach(async () => {
   await pool.query("DELETE FROM files_seen");
   await pool.query("DELETE FROM files");
   await pool.query("DELETE FROM agents");
-  vi.mocked(createGitWorktree).mockReset();
-  vi.mocked(createGitWorktree).mockImplementation(
-    async (input) =>
-      ({
-        worktreePath: "/tmp",
-        branchName: input.branchName ?? input.baseBranch ?? "main",
-      }) as never
+  vi.mocked(fixturePrepareWorktree).mockReset();
+  vi.mocked(fixturePrepareWorktree).mockImplementation(
+    async (input) => worktreeReply("/tmp", input.worktree!.branch) as never
   );
 
   runtime = createSpyRuntime();
@@ -380,7 +356,7 @@ describe("AgentManager", () => {
       useWorktree: false,
     });
     const file = path.join(agent.filesDir!, "composer.txt");
-    const deliver = vi.spyOn(sessionFilesWorkload, "put");
+    const deliver = vi.spyOn(manager, "deliverSessionFile");
     deliver.mockClear();
     const submitted = vi.fn();
     const chat = new StreamService({
@@ -417,7 +393,11 @@ describe("AgentManager", () => {
         attachments: [{ type: "file", fileId: attachment.id }],
       });
       await chat.waitForInFlightDeliveries(2_000);
-      expect(deliver).toHaveBeenCalledExactlyOnceWith(file, "prompt");
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: agent.id }),
+        file,
+        "composer.txt"
+      );
       expect(submitted).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining(`- file: ${file} (text/plain,`),
         []
@@ -554,7 +534,7 @@ describe("AgentManager", () => {
     it("publishes the creating row before preparing an existing branch", async () => {
       const created = vi.fn();
       manager.onAgentCreated(created);
-      vi.mocked(createGitWorktree).mockImplementationOnce(async () => {
+      vi.mocked(fixturePrepareWorktree).mockImplementationOnce(async () => {
         expect(created).toHaveBeenCalledWith(
           expect.objectContaining({
             status: "creating",
@@ -562,7 +542,7 @@ describe("AgentManager", () => {
           })
         );
         expect(runtime.launch).not.toHaveBeenCalled();
-        return { worktreePath: "/tmp", branchName: "develop" } as never;
+        return worktreeReply("/tmp", "develop", "develop");
       });
       const agent = await manager.createAgent({
         cwd: "/tmp",
@@ -570,10 +550,9 @@ describe("AgentManager", () => {
         createNewBranch: false,
         baseBranch: "develop",
       });
-      expect(createGitWorktree).toHaveBeenCalledWith(
+      expect(fixturePrepareWorktree).toHaveBeenCalledWith(
         expect.objectContaining({
-          baseBranch: "develop",
-          createNewBranch: false,
+          worktree: expect.objectContaining({ base: "develop", create: false }),
         })
       );
       expect(agent).toMatchObject({
@@ -2188,10 +2167,9 @@ describe("AgentManager", () => {
     });
 
     it("should create a worktree and launch the host inside it", async () => {
-      vi.mocked(createGitWorktree).mockResolvedValueOnce({
-        worktreePath: "/tmp",
-        branchName: "agt_x/work",
-      } as never);
+      vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+        worktreeReply("/tmp", "agt_x/work") as never
+      );
 
       const agent = await manager.createAgent({
         name: "Work",
@@ -2199,12 +2177,14 @@ describe("AgentManager", () => {
         baseBranch: "develop",
       });
 
-      expect(createGitWorktree).toHaveBeenCalledWith(
+      expect(fixturePrepareWorktree).toHaveBeenCalledWith(
         expect.objectContaining({
-          cwd: "/tmp",
-          baseBranch: "develop",
-          createNewBranch: true,
-          branchName: expect.stringMatching(/^agt_[a-z0-9]+\/work$/),
+          source: expect.objectContaining({ directory: "/tmp" }),
+          worktree: expect.objectContaining({
+            base: "develop",
+            create: true,
+            branch: expect.stringMatching(/^agt_[a-z0-9]+\/work$/),
+          }),
         })
       );
       expect(agent.status).toBe("running");
@@ -2214,8 +2194,12 @@ describe("AgentManager", () => {
     });
 
     it("should stop the agent without launching when the worktree cannot be created", async () => {
-      vi.mocked(createGitWorktree).mockRejectedValueOnce(
-        new GitWorktreeError("branch is already checked out", 409)
+      vi.mocked(fixturePrepareWorktree).mockRejectedValueOnce(
+        new RunnerCallError({
+          code: "conflict",
+          message: "branch is already checked out",
+          details: { status: 409 },
+        })
       );
 
       await expect(
@@ -2725,11 +2709,13 @@ describe("AgentManager", () => {
         expect(agent.worktreeBranch).toBe(
           createNewBranch ? "origin/explicit-name" : "feature/x"
         );
-        expect(createGitWorktree).toHaveBeenCalledWith(
+        expect(fixturePrepareWorktree).toHaveBeenCalledWith(
           expect.objectContaining({
-            baseBranch: "feature/x",
-            createNewBranch,
-            branchName: createNewBranch ? "origin/explicit-name" : undefined,
+            worktree: expect.objectContaining({
+              base: "feature/x",
+              create: createNewBranch,
+              branch: createNewBranch ? "origin/explicit-name" : "feature/x",
+            }),
           })
         );
       }
@@ -2757,7 +2743,7 @@ describe("AgentManager", () => {
         await expect(
           manager.createAgent({ cwd: "/tmp", baseBranch })
         ).rejects.toMatchObject({ statusCode: 400 });
-        expect(createGitWorktree).not.toHaveBeenCalled();
+        expect(fixturePrepareWorktree).not.toHaveBeenCalled();
         const result = await pool.query("SELECT id FROM agents");
         expect(result.rows).toHaveLength(0);
       }
@@ -2795,12 +2781,6 @@ describe("AgentManager", () => {
       const cwd = await mkdtemp(
         path.join(os.tmpdir(), "dispatch-launch-persona-")
       );
-      const worktreeRoot = vi
-        .spyOn(gitContext, "resolveWorktreeRoot")
-        .mockResolvedValue(cwd);
-      const repoRoot = vi
-        .spyOn(gitContext, "resolveRepoRoot")
-        .mockResolvedValue(cwd);
       try {
         await upsertPersona({
           root: cwd,
@@ -2848,17 +2828,12 @@ describe("AgentManager", () => {
         await pool.query(
           "DELETE FROM settings WHERE key = 'active_personality_id'"
         );
-        worktreeRoot.mockRestore();
-        repoRoot.mockRestore();
         await rm(cwd, { recursive: true, force: true });
       }
     });
 
     it("uses catalog definitions by default and local overrides for explicit workspace launches", async () => {
       const cwd = await mkdtemp(path.join(os.tmpdir(), "persona-source-"));
-      const root = vi
-        .spyOn(gitContext, "resolveWorktreeRoot")
-        .mockResolvedValue(cwd);
       const catalog = vi.spyOn(personaCatalog, "get").mockResolvedValue({
         personas: [
           {
@@ -2905,7 +2880,6 @@ describe("AgentManager", () => {
         );
       } finally {
         catalog.mockRestore();
-        root.mockRestore();
         await rm(cwd, { recursive: true, force: true });
       }
     });
@@ -2948,13 +2922,12 @@ describe("AgentManager", () => {
             worktreePath: null,
           })
         );
-        expect(createGitWorktree).not.toHaveBeenCalled();
+        expect(fixturePrepareWorktree).not.toHaveBeenCalled();
         expect(firstRuntime.launch).not.toHaveBeenCalled();
 
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath,
-          branchName: "session/retry",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(worktreePath, "session/retry") as never
+        );
         const retryRuntime = createSpyRuntime();
         const restartedManager = new AgentManager(pool, noopLogger, config, {
           runtime: retryRuntime,
@@ -2965,11 +2938,13 @@ describe("AgentManager", () => {
           worktreePath,
           worktreeBranch: "session/retry",
         });
-        expect(createGitWorktree).toHaveBeenCalledExactlyOnceWith(
+        expect(fixturePrepareWorktree).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({
-            cwd,
-            baseBranch: "develop",
-            branchName: "session/retry",
+            source: expect.objectContaining({ directory: cwd }),
+            worktree: expect.objectContaining({
+              base: "develop",
+              branch: "session/retry",
+            }),
           })
         );
         expect(retryRuntime.launch).toHaveBeenCalledExactlyOnceWith(
@@ -3007,7 +2982,7 @@ describe("AgentManager", () => {
           { detachLaunch: true }
         );
         expect(agent).toMatchObject({ status: "creating", worktreePath: null });
-        expect(createGitWorktree).not.toHaveBeenCalled();
+        expect(fixturePrepareWorktree).not.toHaveBeenCalled();
         expect(firstRuntime.launch).not.toHaveBeenCalled();
 
         const retryRuntime = createSpyRuntime();
@@ -3022,18 +2997,17 @@ describe("AgentManager", () => {
           status: "stopped",
           worktreePath: null,
         });
-        expect(createGitWorktree).not.toHaveBeenCalled();
+        expect(fixturePrepareWorktree).not.toHaveBeenCalled();
 
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath,
-          branchName: "recover/create",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(worktreePath, "recover/create") as never
+        );
         expect(await restarted.startAgent(agent.id)).toMatchObject({
           status: "running",
           worktreePath,
           worktreeBranch: "recover/create",
         });
-        expect(createGitWorktree).toHaveBeenCalledTimes(1);
+        expect(fixturePrepareWorktree).toHaveBeenCalledTimes(1);
         expect(retryRuntime.launch).toHaveBeenCalledTimes(1);
       } finally {
         catalog.mockRestore();
@@ -4140,8 +4114,13 @@ describe("AgentManager", () => {
               });
             }
           );
-          expect(Boolean(await realpath(tree).catch(() => null))).toBe(false);
-          expect(Boolean(git("branch", "--list", "feature"))).toBe(false);
+          expect(fixtureReleaseCheckout).toHaveBeenCalledWith(
+            expect.objectContaining({
+              session: "pending-owner",
+              deleteBranch: true,
+              originalBranch: "feature",
+            })
+          );
         } finally {
           await rm(repo, { recursive: true, force: true });
         }
@@ -5465,10 +5444,9 @@ describe("AgentManager", () => {
           "-m",
           "Initial"
         );
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath: root,
-          branchName: "main",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(root, "main") as never
+        );
         const owner = await manager.createAgent({
           cwd: root,
           useWorktree: true,
@@ -5610,10 +5588,9 @@ describe("AgentManager", () => {
         );
         await writeFile(path.join(checkoutPath, "dirty.txt"), "uncommitted\n");
 
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath: checkoutPath,
-          branchName: "main",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(checkoutPath, "main") as never
+        );
         const owner = await manager.createAgent({
           cwd: checkoutPath,
           useWorktree: true,
@@ -5633,7 +5610,14 @@ describe("AgentManager", () => {
         });
 
         const runnerCwd = "/runner/checkout";
-        const checkout = await observeGitCheckout(checkoutPath);
+        const checkout = {
+          path: checkoutPath,
+          branch: "main",
+          stateId: "a".repeat(64),
+          unmerged: false,
+          changedFiles: [],
+          uncommittedFiles: ["?? dirty.txt"],
+        };
         const call = vi.fn(async () => ({
           ownership: "borrowed",
           owner: owner.id,
@@ -5699,17 +5683,20 @@ describe("AgentManager", () => {
           ],
           { cwd: checkoutPath }
         );
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath: checkoutPath,
-          branchName: "main",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(checkoutPath, "main") as never
+        );
         const owner = await manager.createAgent({
           cwd: checkoutPath,
           useWorktree: true,
           baseBranch: "main",
         });
-        vi.mocked(createGitWorktree).mockRejectedValueOnce(
-          new GitWorktreeError("branch is already checked out", 409)
+        vi.mocked(fixturePrepareWorktree).mockRejectedValueOnce(
+          new RunnerCallError({
+            code: "conflict",
+            message: "branch is already checked out",
+            details: { status: 409 },
+          })
         );
         await expect(
           manager.createAgent({
@@ -5766,10 +5753,9 @@ describe("AgentManager", () => {
       const worktreePath = path.join(await realpath(root), "gone");
       try {
         await mkdir(worktreePath);
-        vi.mocked(createGitWorktree).mockResolvedValueOnce({
-          worktreePath,
-          branchName: "feature",
-        } as never);
+        vi.mocked(fixturePrepareWorktree).mockResolvedValueOnce(
+          worktreeReply(worktreePath, "feature") as never
+        );
         const agent = await manager.createAgent({
           cwd: root,
           useWorktree: true,

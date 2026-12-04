@@ -11,6 +11,7 @@ import {
 } from "@dispatch/runner-protocol";
 import {
   operationOutcome,
+  operations,
   runnerIdFromWire,
   RunnerCallError,
   type CallName,
@@ -93,19 +94,27 @@ export function createInjectedRunner(options: EnrolledRunnerOptions) {
           code: "unavailable",
           message: "Unknown fixture runner",
         });
+      const checked = (value: unknown): Res<K> => {
+        if (!operations[op].response.check(value))
+          throw new Error(`Invalid typed fixture response for ${op}`);
+        return value as Res<K>;
+      };
+      if (!operations[op].request.check(input))
+        throw new Error(`Invalid typed fixture request for ${op}`);
       return operationOutcome(op, async () => {
-        if (op === "engine.list") return { entries: [] } as Res<K>;
+        if (op === "engine.list") return checked({ entries: [] });
         if (op === "runner.health")
-          return {
+          return checked({
             version: "1.0",
             sessions: 0,
             working: 0,
             cpuPercent: 0,
             memoryUsed: 0,
             memoryTotal: 1,
-          } as Res<K>;
+          });
         const handler = options.calls[op];
-        if (handler) return handler(input, context(opts?.signal));
+        if (handler)
+          return checked(await handler(input, context(opts?.signal)));
         if (isCheckoutReadName(op) && options.checkoutRead) {
           const reply = (await json(
             await options.checkoutRead(
@@ -116,7 +125,7 @@ export function createInjectedRunner(options: EnrolledRunnerOptions) {
           )) as { data?: Res<K>; error?: string };
           if (reply.error)
             throw new RunnerCallError({ code: "failed", message: reply.error });
-          return reply.data as Res<K>;
+          return checked(reply.data);
         }
         throw new RunnerCallError({
           code: "unsupported",

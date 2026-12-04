@@ -10,6 +10,7 @@ export function startPublicSessionRunner(
   stateRoot: string,
   options: {
     env?: Record<string, string>;
+    pool?: Parameters<typeof startPublicRunner>[0]["pool"];
     settings?: ReturnType<typeof localLaunchSettings>;
   } = {}
 ) {
@@ -19,6 +20,7 @@ export function startPublicSessionRunner(
     try {
       const fixture = await startPublicRunner({
         stateRoot,
+        pool: options.pool,
         build: embeddedBuild,
         env: { HOME: home, PATH: process.env.PATH!, ...options.env },
         launchEnvironment: options.settings && JSON.stringify(options.settings),
@@ -75,6 +77,7 @@ export function startPublicSessionRunner(
   } as Connection;
   return {
     session,
+    connection,
     async ready() {
       await pending;
     },
@@ -91,13 +94,14 @@ export function startPublicSessionRunner(
 const shared = new Map<string, ReturnType<typeof startPublicSessionRunner>>();
 export function publicSessionRunnerFor(
   stateRoot: string,
-  settings?: ReturnType<typeof localLaunchSettings>
+  settings?: ReturnType<typeof localLaunchSettings>,
+  pool?: Parameters<typeof startPublicRunner>[0]["pool"]
 ) {
   let runner = shared.get(stateRoot);
   if (!runner)
     shared.set(
       stateRoot,
-      (runner = startPublicSessionRunner(stateRoot, { settings }))
+      (runner = startPublicSessionRunner(stateRoot, { settings, pool }))
     );
   return runner;
 }

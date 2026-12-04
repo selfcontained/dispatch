@@ -14,6 +14,7 @@ import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import {
   pathFromWire,
+  applied,
   sessionFromWire,
   type CallName,
   type Req,
@@ -103,10 +104,15 @@ const ctx = useInjectApp({
       },
       "session.list": () => ({ sessions: [] }),
       "checkout.write": async ({ target: _target, ...write }) =>
-        readNative("checkout.write", {
-          target: { session: sessionFromWire(callers[1]), checkout: "current" },
-          ...write,
-        }),
+        applied(
+          await readNative("checkout.write", {
+            target: {
+              session: sessionFromWire(callers[1]),
+              checkout: "current",
+            },
+            ...write,
+          })
+        ),
       "path.resolve": (request) => readNative("path.resolve", request),
       "git.roots": () =>
         readNative("git.roots", { target: { path: pathFromWire(checkout) } }),
