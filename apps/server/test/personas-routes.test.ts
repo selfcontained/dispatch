@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { operationOutcome } from "@dispatch/runner-protocol/contract";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { validationCatalogFixture } from "./helpers/model-catalog-validation.js";
 const validationFixtures: ReturnType<typeof validationCatalogFixture>[] = [];
@@ -39,14 +39,6 @@ vi.mock("../src/personas/codeowners.js", () => ({
   hasCodeowners: vi.fn(async () => false),
 }));
 
-vi.mock(
-  "../../../packages/runner/src/workload/shared/git/git-context.js",
-  () => ({
-    resolveRepoRoot: vi.fn(async (cwd: string) => cwd),
-    resolveWorktreeRoot: vi.fn(async (cwd: string) => cwd),
-  })
-);
-
 function createMockDeps() {
   return {
     projects: {
@@ -54,7 +46,23 @@ function createMockDeps() {
       getRepository: vi.fn(async (_id: string) => ({ url: null })),
     },
     agentManager: {
-      checkoutReadRunners: vi.fn(() => testCheckoutRunners()),
+      checkoutReadRunners: vi.fn(
+        () =>
+          ({
+            child: () => ({
+              connection: {
+                state: "ready",
+                epoch: 1,
+                onChange: () => () => {},
+              },
+              call: (op: "git.roots", input: { target: { path: string } }) =>
+                operationOutcome(op, async () => ({
+                  repositoryRoot: input.target.path,
+                  checkoutRoot: input.target.path,
+                })),
+            }),
+          }) as never
+      ),
       getAgent: vi.fn(async () => ({
         id: "agt_parent",
         name: "test-agent",

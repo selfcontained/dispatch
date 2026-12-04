@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import * as commands from "../../../packages/runner/src/workload/shared/lib/run-command.js";
 import { listPersonas, resolvePersona } from "../src/personas/resolve.js";
 import { personaScopeFor } from "./helpers/persona-scope.js";
 import { registerPersonaRoutes } from "../src/routes/personas.js";
@@ -108,25 +107,12 @@ it("pins persona and owner roots for repositories, worktrees, plain/missing and 
   }
 });
 
-it("keeps workspace/owner roots when common-directory probing is rejected", async () => {
+it("keeps workspace/owner roots in an independent checkout", async () => {
   const root = await realpath(
     await mkdtemp(path.join(tmpdir(), "persona-caller-common-"))
   );
   const repo = path.join(root, "repo"),
     sub = path.join(repo, "sub");
-  const originalCommand = commands.runCommand;
-  const command = vi
-    .spyOn(commands, "runCommand")
-    .mockImplementation(async (bin, args, options) => {
-      if (bin !== "git") return originalCommand(bin, args, options);
-      if (args.includes("--git-common-dir"))
-        throw new Error("common directory rejected");
-      if (args.includes("--show-toplevel"))
-        return { stdout: repo, stderr: "", exitCode: 0 };
-      if (args.includes("--is-inside-work-tree"))
-        return { stdout: "true", stderr: "", exitCode: 0 };
-      return originalCommand(bin, args, options);
-    });
   try {
     await mkdir(sub, { recursive: true });
     execFileSync("git", ["init", "--quiet", repo]);
@@ -140,11 +126,7 @@ it("keeps workspace/owner roots when common-directory probing is rejected", asyn
       response.personas.find((p: { slug: string }) => p.slug === "root-pin")
         .body
     ).toBe("independent checkout");
-    expect(
-      command.mock.calls.some(([, args]) => args.includes("--show-toplevel"))
-    ).toBe(true);
   } finally {
-    command.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });

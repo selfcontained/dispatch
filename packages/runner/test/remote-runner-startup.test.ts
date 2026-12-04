@@ -49,7 +49,9 @@ const { reportIdentity, dial, supervisorConfig, passwdShell } = vi.hoisted(
 // Exercise the real runner startup on every test platform. The kernel probe
 // and TLS dial are mocked along with the Linux session primitives.
 vi.mock("node:process", async (original) => {
-  const { default: process } = await original<typeof import("node:process")>();
+  const { default: process } = await original<{
+    default: typeof import("node:process");
+  }>();
   return {
     default: Object.create(process, {
       platform: { value: "linux" },

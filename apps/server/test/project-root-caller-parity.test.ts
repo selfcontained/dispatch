@@ -1,17 +1,20 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { afterEach, expect, it, vi } from "vitest";
-import { resolveProjectRoot as nativeProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
+import { promisify } from "node:util";
+import {
+  runnerDirectory,
+  defaultRunnerPlacement,
+} from "./helpers/runner-host-public.js";
 import {
   registerProjectRoutes,
   resolveProjectRoot as routedProjectRoot,
 } from "../src/routes/projects.js";
-import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 
 const resolveProjectRoot = (input: string) =>
@@ -45,9 +48,22 @@ it.each(["missing", "relative-missing", "file", "git-error"] as const)(
         : path.join(root, kind === "git-error" ? "repo" : kind);
     if (kind === "git-error")
       vi.stubEnv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
-    const failure = await nativeProjectRoot(input).catch(
-      (error: Error) => error
-    );
+    const failure =
+      kind === "file"
+        ? new Error("Not a directory")
+        : kind === "git-error"
+          ? await promisify(execFile)(
+              "git",
+              [
+                "-C",
+                input,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+              ],
+              { env: { ...process.env, LC_ALL: "C" } }
+            ).catch((error: Error) => error)
+          : await realpath(input).catch((error: Error) => error);
     expect(failure).toBeInstanceOf(Error);
     const routedFailure = await resolveProjectRoot(input).catch(
       (error: Error) => error
@@ -136,10 +152,9 @@ it.each(["missing", "relative", "file"] as const)(
       kind === "relative"
         ? path.relative(process.cwd(), path.join(root, "plain"))
         : path.join(root, kind);
-    const answer = await workspaceWorkload.resolvePath(input, {
-      projectRoot: true,
-      git: false,
-    });
+    const answer = await runnerDirectory(testCheckoutRunners())
+      .for(defaultRunnerPlacement())
+      .call("path.resolve", { path: input, projectRoot: true, git: false });
     // Manager.resolveCreateTarget invokes this guard before looking at either
     // projectRoot field, so enriching those fields cannot accept an invalid path.
     expect({

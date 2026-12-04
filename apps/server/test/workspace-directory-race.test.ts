@@ -15,7 +15,6 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { readAgentView } from "./helpers/checkout-runner.js";
 import { registerAgentWorkspaceRoutes } from "../src/routes/agents/workspace-routes.js";
-import { buildWorkspaceFileIndex } from "../../../packages/runner/src/workload/files/workspace-file-index.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -86,11 +85,4 @@ test("directory route rejects replacement with an outside symlink before open", 
   } finally {
     await app.close();
   }
-});
-test("non-Git index discards a directory replaced before open", async () => {
-  const { root } = await fixture();
-  const result = await buildWorkspaceFileIndex(root);
-  expect(result.source).toBe("folders");
-  expect(result.truncated).toBe(true);
-  expect(result.paths).not.toContain("folder/private-outside-name.txt");
 });

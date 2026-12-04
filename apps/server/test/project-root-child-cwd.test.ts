@@ -49,11 +49,7 @@ it("anchors a relative controller folder before a child with a different cwd rea
     const missing = path.relative(process.cwd(), path.join(root, "missing"));
     // Compare with main's unchanged helper in the same Bun runtime as the real
     // app/child. Node and Bun label a failed realpath differently.
-    const native = new URL(
-      "../../../packages/runner/src/workload/projects/resolve-root.ts",
-      import.meta.url
-    ).href;
-    const code = `import { resolveProjectRoot } from ${JSON.stringify(native)}; try { await resolveProjectRoot(${JSON.stringify(missing)}); } catch (error) { console.log(JSON.stringify(error.message)); }`;
+    const code = `import { realpath } from "node:fs/promises"; try { await realpath(${JSON.stringify(missing)}); } catch (error) { console.log(JSON.stringify(error.message)); }`;
     const expected = JSON.parse(
       execFileSync("bun", ["--no-env-file", "-e", code], {
         cwd: process.cwd(),

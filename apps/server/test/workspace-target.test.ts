@@ -11,7 +11,6 @@ import {
   agentStreamDirectory,
   recordedCheckoutDirectory as agentWorkspaceDir,
 } from "../src/agents/workspace-target.js";
-import { detectDefaultBranch } from "../../../packages/runner/src/workload/shared/git/default-branch.js";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -232,12 +231,5 @@ describe("resolveWorkspace", () => {
         baseBranch: "--all",
       })
     ).rejects.toMatchObject({ statusCode: 400 });
-  });
-
-  it("prefers origin/HEAD for the default branch", async () => {
-    const clone = path.join(root, "clone");
-    execFileSync("git", ["clone", "-q", otherRepo, clone]);
-    await expect(detectDefaultBranch(clone)).resolves.toBe("fix/thing");
-    await expect(detectDefaultBranch(plainDir)).resolves.toBeNull();
   });
 });

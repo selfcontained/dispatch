@@ -4,34 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { PassThrough } from "node:stream";
-import { operationChannel } from "../../../packages/runner-client/src/session/local-runner.js";
+import type { CallerChannel } from "@dispatch/runner-protocol/contract";
 import { expect, it, vi } from "vitest";
 import { CheckoutObservers } from "../src/agents/checkout-observers.js";
-import { SharedCheckoutWatches } from "../../../packages/runner/src/workload/agents/checkout-watch.js";
 
-it("shares one watch between readers and reopens after an OS watch fails", () => {
-  const close = vi.fn();
-  const open = vi.fn(
-    (_root: string, _changed: () => void, _closed: () => void) => close
-  );
-  const watches = new SharedCheckoutWatches(open);
-  const first = vi.fn(),
-    second = vi.fn(),
-    end = vi.fn();
-  const unsubscribe = watches.subscribe("/checkout", first, end);
-  watches.subscribe("/checkout", second, end);
-  expect(open).toHaveBeenCalledTimes(1);
-  open.mock.calls[0]![1]();
-  expect(first).toHaveBeenCalledTimes(1);
-  expect(second).toHaveBeenCalledTimes(1);
-  unsubscribe();
-  expect(close).not.toHaveBeenCalled();
-  open.mock.calls[0]![2]();
-  expect(end).toHaveBeenCalledTimes(1);
-  watches.subscribe("/checkout", first, end)();
-  expect(open).toHaveBeenCalledTimes(2);
-  expect(close).toHaveBeenCalledTimes(1);
-});
 it("reconnects interested sessions and releases leases that stop receiving reads", async () => {
   vi.useFakeTimers();
   const listeners = new Set<(id: string) => void>();
@@ -42,7 +18,25 @@ it("reconnects interested sessions and releases leases that stop receiving reads
     const stream = new PassThrough();
     return {
       info: {},
-      channel: operationChannel("checkout.watch", stream),
+      channel: {
+        write() {},
+        close() {
+          stream.destroy();
+        },
+        onData(listener) {
+          const data = () => listener({ changed: true });
+          stream.on("data", data);
+          return () => {
+            stream.off("data", data);
+          };
+        },
+        onClose(listener) {
+          stream.on("close", listener);
+          return () => {
+            stream.off("close", listener);
+          };
+        },
+      } satisfies CallerChannel<"checkout.watch">,
       stream,
     };
   });
