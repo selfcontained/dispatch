@@ -1,13 +1,25 @@
-// Test wiring for standalone workload functions; production supplies these ports.
-import { inferRepositoryUrl } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { launchDirectory } from "../../src/agents/workspace-launch.js";
+import { testCheckoutRunners } from "./public-checkout-runner.js";
 import {
-  resolvePath as readPath,
-  resolveLaunchDirectory as launchPath,
-} from "../../../../packages/runner/src/workload/agents/workspace.js";
+  runnerDirectory,
+  defaultRunnerPlacement,
+} from "./runner-host-public.js";
+import type { Req } from "@dispatch/runner-protocol/contract";
+import path from "node:path";
 export const resolvePath = (
   raw: string,
-  options?: Parameters<typeof readPath>[2]
-) => readPath(raw, inferRepositoryUrl, options);
-export const resolveLaunchDirectory = (raw: string) =>
-  launchPath(raw, launchDirectory, inferRepositoryUrl);
+  options: Omit<Req<"path.resolve">, "path"> = {}
+) =>
+  runnerDirectory(testCheckoutRunners())
+    .for(defaultRunnerPlacement())
+    .call("path.resolve", {
+      path:
+        raw === "~"
+          ? process.env.HOME!
+          : raw.startsWith("~/")
+            ? path.join(process.env.HOME!, raw.slice(2))
+            : raw,
+      ...options,
+    });
+export const resolveLaunchDirectory = async (raw: string) =>
+  launchDirectory(await resolvePath(raw));

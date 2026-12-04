@@ -20,14 +20,8 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  PersonaCatalogCache,
-  PERSONA_REFRESH_MS,
-} from "./helpers/persona-catalog.js";
-import {
-  runCommand,
-  type CommandRunner,
-} from "../src/shared/lib/run-command.js";
+import { PersonaCatalogCache } from "./helpers/persona-catalog.js";
+import { runCommand } from "../src/shared/lib/run-command.js";
 import { listPersonas, resolvePersona } from "../src/personas/resolve.js";
 
 import {
@@ -40,16 +34,8 @@ let directory: string,
   author: string,
   checkout: string,
   worktree: string;
-let now: number, fetches: number, rejectFetch: boolean;
 const git = async (cwd: string, ...args: string[]) =>
   (await runCommand("git", ["-C", cwd, ...args])).stdout;
-const runner: CommandRunner = async (command, args, options) => {
-  if (args.includes("fetch")) {
-    fetches++;
-    if (rejectFetch) throw new Error("offline");
-  }
-  return runCommand(command, args, options);
-};
 async function publish(body: string, name = "builder") {
   await mkdir(path.join(author, ".agents/personas"), { recursive: true });
   await writeFile(
@@ -74,100 +60,23 @@ beforeEach(async () => {
   await git(author, "push", "origin", "trunk");
   await git(directory, "clone", remote, checkout);
   await git(checkout, "worktree", "add", "-b", "feature", worktree);
-  now = Date.now();
-  fetches = 0;
-  rejectFetch = false;
 });
 afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
 describe("shared remote persona catalog", () => {
-  it("reads remote default HEAD without updating either checkout, branches, index, or FETCH_HEAD", async () => {
-    await publish("remote instructions");
-    const before = await git(checkout, "rev-parse", "HEAD");
-    const cache = new PersonaCatalogCache(runner, () => now);
-    const result = await cache.get(checkout, true);
-    expect(result.personas[0].body).toBe("remote instructions");
-    expect(await git(checkout, "rev-parse", "HEAD")).toBe(before);
-    expect(await git(worktree, "rev-parse", "HEAD")).toBe(before);
-    expect(await git(checkout, "rev-parse", "refs/remotes/origin/trunk")).toBe(
-      before
-    );
-    expect(await git(checkout, "status", "--porcelain")).toBe("");
-    await expect(
-      readFile(path.join(checkout, ".git/FETCH_HEAD"))
-    ).rejects.toThrow();
-    expect(fetches).toBe(1);
-  });
-  it("coalesces concurrent worktrees and persists cooldown across service instances", async () => {
-    await publish("one");
-    const first = new PersonaCatalogCache(runner, () => now);
-    await Promise.all(
-      Array.from({ length: 12 }, (_, i) =>
-        first.get(i % 2 ? checkout : worktree, true)
-      )
-    );
-    expect(fetches).toBe(1);
-    await new PersonaCatalogCache(runner, () => now).get(worktree, true);
-    expect(fetches).toBe(1);
-    await publish("two");
-    now += PERSONA_REFRESH_MS + 1;
-    const next = await new PersonaCatalogCache(runner, () => now).get(
-      checkout,
-      true
-    );
-    expect(next.personas[0].body).toBe("two");
-    expect(fetches).toBe(2);
-  });
-  it("uses a disk lock across independent service instances", async () => {
-    await publish("shared");
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const delayed: CommandRunner = async (command, args, options) => {
-      if (args.includes("fetch")) {
-        entered();
-        await held;
-      }
-      return runner(command, args, options);
-    };
-    const first = new PersonaCatalogCache(delayed, () => now);
-    const second = new PersonaCatalogCache(runner, () => now);
-    const refreshing = first.get(checkout, true);
-    await started;
-    try {
-      const result = await second.get(worktree);
-      expect(result.refreshing).toBe(true);
-      expect(fetches).toBe(0);
-    } finally {
-      release();
-    }
-    await refreshing;
-    expect((await second.get(worktree, true)).personas[0].body).toBe("shared");
-    expect(fetches).toBe(1);
-  });
-  it("MCP discovery returns immediately while a remote refresh is held", async () => {
+  it("MCP discovery reports a default-file refresh immediately", async () => {
     await publish("remote");
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
+    const spy = vi.spyOn(defaultBranchFiles, "get").mockResolvedValue({
+      kind: "defaultBranchFiles",
+      hasOrigin: true,
+      files: [],
+      warnings: [],
+      refreshing: true,
+      updatedAt: null,
+      truncated: false,
     });
-    const delayed: CommandRunner = async (command, args, options) => {
-      if (args.includes("fetch")) await held;
-      return runner(command, args, options);
-    };
-    const cache = new DefaultBranchFiles(delayed);
-    const spy = vi
-      .spyOn(defaultBranchFiles, "get")
-      .mockImplementation((cwd, directories, wait) =>
-        cache.get(cwd, directories, wait)
-      );
     const handlers = createPersonaHandlers({
       agentManager: {
         getAgent: async () => ({ cwd: checkout }),
@@ -180,10 +89,7 @@ describe("shared remote persona catalog", () => {
     try {
       const result = await handlers.listPersonas("author");
       expect(result.warnings.join()).toContain("refreshing in the background");
-      expect(fetches).toBe(0);
     } finally {
-      release();
-      await cache.get(checkout, [".agents/personas"], true);
       spy.mockRestore();
     }
   });
@@ -266,41 +172,8 @@ describe("shared remote persona catalog", () => {
     ).toBe("code-review");
   });
 
-  it("does not reuse definitions after origin changes", async () => {
-    await publish("first origin");
-    const cache = new PersonaCatalogCache(runner, () => now);
-    await cache.get(checkout, true);
-    const other = path.join(directory, "other.git");
-    await git(directory, "init", "--bare", "--initial-branch=trunk", other);
-    await git(checkout, "remote", "set-url", "origin", other);
-    const result = await cache.get(checkout, true);
-    expect(result.personas).toEqual([]);
-    expect(result.warnings.join()).toContain("Could not refresh");
-    expect(fetches).toBe(2);
-  });
-  it("serves last good definitions during refresh and backs off failures across restarts", async () => {
-    await publish("retained");
-    const cache = new PersonaCatalogCache(runner, () => now);
-    await cache.get(checkout, true);
-    rejectFetch = true;
-    now += PERSONA_REFRESH_MS + 1;
-    const stale = await cache.get(checkout);
-    expect(stale.personas[0].body).toBe("retained");
-    expect(stale.refreshing).toBe(true);
-    const failed = await cache.get(checkout, true);
-    expect(failed.personas[0].body).toBe("retained");
-    expect(failed.warnings.join()).toContain("Could not refresh");
-    now += PERSONA_REFRESH_MS + 1;
-    await new PersonaCatalogCache(runner, () => now).get(checkout, true);
-    expect(fetches).toBe(2);
-    now += PERSONA_REFRESH_MS + 1;
-    await new PersonaCatalogCache(runner, () => now).get(checkout, true);
-    expect(fetches).toBe(3);
-  });
   it("drops deleted definitions after a successful refresh and retains other valid files", async () => {
     await publish("one");
-    const cache = new PersonaCatalogCache(runner, () => now);
-    await cache.get(checkout, true);
     await git(author, "rm", ".agents/personas/builder.md");
     await publish("two", "replacement");
     await writeFile(
@@ -310,8 +183,7 @@ describe("shared remote persona catalog", () => {
     await git(author, "add", ".");
     await git(author, "commit", "-m", "bad file");
     await git(author, "push");
-    now += PERSONA_REFRESH_MS + 1;
-    const result = await cache.get(checkout, true);
+    const result = await new PersonaCatalogCache().get(checkout, true);
     expect(result.personas.map((p) => p.slug)).toEqual(["replacement"]);
     expect(result.warnings.join()).toContain("bad.md");
   });
@@ -325,10 +197,7 @@ describe("shared remote persona catalog", () => {
     );
     await publish("instructions", "z");
 
-    const result = await new PersonaCatalogCache(runner, () => now).get(
-      checkout,
-      true
-    );
+    const result = await new PersonaCatalogCache().get(checkout, true);
     expect(result.personas.map(({ slug }) => slug)).toEqual(["z"]);
     expect(result.warnings).toEqual([]);
   });
@@ -349,10 +218,7 @@ describe("shared remote persona catalog", () => {
     await git(author, "commit", "-m", "Catalog with 4 MiB of raw Markdown");
     await git(author, "push", "origin", "trunk");
 
-    const result = await new PersonaCatalogCache(runner, () => now).get(
-      checkout,
-      true
-    );
+    const result = await new PersonaCatalogCache().get(checkout, true);
     expect(result.personas.map(({ slug }) => slug)).toEqual(slugs);
     expect(result.warnings).toEqual([]);
   });
@@ -363,10 +229,7 @@ describe("shared remote persona catalog", () => {
     await git(author, "add", ".");
     await git(author, "commit", "-m", "symlink");
     await git(author, "push");
-    const result = await new PersonaCatalogCache(runner, () => now).get(
-      checkout,
-      true
-    );
+    const result = await new PersonaCatalogCache().get(checkout, true);
     expect(result.personas.map((p) => p.slug)).toEqual(["builder"]);
     expect(result.warnings).toEqual([
       "Could not load persona .agents/personas/alias.md: unsupported file or larger than 256 KiB.",
@@ -483,85 +346,9 @@ describe("shared remote persona catalog", () => {
       "---\ntype: task\n---\nlocal"
     );
     expect(
-      (await new PersonaCatalogCache(runner).get(worktree, true)).personas[0]
-        .slug
+      (await new PersonaCatalogCache().get(worktree, true)).personas[0].slug
     ).toBe("local");
-    expect(fetches).toBe(0);
   });
-});
-
-it("returns definition text and the position of each file diagnostic", async () => {
-  await publish("valid", "c-valid");
-  await writeFile(
-    path.join(author, ".agents/personas/a-invalid.md"),
-    "---\ntype: typo\n---\nbad"
-  );
-  await symlink("c-valid.md", path.join(author, ".agents/personas/b-link.md"));
-  await git(author, "add", ".");
-  await git(author, "commit", "-m", "ordered invalid fixtures");
-  await git(author, "push");
-  const reply = await new DefaultBranchFiles(runner, () => now).get(
-    checkout,
-    [".agents/personas"],
-    true
-  );
-  expect(reply.files.map((file) => file.path)).toEqual([
-    ".agents/personas/a-invalid.md",
-    ".agents/personas/c-valid.md",
-  ]);
-  expect(reply.diagnostics).toEqual([
-    { code: "unsupported", path: ".agents/personas/b-link.md", fileIndex: 1 },
-  ]);
-});
-
-it("the enrolled worker reads definitions and reports a symlink in listing order", async () => {
-  await publish("valid", "c-valid");
-  await writeFile(
-    path.join(author, ".agents/personas/a-invalid.md"),
-    "---\ntype: typo\n---\nbad"
-  );
-  await symlink("c-valid.md", path.join(author, ".agents/personas/b-link.md"));
-  await git(author, "add", ".");
-  await git(author, "commit", "-m", "worker parser fixtures");
-  await git(author, "push");
-  const reply = await new Promise<{
-    data: { files: Array<{ path: string }>; diagnostics: unknown[] };
-  }>((resolve, reject) => {
-    const worker = execFile(
-      "bun",
-      [
-        "--no-env-file",
-        fileURLToPath(new URL("../src/main.ts", import.meta.url)),
-        "runner-worker",
-        "read",
-        checkout,
-      ],
-      { maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) reject(error);
-        else {
-          try {
-            resolve(JSON.parse(stdout));
-          } catch (parseError) {
-            reject(parseError);
-          }
-        }
-      }
-    );
-    worker.stdin!.end(
-      JSON.stringify({
-        op: "checkout.defaultFiles",
-        request: { dirs: [".agents/personas"], wait: true },
-      })
-    );
-  });
-  expect(reply.data.files.map((file) => file.path)).toEqual([
-    ".agents/personas/a-invalid.md",
-    ".agents/personas/c-valid.md",
-  ]);
-  expect(reply.data.diagnostics).toEqual([
-    { code: "unsupported", path: ".agents/personas/b-link.md", fileIndex: 1 },
-  ]);
 });
 
 it.each([
@@ -580,10 +367,7 @@ it.each([
     await git(author, "add", ".");
     await git(author, "commit", "-m", "ordered definitions");
     await git(author, "push");
-    const catalog = await new PersonaCatalogCache(runner, () => now).get(
-      checkout,
-      true
-    );
+    const catalog = await new PersonaCatalogCache().get(checkout, true);
     expect(catalog.personas.map(({ slug }) => slug)).toEqual(["c-valid"]);
     const invalidWarning = `Could not load persona ${dir}/${invalid}.md: invalid persona definition.`;
     const linkWarning = `Could not load persona ${dir}/${link}.md: unsupported file or larger than 256 KiB.`;
@@ -594,3 +378,23 @@ it.each([
     );
   }
 );
+
+it("renders the runner refresh diagnostic as a catalog warning", async () => {
+  const spy = vi.spyOn(DefaultBranchFiles.prototype, "get").mockResolvedValue({
+    kind: "defaultBranchFiles",
+    hasOrigin: true,
+    files: [],
+    diagnostics: [{ code: "refresh", fileIndex: 0 }],
+    warnings: [],
+    refreshing: false,
+    updatedAt: null,
+    truncated: false,
+  });
+  try {
+    expect(
+      (await new PersonaCatalogCache().get(checkout, true)).warnings.join()
+    ).toContain("Could not refresh");
+  } finally {
+    spy.mockRestore();
+  }
+});

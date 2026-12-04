@@ -60,7 +60,67 @@ import {
 } from "./runner-host-public.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
-import { localRunnerFor, stopLocalRunners } from "./local-runner-child.js";
+import { startPublicRunner } from "./public-runner.js";
+import { embeddedBuild } from "../../src/agents/build-identity.js";
+type FixtureConnection = NonNullable<
+  ReturnType<
+    Awaited<ReturnType<typeof startPublicRunner>>["lifecycle"]["connection"]
+  >
+>;
+const localRunners = new Map<
+  string,
+  { session: FixtureConnection; stop(): Promise<void> }
+>();
+function localRunnerFor(
+  stateRoot: string,
+  settings: ReturnType<typeof localLaunchSettings>
+) {
+  let saved = localRunners.get(stateRoot);
+  if (saved) return saved;
+  let ready: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
+  const home = path.join(stateRoot, "fixture-home");
+  const pending = (async () => {
+    await mkdir(home, { recursive: true });
+    return (ready = await startPublicRunner({
+      stateRoot,
+      build: embeddedBuild,
+      env: {
+        HOME: home,
+        PATH: process.env.PATH!,
+        ...(process.env.RUNNER_HOST_COMMAND && {
+          RUNNER_HOST_COMMAND: process.env.RUNNER_HOST_COMMAND,
+        }),
+      },
+      launchEnvironment: JSON.stringify(settings),
+    }));
+  })();
+  const session = {
+    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+    describe: () => {
+      if (!ready) throw new RunnerUnavailable("Runner fixture is starting");
+      return ready.lifecycle.connection()!.describe();
+    },
+    call: async (op, input, options) =>
+      (await pending).lifecycle.connection()!.call(op, input, options),
+    open: async (op, input, options) =>
+      (await pending).lifecycle.connection()!.open(op, input, options),
+    openStream: async (op, input, options) =>
+      (await pending).lifecycle.connection()!.openStream(op, input, options),
+  } as FixtureConnection;
+  saved = {
+    session,
+    stop: async () => {
+      await (await pending).stop();
+    },
+  };
+  localRunners.set(stateRoot, saved);
+  return saved;
+}
+async function stopLocalRunners() {
+  const runners = [...localRunners.values()];
+  localRunners.clear();
+  await Promise.all(runners.map((r) => r.stop()));
+}
 
 export const RUNNER = "r1";
 
@@ -661,7 +721,7 @@ export async function forceWorld(pool: Pool) {
         ).session.call(
           "runner.describe",
           {},
-          { wait: true, signal: AbortSignal.timeout(5000) }
+          { signal: AbortSignal.timeout(5000) }
         );
       },
       manager,
