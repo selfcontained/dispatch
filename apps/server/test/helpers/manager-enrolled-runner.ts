@@ -3,13 +3,18 @@ import {
   applied,
   type MutationOutcome,
   type OpName,
+  type CallName,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
 import { vi } from "vitest";
 import type { Pool } from "pg";
 
 import { type EnrolledFixture as RemoteRunnerService } from "./runner-host-public.js";
-import { placementForRunner } from "./runner-host-public.js";
+import { testCheckoutRunners } from "./public-checkout-runner.js";
+import {
+  controllerPlacement,
+  placementForRunner,
+} from "./runner-host-public.js";
 
 export const enrolledProject = "manager-runner-fixture";
 export const enrolledTarget = (id: string) => ({
@@ -36,6 +41,11 @@ export function managerEnrolledRunner(
   const online = options.online ?? (() => true);
   const seen = options.seen ?? online;
   const refuseNext = new Map<string, () => Promise<void>>();
+  const checkout = testCheckoutRunners((id) => ({
+    id,
+    cwd: options.checkout?.(),
+    placement: controllerPlacement(),
+  }));
   const call = vi.fn(
     async (
       _runner: string,
@@ -62,9 +72,7 @@ export function managerEnrolledRunner(
           (op === "checkout.list" || op === "checkout.read") &&
           input.mode !== "command-manifest"
         ) {
-          const { target, ...request } = input;
-          const { checkoutWorkload } = await import("./checkout-workload.js");
-          return checkoutWorkload.run(op, { directory, request } as never, {});
+          return checkout.child().call(op as CallName, input as never);
         }
         switch (op) {
           case "workspace.prepare":
