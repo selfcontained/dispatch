@@ -421,7 +421,9 @@ export function scopedEngineCalls(
         if (cached) return { entries: cached } as CallResult<typeof op>;
       }
       try {
-        return await remote.callEngine(runnerId, op, request, options);
+        return await (options
+          ? remote.callEngine(runnerId, op, request, options)
+          : remote.callEngine(runnerId, op, request));
       } catch (error) {
         if (
           liveInventory ||
