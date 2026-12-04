@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "bash ../../scripts/server-tests-isolated.sh run"
   },
   "dependencies": {
     "@dispatch/runner": "workspace:*",
