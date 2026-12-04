@@ -1,9 +1,3 @@
-import { Readable } from "node:stream";
-import { json } from "node:stream/consumers";
-import { isCheckoutReadRequest } from "@dispatch/runner-protocol";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
-import { enrolledCheckouts } from "../../../../packages/runner/src/workload/agents/remote/checkout-operations.js";
-import { createSessionCore } from "../../../../packages/runner/src/cli.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdir,
@@ -15,20 +9,19 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Req, Res } from "@dispatch/runner-protocol/contract";
-import type { createCheckoutWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
+import {
+  sessionFromWire,
+  type Req,
+  type Res,
+} from "@dispatch/runner-protocol/contract";
+import { vi } from "vitest";
+import { startPublicRunner } from "./public-runner.js";
 import { buildMergeRiskEvidence } from "../../src/agents/merge-risk/evidence.js";
 import {
   loadCodeowners,
   parseCodeowners,
   type CodeownersConfig,
 } from "./codeowners.js";
-import {
-  createSessionSupervisor,
-  runnerStorageKey,
-} from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
-import type { SessionProcesses } from "../../../../packages/runner/src/workload/agents/remote/session-processes.js";
-
 export function ownerEvidence(owners: CodeownersConfig | null) {
   return buildMergeRiskEvidence({
     pullRequest: {
@@ -50,9 +43,7 @@ export function ownerEvidence(owners: CodeownersConfig | null) {
 export function ownerReply(reply: Res<"checkout.read">) {
   return reply ? parseCodeowners(reply.data) : null;
 }
-export async function ownedCheckoutFixture(
-  workload: ReturnType<typeof createCheckoutWorkload>
-) {
+export async function ownedCheckoutFixture(_workload?: unknown) {
   const root = await realpath(
     await mkdtemp(path.join(tmpdir(), "owned-read-"))
   );
@@ -147,54 +138,22 @@ export async function ownedCheckoutFixture(
     baseBranch: "main",
     home: r.worktreePath ?? r.cwd,
   }));
-  const state = path.join(root, "enrolled");
-  const processes: SessionProcesses = {
-    acquire: () => () => {},
-    alive: () => false,
-    stop: async () => {},
-    cleanup: async () => {},
-    cleanupLegacy: async () => {},
-    socketInUse: () => false,
-    socketMatchesHost: () => true,
-    spawn: async () => {
-      throw new Error("No host runs in this read fixture.");
-    },
-  };
-  const create = () =>
-    createSessionSupervisor(
-      {
-        state,
 
-        sessions: createSessionCore,
-        build: { version: "test", revision: "a".repeat(40) },
-        uid: process.getuid!(),
-        gid: process.getgid!(),
-        ca: path.join(root, "unused-ca"),
-        bins: { claudeBin: "", codexBin: "" },
-        env: {},
-        hostCommand: () => ["/unused-host"],
-        asWorkload: async (bin, args) =>
-          bin === "realpath"
-            ? (await realpath(args.at(-1)!)) + "\n"
-            : execFileSync(bin, args, {
-                encoding: "utf8",
-                stdio: ["ignore", "pipe", "ignore"],
-              }),
-      },
-      processes
-    );
-  let supervisor = await create();
-  for (const row of rows) {
-    const key = runnerStorageKey(row.id),
-      bindings = path.join(state, "bindings");
-    await writeFile(path.join(bindings, key), "\0folder");
-    await writeFile(path.join(bindings, `${key}.cwd`), row.home);
-    if (row.workspacePath)
-      await supervisor.sessionCheckout(row.id, {
-        kind: "select",
-        path: row.workspacePath,
+  let runner: Awaited<ReturnType<typeof startPublicRunner>>;
+  const start = async () => {
+    runner = await startPublicRunner({
+      env: { HOME: root, PATH: process.env.PATH! },
+      agents: rows.map((row) => ({ ...row, cwd: row.home })),
+    });
+    for (const row of rows)
+      await vi.waitFor(async () => {
+        await runner.lifecycle
+          .connection()!
+          .call("workspace.describe", { session: sessionFromWire(row.id) });
       });
-  }
+  };
+  await start();
+  const peer = () => runner.lifecycle.connection()!;
   return {
     root,
     repo,
@@ -203,61 +162,15 @@ export async function ownedCheckoutFixture(
     plain,
     gone,
     rows,
-    async operation<K extends "checkout.access" | "checkout.read">(
+    operation: <K extends "checkout.read" | "checkout.access">(
       op: K,
-      row: (typeof rows)[number],
+      _row: (typeof rows)[number],
       input: Req<K>
-    ) {
-      const signal = new AbortController().signal;
-      const handlers = enrolledCheckouts(
-        supervisor,
-        {
-          async run() {
-            throw new Error("Unexpected checkout query");
-          },
-          async manifest() {
-            throw new Error("Unexpected command manifest");
-          },
-          read(directory, selection) {
-            if (
-              !isCheckoutReadRequest(selection, row.id) ||
-              !(
-                selection.op === "checkout.access" ||
-                selection.op === "checkout.read"
-              )
-            )
-              throw new Error("Unexpected checkout worker input");
-            return Readable.from(
-              (async function* () {
-                const data = await workload.run(
-                  selection.op,
-                  { directory, request: selection.request },
-                  {}
-                );
-                yield Buffer.from(JSON.stringify({ data }));
-              })()
-            );
-          },
-        },
-        signal
-      );
-      if (
-        !("session" in input.target) ||
-        input.target.session !== sessionFromWire(row.id)
-      )
-        throw new Error("Wrong checkout session");
-      const reply = (await json(
-        await handlers.checkoutRead(op, input, signal)
-      )) as { data: Res<K> };
-      return reply.data;
-    },
-    async finalizeGone() {
-      await rm(gone, { recursive: true, force: true });
-    },
-    async main(row: (typeof rows)[number]) {
-      return ownerEvidence(await loadCodeowners(row.home).catch(() => null));
-    },
-    async read(
+    ) => peer().call(op, input),
+    finalizeGone: () => rm(gone, { recursive: true, force: true }),
+    main: async (row: (typeof rows)[number]) =>
+      ownerEvidence(await loadCodeowners(row.home).catch(() => null)),
+    read: (
       row: (typeof rows)[number],
       checkout: "current" | "launch",
       request: Omit<Req<"checkout.read">, "target"> = {
@@ -265,44 +178,29 @@ export async function ownedCheckoutFixture(
         encoding: "utf8",
         maxBytes: null,
       }
-    ) {
-      const directory = await supervisor.checkoutDirectory(row.id, checkout);
-      return workload.run("checkout.read", { directory, request }, {});
-    },
-    async access(
+    ) =>
+      peer().call("checkout.read", {
+        target: { session: sessionFromWire(row.id), checkout },
+        ...request,
+      } as Req<"checkout.read">),
+    access: (
       row: (typeof rows)[number],
       checkout: "current" | "launch",
       request: Omit<Req<"checkout.access">, "target">
-    ) {
-      const directory = await supervisor.checkoutDirectory(row.id, checkout);
-      return workload.run("checkout.access", { directory, request }, {});
-    },
-    async direct(row: (typeof rows)[number]) {
-      return workload.run(
-        "checkout.read",
-        {
-          directory: row.home,
-          request: {
-            path: ".agents/owners.json",
-            encoding: "utf8",
-            maxBytes: null,
-          },
-        },
-        {}
-      );
-    },
-    async restart() {
-      supervisor.close();
-      supervisor = await create();
-    },
-    async stored(row: (typeof rows)[number]) {
-      return readFile(
-        path.join(state, "bindings", `${runnerStorageKey(row.id)}.cwd`),
-        "utf8"
-      );
-    },
-    async close() {
-      supervisor.close();
+    ) =>
+      peer().call("checkout.access", {
+        target: { session: sessionFromWire(row.id), checkout },
+        ...request,
+      }),
+    direct: (row: (typeof rows)[number]) =>
+      peer().call("checkout.read", {
+        target: { path: row.home as never },
+        path: ".agents/owners.json",
+        encoding: "utf8",
+        maxBytes: null,
+      }),
+    close: async () => {
+      await runner.stop();
       await rm(root, { recursive: true, force: true });
     },
   };

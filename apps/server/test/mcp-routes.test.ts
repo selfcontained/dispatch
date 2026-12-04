@@ -473,6 +473,7 @@ describe("owner review checkout boundary", () => {
           payload,
           expect.objectContaining({ repoRoot: null, worktreeRoot: null })
         );
+        expect(deps.agentManager.inspectCheckout).not.toHaveBeenCalled();
       }
       const res = await app.inject({
         method: "POST",

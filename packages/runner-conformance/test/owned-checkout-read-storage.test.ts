@@ -1,11 +1,12 @@
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { createCheckoutWorkload } from "../../runner/src/workload/agents/checkout-worker.js";
+const checkoutWorkload = createCheckoutWorkload();
 import {
   ownedCheckoutFixture,
   ownerEvidence,
   ownerReply,
-} from "./helpers/owned-checkout-fixture.js";
+} from "./helpers/owned-read-slice-e.js";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
 beforeAll(async () => {
   fixture = await ownedCheckoutFixture(checkoutWorkload);

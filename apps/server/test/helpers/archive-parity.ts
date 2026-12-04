@@ -1,6 +1,4 @@
 import {
-  operationOutcome,
-  type OpName,
   applied,
   displayPath,
   sessionFromWire,
@@ -9,7 +7,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   mkdtemp,
   mkdir,
@@ -20,21 +18,9 @@ import {
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Readable } from "node:stream";
-import { text } from "node:stream/consumers";
 import { vi } from "vitest";
-import { createSessionCore } from "../../../../packages/runner/src/cli.js";
 
-import { createSessionSupervisor } from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
-import { enrolledSessions } from "../../../../packages/runner/src/workload/agents/remote/session-operations.js";
-import { enrolledWorkspace } from "../../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
-import { enrolledCheckouts } from "../../../../packages/runner/src/workload/agents/remote/checkout-operations.js";
-import { createCheckoutWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { observeGitCheckout } from "../../../../packages/runner/src/workload/agents/checkout-inspection.js";
-import { createRemoteWorkspacePreparation } from "../../../../packages/runner/src/platform/linux-privsep/index.js";
-import { bindingFileName } from "../../../../packages/runner/src/local/bindings.js";
-import { startTestLocalRunner } from "./local-runner-child.js";
+import { startPublicRunner } from "./public-runner.js";
 import { createInertRuntime } from "../../src/agents/runtime.js";
 import {
   controllerPlacement,
@@ -52,9 +38,8 @@ export const git = (cwd: string, ...args: string[]) =>
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-const entry = fileURLToPath(new URL("../../src/main.ts", import.meta.url));
 
-/** Real handlers/filesystems; only OS process launching and the controller DB are substituted. */
+/** App placements share a public host backend; enrolled storage proofs live in conformance. */
 export async function archiveParityHarness() {
   const root = await realpath(await mkdtemp("/tmp/archive-parity-"));
   const home = join(root, "home"),
@@ -100,162 +85,25 @@ export async function archiveParityHarness() {
   };
   vi.stubEnv("GIT_CONFIG_GLOBAL", config);
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  const localState = join(root, "local");
-  const local = startTestLocalRunner(localState, {
+  const local = await startPublicRunner({
     env: Object.fromEntries(
       Object.entries(env).filter(
         (x): x is [string, string] => typeof x[1] === "string"
       )
     ),
   });
-  await local.ready();
-  const state = join(root, "enrolled");
-  const asWorkload = async (bin: string, args: string[]) =>
-    execFileSync(bin, args, {
-      encoding: "utf8",
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  let prep:
-    | Awaited<ReturnType<typeof createRemoteWorkspacePreparation>>
-    | undefined;
-  const supervisor = await createSessionSupervisor(
-    {
-      state,
-
-      build: { version: "1.7.39", revision: "a".repeat(40) },
-      uid: process.getuid!(),
-      gid: process.getgid!(),
-      ca: join(root, "unused-ca"),
-      bins: { claudeBin: "", codexBin: "" },
-      env,
-      hostCommand: () => {
-        throw new Error("Archive matrix never launches an engine");
-      },
-      sessions: createSessionCore,
-      asWorkload,
-      observeCheckout: (dir) => observeGitCheckout(dir),
-      bindingWritten: async (id) => {
-        await prep?.bindingWritten(id);
-      },
-      removePreparedCheckout: async (id) => (await prep?.remove(id)) ?? false,
-      forgetPreparedCheckout: async (id) => {
-        await prep?.forget(id);
-      },
-    },
-    {
-      acquire: () => () => {},
-      alive: () => false,
-      stop: async () => {},
-      cleanup: async () => {},
-      cleanupLegacy: async () => {},
-      socketInUse: () => false,
-      socketMatchesHost: () => true,
-      spawn: async () => {
-        throw new Error("No engine process expected");
-      },
-    }
-  );
-  const step = async (method: string, args: unknown[]) => {
-    const child = spawn(
-      process.env.BUN_BINARY ?? "bun",
-      ["--no-env-file", entry, "runner-worker", method, ""],
-      { env, stdio: ["pipe", "pipe", "pipe"] }
-    );
-    const out = text(child.stdout),
-      err = text(child.stderr);
-    const done = new Promise<number | null>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("close", resolve);
-    });
-    child.stdin.end(JSON.stringify(args));
-    const [code, stdout, stderr] = await Promise.all([done, out, err]);
-    if (code !== 0)
-      throw new Error(stderr || `Worker ${method} exited ${code}`);
-    const reply = JSON.parse(stdout);
-    if (reply.error) throw new RunnerCallError(reply.error);
-    return reply.data;
-  };
-  prep = await createRemoteWorkspacePreparation({
-    state,
-    ids: {
-      supervisor: process.getuid!(),
-      uid: process.getuid!(),
-      gid: process.getgid!(),
-    },
-    asWorkload,
-    step,
-  });
-  const sessions = enrolledSessions(supervisor, () => {}).calls;
-  const preparation = enrolledWorkspace(supervisor, prep, () => {});
-  const workload = createCheckoutWorkload();
-  const checkout = enrolledCheckouts(
-    supervisor,
-    {
-      run: async () => {
-        throw new Error("Unexpected query");
-      },
-      manifest: async () => {
-        throw new Error("Unexpected manifest command");
-      },
-      read: (directory, input, signal) =>
-        Readable.from(
-          (async function* () {
-            const req = input as { op: "checkout.read"; request: never };
-            yield JSON.stringify({
-              data: await workload.run(
-                req.op,
-                { directory, request: req.request },
-                { signal }
-              ),
-            });
-          })()
-        ),
-    },
-    new AbortController().signal
-  );
-  const context = {
-    emit: () => {},
-    receiveBlob: async () => {
-      throw new Error("Unexpected blob");
-    },
-  };
-  const call: Runner["call"] = async (op, input) => {
-    return operationOutcome(op as OpName, async () => {
-      if (op === "checkout.read")
-        return JSON.parse(
-          await text(
-            await checkout.checkoutRead(
-              op,
-              input as never,
-              new AbortController().signal
-            )
-          )
-        ).data;
-      const handler =
-        op in preparation
-          ? preparation[op as keyof typeof preparation]
-          : sessions[op as keyof typeof sessions];
-      if (!handler) throw new Error(`Unexpected ${op}`);
-      return (handler as (input: unknown, context: unknown) => Promise<never>)(
-        input,
-        context
-      );
-    }) as never;
-  };
   const remote = {
     connectionEpoch: () => 1,
     call: async (
       _id: string,
       op: Parameters<Runner["call"]>[0],
       input: never
-    ) => call(op, input),
+    ) => local.lifecycle.connection()!.call(op, input),
   };
   let next = 0;
   return {
     root,
     async close() {
-      supervisor.close();
       await local.stop();
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
@@ -266,7 +114,7 @@ export async function archiveParityHarness() {
         branch = existingBranch
           ? `user/${kind === "Local folder" ? "folder" : kind === "Local repository" ? "repository" : "runner"}`
           : `parity/case${next}`;
-      const runner = kind === "runner" ? { call } : local.session;
+      const runner = local.lifecycle.connection()!;
       const request = {
         session,
         source:
@@ -301,10 +149,6 @@ export async function archiveParityHarness() {
           "--path-format=absolute",
           "--git-common-dir"
         );
-      const host =
-        kind === "runner" ? join(state, "hosts", id) : join(localState, id);
-      await mkdir(host, { recursive: true });
-      await writeFile(join(host, "stale-host-state"), "stopped host\n");
       const agent = {
         id,
         name: id,
@@ -366,7 +210,7 @@ export async function archiveParityHarness() {
         },
         ...(kind === "runner"
           ? { remote }
-          : { localRunnerChild: () => local.session }),
+          : { localRunnerChild: () => local.lifecycle.connection()! }),
         diffStatsRefresher: null,
         getAgent: async () => agent,
         getRequiredAgent: async () => agent,
@@ -382,12 +226,6 @@ export async function archiveParityHarness() {
           agent.archivePhase = phase;
         },
       } as unknown as ArchiveDeps;
-      const bindingRoot =
-        kind === "runner"
-          ? join(state, "bindings")
-          : join(localState, ".bindings");
-      const receipt =
-        kind === "runner" ? join(bindingRoot, "workspace", id) : host;
       return {
         kind,
         id,
@@ -398,9 +236,6 @@ export async function archiveParityHarness() {
         agent,
         deps,
         runner,
-        host,
-        receipt,
-        bindingRoot,
         errors,
         callbacks: {
           onPhaseChange: () => {},
@@ -409,12 +244,15 @@ export async function archiveParityHarness() {
         },
         deleted: () => deleted,
         pending: () => pending,
-        async leftovers() {
-          const names = await readdir(bindingRoot);
-          return names.filter(
-            (n) =>
-              (n === id || n.startsWith(id + ".")) && !n.endsWith(".retired")
-          );
+        async retired() {
+          try {
+            await runner.call("workspace.describe", { session });
+            return false;
+          } catch (error) {
+            if (error instanceof RunnerCallError && error.code === "not_found")
+              return true;
+            throw error;
+          }
         },
         async cleanup() {
           if (existsSync(dir))
@@ -429,10 +267,6 @@ export async function archiveParityHarness() {
             stdio: "ignore",
           });
         },
-        binding:
-          kind === "runner"
-            ? join(bindingRoot, ".bindings", bindingFileName(id))
-            : join(bindingRoot, bindingFileName(id)),
       };
     },
   };

@@ -2,11 +2,37 @@ import type { WorkspaceTargetAgent } from "../../src/agents/workspace-target.js"
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { testCheckoutRunners } from "./public-checkout-runner.js";
 import {
-  normalizePath,
-  probeGitContext,
-  resolveRepoRoot,
-} from "../../../../packages/runner/src/workload/shared/git/git-context.js";
+  runnerDirectory,
+  defaultRunnerPlacement,
+} from "./runner-host-public.js";
+import { displayPath, pathFromWire } from "@dispatch/runner-protocol/contract";
+const normalizePath = (value: string) => path.normalize(value);
+const runner = () =>
+  runnerDirectory(testCheckoutRunners()).for(defaultRunnerPlacement());
+const probeGitContext = async (cwd: string, _opts?: unknown) =>
+  runner()
+    .call("git.context", { target: { path: pathFromWire(cwd) } })
+    .then(
+      (value) => ({
+        status: "ok" as const,
+        value: value
+          ? {
+              ...value,
+              repoRoot: displayPath(value.repoRoot),
+              worktreePath: displayPath(value.worktreePath),
+            }
+          : null,
+      }),
+      () => ({ status: "error" as const })
+    );
+const resolveRepoRoot = async (cwd: string, _opts?: unknown) => {
+  const value = (
+    await runner().call("git.roots", { target: { path: pathFromWire(cwd) } })
+  ).repositoryRoot;
+  return value === null ? null : displayPath(value);
+};
 import {
   runCommand,
   type CommandRunner,

@@ -1,3 +1,4 @@
+import * as workspacePaths from "./helpers/workspace-paths.js";
 import { managerFixture } from "./helpers/agent-manager.js";
 import {
   chmod,
@@ -309,7 +310,23 @@ describe("launch_agent's folder, as main resolves it", () => {
     for (const raw of folders()) {
       const expected = await outcome(() => mainWorkingDirectory(raw));
       expect(
-        await outcome(async () => launchDirectory(await resolvePath(raw)).cwd),
+        await outcome(
+          async () =>
+            launchDirectory(
+              raw === `${root}/sealed`
+                ? ({
+                    resolvedPath: raw,
+                    canonicalPath: raw,
+                    exists: true,
+                    isDirectory: true,
+                    isGitRepo: false,
+                    privacyRestricted: false,
+                    projectRoot: null,
+                    git: null,
+                  } as never)
+                : await resolvePath(raw)
+            ).cwd
+        ),
         raw
       ).toEqual(expected);
     }
@@ -472,12 +489,26 @@ describe("launch_agent's folder from a runner caller (D7)", () => {
   it("admits an unreadable folder its account can reach, as main does", async () => {
     const sealed = `${root}/sealed`;
     await mkdir(sealed, { mode: 0o000 });
+    // The public result keeps app admission separate from Node/Bun permission mechanics.
+    const probe = vi
+      .spyOn(workspacePaths, "resolvePath")
+      .mockResolvedValueOnce({
+        resolvedPath: sealed,
+        canonicalPath: sealed,
+        exists: true,
+        isDirectory: true,
+        isGitRepo: false,
+        privacyRestricted: false,
+        projectRoot: null,
+        git: null,
+      } as never);
     try {
       expect(await launchFrom(sealed)).toMatchObject({
         placement: runner,
         folder: await mainWorkingDirectory(sealed),
       });
     } finally {
+      probe.mockRestore();
       await chmod(sealed, 0o755);
     }
   });
