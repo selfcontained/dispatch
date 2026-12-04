@@ -4735,7 +4735,7 @@ describe("AgentManager", () => {
       }
     });
 
-    it("keeps an enrolled runner's own files folder over a recorded controller path", async () => {
+    it("keeps the runner's own files folder when it takes no controller paths", async () => {
       const agent = await createStoppedAgent();
       await pool.query(`UPDATE agents SET files_dir = $2 WHERE id = $1`, [
         agent.id,
@@ -4750,7 +4750,21 @@ describe("AgentManager", () => {
       const spy = vi.spyOn(directory, "for").mockImplementation((placement) => {
         const runner = real(placement);
         return Object.assign(Object.create(runner), {
-          describe: () => ({ ...runner.describe(), builtIn: false }),
+          describe: () => {
+            const description = runner.describe() as {
+              capabilities: { sources?: object };
+            };
+            return {
+              ...description,
+              capabilities: {
+                ...description.capabilities,
+                sources: {
+                  ...description.capabilities.sources,
+                  directory: false,
+                },
+              },
+            };
+          },
         });
       });
       try {

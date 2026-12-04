@@ -3753,8 +3753,8 @@ export class AgentManager {
         }
       }
       // A session created under an older files root keeps its recorded
-      // folder. Only the controller's own runner shares that filesystem;
-      // every other session uses its runner's folder.
+      // folder, on a runner that takes the controller's folder paths; every
+      // other session uses its runner's own folder.
       const recordedFilesDir =
         agent.filesDir == null
           ? null
@@ -3763,7 +3763,8 @@ export class AgentManager {
         recordedFilesDir !== null &&
         recordedFilesDir !==
           resolveFilesDir(agent.id, null, this.config.filesRoot) &&
-        this.directory.for(agent.placement).describe().builtIn === true
+        this.directory.for(agent.placement).describe().capabilities.sources
+          ?.directory === true
           ? recordedFilesDir
           : null;
       if (legacyFilesDir) await ensureDeliveryDirectory(legacyFilesDir);

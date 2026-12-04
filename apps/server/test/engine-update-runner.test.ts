@@ -41,8 +41,8 @@ describe("bounded gated update runner", () => {
     expect(input).not.toHaveBeenCalled();
     expect(mock.spawn.mock.calls.at(-1)?.[1]).toEqual([
       "-c",
-      'IFS= read -r dispatch_start || exit 1; [ "$dispatch_start" = start ] || exit 1; exec "$@" </dev/null',
-      "dispatch-engine-update",
+      'IFS= read -r runner_start || exit 1; [ "$runner_start" = start ] || exit 1; exec "$@" </dev/null',
+      "runner-engine-update",
       "/verified/npm",
       "install",
       "literal;$(evil)",
