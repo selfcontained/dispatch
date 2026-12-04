@@ -1,3 +1,4 @@
+import { runEngineProbe } from "../../shared/process/engine-probes.js";
 import { probeAntigravityStatusLine } from "../antigravity-statusline.js";
 import { runnerEmbedding } from "../../../embedding.js";
 import { engineCompatibilityError } from "../../../host/engine-compatibility.js";
@@ -821,33 +822,11 @@ export class EngineRunnerExecutor {
     timeoutMs: number,
     onChunk?: (chunk: string) => void
   ): Promise<RunResult> {
-    return new Promise((resolve) => {
-      const command = this.wrap(executable, args);
-      const child = spawn(command.bin, command.args, {
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const timer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* already gone */
-        }
-      }, timeoutMs);
-      const read = (chunk: Buffer) => onChunk?.(chunk.toString("utf8"));
-      child.stdout?.on("data", read);
-      child.stderr?.on("data", read);
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        resolve({ code });
-      });
-      child.on("error", (error) => {
-        clearTimeout(timer);
-        resolve({
-          code: null,
-          spawnError: (error as NodeJS.ErrnoException).code,
-        });
-      });
+    const command = this.wrap(executable, args);
+    return runEngineProbe(command.bin, command.args, {
+      env,
+      timeoutMs,
+      onChunk,
     });
   }
 

@@ -10,7 +10,8 @@ import path from "node:path";
 import { defaultSearchDirs } from "../shared/lib/tool-environment.js";
 export { defaultSearchDirs } from "../shared/lib/tool-environment.js";
 
-import { runCommand } from "../shared/lib/run-command.js";
+import { runEngineProbe } from "../shared/process/engine-probes.js";
+import { childProcessEnv } from "../shared/process/child-environment.js";
 import { withEngineBinDir } from "@dispatch/runner/host/engine-bin-dir";
 import {
   ACP_ENGINE_IDS,
@@ -189,13 +190,15 @@ export async function engineVersion(bin: string): Promise<string | null> {
 
 async function readVersion(bin: string): Promise<string | null> {
   try {
-    const { stdout } = await runCommand(bin, ["--version"], {
+    const { code, stdout } = await runEngineProbe(bin, ["--version"], {
       timeoutMs: 5_000,
       env: {
+        ...childProcessEnv(),
         ...ANTIGRAVITY_PROCESS_ENV,
         PATH: withEngineBinDir(process.env.PATH, bin),
       },
     });
+    if (code !== 0) return null;
     const line = stdout.trim().split("\n")[0]?.trim() ?? "";
     if (!line) return null;
     return /\d+\.\d+(?:\.\d+)?[\w.+-]*/.exec(line)?.[0] ?? line;

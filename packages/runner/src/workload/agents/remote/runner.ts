@@ -1,3 +1,7 @@
+import {
+  installEngineProbeShutdown,
+  stopEngineProbes,
+} from "../../shared/process/engine-probes.js";
 import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { RetainedRequests } from "../../../local/request-results.js";
 import { BUNDLED_ADAPTERS } from "../../../session-events/adapters.generated.js";
@@ -625,7 +629,13 @@ export async function runRemoteRunner(
       },
     },
   });
-  const closeEngines = () => engineExecutor.close();
+  const closeEngines = () => {
+    engineExecutor.close();
+    return stopEngineProbes();
+  };
+  const removeProbeShutdown = installEngineProbeShutdown(() =>
+    engineExecutor.close()
+  );
   process.once("exit", closeEngines);
   async function resolveBins(
     engine?: RunnerEngine
@@ -1002,10 +1012,11 @@ export async function runRemoteRunner(
           receipts
         );
       });
-    }).catch((error) => {
+    }).catch(async (error) => {
       supervisor.close();
       process.removeListener("exit", closeEngines);
-      engineExecutor.close();
+      removeProbeShutdown();
+      await closeEngines();
       throw error;
     });
     await new Promise((resolve) => setTimeout(resolve, nextDelay(connectedMs)));

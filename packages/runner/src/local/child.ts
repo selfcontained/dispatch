@@ -1,3 +1,4 @@
+import { stopEngineProbes } from "../workload/shared/process/engine-probes.js";
 import { RetainedRequests } from "./request-results.js";
 import { BUNDLED_ADAPTERS } from "../session-events/adapters.generated.js";
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
@@ -329,6 +330,7 @@ export async function runLocalRunner(
     socket.close();
     // A sign-in's CLI waits on its own process group; end it with the runner.
     options.platform?.engines?.close();
+    await stopEngineProbes();
     await extra?.stop?.();
     await sessions?.stop();
     if (readHolder(holderPath)?.pid === process.pid)
