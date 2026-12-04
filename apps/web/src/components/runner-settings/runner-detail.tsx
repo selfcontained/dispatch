@@ -348,7 +348,7 @@ function ActivityGroup({ runner }: { runner: Runner }) {
     <Group title="Activity" id="activity">
       <RowList>
         {health && (
-          <div className="grid grid-cols-2 gap-4 px-3 py-3 text-body-sm">
+          <div className="grid grid-cols-1 gap-4 px-3 py-3 text-body-sm sm:grid-cols-2">
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <span className="text-muted-foreground">CPU</span>
@@ -365,7 +365,7 @@ function ActivityGroup({ runner }: { runner: Runner }) {
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <span className="text-muted-foreground">Memory</span>
-                <span>
+                <span className="whitespace-nowrap">
                   {gib(health.memoryUsed).toFixed(1)} of{" "}
                   {gib(health.memoryTotal).toFixed(1)} GiB
                 </span>
