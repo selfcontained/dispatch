@@ -1,4 +1,44 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { runCommand } from "../src/shared/lib/run-command.js";
+import {
+  pathFromWire,
+  operationOutcome,
+  RunnerCallError,
+  type Runner,
+  type OpName,
+} from "@dispatch/runner-protocol/contract";
+import type { CheckoutCommandRunners } from "@dispatch/runner-host";
+const resolveRepoRoot = vi.fn(
+  async (_directory: string): Promise<string | null> => "/repo"
+);
+const resolveWorktreeRoot = vi.fn(
+  async (_directory: string): Promise<string | null> => "/repo"
+);
+function testCheckoutRunners(): CheckoutCommandRunners {
+  const peer = {
+    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+    call: (async (op, request) =>
+      operationOutcome(op as OpName, async () => {
+        if (op === "git.roots") {
+          const directory = String(
+            (request as { target: { path: string } }).target.path
+          );
+          return {
+            repositoryRoot: (await resolveRepoRoot(directory)) as ReturnType<
+              typeof pathFromWire
+            > | null,
+            checkoutRoot: (await resolveWorktreeRoot(directory)) as ReturnType<
+              typeof pathFromWire
+            > | null,
+          };
+        }
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: `Unexpected fixture operation: ${op}`,
+        });
+      })) as Runner["call"],
+  } as Runner;
+  return { child: () => peer };
+}
 import { resolveSavedTarget } from "./helpers/runner-host-public.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import path from "node:path";
@@ -11,27 +51,6 @@ import * as runnerDirectoryModule from "../src/runners/host.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildStartupTurn } from "../src/agents/launch-guidance.js";
-
-vi.mock("../../../packages/runner/src/workload/shared/git/worktree.js", () => ({
-  resolveHeadSha: vi.fn(async () => "abc123def456"),
-}));
-
-vi.mock(
-  "../../../packages/runner/src/workload/shared/git/git-context.js",
-  () => ({
-    resolveRepoRoot: vi.fn(async () => "/repo"),
-    resolveWorktreeRoot: vi.fn(async () => "/repo"),
-  })
-);
-
-vi.mock("../../../packages/runner/src/workload/shared/git/base-ref.js", () => ({
-  refreshRemoteBaseRef: vi.fn(async () => {}),
-  resolveBaseRef: vi.fn(async () => "origin/main"),
-}));
-
-vi.mock("../../../packages/runner/src/workload/shared/github/pr.js", () => ({
-  getPrStatus: vi.fn(async () => ({ baseRefName: null })),
-}));
 
 vi.mock("../src/personas/loader.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/personas/loader.js")>()),
@@ -73,11 +92,6 @@ vi.mock("../src/agent-type-settings.js", () => ({
     ["claude", "codex", "cursor", "opencode", "antigravity"].includes(t)
   ),
 }));
-
-vi.mock(
-  "../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../src/shared/lib/run-command.js")
-);
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
 }));
@@ -103,7 +117,6 @@ import {
   createMcpHandlers,
   mcpMethodNotAllowed,
 } from "../src/server/mcp-handlers.js";
-import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
 import {
   assemblePersonaPrompt,
   loadPersonaBySlug,
@@ -991,14 +1004,11 @@ describe("createMcpHandlers", () => {
     });
 
     it("does not resolve a diff base for ordinary persona reviews", async () => {
-      const { resolveBaseRef, refreshRemoteBaseRef } =
-        await import("../../../packages/runner/src/workload/shared/git/base-ref.js");
       await handlers.launchPersonaAgent("agt_test1", {
         persona: "security",
         context: "Review the supplied document",
       });
-      expect(resolveBaseRef).not.toHaveBeenCalled();
-      expect(refreshRemoteBaseRef).not.toHaveBeenCalled();
+      expect(runCommand).not.toHaveBeenCalled();
       expect(assemblePersonaPrompt).toHaveBeenCalledWith(
         expect.anything(),
         "Review the supplied document"
@@ -1753,8 +1763,6 @@ describe("createMcpHandlers", () => {
     });
 
     it("resolves a template task persona from the workspace where the helper will run", async () => {
-      const { resolveWorktreeRoot } =
-        await import("../../../packages/runner/src/workload/shared/git/git-context.js");
       vi.mocked(resolveWorktreeRoot).mockResolvedValueOnce("/template-repo");
       vi.mocked(loadPersonaBySlug).mockResolvedValueOnce({
         slug: "builder",

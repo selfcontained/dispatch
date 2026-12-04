@@ -16,10 +16,6 @@ import { RunnerCapabilityUnavailable } from "@dispatch/runner-host";
 import { personaScopeFor } from "./helpers/persona-scope.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
 import { handleMcpRequest } from "../src/shared/mcp/server.js";
-import {
-  resolveRepoRoot,
-  resolveWorktreeRoot,
-} from "../../../packages/runner/src/workload/shared/git/git-context.js";
 
 // The routes hijack the reply and hand the raw socket to the MCP transport,
 // so the stub has to end the response itself or `inject` never settles.
@@ -30,14 +26,6 @@ vi.mock("../src/shared/mcp/server.js", () => ({
     }
   ),
 }));
-
-vi.mock(
-  "../../../packages/runner/src/workload/shared/git/git-context.js",
-  () => ({
-    resolveRepoRoot: vi.fn(async () => "/repo"),
-    resolveWorktreeRoot: vi.fn(async () => "/repo"),
-  })
-);
 
 vi.mock("../src/agents/telemetry.js", () => ({
   getFeedbackSummary: vi.fn(async () => ({})),
@@ -460,8 +448,6 @@ describe("runner-scoped manifests", () => {
     ]);
     manifests.delete("/srv/beta");
     await expect(list("/srv/beta")).resolves.toEqual([]);
-    expect(resolveRepoRoot).not.toHaveBeenCalled();
-    expect(resolveWorktreeRoot).not.toHaveBeenCalled();
   });
 });
 
@@ -487,8 +473,6 @@ describe("owner review checkout boundary", () => {
           payload,
           expect.objectContaining({ repoRoot: null, worktreeRoot: null })
         );
-        expect(resolveRepoRoot).not.toHaveBeenCalled();
-        expect(resolveWorktreeRoot).not.toHaveBeenCalled();
       }
       const res = await app.inject({
         method: "POST",
@@ -500,8 +484,6 @@ describe("owner review checkout boundary", () => {
         expect.objectContaining({ cwd: "/tmp/test" }),
         { kind: "roots" }
       );
-      expect(resolveRepoRoot).not.toHaveBeenCalled();
-      expect(resolveWorktreeRoot).not.toHaveBeenCalled();
     }
   );
 });
