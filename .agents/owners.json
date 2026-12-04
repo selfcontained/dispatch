@@ -665,6 +665,8 @@
         "apps/server/src/routes/runner-github.ts",
         "packages/runner/test/github-runner-executor.test.ts",
         "apps/server/test/github-pull-request-status.test.ts",
+        "packages/runner/test/github-pull-request-status.test.ts",
+        "packages/runner-client/test/github-pull-request-status.test.ts",
         "apps/server/test/runner-github-auth.test.ts",
         "packages/runner-conformance/test/local-github-git-config-pin.test.ts",
         "packages/runner-protocol/src/github.ts",
