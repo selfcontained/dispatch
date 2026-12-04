@@ -27,8 +27,7 @@ afterEach(async () => {
 export function testCheckoutRunners(
   agent?:
     | Partial<CheckoutSession>
-    | ((id: string) => Partial<CheckoutSession> | undefined),
-  options: { env?: Record<string, string> } = {}
+    | ((id: string) => Partial<CheckoutSession> | undefined)
 ): { child: () => Runner } {
   const runners = new Map<
     string,
@@ -49,7 +48,7 @@ export function testCheckoutRunners(
         let runner: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
         try {
           runner = await startPublicRunner({
-            env: { HOME: home, PATH: process.env.PATH!, ...options.env },
+            env: { HOME: home, PATH: process.env.PATH! },
             agents: row && row.id === id ? [row] : [],
           });
           const stop = runner.stop;
