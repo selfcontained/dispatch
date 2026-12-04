@@ -1,0 +1,82 @@
+/** Real runner for app integration tests, through public host composition only. */
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRunnerDirectory } from "@dispatch/runner-host";
+import { hostPrivateState, hostEnginePorts } from "./runner-host-ports.js";
+import {
+  fixtureAssets,
+  type PublicRunnerConfiguration,
+} from "../fixtures/public-runner-config.js";
+export async function startPublicRunner(
+  options: PublicRunnerConfiguration & { launchEnvironment?: string }
+) {
+  // Keep the Unix socket name below macOS's path limit.
+  const root = await mkdtemp("/tmp/app-public-runner-");
+  const configuration = join(root, "fixture.json");
+  await writeFile(
+    configuration,
+    JSON.stringify({
+      env: options.env,
+      providerOrigin: options.providerOrigin,
+    }),
+    { mode: 0o600 }
+  );
+  const host = createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    lifecycle: {
+      pool: { query: async () => ({ rows: [] }) } as never,
+      stateRoot: root,
+      filesRoot: root,
+      build: fixtureAssets.build,
+      launchEnvironment: options.launchEnvironment,
+      log: { info() {}, warn() {} },
+      databaseReady: async () => {},
+    },
+  });
+  const lifecycle = host.lifecycle!;
+  const stop = async () => {
+    await lifecycle.stop();
+    await rm(root, { recursive: true, force: true });
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Public runner fixture did not become ready")),
+        15_000
+      );
+      lifecycle.start({
+        command: [
+          process.env.BUN_BINARY ?? "bun",
+          fileURLToPath(
+            new URL("../fixtures/public-runner-entry.ts", import.meta.url)
+          ),
+          configuration,
+          "local-runner",
+        ],
+        frozen: false,
+        onReady: resolve,
+      });
+      if (!lifecycle.connection())
+        reject(
+          new Error("Public runner fixture requires a built-in registration")
+        );
+    });
+    const runners = host.runnerDirectory({
+      child: () => lifecycle.connection(),
+    });
+    return {
+      runners,
+      lifecycle,
+      engines: runners.engines(host.defaultRunnerId()),
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}

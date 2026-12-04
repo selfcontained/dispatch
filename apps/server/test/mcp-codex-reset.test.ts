@@ -1,4 +1,6 @@
-import { createProviderPlansReporter } from "../src/agents/provider-plans-reporter.js";
+import { startPublicRunner } from "./helpers/public-runner.js";
+import { createRunnerUsage } from "../src/agents/codex-reset.js";
+import { localLaunchSettings } from "../src/agents/acp/launch-env.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import * as agentModels from "../src/shared/agent-models.js";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -17,11 +19,9 @@ import {
   validateJobMcpToken,
 } from "../src/auth.js";
 import {
-  loadProviderPlans,
-  consumeCodexLimitReset,
-} from "../../../packages/runner/src/workload/agents/provider-plans.js";
-import { createPluginStatusChecker } from "../../../packages/runner/src/workload/shared/plugin-status.js";
-import { registerPluginRoutes } from "../src/routes/plugin.js";
+  registerPluginRoutes,
+  runnerPluginChecker,
+} from "../src/routes/plugin.js";
 import { registerSystemRoutes } from "../src/routes/system.js";
 import { createCodexResetCoordinator } from "../src/agents/codex-reset.js";
 import { registerMcpRoutes } from "../src/routes/mcp.js";
@@ -152,20 +152,23 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
     const home = await mkdtemp(
       path.join(os.tmpdir(), "native-engine-boundary-")
     );
-    const codexBin = path.join(home, "codex");
-    await mkdir(path.join(home, ".codex"));
-    await writeFile(
-      path.join(home, ".codex", "auth.json"),
-      JSON.stringify({
-        tokens: {
-          account_id: "native-fixture-account",
-          access_token: "native-fixture-token",
-        },
-      })
-    );
-    await writeFile(
-      codexBin,
-      `#!/bin/sh
+    const mockProvider = Fastify();
+    let runner: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
+    try {
+      const codexBin = path.join(home, "codex");
+      await mkdir(path.join(home, ".codex"));
+      await writeFile(
+        path.join(home, ".codex", "auth.json"),
+        JSON.stringify({
+          tokens: {
+            account_id: "native-fixture-account",
+            access_token: "native-fixture-token",
+          },
+        })
+      );
+      await writeFile(
+        codexBin,
+        `#!/bin/sh
 cd "$(dirname "$0")"
 case "$*" in
   "plugin list --json")
@@ -181,28 +184,29 @@ case "$*" in
   *) exit 2 ;;
 esac
 `,
-      { mode: 0o755 }
-    );
-    const consume = vi.fn();
-    const fetchUsage = vi.fn(
-      async (url: string | URL | Request, init?: RequestInit) => {
-        const headers = new Headers(init?.headers);
-        expect(headers.get("Authorization")).toBe(
+        { mode: 0o755 }
+      );
+      const consume = vi.fn();
+      mockProvider.all("/*", async (request) => {
+        expect(request.headers.authorization).toBe(
           "Bearer native-fixture-token"
         );
-        expect(headers.get("ChatGPT-Account-Id")).toBe(
+        expect(request.headers["chatgpt-account-id"]).toBe(
           "native-fixture-account"
         );
-        if (String(url).endsWith("/consume")) {
-          consume(JSON.parse(String(init?.body)).redeem_request_id);
-          return Response.json({
+        const pathname = new URL(request.url, "http://fixture").pathname;
+        if (pathname.endsWith("/consume")) {
+          consume(
+            (request.body as { redeem_request_id: string }).redeem_request_id
+          );
+          return {
             code: outcome.code,
             windows_reset: outcome.windowsReset,
             credit: { id: outcome.credit.id, title: outcome.credit.title },
-          });
+          };
         }
-        if (String(url).endsWith("/usage")) {
-          return Response.json({
+        if (pathname.endsWith("/usage"))
+          return {
             plan_type: "plus",
             rate_limit: {
               primary_window: {
@@ -210,81 +214,82 @@ esac
                 limit_window_seconds: 604800,
               },
             },
-          });
-        }
-        return Response.json({
-          available_count: 3,
-          applicable_available_count: 0,
-        });
-      }
-    );
-    const readModels = vi.spyOn(agentModels, "readStoredAgentModelCatalog");
-    const readChoices = vi.spyOn(agentModels, "readStoredModelCatalog");
-    const providerPlans = createProviderPlansReporter({
-      load: () =>
-        loadProviderPlans({
-          homeDir: home,
-          env: {},
-          platform: "linux",
-          fetchUsage,
+          };
+        return { available_count: 3, applicable_available_count: 0 };
+      });
+      const providerOrigin = await mockProvider.listen({
+        host: "127.0.0.1",
+        port: 0,
+      });
+      runner = await startPublicRunner({
+        env: {
+          HOME: home,
+          CODEX_HOME: path.join(home, ".codex"),
+          PATH: "/usr/bin:/bin",
+        },
+        providerOrigin,
+        launchEnvironment: JSON.stringify(
+          localLaunchSettings({
+            filesRoot: home,
+            dispatchBinDir: home,
+            claudeBin: "/fixture/missing-claude",
+            codexBin,
+            tls: undefined,
+          } as never)
+        ),
+      });
+      const readModels = vi.spyOn(agentModels, "readStoredAgentModelCatalog");
+      const readChoices = vi.spyOn(agentModels, "readStoredModelCatalog");
+      const { providerPlans, redeemCodexReset } = createRunnerUsage(
+        runner.engines
+      );
+      const agentManager = {
+        permitsRunnerAgentMcp: () => true,
+        getAgent: async (id: string) => ({
+          id,
+          cwd: process.cwd(),
+          placement: placementForRunner("local"),
+          fullAccess: false,
         }),
-    });
-    const redeemCodexReset = createCodexResetCoordinator({
-      consume: (requestId) =>
-        consumeCodexLimitReset({
-          homeDir: home,
-          env: {},
-          platform: "linux",
-          fetchUsage,
-          requestId,
-        }),
-      providerPlans,
-    });
-    const agentManager = {
-      permitsRunnerAgentMcp: () => true,
-      getAgent: async (id: string) => ({
-        id,
-        cwd: process.cwd(),
-        placement: placementForRunner("local"),
-        fullAccess: false,
-      }),
-      listAgents: async () => [],
-    };
-    const deps = {
-      config: { authToken: secret },
-      providerPlans,
-      redeemCodexReset,
-      agentManager,
-      pool: { query: async () => ({ rows: [] }) },
-      jobService: {
-        getActiveRunForAgent: async (id: string) =>
-          id === "job-agent" ? { id: "run-test" } : null,
-      },
-      getBearerToken: (request: { headers: { authorization?: string } }) =>
-        request.headers.authorization?.replace(/^Bearer /, "") ?? null,
-      validateAgentMcpToken,
-      validateJobMcpToken,
-      loginLinkStore: { issue: () => ({}) },
-      templateService: {},
-      brainStore: {},
-      publishBrainChanged: () => {},
-      mcpMethodNotAllowed: () => ({}),
-    };
-    await registerMcpRoutes(app, deps as never);
-    await registerAgentUsageRoutes(app, { ...deps, appLog: app.log } as never);
-    await registerPluginRoutes(app, {
-      pool: deps.pool as never,
-      plugins: createPluginStatusChecker({ binFor: () => codexBin }),
-    });
-    await registerSystemRoutes(app, { pool: deps.pool } as never);
-    const address = await app.listen({ host: "127.0.0.1", port: 0 });
-    const transcript: unknown[] = [
-      {
-        safety:
-          "Loopback HTTP with scoped MCP tokens and the native runner. A real temporary home supplies fixture credentials, a real CLI subprocess implements plugin changes, and provider HTTP is stubbed.",
-      },
-    ];
-    try {
+        listAgents: async () => [],
+      };
+      const deps = {
+        config: { authToken: secret },
+        providerPlans,
+        redeemCodexReset,
+        agentManager,
+        pool: { query: async () => ({ rows: [] }) },
+        jobService: {
+          getActiveRunForAgent: async (id: string) =>
+            id === "job-agent" ? { id: "run-test" } : null,
+        },
+        getBearerToken: (request: { headers: { authorization?: string } }) =>
+          request.headers.authorization?.replace(/^Bearer /, "") ?? null,
+        validateAgentMcpToken,
+        validateJobMcpToken,
+        loginLinkStore: { issue: () => ({}) },
+        templateService: {},
+        brainStore: {},
+        publishBrainChanged: () => {},
+        mcpMethodNotAllowed: () => ({}),
+      };
+      await registerMcpRoutes(app, deps as never);
+      await registerAgentUsageRoutes(app, {
+        ...deps,
+        appLog: app.log,
+      } as never);
+      await registerPluginRoutes(app, {
+        pool: deps.pool as never,
+        plugins: runnerPluginChecker(runner.engines),
+      });
+      await registerSystemRoutes(app, { pool: deps.pool } as never);
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const transcript: unknown[] = [
+        {
+          safety:
+            "Loopback HTTP with scoped MCP tokens and the native runner. A public host lifecycle/CLI starts the real runner with a temporary home; real CLI subprocesses implement plugin changes and provider HTTP is redirected to an isolated loopback fixture.",
+        },
+      ];
       const models = await app.inject({
         method: "GET",
         url: "/api/v1/agent-models",
@@ -480,6 +485,8 @@ esac
         );
     } finally {
       await app.close();
+      await runner?.stop();
+      await mockProvider.close();
       await rm(home, { recursive: true, force: true });
     }
   });
