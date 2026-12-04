@@ -200,10 +200,10 @@ function echoed(seen: Seen[], agentId: string, text: string) {
   return seen.filter(
     ({ agentId: id, event }) =>
       id === agentId &&
-      event.type === "update" &&
-      event.update.sessionUpdate === "agent_message_chunk" &&
-      event.update.content.type === "text" &&
-      event.update.content.text.includes(text)
+      event.type === "message_chunk" &&
+      event.stream === "assistant" &&
+      event.part.type === "text" &&
+      event.part.text.includes(text)
   ).length;
 }
 
@@ -302,8 +302,14 @@ describe("local hosts tracked by the runner child", () => {
     await runner.ready();
     const { runtime, seen } = runtimeWith(() => runner.session);
     expect(await runtime.listHosted()).toContain(agentId);
-    expect(await runtime.isAlive(agentId)).toBe(true);
-    expect(await runtime.attach(agentId)).toBe(true);
+    expect(
+      await runtime.isAlive(agentId),
+      readFileSync(path.join(dir, "host.log"), "utf8")
+    ).toBe(true);
+    expect(
+      await runtime.attach(agentId),
+      readFileSync(path.join(dir, "host.log"), "utf8")
+    ).toBe(true);
     await runtime.prompt(agentId, "after adoption").settled;
     await until(() => echoed(seen, agentId, "after adoption") > 0);
 

@@ -7292,6 +7292,7 @@ describe("turn startup racing lifecycle settlement", () => {
         settled: (input) => svc.recordTurnSettled(input),
       });
       const starting = rec.handle({
+        origin: "prompt",
         type: "turn",
         agentId: A,
         state: "started",
@@ -7418,6 +7419,7 @@ describe("turn startup racing lifecycle settlement", () => {
       settled: (input) => svc.recordTurnSettled(input),
     });
     const oldStartup = rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -7430,6 +7432,7 @@ describe("turn startup racing lifecycle settlement", () => {
       expect(await rec.reconcile(A)).toBe(1);
       expect(controllers.get(oldTurn.id)?.signal.aborted).toBe(true);
       newStartup = rec.handle({
+        origin: "prompt",
         type: "turn",
         agentId: A,
         state: "started",
@@ -7476,12 +7479,10 @@ describe("steering response boundaries", () => {
   }
   async function say(rec: StreamRecorder, text: string) {
     await rec.handle({
-      type: "update",
       agentId: A,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text },
-      },
+      type: "message_chunk",
+      stream: "assistant",
+      part: { type: "text", text },
     });
     await rec.flush(A);
   }
@@ -7530,6 +7531,7 @@ describe("steering response boundaries", () => {
     let rec = recorder();
     const original = await user("work");
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -7610,6 +7612,7 @@ describe("steering response boundaries", () => {
       const rec = recorder();
       const initial = await user("Work");
       await rec.handle({
+        origin: "prompt",
         type: "turn",
         agentId: A,
         state: "started",
@@ -7679,6 +7682,7 @@ describe("steering response boundaries", () => {
       let rec = recorder(store);
       const original = await user("work");
       await rec.handle({
+        origin: "prompt",
         type: "turn",
         agentId: A,
         state: "started",
@@ -7754,6 +7758,7 @@ describe("steering response boundaries", () => {
     const root = await user("Topic");
     const opener = await user("Work here", root.id);
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -7783,6 +7788,7 @@ describe("steering response boundaries", () => {
     const rec = recorder();
     const original = await user("work");
     await rec.handle({
+      origin: "prompt",
       type: "turn",
       agentId: A,
       state: "started",
@@ -9621,12 +9627,10 @@ describe("agent-owned homes", () => {
       responseStarted: (input) => svc.recordResponseStarted(input),
     });
     await recorder.handle({
-      type: "update",
       agentId: B,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Recovered output" },
-      },
+      type: "message_chunk",
+      stream: "assistant",
+      part: { type: "text", text: "Recovered output" },
     });
     await recorder.flush(B);
     await recorder.handle({

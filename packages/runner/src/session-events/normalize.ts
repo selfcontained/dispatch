@@ -1,4 +1,4 @@
-/** The ACP boundary. No raw update escapes this module. Not yet wired to the driver. */
+/** The ACP boundary. No raw update escapes this module. */
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   sessionEvent,
@@ -201,6 +201,15 @@ export function normalizeUpdate(
     list(content)
       .map((c) => (obj(c).type === "text" ? (str(obj(c).text) ?? "") : ""))
       .join("");
+  const validTextBlocks = (value: unknown): boolean =>
+    Array.isArray(value) &&
+    value.every((item) => {
+      const block = obj(item);
+      return (
+        typeof block.type === "string" &&
+        (block.type !== "text" || typeof block.text === "string")
+      );
+    });
   const locations = (value: unknown) =>
     list(value).map((l) => clean({ path: obj(l).path, line: obj(l).line }));
   const entries = (value: unknown) =>
@@ -288,14 +297,19 @@ export function normalizeUpdate(
       event = { type: "plan", entries: entries(v.entries) };
       break;
     case "plan_update":
-      if (obj(v.plan).type === "items")
+      if (obj(v.plan).type === "items" && str(obj(v.plan).planId))
         event = { type: "plan", entries: entries(obj(v.plan).entries) };
       break;
     case "plan_removed":
+      if (!str(v.planId)) break;
       event = { type: "plan", entries: [] };
       break;
     case "compaction_update":
-      if (!str(v.compactionId)) break;
+      if (
+        !str(v.compactionId) ||
+        (v.summary != null && !validTextBlocks(v.summary))
+      )
+        break;
       event = clean({
         type: "compaction",
         id: v.compactionId,
@@ -304,13 +318,19 @@ export function normalizeUpdate(
         )
           ? v.status
           : "in_progress",
-        summary: v.summary == null ? undefined : text(v.summary),
-        error: v.error,
+        summary:
+          v.summary === null
+            ? ""
+            : v.summary === undefined
+              ? undefined
+              : text(v.summary),
+        error: v.error === null ? "" : v.error,
       });
       break;
     case "compaction_summary_chunk":
       if (
         !str(v.compactionId) ||
+        !validTextBlocks(Array.isArray(v.content) ? v.content : [v.content]) ||
         !text(Array.isArray(v.content) ? v.content : [v.content])
       )
         break;
@@ -370,4 +390,75 @@ export function normalizeUpdate(
     ctx.log({ kind, adapter: ctx.adapter });
   }
   return null;
+}
+
+/** Filter unknown notification tags before the SDK's closed union validator logs them repeatedly. */
+export function sessionEventIngress(
+  stream: acp.Stream,
+  ctx: NormalizerContext,
+  receiveUnstable: (
+    notification: acp.SessionNotification
+  ) => Promise<void> | void
+): acp.Stream {
+  const known = new Set([
+    "agent_message_chunk",
+    "agent_thought_chunk",
+    "tool_call",
+    "tool_call_update",
+    "plan",
+    "plan_update",
+    "plan_removed",
+    "compaction_update",
+    "compaction_summary_chunk",
+    "notice",
+    "usage_update",
+    "config_option_update",
+    "available_commands_update",
+    "session_info_update",
+  ]);
+  return {
+    writable: stream.writable,
+    readable: stream.readable.pipeThrough(
+      new TransformStream<acp.AnyMessage, acp.AnyMessage>({
+        async transform(message, controller) {
+          if (
+            "method" in message &&
+            message.method === "session/update" &&
+            !("id" in message)
+          ) {
+            const envelope = obj(message.params);
+            const update = obj(envelope.update);
+            if (
+              [
+                "notice",
+                "compaction_update",
+                "compaction_summary_chunk",
+                "plan_update",
+                "plan_removed",
+              ].includes(String(update.sessionUpdate))
+            ) {
+              // These extensions are validated by our normalizer, independently of the SDK's unstable schema.
+              if (typeof envelope.sessionId === "string")
+                await receiveUnstable(
+                  envelope as unknown as acp.SessionNotification
+                );
+              else if (!ctx.droppedKinds.has(String(update.sessionUpdate))) {
+                ctx.droppedKinds.add(String(update.sessionUpdate));
+                ctx.log({
+                  kind: String(update.sessionUpdate),
+                  adapter: ctx.adapter,
+                });
+              }
+              return;
+            }
+            if (!known.has(String(update.sessionUpdate))) {
+              normalizeUpdate(update as acp.SessionUpdate, ctx);
+              return;
+            }
+          }
+          controller.enqueue(message);
+        },
+      })
+    ),
+  };
 }

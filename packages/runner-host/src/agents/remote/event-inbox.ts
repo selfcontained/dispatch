@@ -1,3 +1,4 @@
+import { hostEvent } from "@dispatch/runner-protocol/contract";
 import type { Pool } from "pg";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 
@@ -42,6 +43,11 @@ export class RemoteEventInbox {
     );
     const pending = rows[0];
     if (!pending) return;
+    if (!hostEvent.check(pending.event)) {
+      console.warn("Cleared invalid pending runner event", { agentId });
+      await this.projected(agentId, pending.journalId, pending.seq);
+      return;
+    }
     await project(pending.event);
     await this.projected(agentId, pending.journalId, pending.seq);
   }

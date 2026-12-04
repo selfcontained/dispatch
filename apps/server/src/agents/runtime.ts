@@ -15,9 +15,9 @@ import type {
 import type { AppConfig } from "../config.js";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import type {
-  AvailableCommand,
-  SessionConfigOption,
-} from "@agentclientprotocol/sdk";
+  SessionCommand,
+  SessionSetting,
+} from "@dispatch/runner-protocol/contract";
 import { createAcpRuntime, type AcpRuntimeDeps } from "./acp/runtime.js";
 
 /**
@@ -86,6 +86,7 @@ export type AgentRuntime = {
     input: RuntimeLaunch
   ): Promise<{ sessionId: string; resumed: boolean }>;
   /** Reconnect to a host that outlived the server; false when it is gone. */
+  takeHostReplacement?(agentId: string): boolean;
   attach(agentId: string): Promise<boolean>;
   isAlive(agentId: string): Promise<boolean>;
   runnerHosts?(runnerId: string): RunnerHostIdentity[];
@@ -127,9 +128,9 @@ export type AgentRuntime = {
   getMcpInventory(agentId: string): Promise<AgentMcpInventoryResponse>;
   getBackgroundWork?(agentId: string): Promise<BackgroundSnapshot>;
   /** Commands the live ACP session advertises; null without a live host. */
-  getCommands(agentId: string): AvailableCommand[] | null;
+  getCommands(agentId: string): SessionCommand[] | null;
   /** The live session's config options (model, effort, mode); null without a live host. */
-  getConfigOptions(agentId: string): SessionConfigOption[] | null;
+  getConfigOptions(agentId: string): SessionSetting[] | null;
   getPermissions(agentId: string): AgentPermissionsResponse;
   answerPermission(
     agentId: string,
@@ -144,7 +145,7 @@ export type AgentRuntime = {
     agentId: string,
     configId: string,
     value: string
-  ): Promise<SessionConfigOption[]>;
+  ): Promise<SessionSetting[]>;
   /**
    * Queue one turn. `accepted` resolves when the engine has the prompt
    * (after any turn already running); `settled` when the turn ends.

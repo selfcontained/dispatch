@@ -74,9 +74,9 @@ export function runnerLabels(runner: {
   isDefault: boolean;
 }): string[] {
   return [
-    ...(runner.builtIn ? ["Built in"] : []),
-    ...(runner.isDefault ? ["Default"] : []),
-  ];
+    runner.builtIn ? "Built in" : "",
+    runner.isDefault ? "Default" : "",
+  ].filter((label) => label !== "");
 }
 
 /** Display only: what kind of runner this is never changes what it does. */

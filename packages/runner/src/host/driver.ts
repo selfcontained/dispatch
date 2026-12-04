@@ -1,4 +1,19 @@
 import {
+  sessionEventIngress,
+  normalizeUpdate,
+  normalizeSettings,
+  normalizeCommands,
+  normalizeUsage,
+  mapErrorKind,
+  type NormalizerContext,
+} from "../session-events/normalize.js";
+import type {
+  SessionSetting,
+  SessionCommand,
+} from "@dispatch/runner-protocol/contract";
+type DriverUpdate = acp.SessionUpdate;
+type DriverUsage = acp.Usage;
+import {
   SESSION_EVENTS_VERSION,
   type SessionIdentity,
 } from "@dispatch/runner-protocol/contract";
@@ -76,16 +91,8 @@ export type DriverLaunch = {
   env: NodeJS.ProcessEnv;
 };
 
-export type {
-  DriverEvent,
-  DriverUpdate,
-  DriverUsage,
-} from "@dispatch/runner-protocol/host";
-import type {
-  DriverEvent,
-  DriverUpdate,
-  DriverUsage,
-} from "@dispatch/runner-protocol/host";
+export type { DriverEvent } from "@dispatch/runner-protocol/host";
+import type { DriverEvent } from "@dispatch/runner-protocol/host";
 
 export type DriverListener = (event: DriverEvent) => void;
 
@@ -658,6 +665,15 @@ export class AcpDriver {
 
     const config = { options: [] as acp.SessionConfigOption[] };
     const commands: { list: acp.AvailableCommand[] } = { list: [] };
+    const normalizer: NormalizerContext = {
+      adapter: null,
+      droppedKinds: new Set(),
+      log: (details) =>
+        this.opts.logger.warn(
+          { agentId: launch.agentId, ...details },
+          "dropped ACP update"
+        ),
+    };
     const client: acp.Client = {
       sessionUpdate: async (params) => {
         const receipt = params.update._meta?.["dispatch/steering"];
@@ -693,9 +709,10 @@ export class AcpDriver {
           )
             return;
           this.emit({
-            type: "config",
+            type: "settings",
             agentId: launch.agentId,
-            options: config.options,
+            settings: normalizeSettings(config.options),
+            source: "engine",
           });
           return;
         } else if (
@@ -706,11 +723,9 @@ export class AcpDriver {
         const entry = this.live.get(launch.agentId);
         const own = entry && params.sessionId === entry.sessionId;
         if (own) this.beforeUpdate(launch.agentId, entry, params.update);
-        this.emit({
-          type: "update",
-          agentId: launch.agentId,
-          update: params.update,
-        });
+        const normalized = normalizeUpdate(params.update, normalizer);
+        if (normalized)
+          this.emit({ ...normalized, agentId: launch.agentId } as DriverEvent);
         if (own) this.afterUpdate(launch.agentId, entry, params.update);
       },
       // Full access preserves automatic approval; restricted sessions wait for the user.
@@ -771,11 +786,15 @@ export class AcpDriver {
     };
     const conn = new acp.ClientSideConnection(
       () => client,
-      backgroundIngress(stream, receiveBackground, () =>
-        this.opts.logger.warn(
-          { agentId: launch.agentId },
-          "Rejected malformed background lifecycle notification"
-        )
+      sessionEventIngress(
+        backgroundIngress(stream, receiveBackground, () =>
+          this.opts.logger.warn(
+            { agentId: launch.agentId },
+            "Rejected malformed background lifecycle notification"
+          )
+        ),
+        normalizer,
+        (notification) => client.sessionUpdate(notification)
       )
     );
 
@@ -850,6 +869,7 @@ export class AcpDriver {
           : null,
         engineProtocol: { name: "acp", version: initialized.protocolVersion },
       });
+      normalizer.adapter = this.identities.get(launch.agentId)?.adapter ?? null;
       initializing = false;
       supportsImages =
         initialized.agentCapabilities?.promptCapabilities?.image === true;
@@ -1121,9 +1141,10 @@ export class AcpDriver {
     for (const notification of pendingBackground.splice(0))
       receiveBackground(notification);
     this.emit({
-      type: "config",
+      type: "settings",
       agentId: launch.agentId,
-      options: config.options,
+      settings: normalizeSettings(config.options),
+      source: "engine",
     });
     void exited.then((exit) => {
       if (this.live.get(launch.agentId) === entry) {
@@ -1154,20 +1175,28 @@ export class AcpDriver {
     return outcome.session;
   }
 
-  getSessionIdentity(agentId: string): SessionIdentity | undefined {
-    return this.identities.get(agentId);
+  getSessionIdentity(agentId: string): SessionIdentity {
+    return (
+      this.identities.get(agentId) ?? {
+        eventsVersion: SESSION_EVENTS_VERSION,
+        adapter: null,
+        engineProtocol: null,
+      }
+    );
   }
 
-  getConfigOptions(agentId: string): acp.SessionConfigOption[] | null {
-    return this.live.get(agentId)?.config.options ?? null;
+  getConfigOptions(agentId: string): SessionSetting[] | null {
+    const options = this.live.get(agentId)?.config.options;
+    return options ? normalizeSettings(options) : null;
   }
 
   getSessionStartedAt(agentId: string): string | null {
     return this.live.get(agentId)?.startedAt ?? null;
   }
 
-  getCommands(agentId: string): acp.AvailableCommand[] | null {
-    return this.live.get(agentId)?.commands.list ?? null;
+  getCommands(agentId: string): SessionCommand[] | null {
+    const commands = this.live.get(agentId)?.commands.list;
+    return commands ? normalizeCommands(commands) : null;
   }
 
   getPermissions(agentId: string): AgentPermissionRequest[] {
@@ -1406,7 +1435,7 @@ export class AcpDriver {
     agentId: string,
     configId: string,
     value: string
-  ): Promise<acp.SessionConfigOption[]> {
+  ): Promise<SessionSetting[]> {
     const entry = this.require(agentId);
     try {
       const res = await entry.conn.setSessionConfigOption({
@@ -1415,8 +1444,13 @@ export class AcpDriver {
         value,
       });
       entry.config.options = res.configOptions ?? entry.config.options;
-      this.emit({ type: "config", agentId, options: entry.config.options });
-      return entry.config.options;
+      this.emit({
+        type: "settings",
+        agentId,
+        settings: normalizeSettings(entry.config.options),
+        source: "engine",
+      });
+      return normalizeSettings(entry.config.options);
     } catch (err) {
       throw new Error(describeRpcError(err, entry.engine).message, {
         cause: err,
@@ -1454,6 +1488,7 @@ export class AcpDriver {
       type: "turn",
       agentId,
       state: "started",
+      origin: "prompt",
       text,
       ...(source ? { source } : {}),
       ...(model ? { model } : {}),
@@ -1543,7 +1578,7 @@ export class AcpDriver {
         agentId,
         state: "settled",
         stopReason: res.stopReason,
-        ...(usage ? { usage } : {}),
+        ...(usage ? { usage: normalizeUsage(usage) } : {}),
       });
       this.promptSettled(agentId, entry, promptTurnIdOf(res));
     } catch (err) {
@@ -1560,7 +1595,9 @@ export class AcpDriver {
           agentId,
           state: "settled",
           error: message,
-          ...(errorKind ? { errorKind } : {}),
+          ...(errorKind
+            ? { errorKind: mapErrorKind(errorKind), engineErrorCode: errorKind }
+            : {}),
         });
       }
       this.promptSettled(agentId, entry);
@@ -1715,7 +1752,7 @@ export class AcpDriver {
       agentId,
       state: "started",
       text: SELF_STARTED_TEXT,
-      source: { source: "engine", text: SELF_STARTED_TEXT },
+      origin: "engine",
       ...(model ? { model } : {}),
       sessionId: entry.sessionId,
     });

@@ -183,7 +183,7 @@ export const operations = {
     kind: "open",
     request: object(session),
     response: empty,
-    errors: ["host_gone"],
+    errors: ["host_gone", "host_replaced", "unsupported"],
     retry: repeatSafe,
     timeout: "default",
     capability: "baseline",

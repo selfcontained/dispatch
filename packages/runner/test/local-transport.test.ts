@@ -133,6 +133,13 @@ describe("local socket transport", () => {
                 if (message.type === "hello")
                   fromRunner.write(
                     JSON.stringify({
+                      session: {
+                        eventsVersion: 1,
+                        adapter: null,
+                        engineProtocol: null,
+                      },
+                      commands: [],
+                      settings: [],
                       type: "welcome",
                       engine: session,
                       sessionId: session,
@@ -145,10 +152,11 @@ describe("local socket transport", () => {
                         .map(
                           (seq) =>
                             JSON.stringify({
+                              v: 1,
                               type: "event",
                               seq,
                               at: "t",
-                              event: { type: "update", update: { session } },
+                              event: { type: "session_info", title: session },
                             }) + "\n"
                         )
                         .join("")
@@ -180,24 +188,28 @@ describe("local socket transport", () => {
       return { channel, messages };
     };
     const [a, b] = await Promise.all([attach("a"), attach("b")]);
-    a.channel.write({ type: "hello", fromSeq: 0 });
-    b.channel.write({ type: "hello", fromSeq: 0 });
+    a.channel.write({ events: { version: 1 }, type: "hello", fromSeq: 0 });
+    b.channel.write({ events: { version: 1 }, type: "hello", fromSeq: 0 });
     await until(() => a.messages.length === 4 && b.messages.length === 4).catch(
       (e) => {
         console.log(JSON.stringify({ a: a.messages, b: b.messages }));
         throw e;
       }
     );
-    expect(a.messages[0]).toMatchObject({ type: "welcome", sessionId: "a" });
-    expect(b.messages[0]).toMatchObject({ type: "welcome", sessionId: "b" });
+    expect(a.messages[0]).toMatchObject({
+      session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+      type: "welcome",
+      sessionId: "a",
+    });
+    expect(b.messages[0]).toMatchObject({
+      session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+      type: "welcome",
+      sessionId: "b",
+    });
     expect(
       a.messages
         .slice(1)
-        .every(
-          (m) =>
-            (m as { event: { update: { session: string } } }).event.update
-              .session === "a"
-        )
+        .every((m) => (m as { event: { title: string } }).event.title === "a")
     ).toBe(true);
     expect(session.connection.epoch).toBe(1); // One connection for both.
 
@@ -206,7 +218,7 @@ describe("local socket transport", () => {
     );
     a.channel.close();
     await closed;
-    b.channel.write({ type: "hello", fromSeq: 3 });
+    b.channel.write({ events: { version: 1 }, type: "hello", fromSeq: 3 });
     await until(() => b.messages.length === 8);
     expect(opened.sort()).toEqual(["a", "b"]);
   });

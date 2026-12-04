@@ -1,5 +1,5 @@
 import { defaultRunnerId } from "../runners/host.js";
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 
@@ -127,7 +127,7 @@ export async function recordEngineModels(
     model: string | null;
     requestedModel?: string | null;
   },
-  options: readonly SessionConfigOption[],
+  options: readonly SessionSetting[],
   learnCatalog = true,
   catalog: { runnerId: string; settings: RunnerSettings } = {
     runnerId: defaultRunnerId(),
@@ -159,7 +159,7 @@ async function learnEngineCatalog(
     model: string | null;
     requestedModel?: string | null;
   },
-  options: readonly SessionConfigOption[],
+  options: readonly SessionSetting[],
   report: EngineModelReport,
   catalog: { runnerId: string; settings: RunnerSettings },
   refresh?: {
@@ -275,14 +275,14 @@ export function recordDiscoveredModels(
   const current = result.current ?? result.defaultModel ?? "default";
   const effort =
     result.models.find((model) => model.id === current)?.effort ?? [];
-  const options: SessionConfigOption[] = [
+  const options: SessionSetting[] = [
     {
       id: "effort",
       name: "Effort",
-      type: "select",
-      category: "thought_level",
-      currentValue: effort[0]?.value ?? "default",
-      options: effort,
+      kind: "select",
+      role: "effort",
+      current: effort[0]?.value ?? "default",
+      choices: effort,
     },
   ];
   return learnEngineCatalog(
@@ -317,15 +317,12 @@ function sameModels(
 export async function recordEngineEffort(
   pool: Pool,
   agent: { id: string; effort?: string | null },
-  options: readonly SessionConfigOption[]
+  options: readonly SessionSetting[]
 ): Promise<boolean> {
   const option = options.find(
-    (o) =>
-      o.type === "select" &&
-      (o.category === "thought_level" ||
-        /effort|reasoning|thinking/i.test(o.id))
+    (o) => o.kind === "select" && o.role === "effort"
   );
-  const value = option?.type === "select" ? String(option.currentValue) : null;
+  const value = option?.kind === "select" ? option.current : null;
   const effort = value === "default" ? null : value;
   if (effort === (agent.effort ?? null)) return false;
   await pool.query(
@@ -334,11 +331,3 @@ export async function recordEngineEffort(
   );
   return true;
 }
-
-// An SDK upgrade must keep every field read by the neutral parsers assignable.
-type AssertOptionCompatibility<T extends true> = T;
-export type EngineOptionCompatibility = AssertOptionCompatibility<
-  SessionConfigOption extends import("@dispatch/runner-protocol/engine-options").EngineConfigOption
-    ? true
-    : false
->;

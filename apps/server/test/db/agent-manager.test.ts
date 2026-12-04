@@ -3436,7 +3436,13 @@ describe("AgentManager", () => {
       const turn = async (error?: { error: string; errorKind: string }) => {
         await runtime.emit(
           agent.id,
-          { type: "turn", agentId: agent.id, state: "started", text: "hi" },
+          {
+            origin: "prompt",
+            type: "turn",
+            agentId: agent.id,
+            state: "started",
+            text: "hi",
+          },
           0
         );
         await runtime.emit(
@@ -3473,7 +3479,13 @@ describe("AgentManager", () => {
 
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "hello" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "hello",
+        },
         7
       );
 
@@ -3511,6 +3523,7 @@ describe("AgentManager", () => {
       await runtime.emit(
         agent.id,
         {
+          origin: "prompt",
           type: "turn",
           agentId: agent.id,
           state: "started",
@@ -3544,6 +3557,7 @@ describe("AgentManager", () => {
       await runtime.emit(
         agent.id,
         {
+          origin: "prompt",
           type: "turn",
           agentId: agent.id,
           state: "started",
@@ -3560,7 +3574,13 @@ describe("AgentManager", () => {
 
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         5
       );
       await runtime.emit(
@@ -3591,17 +3611,17 @@ describe("AgentManager", () => {
       const learned: string[] = [];
       manager.onModelsLearned((agentType) => learned.push(agentType));
       const config = {
-        type: "config" as const,
-        catalogSource: "engine" as const,
+        type: "settings",
+        source: "engine" as const,
         agentId: agent.id,
-        options: [
+        settings: [
           {
             id: "model",
             name: "Model",
-            category: "model",
-            type: "select" as const,
-            currentValue: "claude-opus-5",
-            options: [
+            kind: "select",
+            role: "model",
+            current: "claude-opus-5",
+            choices: [
               { value: "claude-opus-5", name: "Opus 5" },
               { value: "claude-sonnet-5", name: "Sonnet 5" },
             ],
@@ -3677,16 +3697,14 @@ describe("AgentManager", () => {
         runtime.emit(
           agent.id,
           {
-            type: "update",
             agentId: agent.id,
-            update: {
-              sessionUpdate: "tool_call",
-              toolCallId,
-              title: "Read README.md",
-              kind: "read",
-              status: "completed",
-              locations: [{ path: file }],
-            },
+            type: "tool_call",
+            id: toolCallId,
+            title: "Read README.md",
+            status: "completed",
+            locations: [{ path: file }],
+            kind: "read",
+            content: [],
           } as never,
           0
         );
@@ -3758,7 +3776,13 @@ describe("AgentManager", () => {
         const store = new BlockStore(pool);
         await runtime.emit(
           agentId,
-          { type: "turn", agentId, state: "started", text: "go" },
+          {
+            origin: "prompt",
+            type: "turn",
+            agentId,
+            state: "started",
+            text: "go",
+          },
           1
         );
         const block = await store.insert({
@@ -3877,7 +3901,13 @@ describe("AgentManager", () => {
       const agent = await running();
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "go" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "go",
+        },
         1
       );
       await pool.query(`UPDATE agents SET status = 'stopped' WHERE id = $1`, [
@@ -3894,7 +3924,13 @@ describe("AgentManager", () => {
       const agent = await running();
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         1
       );
       await runtime.emit(
@@ -3906,7 +3942,13 @@ describe("AgentManager", () => {
 
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "again" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "again",
+        },
         3
       );
       await runtime.emit(
@@ -3921,7 +3963,13 @@ describe("AgentManager", () => {
       const agent = await running();
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         1
       );
       await pool.query(
@@ -3937,7 +3985,13 @@ describe("AgentManager", () => {
       const agent = await running();
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         1
       );
       await pool.query(
@@ -4119,7 +4173,13 @@ describe("AgentManager", () => {
       });
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         1
       );
       // Tearing the session down fails the prompt in flight, as the host does.
@@ -4158,7 +4218,13 @@ describe("AgentManager", () => {
       });
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "x" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
         1
       );
       await manager.stopAgent(agent.id, { force: true });
@@ -4304,7 +4370,13 @@ describe("AgentManager", () => {
       });
       await runtime.emit(
         agent.id,
-        { type: "turn", agentId: agent.id, state: "started", text: "go" },
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "go",
+        },
         1
       );
 
@@ -4371,20 +4443,20 @@ describe("AgentManager", () => {
       });
       const option = (currentValue: string) => ({
         id: "model",
-        category: "model",
         name: "Model",
-        type: "select" as const,
-        currentValue,
-        options: [{ value: currentValue, name: currentValue }],
+        kind: "select",
+        role: "model",
+        current: currentValue,
+        choices: [{ value: currentValue, name: currentValue }],
       });
       const report = (value: string, seq: number) =>
         runtime.emit(
           agent.id,
           {
-            type: "config",
+            type: "settings",
             agentId: agent.id,
-            options: [option(value)],
-            catalogSource: "override",
+            settings: [option(value)],
+            source: "override",
           },
           seq
         );
@@ -4691,6 +4763,50 @@ describe("AgentManager", () => {
       const lost = await manager.getAgent(gone.id);
       expect(lost!.status).toBe("stopped");
       expect(lost!.lastError).toContain("not running when Dispatch restarted");
+    });
+
+    it("schedules a replaced host for update resume during recovery", async () => {
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      runtime.attach.mockResolvedValue(false);
+      runtime.isAlive.mockResolvedValue(false);
+      runtime.takeHostReplacement = (id) => id === agent.id;
+      const result = await manager.restoreRunningAgents();
+      expect(result.lost).toEqual([agent.id]);
+      expect(result.resumes).toEqual([
+        { id: agent.id, updatedAt: expect.any(String) },
+      ]);
+      expect(await manager.getAgent(agent.id)).toMatchObject({
+        status: "stopped",
+        lastError: UPDATE_RESUME_MESSAGE,
+      });
+    });
+
+    it("does not resume a stopped agent after a late host replacement event", async () => {
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      await manager.stopAgent(agent.id);
+      runtime.launch.mockClear();
+      await runtime.emit(
+        agent.id,
+        {
+          type: "exit",
+          agentId: agent.id,
+          code: null,
+          signal: null,
+          stderrTail: "host_replaced",
+          expected: false,
+        },
+        0
+      );
+      expect(runtime.launch).not.toHaveBeenCalled();
+      expect(await manager.getAgent(agent.id)).toMatchObject({
+        status: "stopped",
+      });
     });
 
     it("keeps restoring the other agents when one agent's runner answers with an error", async () => {

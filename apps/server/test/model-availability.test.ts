@@ -241,9 +241,10 @@ describe("new models", () => {
         {
           id: "model",
           name: "Model",
-          type: "select",
-          currentValue: "sol",
-          options: [
+          kind: "select",
+          role: "model",
+          current: "sol",
+          choices: [
             { value: "sol", name: "sol" },
             { value: "next", name: "next" },
           ],
@@ -373,12 +374,19 @@ describe("a running agent's model switcher", () => {
     {
       id: "model",
       name: "Model",
-      type: "select" as const,
-      currentValue,
-      options: ["default", "sol", "astra", "luna"].map((value) => ({
-        value,
-        name: value,
-      })),
+      kind: "select",
+      role: "model",
+      current: currentValue,
+      choices: ["default", "sol", "astra", "luna"]
+        .map((value) => ({
+          value,
+          name: value,
+        }))
+        .flatMap((entry) =>
+          "options" in entry
+            ? entry.options.map((choice) => ({ ...choice, group: entry.name }))
+            : [entry]
+        ),
     },
   ];
 

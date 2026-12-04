@@ -4,7 +4,31 @@ import type { AgentSideConnection } from "@agentclientprotocol/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { ContextCompactionLifecycle } from "@agentclientprotocol/claude-agent-acp/dispatch-test/context-compaction";
 import fixtures from "../../../test-fixtures/provider-compactions.json";
-import { compactionPayloadOf } from "../src/agents/acp/stream-recorder.js";
+import { normalizeUpdate } from "../../../packages/runner/src/session-events/normalize.js";
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
+import type { CompactionPayload } from "../src/agents/acp/stream-store.js";
+function compactionPayloadOf(
+  update: unknown,
+  previous: Partial<CompactionPayload>
+): CompactionPayload {
+  const event = normalizeUpdate(update as SessionUpdate, {
+    adapter: null,
+    droppedKinds: new Set(),
+    log() {},
+  });
+  if (!event || event.type !== "compaction")
+    throw new Error("Expected normalized compaction");
+  return {
+    status: event.status,
+    summary: event.summary ?? previous.summary ?? "",
+    ...(event.error
+      ? { error: event.error }
+      : previous.error
+        ? { error: previous.error }
+        : {}),
+    ...(previous.truncated ? { truncated: true } : {}),
+  };
+}
 import { assembleTurns, type TurnSourceRow } from "../src/chat/turns.js";
 
 function stepFromPayload(

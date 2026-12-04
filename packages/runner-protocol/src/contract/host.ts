@@ -1,9 +1,13 @@
-import { sessionIdentity } from "./session-events.js";
+import {
+  sessionIdentity,
+  sessionSetting,
+  sessionCommand,
+} from "./session-events.js";
 /*
  * The `session.attach` channel: what a caller sends a session host and what
  * the host answers, typed from the host protocol (`session.ts`) and its
- * extensions. Engine (ACP) payloads are `json`; prompt `source` is caller
- * metadata, also `json`.
+ * extensions. Output uses versioned runner session events; prompt `source`
+ * is caller metadata represented as `json`.
  */
 import { journalEntryFields, permissionRequest } from "./events.js";
 import { runnerPath } from "./opaque.js";
@@ -27,7 +31,7 @@ export const clientMessage = union(
   object({
     type: literal("hello"),
     fromSeq: integer,
-    events: optional(object({ version: integer })),
+    events: object({ version: integer }),
     journalId: optional(nullable(string)),
     /** Asks for `replay_complete` after the replay; older hosts ignore it. */
     replayComplete: optional(boolean),
@@ -54,7 +58,7 @@ export const clientMessage = union(
     requestId: string,
     optionId: nullable(string),
   }),
-  /** Set one of the session's ACP config options. */
+  /** Set one of the session's settings. */
   object({
     type: literal("set_config"),
     ...id,
@@ -111,7 +115,7 @@ const backgroundWork = object({
 export const hostWelcome = object({
   sessionProtocolVersion: optional(literal(1, 2)),
   type: literal("welcome"),
-  session: optional(sessionIdentity),
+  session: sessionIdentity,
   engine: string,
   sessionId: string,
   resumed: boolean,
@@ -135,9 +139,9 @@ export const hostWelcome = object({
     )
   ),
   /** The session's ACP commands; refreshed on each attach. */
-  commands: optional(array(json)),
+  commands: array(sessionCommand),
   /** The session's ACP config options as they stand. */
-  configOptions: optional(array(json)),
+  settings: array(sessionSetting),
   permissions: optional(array(permissionRequest)),
 });
 
@@ -175,7 +179,11 @@ export const hostMessage = union(
     accepted: boolean,
   }),
   /** A set_config took; the engine's ACP options after it. */
-  object({ type: literal("config_set"), ...id, options: array(json) }),
+  object({
+    type: literal("config_set"),
+    ...id,
+    settings: array(sessionSetting),
+  }),
   /** Live snapshot; never journaled. */
   object({ type: literal("permissions"), requests: array(permissionRequest) }),
   object({

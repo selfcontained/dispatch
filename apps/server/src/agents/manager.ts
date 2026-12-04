@@ -128,8 +128,8 @@ import {
   runnerWorktree,
 } from "./workspace-launch.js";
 import { createAgentMcpToken, createJobMcpToken } from "../auth.js";
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import type { AvailableCommand } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
+import type { SessionCommand } from "@dispatch/runner-protocol/contract";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import { recordEngineModels, recordEngineEffort } from "./engine-models.js";
 import { syncTurnUsage } from "./usage-recorder.js";
@@ -854,7 +854,22 @@ export class AgentManager {
     seq: number,
     receivedRemotely = false
   ): Promise<void> {
-    if (event.type === "update" || event.type === "turn") {
+    if (event.type === "exit" && event.stderrTail === "host_replaced") {
+      const current = await this.getAgent(agentId);
+      if (!current || current.status !== "running") return;
+      await this.streamRecorder.reconcile(agentId);
+      await this.setAgentStatus(
+        agentId,
+        "stopped",
+        UPDATE_RESUME_MESSAGE,
+        (updatedAt) => {
+          void this.resumeAgentsAfterUpdate([{ id: agentId, updatedAt }]);
+        },
+        "running"
+      );
+      return;
+    }
+    if (event.type !== "permissions") {
       this.jobActivity.set(agentId, Date.now());
     }
     if (event.type === "permissions") {
@@ -890,8 +905,8 @@ export class AgentManager {
     if (event.type === "turn" && event.state === "settled" && event.usage) {
       await this.recordUsage(agentId);
     }
-    if (event.type === "update" || event.type === "turn") {
-      // ACP activity can change the worktree; the refresher throttles Git reads.
+    {
+      // Runner activity can change the worktree; the refresher throttles Git reads.
       void this.diffStatsRefresher?.signal(agentId);
     }
     if (event.type === "turn" && event.state === "settled") {
@@ -920,11 +935,11 @@ export class AgentManager {
     ) {
       await this.publishTurnActivity(agentId, event);
     }
-    if (event.type === "config") {
+    if (event.type === "settings") {
       await this.applyEngineConfig(
         agentId,
-        event.options,
-        event.catalogSource === "engine"
+        event.settings,
+        event.source === "engine"
       );
     }
     // A host an update takes down still has its session to resume.
@@ -965,7 +980,7 @@ export class AgentManager {
   /** The engine told us its options: record the model it really runs. */
   private async applyEngineConfig(
     agentId: string,
-    options: SessionConfigOption[],
+    options: SessionSetting[],
     learnCatalog: boolean
   ): Promise<void> {
     const agent = await this.getAgent(agentId);
@@ -1222,12 +1237,12 @@ export class AgentManager {
   }
 
   /** The live session's ACP slash commands, including advertised skills. */
-  getCommands(id: string): AvailableCommand[] | null {
+  getCommands(id: string): SessionCommand[] | null {
     return this.runtime.getCommands(id);
   }
 
   /** The live session's config options (model, effort, mode); null without one. */
-  getConfigOptions(id: string): SessionConfigOption[] | null {
+  getConfigOptions(id: string): SessionSetting[] | null {
     return this.runtime.getConfigOptions(id);
   }
 
@@ -1240,7 +1255,7 @@ export class AgentManager {
     id: string,
     configId: string,
     value: string
-  ): Promise<SessionConfigOption[]> {
+  ): Promise<SessionSetting[]> {
     const access = await this.getTerminalAccess(id);
     if (access.mode !== "live") {
       throw new AgentError(access.message, 409);
@@ -1251,7 +1266,7 @@ export class AgentManager {
     if (!option) {
       throw new AgentError("The engine does not offer that setting.", 400);
     }
-    if (option.id === "mode" || option.category === "mode") {
+    if (option.role === "mode") {
       throw new AgentError(
         "Choose the access mode when creating the agent.",
         400
@@ -1259,13 +1274,13 @@ export class AgentManager {
     }
     try {
       const result = await this.runtime.setConfigOption(id, configId, value);
-      if (result.find((item) => item.id === configId)?.currentValue === value) {
-        if (option.category === "model" || option.id === "model") {
+      if (result.find((item) => item.id === configId)?.current === value) {
+        if (option.role === "model") {
           await this.pool.query(
             "UPDATE agents SET requested_model = $2 WHERE id = $1 AND type = 'antigravity'",
             [id, value]
           );
-        } else if (option.category === "thought_level") {
+        } else if (option.role === "effort") {
           await this.pool.query(
             "UPDATE agents SET requested_effort = NULLIF($2, 'default') WHERE id = $1 AND type = 'antigravity'",
             [id, value]
@@ -1587,6 +1602,7 @@ export class AgentManager {
         pending.push(row.id);
         continue;
       }
+      const hostReplaced = this.runtime.takeHostReplacement?.(row.id) ?? false;
       if (this.runtime.inspectHost) {
         try {
           const host = await this.runtime.inspectHost(row.id);
@@ -1607,18 +1623,20 @@ export class AgentManager {
         continue;
       }
       lost.push(row.id);
-      await this.streamStore.settleInterrupted(
-        row.id,
-        "the agent was not running when Dispatch restarted"
-      );
+      if (hostReplaced) await this.streamRecorder.reconcile(row.id);
+      else
+        await this.streamStore.settleInterrupted(
+          row.id,
+          "the agent was not running when Dispatch restarted"
+        );
       await this.setAgentStatus(
         row.id,
         "stopped",
-        options?.resumeAfterUpdate?.has(row.id)
+        hostReplaced || options?.resumeAfterUpdate?.has(row.id)
           ? UPDATE_RESUME_MESSAGE
           : "The agent host was not running when Dispatch restarted.",
         (updatedAt) => {
-          if (options?.resumeAfterUpdate?.has(row.id))
+          if (hostReplaced || options?.resumeAfterUpdate?.has(row.id))
             resumes.push({ id: row.id, updatedAt });
         }
       );
