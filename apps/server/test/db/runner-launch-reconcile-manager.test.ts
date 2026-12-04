@@ -1,6 +1,6 @@
 import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { defaultRunnerId } from "../helpers/runner-host-public.js";
-import { testCheckoutRunners } from "../helpers/checkout-runner.js";
+import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
 import {
   enrolledTarget,
   seedEnrolledProject,
