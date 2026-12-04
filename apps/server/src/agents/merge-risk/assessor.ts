@@ -141,8 +141,7 @@ export class MergeRiskAssessor {
       try {
         details = await this.options.github.details(runnerId, url);
       } catch (error) {
-        // A runner that cannot answer is asked again on the next read; a
-        // local read falls back in process, so it never lands here.
+        // Both carriers can be unavailable; try again on the next read.
         if (
           !(error instanceof RunnerCallError) ||
           (error.code !== "unavailable" && error.code !== "unknown_outcome")
