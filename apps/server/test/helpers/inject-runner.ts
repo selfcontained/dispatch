@@ -6,10 +6,7 @@ import { expect } from "vitest";
 import { exchangeCode } from "../../../../packages/runner/src/workload/agents/remote/enrollment.js";
 import { serveOperationSocket } from "../../../../packages/runner/src/local/socket-server.js";
 import type { Handlers } from "../../../../packages/runner/src/handlers.js";
-import {
-  runnerIdFromWire,
-  RunnerCallError,
-} from "@dispatch/runner-protocol/contract";
+import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
 import { generateRunnerKey } from "../../../../packages/runner/src/workload/agents/remote/x509.js";
 
 export type EnrolledRunnerOptions = Handlers;
@@ -77,12 +74,14 @@ export async function connectEnrolledRunner(
             engines: [],
             capabilities: {},
           }),
-          "runner.health": () => {
-            throw new RunnerCallError({
-              code: "unavailable",
-              message: "No sample",
-            });
-          },
+          "runner.health": () => ({
+            version: "1.0",
+            sessions: 0,
+            working: 0,
+            cpuPercent: 0,
+            memoryUsed: 0,
+            memoryTotal: 1,
+          }),
           "engine.list": () => ({ entries: [] }),
         },
       }

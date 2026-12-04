@@ -1482,6 +1482,11 @@ async function registerRoutes() {
   // on each (re)connect, on every pushed inventory, and on an interval.
   const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
   const refreshSnapshot = (runnerId: string) => {
+    void refreshRunnerHealth(
+      snapshotRunners.for(placementForRunner(runnerId)),
+      runnerId,
+      runnerSnapshots
+    ).catch(() => undefined);
     void engineManager.refresh(engineScopeForRunner(runnerId));
     void githubAccounts
       .background(runnerId, () =>
@@ -1506,9 +1511,6 @@ async function registerRoutes() {
       if (runner.connection.state !== "ready") continue;
       const id = runnerIdForPlacement(placement);
       refreshSnapshot(id);
-      void refreshRunnerHealth(runner, id, runnerSnapshots).catch(
-        () => undefined
-      );
     }
   };
   const healthInterval = setInterval(

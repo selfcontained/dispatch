@@ -43,33 +43,43 @@ const HEALTH = {
 };
 
 describe("listing runners with a snapshot", () => {
-  it("reads Local's and enrolled runners' details without asking any runner", async () => {
-    const snapshots = new RunnerSnapshots(null);
-    snapshots.set("local", "health", HEALTH);
-    const remote = {
-      list: async () => [
-        {
-          id: "rnr_ubu",
-          name: "ubu",
-          status: "online",
-          githubManagement: true,
-          health: HEALTH.health,
-        },
-      ],
-    };
-    const directory = runnerDirectory({
-      remote: remote as never,
-      snapshots,
-    });
+  it.each([false, true])(
+    "reads both runners from snapshots and requires fresh health (stale=%s)",
+    async (stale) => {
+      const snapshots = new RunnerSnapshots(null);
+      const report = {
+        ...HEALTH,
+        healthReceivedAt: new Date(
+          Date.now() - (stale ? 90_000 : 0)
+        ).toISOString(),
+      };
+      snapshots.set("local", "health", report);
+      snapshots.set("rnr_ubu", "health", report);
+      const remote = {
+        list: async () => [
+          {
+            id: "rnr_ubu",
+            name: "ubu",
+            status: "online",
+            githubManagement: true,
+            health: HEALTH.health,
+          },
+        ],
+      };
+      const directory = runnerDirectory({
+        remote: remote as never,
+        snapshots,
+      });
 
-    const runners = await directory.managementList();
+      const runners = await directory.managementList();
 
-    expect(runners.map((runner) => [runner.id, runner.status])).toEqual([
-      ["local", "online"],
-      ["rnr_ubu", "online"],
-    ]);
-    expect(runners[0]).toMatchObject(HEALTH);
-    expect(runners[1]?.health).toEqual(HEALTH.health);
-    expect(calls).toEqual([]);
-  });
+      expect(runners.map((runner) => [runner.id, runner.status])).toEqual([
+        ["local", stale ? "offline" : "online"],
+        ["rnr_ubu", stale ? "offline" : "online"],
+      ]);
+      expect(runners[0]).toMatchObject(report);
+      expect(runners[1]?.health).toEqual(HEALTH.health);
+      expect(calls).toEqual([]);
+    }
+  );
 });
