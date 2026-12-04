@@ -261,6 +261,7 @@ export function normalizeUpdate(
         event = {
           type: "message_chunk",
           stream: kind === "agent_message_chunk" ? "assistant" : "thought",
+          ...(str(v.messageId) ? { messageId: str(v.messageId) } : {}),
           part,
         };
       break;
