@@ -1,4 +1,5 @@
 import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
+import { profileFilesLabel } from "../embedding.js";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
 import { firstPromptContext } from "./first-prompt.js";
@@ -226,13 +227,13 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   }
 
   // The engine child's environment: the host's own (a login shell's), the
-  // launch's additions, and Dispatch's bin directories ahead on PATH.
+  // launch's additions, and the embedding's bin directories ahead on PATH.
   const { searchPath } = options;
   const childEnv = buildHostEnv(launch, stateDir, searchPath);
   // Record only executable lookup context, never the full environment (tokens).
   logger.info(
     { agentId, engine: launch.engine, path: childEnv.PATH },
-    "Agent executable search PATH; configure additional runtimes in ~/.dispatch/env"
+    `Agent executable search PATH; configure additional runtimes in ${profileFilesLabel()}`
   );
 
   let lease: { socket: net.Socket; id: string } | null = null;

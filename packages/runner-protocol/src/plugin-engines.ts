@@ -8,7 +8,6 @@ export function isPluginEngine(value: unknown): value is PluginEngine {
   );
 }
 
-export const PLUGIN_ID = "dispatch@dispatch";
 export type PluginStatus = {
   agentType: PluginEngine;
   installed: boolean;

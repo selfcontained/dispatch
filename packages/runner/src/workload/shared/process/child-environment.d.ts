@@ -1,1 +1,1 @@
-export function childProcessEnv(base?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+export * from "@dispatch/runner-utils/shared/process/child-environment";

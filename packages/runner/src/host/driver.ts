@@ -2,6 +2,7 @@ import {
   SESSION_EVENTS_VERSION,
   type SessionIdentity,
 } from "@dispatch/runner-protocol/contract";
+import { profileFilesLabel } from "../embedding.js";
 import {
   BUNDLED_ADAPTERS,
   TESTED_ADAPTERS,
@@ -382,7 +383,7 @@ export async function resolveExecutable(
     if (await executable(candidate)) return candidate;
   }
   throw new Error(
-    `${bin} was not found on PATH (${searchPath}); configure PATH in ~/.dispatch/env or set the engine's DISPATCH_*_BIN to an absolute path`
+    `${bin} was not found on PATH (${searchPath}); configure PATH in ${profileFilesLabel()} or set the engine's CLI to an absolute path`
   );
 }
 

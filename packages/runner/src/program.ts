@@ -1,17 +1,24 @@
 import * as workers from "./composition.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import type { PathProbePolicy } from "./workload/agents/local-workspace-probes.js";
+import { useRunnerEmbedding, type RunnerEmbedding } from "./embedding.js";
 
 export type RunnerAssets = {
   build: BuildIdentity;
   packageVersion: string;
   gitSha: string | null;
 };
+/**
+ * Run one mode of the runner binary. The embedding product passes its
+ * embedding here, once per process, before any mode starts.
+ */
 export async function dispatchRunnerMode(
   argv: string[],
   assets: RunnerAssets,
-  skipPathProbe: PathProbePolicy
+  skipPathProbe: PathProbePolicy,
+  embedding: RunnerEmbedding
 ): Promise<boolean> {
+  useRunnerEmbedding(embedding);
   if (argv[0] === "remote-runner-pair") {
     const { runRunnerPairing } = await workers.loadEnrollment();
     await runRunnerPairing(argv.slice(1));

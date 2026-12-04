@@ -47,11 +47,13 @@ if (process.argv[2]?.startsWith("recovery-")) {
   const { embeddedBuild } = await import("./agents/build-identity.js");
   const { shouldSkipAutomaticMacPathProbe } =
     await import("./shared/mac-path-privacy.js");
+  const { EMBEDDING } = await import("@dispatch/runner-protocol/distribution");
   if (
     !(await dispatchRunnerMode(
       process.argv.slice(2),
       { ...assets, build: embeddedBuild },
-      shouldSkipAutomaticMacPathProbe
+      shouldSkipAutomaticMacPathProbe,
+      EMBEDDING
     ))
   )
     await serve();

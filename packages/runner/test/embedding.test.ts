@@ -1,0 +1,90 @@
+/*
+ * The embedding is the only source of product behaviour in the runner: the
+ * distribution's values by default, and whatever an embedder passes in.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import {
+  runnerEmbedding,
+  useRunnerEmbedding,
+  type RunnerEmbedding,
+} from "../src/embedding.js";
+import { childProcessEnv } from "../src/workload/shared/process/child-environment.js";
+import { loginShellCommand } from "../src/host/host-command.js";
+import { buildHostEnv } from "../src/host/host-env.js";
+
+const other: RunnerEmbedding = {
+  profileFiles: ["$HOME/.other/profile"],
+  scrubEnv: { prefixes: ["OTHER_"], keys: ["OTHER_SECRET_KEY", "LONE"] },
+  engineEnvExcludes: ["OTHER_ADAPTER"],
+  excludedDirectories: [".other"],
+  engineBinSetting: (engine) => `OTHER_${engine}`,
+  plugins: [],
+};
+
+afterEach(() => useRunnerEmbedding(EMBEDDING));
+
+describe("the distribution's embedding", () => {
+  it("keeps the controller's secrets and settings from every child", () => {
+    const env = childProcessEnv({
+      PATH: "/usr/bin",
+      HOME: "/home/agent",
+      DATABASE_URL: "postgres://secret",
+      TEST_DATABASE_URL: "postgres://secret",
+      PGPASSWORD: "secret",
+      TLS_KEY: "secret",
+      DISPATCH_AUTH_TOKEN: "secret",
+      ANTHROPIC_API_KEY: "secret",
+      ANTHROPIC_AUTH_TOKEN: "secret",
+      OPENAI_API_KEY: "secret",
+      CODEX_API_KEY: "secret",
+      GEMINI_API_KEY: "secret",
+      GOOGLE_API_KEY: "secret",
+      OPENROUTER_API_KEY: "secret",
+      AZURE_OPENAI_API_KEY: "secret",
+    });
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/agent" });
+  });
+
+  it("is what the runner uses until its entry passes another", () => {
+    expect(runnerEmbedding()).toBe(EMBEDDING);
+  });
+});
+
+describe("another embedding", () => {
+  it("replaces every product value the runner applies", () => {
+    useRunnerEmbedding(other);
+    expect(
+      childProcessEnv({
+        PATH: "/usr/bin",
+        OTHER_TOKEN: "secret",
+        LONE: "secret",
+        DISPATCH_SETTING: "kept: not this embedding's",
+      })
+    ).toEqual({
+      PATH: "/usr/bin",
+      DISPATCH_SETTING: "kept: not this embedding's",
+    });
+
+    const shell = loginShellCommand(["true"], "/bin/sh").args.join(" ");
+    expect(shell).toContain('. "$HOME/.other/profile"');
+    expect(shell).not.toMatch(/\.dispatch/);
+
+    const env = buildHostEnv(
+      { env: {}, engine: "codex", pathPrefix: [] },
+      "/tmp/unused",
+      {
+        withEngineBinDir: (p) => p ?? "",
+        withToolSearchPath: (e) => e,
+        isPackageBinDir: () => false,
+      },
+      {
+        PATH: "/usr/bin",
+        OTHER_ADAPTER: "x",
+        DISPATCH_ACP_ADAPTER_COMMAND: "y",
+      }
+    );
+    expect(env.OTHER_ADAPTER).toBeUndefined();
+    expect(env.DISPATCH_ACP_ADAPTER_COMMAND).toBe("y");
+  });
+});

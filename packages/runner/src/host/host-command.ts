@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { runnerEmbedding } from "../embedding.js";
 
 /**
  * The command that runs the host: the same executable as the server. Under
@@ -45,12 +46,15 @@ export function loginShellCommand(
   fallbackPath?: string
 ): { bin: string; args: string[] } {
   const base = path.basename(shell);
-  // ~/.dispatch/env is the documented place for agent-session overrides;
-  // it is read after the profile so it wins.
-  const posixProfile =
-    '[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; ';
-  const fishProfile =
-    'test -f "$HOME/.dispatch/env"; and source "$HOME/.dispatch/env"; ';
+  // The embedding's profile files hold agent-session overrides; they are
+  // read after the login profile so they win.
+  const { profileFiles } = runnerEmbedding();
+  const posixProfile = profileFiles
+    .map((file) => `[ -f "${file}" ] && . "${file}"; `)
+    .join("");
+  const fishProfile = profileFiles
+    .map((file) => `test -f "${file}"; and source "${file}"; `)
+    .join("");
   const extraArgs = fallbackPath ? [fallbackPath] : [];
   if (base === "fish") {
     const appendPath = fallbackPath

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { runnerEmbedding } from "../embedding.js";
 import { selfCommand } from "./host-command.js";
 
 import type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
@@ -96,7 +97,7 @@ function engineBin(engine: AcpEngineId, bins: EngineBins): string {
   if (!bin || !path.isAbsolute(bin)) {
     const name = engine;
     throw new Error(
-      `Could not find the ${name} CLI${bin ? ` (got "${bin}")` : ""}. Install it, or set DISPATCH_${name.toUpperCase()}_BIN to its absolute path.`
+      `Could not find the ${name} CLI${bin ? ` (got "${bin}")` : ""}. Install it, or set ${runnerEmbedding().engineBinSetting(name)} to its absolute path.`
     );
   }
   return bin;

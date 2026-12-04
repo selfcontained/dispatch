@@ -13,6 +13,7 @@ import {
   type HostLaunch,
 } from "@dispatch/runner-client/host-framing";
 import type { HostSearchPath } from "./types.js";
+import { runnerEmbedding } from "../embedding.js";
 
 /** Runner-owned launch bindings, before the host loads the login shell. */
 export function buildLaunchEnv(input: {
@@ -100,7 +101,7 @@ export async function prepareFirstText(
   );
 }
 
-/** Called in the host, after the login shell and ~/.dispatch/env are loaded. */
+/** Called in the host, after the login shell and the profile files are loaded. */
 export function buildHostEnv(
   launch: Pick<HostLaunch, "env" | "engine" | "pathPrefix"> &
     Partial<Pick<HostLaunch, "bins" | "effort" | "trustCaFile">>,
@@ -109,7 +110,7 @@ export function buildHostEnv(
   shellEnv: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
   const env = { ...shellEnv, ...launch.env };
-  delete env.DISPATCH_ACP_ADAPTER_COMMAND;
+  for (const key of runnerEmbedding().engineEnvExcludes) delete env[key];
   if (launch.effort != null) {
     delete env.CLAUDE_EFFORT;
     delete env.CLAUDE_CODE_EFFORT_LEVEL;

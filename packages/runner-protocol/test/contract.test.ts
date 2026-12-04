@@ -149,7 +149,12 @@ describe("vocabulary (E8)", () => {
   });
 
   it("the wire v1 modules hold only the known leaks (R5), and no new ones", () => {
-    expect(vocabularyHits(root, `${root}/src`)).toEqual([
+    expect(
+      // The distribution's identity is Dispatch's by definition.
+      vocabularyHits(root, `${root}/src`).filter(
+        (hit) => !hit.startsWith("src/distribution.ts: ")
+      )
+    ).toEqual([
       // Existing persisted update reason moved from shared; keep its public value.
       "src/runner-update-types.ts: dispatch_changed",
     ]);

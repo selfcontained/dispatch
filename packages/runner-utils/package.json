@@ -19,6 +19,9 @@
     "./files/file-type": "./src/files/file-type.ts",
     "./shared/file-media": "./src/shared/file-media.ts"
   },
+  "dependencies": {
+    "@dispatch/runner-protocol": "workspace:*"
+  },
   "scripts": {
     "check": "tsc --noEmit"
   }

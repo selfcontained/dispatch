@@ -237,7 +237,7 @@ function shellCommand(
   opts?: LoginScriptOptions
 ): { bin: string; args: string[] } {
   const command = loginScript(bin, args, opts);
-  // Apply this after the login shell loads profiles and ~/.dispatch/env.
+  // Apply this after the login shell loads the profile and profile files.
   if (opts?.engine === "antigravity") {
     command.unshift(
       "/usr/bin/env",

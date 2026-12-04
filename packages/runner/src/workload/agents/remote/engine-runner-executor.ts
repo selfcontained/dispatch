@@ -1,4 +1,5 @@
 import { probeAntigravityStatusLine } from "../antigravity-statusline.js";
+import { runnerEmbedding } from "../../../embedding.js";
 import { engineCompatibilityError } from "../../../host/engine-compatibility.js";
 import { ANTIGRAVITY_PROCESS_ENV } from "../../../host/engine-spec.js";
 import type { EngineBins } from "@dispatch/runner-protocol/host";
@@ -17,7 +18,6 @@ import {
 import { EngineUpdateHost, installationOnWire } from "../engine-updates.js";
 import {
   createPluginStatusChecker,
-  PLUGIN_ID,
   isPluginAgentType,
   type PluginStatusChecker,
 } from "../../shared/plugin-status.js";
@@ -437,18 +437,19 @@ export function localEngineWorkload(
         });
       return installationOnWire(installation);
     },
-    plugins: new Map([
-      [
-        PLUGIN_ID,
+    plugins: new Map(
+      runnerEmbedding().plugins.map((plugin) => [
+        plugin.id,
         createPluginStatusChecker({
+          plugin,
           binFor: async (engine) => {
             const configured =
               bins[engine] ?? (engine === "antigravity" ? "agy" : engine);
             return (await findEngineBin(configured)) ?? configured;
           },
         }),
-      ],
-    ]),
+      ])
+    ),
     async installations(parts) {
       const found = await statuses();
       const versioned =

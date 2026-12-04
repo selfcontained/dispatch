@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { openWorkspaceDirectory } from "./workspace-directory.js";
 import path from "node:path";
 import { childProcessEnv } from "../shared/process/child-environment.js";
+import { runnerEmbedding } from "../../embedding.js";
 
 export type WorkspaceFileIndex = {
   paths: string[];
@@ -11,15 +12,16 @@ export type WorkspaceFileIndex = {
 const MAX_PATHS = 20_000;
 const MAX_BYTES = 2_097_152;
 const MAX_TIME_MS = 2_000;
-const FALLBACK_EXCLUDES = new Set([
-  ".git",
-  "node_modules",
-  ".dispatch",
-  ".next",
-  ".cache",
-  "dist",
-  "coverage",
-]);
+const fallbackExcludes = () =>
+  new Set([
+    ".git",
+    "node_modules",
+    ".next",
+    ".cache",
+    "dist",
+    "coverage",
+    ...runnerEmbedding().excludedDirectories,
+  ]);
 
 // Names only. Never read file contents or launch a command per keystroke.
 function gitIndex(root: string): Promise<WorkspaceFileIndex | null> {
@@ -84,6 +86,7 @@ async function folderIndex(root: string): Promise<WorkspaceFileIndex> {
   let bytes = 0;
   let visited = 0;
   let truncated = false;
+  const excludes = fallbackExcludes();
   for (let index = 0; index < queue.length; index++) {
     if (Date.now() > deadline || visited >= MAX_PATHS) {
       truncated = true;
@@ -107,10 +110,7 @@ async function folderIndex(root: string): Promise<WorkspaceFileIndex> {
           truncated = true;
           break;
         }
-        if (
-          entry.isSymbolicLink() ||
-          FALLBACK_EXCLUDES.has(entry.name.toLowerCase())
-        )
+        if (entry.isSymbolicLink() || excludes.has(entry.name.toLowerCase()))
           continue;
         const name = relative ? `${relative}/${entry.name}` : entry.name;
         bytes += Buffer.byteLength(name);

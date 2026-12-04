@@ -1,32 +1,35 @@
-const SERVER_ONLY_KEYS = new Set([
-  "DATABASE_URL",
-  "TEST_DATABASE_URL",
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "OPENAI_API_KEY",
-  "CODEX_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "OPENROUTER_API_KEY",
-  "AZURE_OPENAI_API_KEY",
-]);
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+
+/** A process-ownership marker variable, which children must inherit. */
+export const OWNED_MARKER_KEY = /^DISPATCH_OWNED_[a-f0-9]{32}$/;
+
+/** @type {{ prefixes: string[]; keys: string[] }} */
+let scrub = EMBEDDING.scrubEnv;
 
 /**
- * Filter inherited server configuration before spawning a child. Callers can
- * add values they explicitly own after filtering, such as repo agent IDs.
+ * Replace the embedding's scrub list for this process. The runner's entry
+ * calls it once, before it spawns anything.
+ * @param {{ prefixes: string[]; keys: string[] }} next
+ */
+export function configureChildEnvironment(next) {
+  scrub = next;
+}
+
+/**
+ * Filter inherited controller configuration and secrets before spawning a
+ * child. Callers add values they explicitly own after filtering.
  * @param {NodeJS.ProcessEnv} [base]
  * @returns {NodeJS.ProcessEnv}
  */
 export function childProcessEnv(base = process.env) {
+  const keys = new Set(scrub.keys);
   return Object.fromEntries(
     Object.entries(base).filter(
       ([key, value]) =>
         value !== undefined &&
-        !SERVER_ONLY_KEYS.has(key) &&
-        !key.startsWith("PG") &&
-        !key.startsWith("TLS_") &&
-        (!key.startsWith("DISPATCH_") ||
-          /^DISPATCH_OWNED_[a-f0-9]{32}$/.test(key))
+        (OWNED_MARKER_KEY.test(key) ||
+          (!keys.has(key) &&
+            !scrub.prefixes.some((prefix) => key.startsWith(prefix))))
     )
   );
 }
