@@ -32,6 +32,7 @@
     "@agentclientprotocol/sdk": "1.8.0"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.8.0"
+    "@agentclientprotocol/sdk": "1.8.0",
+    "vitest": "^4.1.2"
   }
 }

@@ -18,5 +18,8 @@
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run --root .",
     "lane": "tsx src/cli.ts"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.2"
   }
 }

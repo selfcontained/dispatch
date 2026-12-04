@@ -169,9 +169,9 @@ async function expectEcho(
   );
 }
 
-const until = async (check: () => boolean, ms = 10_000) => {
+const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
   const deadline = Date.now() + ms;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -816,7 +816,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         rmSync(broken, { force: true });
       }
       // The runner may shut down this binding before residual enumeration fails.
-      expect(await runtime.isAlive(target)).toBe(false);
+      await until(async () => !(await runtime.isAlive(target)));
       expect(await runtime.isAlive(peer)).toBe(true);
       await expectEcho(
         runtime,
