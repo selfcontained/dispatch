@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
-import { posix, basename } from "node:path";
 import {
+  type CallResult,
+  operationOutcome,
+  applied,
   RunnerCallError,
-  pathFromWire,
   sessionToWire,
   type Runner,
   type Req,
@@ -11,6 +10,9 @@ import {
   type CallName,
   type CallOptions,
 } from "@dispatch/runner-protocol/contract";
+import { randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
+import { posix, basename } from "node:path";
 
 /** The bytes of a session file, as a runner transport sends them. */
 export type SessionFileSource = {
@@ -132,7 +134,7 @@ export function withSessionFiles(
       op: K,
       input: Req<K>,
       options?: CallOptions<K>
-    ): Promise<Res<K>> {
+    ): Promise<CallResult<K>> {
       if (op !== "files.get" && op !== "files.put")
         return runner.call(op, input, options);
       const request = input as Req<"files.get"> | Req<"files.put">;
@@ -151,12 +153,14 @@ export function withSessionFiles(
           size: result.bytes.length,
           digest: result.digest,
           blob: sessionFileBytesBlob(result.bytes),
-        } as Res<K>;
+        } as CallResult<K>;
       }
       const put = input as Req<"files.put">;
       const file = sessionFileBlob(put.blob);
       if (!transfer.copyReferences || file.purpose === "prompt")
-        return transfer.upload(put, file) as Promise<Res<K>>;
+        return operationOutcome("files.put", () =>
+          transfer.upload(put, file)
+        ) as Promise<CallResult<K>>;
       const digest = await file.digest();
       const name = `reference-${digest}${posix.extname(put.name).slice(0, 32)}`;
       let delivered = references.get(transfer.scope);
@@ -173,7 +177,9 @@ export function withSessionFiles(
           });
         delivered.set(key, delivery);
       }
-      return delivery as Promise<Res<K>>;
+      return operationOutcome("files.put", () => delivery!) as Promise<
+        CallResult<K>
+      >;
     },
   };
 }
@@ -220,8 +226,9 @@ export function localSessionFiles({
         }),
       ]);
       if (answer.status === "rejected") throw answer.reason;
+      const result = applied(answer.value);
       if (sent.status === "rejected") throw sent.reason;
-      return answer.value;
+      return result;
     },
     async download(input, signal) {
       const child = connected();

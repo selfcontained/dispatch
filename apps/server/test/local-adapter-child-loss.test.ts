@@ -1,3 +1,12 @@
+import {
+  applied,
+  pathFromWire,
+  RunnerCallError,
+  sessionFromWire,
+  type CallName,
+  type Runner,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 /*
  * Strict delivery through a real child: interrupted repeat-safe calls report
  * unavailable, other lost acknowledgements remain unknown_outcome. The
@@ -16,14 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  pathFromWire,
-  RunnerCallError,
-  sessionFromWire,
-  type CallName,
-  type Runner,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   afterAll,
   beforeAll,
@@ -122,12 +124,14 @@ beforeAll(async () => {
     { wait: true, signal: AbortSignal.timeout(5000) }
   );
   // The child holds the session's folder, as every local launch is bound.
-  await child.session.call("workspace.prepare", {
-    session,
-    source: { directory: pathFromWire(repo) },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  applied(
+    await child.session.call("workspace.prepare", {
+      session,
+      source: { directory: pathFromWire(repo) },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
 }, 60_000);
 
 afterAll(async () => {
@@ -375,15 +379,19 @@ describe("a mutation whose child dies mid-call", () => {
     });
 
     const { answer } = await interrupted(() =>
-      adapter(() => child.session).call("checkout.write", request)
+      adapter(() => child.session)
+        .call("checkout.write", request)
+        .then(applied)
     );
     expect(answer).toEqual({ error: "unknown_outcome" });
 
     // A write that did land: the same request by hand answers its guard.
-    await adapter(() => child.session).call("checkout.write", request);
+    applied(await adapter(() => child.session).call("checkout.write", request));
     expect(
       await outcome(() =>
-        adapter(() => child.session).call("checkout.write", request)
+        adapter(() => child.session)
+          .call("checkout.write", request)
+          .then(applied)
       )
     ).toEqual({ error: "stale" });
     await rm(join(repo, file), { force: true });
@@ -475,13 +483,15 @@ describe("workspace.release whose reply is lost", () => {
 
   async function prepareWorktree(name: string) {
     owned = `agt_childloss${name}`;
-    const prepared = await child.session.call("workspace.prepare", {
-      session: sessionFromWire(owned),
-      source: { directory: pathFromWire(repo) },
-      worktree: { name, branch: `child-loss-${name}`, create: true },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    const prepared = applied(
+      await child.session.call("workspace.prepare", {
+        session: sessionFromWire(owned),
+        source: { directory: pathFromWire(repo) },
+        worktree: { name, branch: `child-loss-${name}`, create: true },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+    );
     worktree = prepared.worktree!.path as string;
   }
 

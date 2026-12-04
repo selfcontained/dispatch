@@ -1,3 +1,7 @@
+import {
+  operationOutcome,
+  type OpName,
+} from "@dispatch/runner-protocol/contract";
 import { managerFixture } from "./helpers/agent-manager.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -137,13 +141,16 @@ it("replays the recorded repository request through the same local runner protoc
   const replay = await manager.localPreparation("repo");
   expect(replay).toEqual(request);
   const call = vi.fn().mockResolvedValue({
-    path: "/runner/cache/repo-main",
-    worktree: {
+    outcome: "confirmed",
+    value: {
       path: "/runner/cache/repo-main",
-      branch: "main",
-      base: "main",
+      worktree: {
+        path: "/runner/cache/repo-main",
+        branch: "main",
+        base: "main",
+      },
+      git: null,
     },
-    git: null,
   });
   const child = { call } as never;
   await prepareRecordedWorkspace(child, "repo", replay, async () => {});
@@ -180,17 +187,19 @@ it("replays the recorded repository request through the same local runner protoc
 
 it("releases a prepared checkout if archive deleted the row while preparation was in flight", async () => {
   const call = vi.fn(async (op: string) =>
-    op === "workspace.prepare"
-      ? {
-          path: "/cache/repo-local",
-          worktree: {
+    operationOutcome(op as OpName, async () =>
+      op === "workspace.prepare"
+        ? {
             path: "/cache/repo-local",
-            branch: "feature/local",
-            base: "main",
-          },
-          git: null,
-        }
-      : { removed: true }
+            worktree: {
+              path: "/cache/repo-local",
+              branch: "feature/local",
+              base: "main",
+            },
+            git: null,
+          }
+        : { removed: true }
+    )
   );
   const manager = managerFixture({
     pool: { query: vi.fn().mockResolvedValue({ rows: [], rowCount: 0 }) },

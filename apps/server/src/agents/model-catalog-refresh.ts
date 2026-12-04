@@ -1,3 +1,8 @@
+import {
+  type CallResult,
+  RunnerCallError,
+  type Res,
+} from "@dispatch/runner-protocol/contract";
 import type { Pool } from "pg";
 import type { AgentType } from "../shared/agent-types.js";
 import type { EngineCalls } from "../runners/host.js";
@@ -14,7 +19,6 @@ import {
   readModelObservation,
   SupersededModelObservation,
 } from "./engine-models.js";
-import { RunnerCallError, type Res } from "@dispatch/runner-protocol/contract";
 
 export const MODEL_REFRESH_AGE_MS = 60 * 60_000;
 export const MODEL_REFRESH_BACKOFF_MS = 60_000;
@@ -291,7 +295,7 @@ async function boundedCall<K extends "engine.list" | "engine.models">(
   calls: EngineCalls,
   op: K,
   request: import("@dispatch/runner-protocol/contract").Req<K>
-): Promise<Res<K>> {
+): Promise<CallResult<K>> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

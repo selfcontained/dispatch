@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
-import ts from "typescript";
-import { describe, expect, it } from "vitest";
 import {
+  applied,
   RunnerCallError,
   operationNames,
   runnerIdFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
 import { checked, ContractViolation } from "../src/checked.js";
 import { compareBaseline, readBaseline, type Result } from "../src/run.js";
 import {
@@ -212,7 +214,7 @@ describe("checked", () => {
       })
     );
     await expect(
-      declared.call("checkout.exec", {} as never)
+      declared.call("checkout.exec", {} as never).then(applied)
     ).rejects.toMatchObject({ code: "busy" });
   });
 });

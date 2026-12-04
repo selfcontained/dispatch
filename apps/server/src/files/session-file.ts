@@ -1,5 +1,10 @@
-import type { Runner, SessionHandle } from "@dispatch/runner-protocol/contract";
-import { displayPath } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  type Runner,
+  type SessionHandle,
+  displayPath,
+} from "@dispatch/runner-protocol/contract";
+
 import {
   readSessionFileBlob,
   withSessionFileBlob,
@@ -26,14 +31,16 @@ export async function putSessionFile(
     source: (digest) => sessionFileSource(source, digest),
   };
   return withSessionFileBlob(file, async (blob) => {
-    const { path } = await runner.call("files.put", {
-      session,
-      name,
-      // The transport takes these from the file `blob` names, when it needs them.
-      size: 0,
-      digest: "",
-      blob,
-    });
+    const { path } = applied(
+      await runner.call("files.put", {
+        session,
+        name,
+        // The transport takes these from the file `blob` names, when it needs them.
+        size: 0,
+        digest: "",
+        blob,
+      })
+    );
     return displayPath(path);
   });
 }

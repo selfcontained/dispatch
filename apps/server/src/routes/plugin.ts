@@ -1,9 +1,13 @@
 import {
+  type CallResult,
   mutationOutcome,
   RunnerCallError,
+  type Req,
+  type Res,
 } from "@dispatch/runner-protocol/contract";
+
 import { randomUUID } from "node:crypto";
-import type { Req, Res } from "@dispatch/runner-protocol/contract";
+
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 
@@ -96,7 +100,7 @@ export function runnerPluginChecker(
       op: K,
       request: Req<K>,
       opts?: { signal?: AbortSignal }
-    ): Promise<Res<K>>;
+    ): Promise<CallResult<K>>;
   },
   plugin = PLUGIN_ID
 ): PluginStatusChecker {

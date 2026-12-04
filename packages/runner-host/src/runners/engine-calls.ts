@@ -1,5 +1,10 @@
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import type { CallOptions, Req, Res } from "@dispatch/runner-protocol/contract";
+import {
+  type CallResult,
+  RunnerCallError,
+  type CallOptions,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
+
 import type { RunnerSettings } from "./settings-namespace.js";
 
 export type EngineCallName =
@@ -27,7 +32,7 @@ export type EngineCalls = {
     op: K,
     input: Req<K>,
     options?: CallOptions<K>
-  ): Promise<Res<K>>;
+  ): Promise<CallResult<K>>;
 };
 
 /** An unconfigured runner fails through the same protocol error as a disconnected one. */

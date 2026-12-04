@@ -1,3 +1,8 @@
+import {
+  applied,
+  displayPath,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 /*
  * A repository whose default branch is not `main`: a saved launch with no
  * explicit base starts from the repository's default branch on Local and on
@@ -8,10 +13,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import {
-  displayPath,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   resolveCheckoutIntent,
   toRunnerCheckout,
@@ -136,12 +138,14 @@ it("prepares a Local worktree from the repository's default branch when it is ma
     template({ runner: "local", projectId: "hello" }, null)
   );
   const prepare = (session: string, plan: typeof checkout) =>
-    child.session.call("workspace.prepare", {
-      session: sessionFromWire(session),
-      source: { repository, checkout: plan! },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    child.session
+      .call("workspace.prepare", {
+        session: sessionFromWire(session),
+        source: { repository, checkout: plan! },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+      .then(applied);
   const prepared = await prepare("agt_default_base", checkout);
   const worktree = displayPath(prepared.path);
   expect(await git(worktree, "rev-parse", "HEAD")).toBe(head);

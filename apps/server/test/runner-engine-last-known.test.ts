@@ -1,3 +1,8 @@
+import {
+  applied,
+  mutationOutcome,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
@@ -33,7 +38,13 @@ function world() {
     fenced = false,
     reply,
     dropRequest = false,
-  }: { fenced?: boolean; reply?: unknown; dropRequest?: boolean } = {}) {
+    holdRequest = false,
+  }: {
+    fenced?: boolean;
+    reply?: unknown;
+    dropRequest?: boolean;
+    holdRequest?: boolean;
+  } = {}) {
     let entries: EngineInventoryEntry[] = [claude];
     const socket = Object.assign(
       new Duplex({
@@ -74,7 +85,13 @@ function world() {
             else {
               requests.push(frame);
               if (dropRequest) queueMicrotask(() => socket.destroy());
-              else if (reply && typeof reply === "object" && "failure" in reply)
+              else if (holdRequest) {
+                /* The carrier accepted this request but never acknowledges it. */
+              } else if (
+                reply &&
+                typeof reply === "object" &&
+                "failure" in reply
+              )
                 answer({ ok: false, error: reply.failure });
               else
                 answer({
@@ -231,15 +248,63 @@ describe("a runner's engines across its update", () => {
       expect(lost.service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
     );
     await expect(
-      lost.service.call(scope.runnerId, "engine.update.release", {
-        operationId: "fixture",
-      })
+      lost.service
+        .call(scope.runnerId, "engine.update.release", {
+          operationId: "fixture",
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "unknown_outcome" });
     const absent = world();
     await expect(
-      absent.service.call(scope.runnerId, "engine.update.release", {
-        operationId: "fixture",
-      })
+      absent.service
+        .call(scope.runnerId, "engine.update.release", {
+          operationId: "fixture",
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "unavailable" });
   });
 });
+
+it.each(["engine.update.spawn", "engine.login.start"] as const)(
+  "bounds an enrolled %s readback with the reconciliation signal",
+  async (op) => {
+    const target = world();
+    target.connect({ dropRequest: true });
+    await vi.waitFor(() =>
+      expect(target.service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
+    );
+    const calls = scopedEngineCalls(undefined, target.service, scope);
+    const request: Req<typeof op> =
+      op === "engine.update.spawn"
+        ? {
+            requestId: "retained",
+            command: { executable: "fixture", args: [] },
+            timeoutMs: 1000,
+          }
+        : { requestId: "retained", engine: "codex", restart: false };
+    const initial = await calls.call(op, request);
+    expect(initial.outcome).toBe("unknown_outcome");
+    target.connect({ holdRequest: true });
+    await vi.waitFor(() =>
+      expect(target.service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
+    );
+    const deadline = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(deadline.signal);
+    try {
+      const readback = mutationOutcome(Promise.resolve(initial), (signal) =>
+        calls.call(op, request, { signal })
+      );
+      await vi.waitFor(() => expect(target.requests).toHaveLength(2));
+      expect(timeout).toHaveBeenCalledWith(5_000);
+      expect(target.requests[1].input).toEqual(target.requests[0].input);
+      deadline.abort();
+      await expect(readback).resolves.toEqual(initial);
+    } finally {
+      deadline.abort();
+      timeout.mockRestore();
+    }
+  },
+  3_000
+);

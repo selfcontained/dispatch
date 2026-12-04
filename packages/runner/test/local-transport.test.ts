@@ -1,3 +1,11 @@
+import {
+  applied,
+  pathFromWire,
+  runnerIdFromWire,
+  sessionFromWire,
+  RunnerCallError,
+  type RunnerDescription,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The local socket transport on real Unix sockets in temp directories: the
  * runner's socket server in this process, the app's connection and session
@@ -9,13 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  pathFromWire,
-  runnerIdFromWire,
-  sessionFromWire,
-  RunnerCallError,
-  type RunnerDescription,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   LocalSocketConnection,
   channelStreams,
@@ -259,13 +261,15 @@ describe("local socket transport", () => {
     const data = randomBytes(3 * 1024 * 1024 + 17);
     const digest = createHash("sha256").update(data).digest("hex");
     const began = Date.now();
-    const put = connection.call("files.put", {
-      session: sessionFromWire("s"),
-      name: "big.bin",
-      size: data.length,
-      digest,
-      blob: "blob-1",
-    });
+    const put = connection
+      .call("files.put", {
+        session: sessionFromWire("s"),
+        name: "big.bin",
+        size: data.length,
+        digest,
+        blob: "blob-1",
+      })
+      .then(applied);
     const sent = connection.sendBlob("blob-1", Readable.from([data]));
     // Meanwhile the same connection keeps answering calls.
     await expect(connection.call("runner.describe", {})).resolves.toMatchObject(
@@ -288,13 +292,15 @@ describe("local socket transport", () => {
     const digest = createHash("sha256").update(data).digest("hex");
     const connection = await connect(endpoint);
     const put = (name: string, blob: string) =>
-      connection.call("files.put", {
-        session: sessionFromWire("s"),
-        name,
-        size: data.length,
-        digest,
-        blob,
-      });
+      connection
+        .call("files.put", {
+          session: sessionFromWire("s"),
+          name,
+          size: data.length,
+          digest,
+          blob,
+        })
+        .then(applied);
 
     const ok = put("a.png", "blob-a");
     await connection.sendBlob("blob-a", { path: file });
@@ -387,13 +393,15 @@ describe("local socket transport", () => {
     // An in-place path for a blob that is read, or that nobody expects.
     const file = join(dir, "present.txt");
     writeFileSync(file, "present");
-    const read = connection.call("files.put", {
-      session,
-      name: "p.txt",
-      size: 7,
-      digest: createHash("sha256").update("present").digest("hex"),
-      blob: "in-6",
-    });
+    const read = connection
+      .call("files.put", {
+        session,
+        name: "p.txt",
+        size: 7,
+        digest: createHash("sha256").update("present").digest("hex"),
+        blob: "in-6",
+      })
+      .then(applied);
     await expect(
       connection.sendBlob("in-6", {
         path: file,

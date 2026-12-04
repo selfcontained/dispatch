@@ -1,11 +1,13 @@
-import type { Duplex } from "node:stream";
 import {
+  type CallResult,
+  applied,
   RunnerCallError,
   sessionFromWire,
   type Req,
-  type Res,
   type OpenName,
 } from "@dispatch/runner-protocol/contract";
+import type { Duplex } from "node:stream";
+
 import type { LocalRunnerSession, SessionCallOptions } from "./local-runner.js";
 import {
   encodeHostFrame,
@@ -84,7 +86,7 @@ export function readLocalSession<
   op: K,
   input: Req<K>,
   options: SessionCallOptions<K> = {}
-): Promise<Res<K>> {
+): Promise<CallResult<K>> {
   return unavailableAfter(SESSION_READ_WAIT_MS, (signal) =>
     child.call(op, input, {
       wait: false,
@@ -118,7 +120,7 @@ export function requestLocalSession<
   op: K,
   input: Req<K>,
   options: SessionCallOptions<K> = {}
-): Promise<Res<K>> {
+): Promise<CallResult<K>> {
   return unavailableAfter(SESSION_WRITE_WAIT_MS[op], (signal) =>
     child.call(op, input, {
       wait: false,
@@ -159,9 +161,11 @@ export async function launchLocalSession(
   request: Req<"session.launch">,
   options: { timeoutMs: number; pollMs: number; signal?: AbortSignal }
 ) {
-  await requestLocalSession(child, "session.launch", request, {
-    signal: options.signal,
-  });
+  applied(
+    await requestLocalSession(child, "session.launch", request, {
+      signal: options.signal,
+    })
+  );
   let exited = false;
   let watching = true;
   const deadline = Date.now() + options.timeoutMs;

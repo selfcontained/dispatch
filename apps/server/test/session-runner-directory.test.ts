@@ -1,9 +1,14 @@
-import { PassThrough } from "node:stream";
-import { afterEach, expect, it, vi } from "vitest";
 import {
+  operationOutcome,
+  type OpName,
+  applied,
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
+
+import { PassThrough } from "node:stream";
+import { afterEach, expect, it, vi } from "vitest";
+
 import { sessionRunnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
 import {
   controllerPlacement,
@@ -30,8 +35,12 @@ afterEach(() => {
 
 it("selects the carrier once while keeping session requests and empty launch acknowledgements unchanged", async () => {
   vi.useFakeTimers();
-  const call = vi.fn(async () => ({}));
-  const remoteCall = vi.fn(async () => ({}));
+  const call = vi.fn(async (op: OpName) =>
+    operationOutcome(op, async () => ({}))
+  );
+  const remoteCall = vi.fn(async (_id: string, op: OpName) =>
+    operationOutcome(op, async () => ({}))
+  );
   const directory = sessionRunnerDirectory(
     {
       child: () => ({ call, openStream: vi.fn() }) as never,
@@ -47,11 +56,13 @@ it("selects the carrier once while keeping session requests and empty launch ack
     remote = directory.for(placementForRunner("r1"));
   let observation: SessionLaunchObservation | undefined;
   expect(
-    await local.call("session.launch", launch, {
-      observeLaunch: (value) => {
-        observation = value;
-      },
-    })
+    applied(
+      await local.call("session.launch", launch, {
+        observeLaunch: (value) => {
+          observation = value;
+        },
+      })
+    )
   ).toEqual({});
   expect(observation?.launchExited()).toBe(false);
   observation!.launchSettled();
@@ -62,7 +73,9 @@ it("selects the carrier once while keeping session requests and empty launch ack
   );
   const unused = vi.fn();
   expect(
-    await remote.call("session.launch", launch, { observeLaunch: unused })
+    applied(
+      await remote.call("session.launch", launch, { observeLaunch: unused })
+    )
   ).toEqual({});
   expect(remoteCall).toHaveBeenCalledWith("r1", "session.launch", launch);
   expect(unused).not.toHaveBeenCalled();

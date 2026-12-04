@@ -1,3 +1,8 @@
+import {
+  applied,
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
 /*
  * Persona authoring's view of an agent's checkout: reads, listings and one
  * guarded write, all through the agent's own runner, the same for every
@@ -5,10 +10,7 @@
  * workload; Dispatch only parses.
  */
 import { createHash } from "node:crypto";
-import {
-  RunnerCallError,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import { sessionRunner, target } from "../agents/checkout-runner.js";
 import type { PersonaFiles } from "./authoring.js";
@@ -56,12 +58,14 @@ export function sessionPersonaFiles(
     },
     async write(path, data, expectedDigest) {
       try {
-        await runner.call("checkout.write", {
-          target: target(agent),
-          path,
-          data,
-          expectedDigest,
-        });
+        applied(
+          await runner.call("checkout.write", {
+            target: target(agent),
+            path,
+            data,
+            expectedDigest,
+          })
+        );
       } catch (error) {
         if (!(error instanceof RunnerCallError) || error.code !== "forbidden")
           throw error;

@@ -1,14 +1,7 @@
 import {
-  attachAuthenticatedRunner,
-  type OperationPeer,
-} from "./operation-peer.js";
-import { withSessionPeer } from "./connection.js";
-import {
-  openOperationChannel,
-  type OperationConnection,
-} from "./connection.js";
-import type { SessionFileSource } from "../session-files.js";
-import {
+  type CallResult,
+  applied,
+  mapOperationOutcome,
   runnerIdFromWire,
   type RunnerDescription,
   sessionFromWire,
@@ -19,8 +12,18 @@ import {
   type OpenName,
   type CallOptions,
   type Req,
-  type Res,
 } from "@dispatch/runner-protocol/contract";
+import {
+  attachAuthenticatedRunner,
+  type OperationPeer,
+} from "./operation-peer.js";
+import { withSessionPeer } from "./connection.js";
+import {
+  openOperationChannel,
+  type OperationConnection,
+} from "./connection.js";
+import type { SessionFileSource } from "../session-files.js";
+
 import {
   type EngineInventoryEntry,
   type EngineHostCallName,
@@ -1410,7 +1413,7 @@ export class RemoteRunnerService {
     input: Req<K>,
     options?: CallOptions<K>,
     epoch?: number
-  ): Promise<Res<K>> {
+  ): Promise<CallResult<K>> {
     return this.onPeer(
       id,
       op,
@@ -1439,8 +1442,11 @@ export class RemoteRunnerService {
     input: Req<K>,
     signal?: AbortSignal
   ) {
-    const { info, channel } = await this.openStream(id, op, input, signal);
-    return { info, channel: openOperationChannel(op, channel) };
+    const opened = await this.openStream(id, op, input, signal);
+    return mapOperationOutcome(op, opened, ({ info, channel }) => ({
+      info,
+      channel: openOperationChannel(op, channel),
+    }));
   }
   async getFile(
     runnerId: string,
@@ -1468,7 +1474,7 @@ export class RemoteRunnerService {
     };
     return this.onPeer(runnerId, "files.put", input, async (connection) => {
       const result = await connection.putFile(input, () => source.open());
-      return displayPath(result.path);
+      return displayPath(applied(result).path);
     });
   }
 
@@ -1675,9 +1681,10 @@ export class RemoteRunnerService {
   async callEngine<K extends EngineHostCallName>(
     runnerId: string,
     op: K,
-    request: Req<K>
-  ): Promise<Res<K>> {
-    return this.call(runnerId, op, request);
+    request: Req<K>,
+    options?: CallOptions<K>
+  ): Promise<CallResult<K>> {
+    return this.call(runnerId, op, request, options);
   }
 
   async githubAccount(
@@ -1686,15 +1693,19 @@ export class RemoteRunnerService {
   ): Promise<GitHubStatus> {
     try {
       const status = parseGitHubStatus(
-        await (type === "status"
-          ? this.call(runnerId, "github.account", {})
-          : type === "logout"
-            ? this.call(runnerId, "github.logout", {})
-            : this.call(
-                runnerId,
-                type === "login" ? "github.login.start" : "github.login.cancel",
-                { requestId: crypto.randomUUID() }
-              ))
+        await (
+          type === "status"
+            ? this.call(runnerId, "github.account", {})
+            : type === "logout"
+              ? this.call(runnerId, "github.logout", {})
+              : this.call(
+                  runnerId,
+                  type === "login"
+                    ? "github.login.start"
+                    : "github.login.cancel",
+                  { requestId: crypto.randomUUID() }
+                )
+        ).then((result) => ("outcome" in result ? applied(result) : result))
       );
       if (status.status === "failed")
         return {

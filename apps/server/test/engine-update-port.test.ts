@@ -1,3 +1,10 @@
+import {
+  applied,
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
+
 // Provider acts stay fixtures even if a fence regression reaches the host.
 vi.mock(
   "../../../packages/runner/src/workload/agents/provider-plans.js",
@@ -41,7 +48,7 @@ afterEach(() => {
   for (const dir of roots.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import {
   EngineUpdateOperations,
   type EngineOperationStore,
@@ -59,16 +66,18 @@ function fixture() {
     return { exitCode: 0, stdout: "fixture progress", stderr: "" };
   });
   const call = vi.fn(async (op: string, request: never) => {
-    switch (op) {
-      case "engine.update.spawn":
-        return host.spawn(request);
-      case "engine.update.release":
-        return host.release(request);
-      case "engine.operation":
-        return host.operation(request);
-      default:
-        throw new Error(`Unexpected fixture operation ${op}`);
-    }
+    return operationOutcome(op as OpName, async () => {
+      switch (op) {
+        case "engine.update.spawn":
+          return host.spawn(request);
+        case "engine.update.release":
+          return host.release(request);
+        case "engine.operation":
+          return host.operation(request);
+        default:
+          throw new Error(`Unexpected fixture operation ${op}`);
+      }
+    }) as never;
   });
   return { host, command, calls: { call } as unknown as EngineCalls, call };
 }
@@ -197,10 +206,12 @@ describe("runner gated update execution", () => {
     });
     const calls = {
       call: async (op: string, request: never) => {
-        if (op === "engine.update.spawn") return host.spawn(request);
-        if (op === "engine.update.release") return host.release(request);
-        if (op === "engine.operation") return host.operation(request);
-        throw new Error(op);
+        return operationOutcome(op as OpName, async () => {
+          if (op === "engine.update.spawn") return host.spawn(request);
+          if (op === "engine.update.release") return host.release(request);
+          if (op === "engine.operation") return host.operation(request);
+          throw new Error(op);
+        }) as never;
       },
     } as EngineCalls;
     const output = vi.fn();
@@ -372,14 +383,16 @@ describe("engine update host lifetime", () => {
     const runner = startTestLocalRunner(state, { env: { HOME: state } });
     try {
       await runner.ready();
-      const { operationId } = await runner.session.call("engine.update.spawn", {
-        requestId: "local-timeout",
-        command: {
-          executable: "/bin/sh",
-          args: ["-c", 'printf ran > "$1"', "fixture", marker],
-        },
-        timeoutMs: 20,
-      });
+      const { operationId } = applied(
+        await runner.session.call("engine.update.spawn", {
+          requestId: "local-timeout",
+          command: {
+            executable: "/bin/sh",
+            args: ["-c", 'printf ran > "$1"', "fixture", marker],
+          },
+          timeoutMs: 20,
+        })
+      );
       await vi.waitFor(async () =>
         expect(
           await runner.session.call("engine.operation", { operationId })
@@ -406,7 +419,7 @@ describe("engine update host lifetime", () => {
       await runner.session.call("runner.health", {});
       const calls = localEngineCalls(() => runner.session);
       await expect(
-        calls.call("engine.update.spawn", request("lost-ack", 20))
+        calls.call("engine.update.spawn", request("lost-ack", 20)).then(applied)
       ).rejects.toMatchObject({
         code: "unknown_outcome",
       });
@@ -456,7 +469,8 @@ describe("engine update host lifetime", () => {
     );
     const restarted = new EngineUpdateOperations(store, options);
     expect((await restarted.read()).codex?.status).toBe("interrupted");
-    expect(call).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
     expect(call.mock.calls[0][0]).toBe("engine.update.spawn");
   });
 
@@ -470,12 +484,14 @@ describe("engine update host lifetime", () => {
       { retentionMs: 0 }
     );
     const call = vi.fn(async (op: string, input: never) => {
-      if (op === "engine.update.spawn") return host.spawn(input);
-      if (op === "engine.update.release") return host.release(input);
-      if (op === "engine.operation") return host.operation(input);
-      if (op === "engine.update.probe")
-        return { alive: [false], version: "2.0.0" };
-      throw new Error(op);
+      return operationOutcome(op as OpName, async () => {
+        if (op === "engine.update.spawn") return host.spawn(input);
+        if (op === "engine.update.release") return host.release(input);
+        if (op === "engine.operation") return host.operation(input);
+        if (op === "engine.update.probe")
+          return { alive: [false], version: "2.0.0" };
+        throw new Error(op);
+      }) as never;
     });
     const manager = new EngineUpdateOperations(
       { exclusive: async (work) => work(records) },
@@ -577,7 +593,9 @@ it.each(fencedMutations)(
     const calls = localEngineCalls(
       () => ({ connection: { state: "ready" }, call }) as never
     );
-    await expect(calls.call(op, input as never)).rejects.toMatchObject({
+    await expect(
+      calls.call(op, input as never).then(applied)
+    ).rejects.toMatchObject({
       code: "fenced",
     });
     expect(call).toHaveBeenCalledWith(op, input, { wait: false });
@@ -587,7 +605,9 @@ it.each(fencedMutations)(
   "a disconnected child reports unavailable for %s",
   async (op, _method, input) => {
     await expect(
-      localEngineCalls(() => undefined).call(op, input as never)
+      localEngineCalls(() => undefined)
+        .call(op, input as never)
+        .then(applied)
     ).rejects.toMatchObject({ code: "unavailable" });
   }
 );

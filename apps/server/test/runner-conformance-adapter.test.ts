@@ -1,3 +1,8 @@
+import {
+  applied,
+  sessionFromWire,
+  pathFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 /*
@@ -11,10 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import { afterAll, expect, it, vi } from "vitest";
-import {
-  sessionFromWire,
-  pathFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   compareBaseline,
   readBaseline,
@@ -43,12 +45,14 @@ it("matches the adapter lane's baseline", async () => {
   };
   const child = startTestLocalRunner(path.join(root, "state"));
   await child.ready();
-  await child.session.call("workspace.prepare", {
-    session: sessionFromWire(agent.id),
-    source: { directory: pathFromWire(checkout) },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  applied(
+    await child.session.call("workspace.prepare", {
+      session: sessionFromWire(agent.id),
+      source: { directory: pathFromWire(checkout) },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
   const { directory, placement } = checkoutRunners(
     { child: () => child.session },
     agent

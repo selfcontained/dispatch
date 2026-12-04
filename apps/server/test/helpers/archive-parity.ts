@@ -1,3 +1,14 @@
+import {
+  operationOutcome,
+  type OpName,
+  applied,
+  displayPath,
+  sessionFromWire,
+  pathFromWire,
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+
 import { spawn, execFileSync } from "node:child_process";
 import {
   mkdtemp,
@@ -14,13 +25,7 @@ import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { vi } from "vitest";
 import { createSessionCore } from "../../../../packages/runner/src/cli.js";
-import {
-  displayPath,
-  sessionFromWire,
-  pathFromWire,
-  RunnerCallError,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import { createSessionSupervisor } from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
 import { enrolledSessions } from "../../../../packages/runner/src/workload/agents/remote/session-operations.js";
 import { enrolledWorkspace } from "../../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
@@ -216,25 +221,27 @@ export async function archiveParityHarness() {
     },
   };
   const call: Runner["call"] = async (op, input) => {
-    if (op === "checkout.read")
-      return JSON.parse(
-        await text(
-          await checkout.checkoutRead(
-            op,
-            input as never,
-            new AbortController().signal
+    return operationOutcome(op as OpName, async () => {
+      if (op === "checkout.read")
+        return JSON.parse(
+          await text(
+            await checkout.checkoutRead(
+              op,
+              input as never,
+              new AbortController().signal
+            )
           )
-        )
-      ).data;
-    const handler =
-      op in preparation
-        ? preparation[op as keyof typeof preparation]
-        : sessions[op as keyof typeof sessions];
-    if (!handler) throw new Error(`Unexpected ${op}`);
-    return (handler as (input: unknown, context: unknown) => Promise<never>)(
-      input,
-      context
-    );
+        ).data;
+      const handler =
+        op in preparation
+          ? preparation[op as keyof typeof preparation]
+          : sessions[op as keyof typeof sessions];
+      if (!handler) throw new Error(`Unexpected ${op}`);
+      return (handler as (input: unknown, context: unknown) => Promise<never>)(
+        input,
+        context
+      );
+    }) as never;
   };
   const remote = {
     connectionEpoch: () => 1,
@@ -286,7 +293,7 @@ export async function archiveParityHarness() {
         copyIgnored: [],
         installDependencies: false,
       };
-      const prepared = await runner.call("workspace.prepare", request);
+      const prepared = applied(await runner.call("workspace.prepare", request));
       const dir = displayPath(prepared.path),
         common = git(
           dir,

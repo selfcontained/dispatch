@@ -1,9 +1,11 @@
-import { Duplex } from "node:stream";
-import { describe, expect, it } from "vitest";
 import {
+  applied,
   operations,
   type OperationSpec,
 } from "@dispatch/runner-protocol/contract";
+import { Duplex } from "node:stream";
+import { describe, expect, it } from "vitest";
+
 import { LocalSocketConnection } from "../src/transport/local-socket.js";
 
 describe("contract delivery policy", () => {
@@ -29,9 +31,13 @@ describe("contract delivery policy", () => {
       try {
         spec.retry = { kind };
         const reply = connection.call("runner.health", {});
-        const assertion = expect(reply).rejects.toMatchObject({
-          code: kind === "repeat-safe" ? "unavailable" : "unknown_outcome",
-        });
+        const assertion =
+          kind === "repeat-safe"
+            ? expect(reply).rejects.toMatchObject({ code: "unavailable" })
+            : expect(reply).resolves.toMatchObject({
+                outcome: "unknown_outcome",
+                error: { code: "unknown_outcome" },
+              });
         socket.destroy();
         await assertion;
       } finally {
@@ -65,15 +71,17 @@ it("preserves a runner's named manifest limit error during command collection", 
   const connection = LocalSocketConnection.fromAuthenticatedSocket(socket);
   try {
     await expect(
-      connection.call("checkout.exec", {
-        target: { session: "fixture" as never, checkout: "current" },
-        guard: { path: ".dispatch/tools.json", digest: "a".repeat(64) },
-        argv: ["true"],
-        env: {},
-        timeoutMs: 1000,
-        maxOutput: null,
-        shell: "direct",
-      })
+      connection
+        .call("checkout.exec", {
+          target: { session: "fixture" as never, checkout: "current" },
+          guard: { path: ".dispatch/tools.json", digest: "a".repeat(64) },
+          argv: ["true"],
+          env: {},
+          timeoutMs: 1000,
+          maxOutput: null,
+          shell: "direct",
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "too_large", message });
   } finally {
     socket.destroy();

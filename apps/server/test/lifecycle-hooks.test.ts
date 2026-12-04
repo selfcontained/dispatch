@@ -1,3 +1,9 @@
+import {
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
 import { writeFifo } from "./helpers/fifo.js";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import type { Pool } from "pg";
@@ -22,11 +28,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import {
-  RunnerCallError,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
 
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook as runHook } from "../src/agents/lifecycle-hooks.js";
@@ -267,16 +268,18 @@ describe("runLifecycleHook", () => {
   const ownershipFixture = {
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
     async call(op: string, request: unknown, options: unknown) {
-      if (op === "workspace.observe")
-        return {
-          ownership: "external",
-          owner: null,
-          borrowers: [],
-          checkout: null,
-        };
-      return testCheckoutRunners(
-        (id) => hookAgents.get(id) ?? { ...localArchiveAgent(), id }
-      ).child!()!.call(op as never, request as never, options as never);
+      return operationOutcome(op as OpName, async () => {
+        if (op === "workspace.observe")
+          return {
+            ownership: "external",
+            owner: null,
+            borrowers: [],
+            checkout: null,
+          };
+        return testCheckoutRunners(
+          (id) => hookAgents.get(id) ?? { ...localArchiveAgent(), id }
+        ).child!()!.call(op as never, request as never, options as never);
+      }) as never;
     },
   } as unknown as Runner;
   const nativeRunners = { child: () => ownershipFixture };
@@ -566,25 +569,27 @@ describe("runLifecycleHook", () => {
       placement: placementForRunner("runner-a"),
     } as AgentRecord;
     const call = vi.fn(async (op: string, input: { mode?: string }) => {
-      if (op === "checkout.read" && input.mode === "command-manifest")
-        return null;
-      if (op === "workspace.observe")
-        return {
-          ownership: "owned",
-          owner: "enrolled",
-          borrowers: [],
-          checkout: null,
-        };
-      if (op === "checkout.read")
-        return {
-          data: archiveManifest,
-          root: directory,
-          rootIdentity: "native-id",
-        };
-      if (op === "workspace.release") return { removed: true };
-      if (op === "checkout.exec")
-        return { exitCode: 0, stdout: "", stderr: "" };
-      throw new Error(op);
+      return operationOutcome(op as OpName, async () => {
+        if (op === "checkout.read" && input.mode === "command-manifest")
+          return null;
+        if (op === "workspace.observe")
+          return {
+            ownership: "owned",
+            owner: "enrolled",
+            borrowers: [],
+            checkout: null,
+          };
+        if (op === "checkout.read")
+          return {
+            data: archiveManifest,
+            root: directory,
+            rootIdentity: "native-id",
+          };
+        if (op === "workspace.release") return { removed: true };
+        if (op === "checkout.exec")
+          return { exitCode: 0, stdout: "", stderr: "" };
+        throw new Error(op);
+      }) as never;
     });
     const remote = {
       connectionEpoch: () => 1,
@@ -768,15 +773,17 @@ it("puts each of a hook's runner requests through the fence retry", async () => 
   const refused = new Set(["read", "run"]);
   const kinds: string[] = [];
   const call = vi.fn(async (_runner, op, input) => {
-    const kind = op === "checkout.read" ? "read" : "run";
-    kinds.push(input.target.checkout + " " + kind);
-    if (refused.delete(kind)) throw new Error("fenced");
-    if (kind === "read")
-      return {
-        data: JSON.stringify({ hooks: { stop: { command: ["true"] } } }),
-        digest: "a".repeat(64),
-      };
-    return { exitCode: 0, stderr: "", stdout: "", truncated: false };
+    return operationOutcome(op as OpName, async () => {
+      const kind = op === "checkout.read" ? "read" : "run";
+      kinds.push(input.target.checkout + " " + kind);
+      if (refused.delete(kind)) throw new Error("fenced");
+      if (kind === "read")
+        return {
+          data: JSON.stringify({ hooks: { stop: { command: ["true"] } } }),
+          digest: "a".repeat(64),
+        };
+      return { exitCode: 0, stderr: "", stdout: "", truncated: false };
+    }) as never;
   });
   await runLifecycleHook(
     "stop",
@@ -804,20 +811,22 @@ it("puts each of a hook's runner requests through the fence retry", async () => 
 it("reports a runner hook failure and still runs the moved checkout on each teardown attempt", async () => {
   const warn = vi.fn();
   const call = vi.fn(async (_runner, op, input) => {
-    const checkout = input.target.checkout;
-    if (op === "checkout.read")
+    return operationOutcome(op as OpName, async () => {
+      const checkout = input.target.checkout;
+      if (op === "checkout.read")
+        return {
+          data: JSON.stringify({
+            hooks: { stop: { command: ["cleanup", checkout] } },
+          }),
+          digest: "a".repeat(64),
+        };
       return {
-        data: JSON.stringify({
-          hooks: { stop: { command: ["cleanup", checkout] } },
-        }),
-        digest: "a".repeat(64),
+        exitCode: checkout === "launch" ? 23 : 0,
+        stderr: "cleanup failed",
+        stdout: "",
+        truncated: false,
       };
-    return {
-      exitCode: checkout === "launch" ? 23 : 0,
-      stderr: "cleanup failed",
-      stdout: "",
-      truncated: false,
-    };
+    }) as never;
   });
   const remote = { call } as unknown as RemoteRunnerService;
   const agent = {
