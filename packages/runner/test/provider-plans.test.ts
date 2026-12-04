@@ -1,4 +1,4 @@
-import { createProviderPlansReporter } from "./helpers/provider-plans-reporter.js";
+import { createProviderPlansReporter } from "../src/workload/agents/provider-plans.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, utimes, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -12,7 +12,13 @@ import {
   parseClaudeCache,
   parseClaudeUtilization,
   parseCodexRollout,
-} from "../../../packages/runner/src/workload/agents/provider-plans.js";
+} from "../src/workload/agents/provider-plans.js";
+
+type AntigravityProbe = NonNullable<
+  NonNullable<
+    Parameters<typeof createProviderPlansReporter>[0]
+  >["probeAntigravity"]
+>;
 
 const NOW = new Date("2026-09-24T12:00:00Z");
 
@@ -212,7 +218,7 @@ describe("loadProviderPlans", () => {
 
   it("fetches live Codex usage with its existing login and maps weekly-only quota and credits", async () => {
     const fetchUsage = vi.fn(
-      async (url: string) =>
+      async (url: string, _init?: RequestInit) =>
         new Response(
           JSON.stringify(
             url.includes("chatgpt.com") ? codexUsage : claudeUtilization
@@ -318,7 +324,7 @@ describe("loadProviderPlans", () => {
       const auth = JSON.stringify({
         tokens: { access_token: token, account_id: "account-123" },
       });
-      const fetchUsage = vi.fn(async (url: string) => {
+      const fetchUsage = vi.fn(async (url: string, _init?: RequestInit) => {
         if (!url.includes("chatgpt.com"))
           return new Response(JSON.stringify(claudeUtilization));
         if (failure === "network") throw new Error("offline");
@@ -504,7 +510,7 @@ describe("loadProviderPlans", () => {
     // between must not join it, and its late answer must not fill the cache.
     let release: (() => void) | null = null;
     let loads = 0;
-    const fetchUsage = vi.fn(async (url: string) => {
+    const fetchUsage = vi.fn(async (url: string, _init?: RequestInit) => {
       if (!url.includes("chatgpt.com"))
         return new Response(JSON.stringify(claudeUtilization));
       if (url.endsWith("/wham/usage")) {
@@ -548,7 +554,7 @@ describe("loadProviderPlans", () => {
     try {
       vi.setSystemTime(NOW);
       let usageCalls = 0;
-      const fetchUsage = vi.fn(async (url: string) => {
+      const fetchUsage = vi.fn(async (url: string, _init?: RequestInit) => {
         if (!url.includes("chatgpt.com"))
           return new Response(JSON.stringify(claudeUtilization));
         if (url.endsWith("/wham/usage")) {
@@ -678,9 +684,9 @@ describe("loadProviderPlans", () => {
       const offline = await loadWorkloadProviderPlans("fixture-secret", {
         ...scoped(homes[0]!),
         codexFiles: readRollouts,
-        fetchUsage: async () => {
+        fetchUsage: (async () => {
           throw new Error("offline");
-        },
+        }) as unknown as typeof fetch,
       });
       expect(offline.codexResetAccount).toBeUndefined();
       expect(offline.providers[1]).toMatchObject({
@@ -725,7 +731,7 @@ describe("loadProviderPlans", () => {
   });
 
   it("keeps the usage report's own reset count when the list cannot be read", async () => {
-    const fetchUsage = vi.fn(async (url: string) =>
+    const fetchUsage = vi.fn(async (url: string, _init?: RequestInit) =>
       url.endsWith("/rate-limit-reset-credits")
         ? new Response("", { status: 500 })
         : new Response(
@@ -947,7 +953,7 @@ describe("loadProviderPlans", () => {
             throw new Error("ENOENT");
           },
           codexFiles: async () => [],
-          probeAntigravity: async () => {
+          probeAntigravity: async (): ReturnType<AntigravityProbe> => {
             if (state === "signedOut") {
               return {
                 email: null,
@@ -1470,3 +1476,48 @@ it("discards a late pre-sign-in Antigravity probe and keeps the new account", as
       ?.windows[0]?.usedPercent
   ).toBe(20);
 });
+
+// Caller cadences formerly exercised through app services; caching belongs to the runner.
+it.each([
+  { name: "watch ticks", offsets: [2, 5, 9, 14], force: false },
+  { name: "get_usage force calls", offsets: [3, 8], force: true },
+])(
+  "retains Antigravity's probe TTL across $name",
+  async ({ offsets, force }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-12-02T22:00:00Z");
+      vi.setSystemTime(start);
+      const probe = vi.fn(async () => ({
+        email: "fixture@example.test",
+        planTier: "Pro",
+        agentState: "initializing",
+        quota: {
+          "gemini-weekly": {
+            remainingFraction: 0.7,
+            resetsAt: "2026-12-09T22:00:00Z",
+          },
+        },
+      }));
+      const reporter = createProviderPlansReporter({
+        homeDir: "/nobody",
+        env: {},
+        platform: "linux",
+        antigravityBin: "agy",
+        read: async () => {
+          throw new Error("ENOENT");
+        },
+        codexFiles: async () => [],
+        probeAntigravity: probe,
+      });
+      await reporter();
+      for (const minutes of offsets) {
+        vi.setSystemTime(start + minutes * 60_000);
+        await reporter({ force });
+      }
+      expect(probe).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);

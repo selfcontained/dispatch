@@ -21,7 +21,7 @@ import {
   conditionRearms,
   usageReading,
 } from "../src/agents/usage-watches.js";
-import { createProviderPlansReporter } from "./helpers/provider-plans-reporter.js";
+import { createProviderPlansReporter } from "../src/agents/provider-plans-reporter.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const NOW = Date.parse("2026-11-11T12:00:00Z");
@@ -138,19 +138,8 @@ describe("predicates", () => {
 
 describe("provider plans reporter onReport", () => {
   it("notifies listeners of each load, isolates failures and unsubscribes", async () => {
-    const fetchUsage = vi.fn(async () => new Response("{}", { status: 401 }));
     const reporter = createProviderPlansReporter(
-      {
-        homeDir: "/nobody",
-        env: {},
-        platform: "linux",
-        antigravityBin: null,
-        read: async () => {
-          throw new Error("none");
-        },
-        fetchUsage: fetchUsage as unknown as typeof fetch,
-        codexFiles: async () => [],
-      },
+      { load: async () => report() },
       0
     );
     const listener = vi.fn();
@@ -716,32 +705,30 @@ describe("UsageWatchService (postgres)", () => {
     expect(deliver).toHaveBeenCalledTimes(1);
   });
 
-  it("does not re-probe Antigravity across repeated usage watch ticks within its 15m TTL", async () => {
+  it("reads the runner's Antigravity report across ticks without duplicate notices", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      vi.setSystemTime(new Date(NOW));
-      const probe = vi.fn(async () => ({
-        email: "person@example.com",
-        planTier: "Pro",
-        agentState: "initializing",
-        quota: {
-          "gemini-weekly": {
-            remainingFraction: 0.7,
-            resetsAt: "2026-12-08T20:14:19Z",
+      vi.setSystemTime(NOW);
+      const read = vi.fn(async () => ({
+        checkedAt: new Date().toISOString(),
+        providers: [
+          {
+            engine: "antigravity" as const,
+            plan: "Pro",
+            observedAt: new Date().toISOString(),
+            source: "live" as const,
+            windows: [
+              {
+                id: "gemini-weekly",
+                label: "weekly",
+                usedPercent: 30,
+                resetsAt: "2026-12-08T20:14:19Z",
+              },
+            ],
           },
-        },
+        ],
       }));
-      const reporter = createProviderPlansReporter({
-        homeDir: "/nobody",
-        env: {},
-        platform: "linux",
-        antigravityBin: "agy",
-        read: async () => {
-          throw new Error("ENOENT");
-        },
-        codexFiles: async () => [],
-        probeAntigravity: probe,
-      });
+      const reporter = createProviderPlansReporter({ load: read });
       service.dispose();
       service = new UsageWatchService({
         pool,
@@ -755,14 +742,14 @@ describe("UsageWatchService (postgres)", () => {
         comparison: "at_or_below",
         remainingPercent: 10,
       });
-      expect(probe).toHaveBeenCalledTimes(1);
-
-      for (const offsetMinutes of [2, 5, 9, 14]) {
-        vi.setSystemTime(new Date(NOW + offsetMinutes * 60_000));
+      expect(read).toHaveBeenCalledOnce();
+      for (const minutes of [2, 5, 9, 14]) {
+        vi.setSystemTime(NOW + minutes * 60_000);
         await service.tick();
         await service.idle();
       }
-      expect(probe).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(5);
+      expect(deliver).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
