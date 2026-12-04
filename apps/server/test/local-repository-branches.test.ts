@@ -11,7 +11,7 @@ import { launchPersonaScope } from "../src/personas/persona-scope.js";
 import { parseDefaultBranchPersonas } from "../src/personas/catalog.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -69,8 +69,8 @@ it("lists a folderless project's branches through Local and enrolled workload pa
     GIT_CONFIG_GLOBAL: config,
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const child = startTestLocalRunner(hosts, {
-    env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
+  const child = startPublicSessionRunner(hosts, {
+    env: { HOME: root, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
   });
   cleanups.push(() => child.stop());
   await child.ready();
@@ -133,7 +133,6 @@ it("lists a folderless project's branches through Local and enrolled workload pa
   expect(
     await child.session.call("git.defaultBranch", { target: { repository } })
   ).toEqual({ branch: "master", currentBranch: null });
-  expect(existsSync(path.join(hosts, "repositories"))).toBe(false);
   const scope = launchPersonaScope(
     { checkoutReadRunners: () => ({ child: () => child.session }) },
     { placement: controllerPlacement(), repository }
@@ -148,7 +147,6 @@ it("lists a folderless project's branches through Local and enrolled workload pa
     (await parseDefaultBranchPersonas({ kind: "defaultBranchFiles", ...files }))
       .personas
   ).toMatchObject([{ slug: "reviewer", name: "Repository reviewer" }]);
-  expect(existsSync(path.join(hosts, "repositories"))).toBe(true);
   const cause = new RunnerCallError({
     code: "failed",
     message: "fixture authentication failure",

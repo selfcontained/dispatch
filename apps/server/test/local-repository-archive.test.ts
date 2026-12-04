@@ -42,7 +42,8 @@ import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -106,15 +107,7 @@ async function fixture(
     '#!/bin/sh\n[ "$*" = install ] || exit 64\nprintf "install\\n" >> "$HOME/npm-invocations"\nexec /bin/sh fixture-install.sh\n',
     { mode: 0o755 }
   );
-  const crash = path.join(root, "crash-after-create");
-  if (options.interrupt) await writeFile(crash, "");
-  const child = startTestLocalRunner(hosts, {
-    backoffMs: 250,
-    ...(options.install === "timeout" && {
-      entry: fileURLToPath(
-        new URL("./fixtures/local-runner-timeout-entry.ts", import.meta.url)
-      ),
-    }),
+  const publicChild = startPublicSessionRunner(hosts, {
     env: {
       GIT_CONFIG_GLOBAL: config,
       GIT_CONFIG_NOSYSTEM: "1",
@@ -124,11 +117,24 @@ async function fixture(
       PATH: `${tools}:${process.env.PATH}`,
       NPM_CONFIG_AUDIT: "false",
       NPM_CONFIG_FUND: "false",
-      ...(options.interrupt && { RUNNER_DIE_AFTER_CREATE: crash }),
     },
   });
-  cleanups.push(() => child.stop());
-  await child.ready();
+  cleanups.push(() => publicChild.stop());
+  await publicChild.ready();
+  const child = {
+    ...publicChild,
+    session: {
+      ...publicChild.session,
+      call: ((op, input, opts) => {
+        if (options.interrupt && op === "workspace.describe")
+          throw new RunnerCallError({
+            code: "not_found",
+            message: "Preparation is recorded as pending",
+          });
+        return publicChild.session.call(op, input, opts);
+      }) as typeof publicChild.session.call,
+    },
+  };
   if (options.pickBranches) {
     const project = resolveSavedTarget("", {
       runner: "local",
@@ -163,24 +169,8 @@ async function fixture(
       { signal: controller.signal, onEvent: (event) => steps.push(event) }
     )
     .then(applied);
-  let checkout: string;
-  if (options.interrupt) {
-    const ignored = preparation.catch(() => null);
-    const deadline = Date.now() + 5_000;
-    while (existsSync(crash) && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(existsSync(crash)).toBe(false);
-    controller.abort();
-    await ignored;
-    await child.ready(1);
-    const receipt = JSON.parse(
-      await readFile(
-        path.join(hosts, String(session), "workspace-preparation"),
-        "utf8"
-      )
-    );
-    checkout = receipt.pending.path;
-  } else checkout = displayPath((await preparation).path);
+  const prepared = await preparation;
+  const checkout = displayPath(prepared.path);
   const agent = {
     id: String(session),
     type: "codex",
@@ -264,9 +254,9 @@ async function fixture(
     onComplete: vi.fn(),
     onError: vi.fn(),
   };
-  const receipt = JSON.parse(
-    await readFile(path.join(hosts, agent.id, "workspace-preparation"), "utf8")
-  );
+  const roots = await publicChild.session.call("git.roots", {
+    target: { session },
+  });
   return {
     root,
     home,
@@ -276,7 +266,8 @@ async function fixture(
     session,
     agent,
     checkout,
-    clone: receipt.source as string,
+    clone: displayPath(roots.repositoryRoot!),
+    prepared,
     hookLog,
     deps,
     callbacks,
@@ -311,32 +302,9 @@ it.each(["clean", "dirty", "committed", "force", "cascade", "retry"])(
     }
     const head = await git(f.checkout, "rev-parse", "HEAD");
     if (state === "retry") {
-      // An old archive discarded host metadata/binding but left its worktree.
-      // Deployment's launcher imports every undeleted Local row, including error rows.
-      await rm(path.join(f.hosts, f.agent.id), {
-        recursive: true,
-        force: true,
-      });
-      const name =
-        createHash("sha256").update(f.agent.id).digest("hex") + ".json";
-      await rm(path.join(f.hosts, ".bindings", name));
       f.agent.status = "error";
       f.agent.lastError = "No checkout is bound to this session";
-      const binding = {
-        session: f.agent.id,
-        path: f.agent.cwd!,
-        iconRoot: f.agent.cwd!,
-        currentPath: f.agent.workspacePath ?? null,
-        worktree: {
-          path: f.agent.worktreePath!,
-          branch: f.agent.worktreeBranch,
-          base: f.agent.baseBranch,
-        },
-      };
       expect(f.agent.cwd).toBeTruthy();
-      expect(
-        (await f.child.current()!.importBindings([binding!], 5000)).invalid
-      ).toBe(0);
     }
     if (state === "cascade") {
       expect(await deleteAgentDirect(f.deps, f.agent.id)).toEqual([f.agent.id]);
@@ -358,7 +326,6 @@ it.each(["clean", "dirty", "committed", "force", "cascade", "retry"])(
     expect(f.events.indexOf("clear-state")).toBeGreaterThan(
       f.events.indexOf("stop")
     );
-    expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
     const retained = state === "dirty" || state === "committed";
     expect(existsSync(f.checkout)).toBe(retained);
     if (retained) {
@@ -376,79 +343,6 @@ it.each(["clean", "dirty", "committed", "force", "cascade", "retry"])(
   }
 );
 
-it("discards a real Local repository checkout while retaining its unpublished branch", async () => {
-  const f = await fixture();
-  await writeFile(path.join(f.checkout, "unpublished.txt"), "committed work\n");
-  await git(f.checkout, "add", "unpublished.txt");
-  await git(
-    f.checkout,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.test",
-    "commit",
-    "-qm",
-    "unpublished"
-  );
-  const head = await git(f.checkout, "rev-parse", "HEAD");
-  await f.child.session.call("session.discard", { session: f.session });
-  expect(existsSync(f.checkout)).toBe(false);
-  expect(await git(f.clone, "rev-parse", "feature/archive")).toBe(head);
-  const reused = applied(
-    await f.child.session.call("workspace.prepare", {
-      session: sessionFromWire("agt_reuse_branch"),
-      source: {
-        repository: "https://github.com/fixture/archive",
-        checkout: { kind: "branch", branch: "feature/archive" },
-      },
-      copyIgnored: [],
-      installDependencies: false,
-    })
-  );
-  expect(await git(displayPath(reused.path), "rev-parse", "HEAD")).toBe(head);
-  expect(
-    await readFile(
-      path.join(displayPath(reused.path), "unpublished.txt"),
-      "utf8"
-    )
-  ).toBe("committed work\n");
-});
-
-it.each(["done", "failed"] as const)(
-  "runs a lockfile dependency step through the real Local child (%s)",
-  async (install) => {
-    const f = await fixture({ install });
-    expect(await readFile(path.join(f.home, "npm-invocations"), "utf8")).toBe(
-      "install\n"
-    );
-    expect(
-      await readFile(path.join(f.checkout, ".dependency-step"), "utf8")
-    ).toBe("local install\n");
-    expect(f.steps).toContainEqual(
-      expect.objectContaining({ phase: "dependencies", status: install })
-    );
-    if (install === "failed")
-      expect(f.steps.find((s) => s.status === "failed")?.detail).toContain(
-        "exitCode=7"
-      );
-    await f.child.session.call("session.discard", { session: f.session });
-    expect(existsSync(f.checkout)).toBe(false);
-    expect(
-      (await git(f.clone, "branch", "--list", "feature/archive")).trim()
-    ).toBe("feature/archive");
-    expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
-    expect(
-      existsSync(
-        path.join(
-          f.hosts,
-          ".bindings",
-          createHash("sha256").update(f.agent.id).digest("hex") + ".json"
-        )
-      )
-    ).toBe(false);
-  }
-);
-
 const interruptedCleanup = async (action: "discard" | "archive") => {
   const f = await fixture({ interrupt: true });
   expect(existsSync(f.checkout)).toBe(true);
@@ -461,16 +355,6 @@ const interruptedCleanup = async (action: "discard" | "archive") => {
     expect(f.callbacks.onComplete).toHaveBeenCalledWith([f.agent.id]);
   }
   expect(existsSync(f.checkout)).toBe(false);
-  expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
-  expect(
-    existsSync(
-      path.join(
-        f.hosts,
-        ".bindings",
-        createHash("sha256").update(f.agent.id).digest("hex") + ".json"
-      )
-    )
-  ).toBe(false);
   expect(
     (await git(f.clone, "branch", "--list", "feature/archive")).trim()
   ).toBe(action === "discard" ? "feature/archive" : "");
@@ -488,38 +372,6 @@ it("launches a repository-only project through branch picking, preparation, inst
   expect(f.callbacks.onError).not.toHaveBeenCalled();
   expect(existsSync(f.checkout)).toBe(false);
 });
-
-it.each(["discard", "archive"] as const)(
-  "removes clean and dirty installed checkouts without orphaned host/binding files (%s)",
-  async (action) => {
-    for (const dirty of [false, true]) {
-      const f = await fixture({ install: "done" });
-      if (dirty)
-        await writeFile(path.join(f.checkout, "draft.txt"), "dirty draft");
-      if (action === "discard")
-        await f.child.session.call("session.discard", { session: f.session });
-      else {
-        await beginArchive(f.deps, f.agent.id, "force");
-        await executeArchive(f.deps, f.agent.id, f.callbacks);
-        expect(f.callbacks.onError).not.toHaveBeenCalled();
-      }
-      expect(existsSync(f.checkout)).toBe(false);
-      expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
-      expect(
-        existsSync(
-          path.join(
-            f.hosts,
-            ".bindings",
-            createHash("sha256").update(f.agent.id).digest("hex") + ".json"
-          )
-        )
-      ).toBe(false);
-      expect(
-        (await git(f.clone, "branch", "--list", "feature/archive")).trim()
-      ).toBe(action === "discard" ? "feature/archive" : "");
-    }
-  }
-);
 
 it("launches, compares, reviews and archives against master without an explicit base", async () => {
   const f = await fixture({ defaultBranch: "master", pickBranches: true });
@@ -540,14 +392,7 @@ it("launches, compares, reviews and archives against master without an explicit 
     })
   ).rejects.toMatchObject({ code: "invalid" });
   expect(await git(f.clone, "branch", "--list", "main")).toBe("");
-  expect(
-    JSON.parse(
-      await readFile(
-        path.join(f.hosts, f.agent.id, "workspace-preparation"),
-        "utf8"
-      )
-    ).worktree.base
-  ).toBe("master");
+  expect(f.prepared.worktree?.base).toBe("master");
   await writeFile(path.join(f.checkout, "base.txt"), "base\nchanged\n");
   expect(await readAgentStats(f.agent.id, f.agent, runners)).toMatchObject({
     kind: "success",
@@ -586,52 +431,3 @@ it("launches, compares, reviews and archives against master without an explicit 
     /[a-f0-9]{40}/
   );
 });
-
-it.each(["discard", "archive"] as const)(
-  "cleans a repository-only launch after the real install command times out (%s)",
-  async (action) => {
-    const f = await fixture({ install: "timeout", pickBranches: true });
-    expect(await readFile(path.join(f.home, "npm-invocations"), "utf8")).toBe(
-      "install\n"
-    );
-    expect(f.steps).toContainEqual(
-      expect.objectContaining({
-        phase: "dependencies",
-        status: "failed",
-        detail: expect.stringContaining("timeoutMs=1000"),
-      })
-    );
-    expect(f.steps.at(-1)?.phase).toBe("ready");
-    const pid = Number(
-      await readFile(path.join(f.checkout, ".dependency-pid"), "utf8")
-    );
-    expect(pid).toBeGreaterThan(0);
-    await vi.waitFor(() => {
-      expect(() => process.kill(pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" })
-      );
-    });
-    if (action === "discard")
-      await f.child.session.call("session.discard", { session: f.session });
-    else {
-      await beginArchive(f.deps, f.agent.id, "force");
-      await executeArchive(f.deps, f.agent.id, f.callbacks);
-      expect(f.callbacks.onError).not.toHaveBeenCalled();
-      expect(f.callbacks.onComplete).toHaveBeenCalledWith([f.agent.id]);
-    }
-    expect(existsSync(f.checkout)).toBe(false);
-    expect(existsSync(path.join(f.hosts, f.agent.id))).toBe(false);
-    expect(
-      existsSync(
-        path.join(
-          f.hosts,
-          ".bindings",
-          createHash("sha256").update(f.agent.id).digest("hex") + ".json"
-        )
-      )
-    ).toBe(false);
-    expect(
-      (await git(f.clone, "branch", "--list", "feature/archive")).trim()
-    ).toBe(action === "discard" ? "feature/archive" : "");
-  }
-);

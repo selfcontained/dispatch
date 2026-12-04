@@ -1,21 +1,16 @@
 /**
  * A start that an enrolled runner's engine refuses (signed out, missing, too
  * old) carries what it proves about the runner's report, through the real
- * ACP runtime and a host on a real socket, so the launch card can say what
+ * ACP runtime over the host protocol, so the launch card can say what
  * to fix. A lost acknowledgement proves nothing.
  */
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 
 import { type ClientMessage } from "@dispatch/runner-protocol/host";
-import {
-  encodeMessage,
-  hostFile,
-  ndjsonDecoder,
-} from "./runner-update-hold-fixtures.js";
+import { encodeMessage, ndjsonDecoder } from "./runner-update-hold-fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
@@ -23,7 +18,6 @@ import { launchFailureOf } from "../src/agents/launch-failure.js";
 import { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
-import { localRunnerIn } from "./helpers/local-runner-child.js";
 
 const logger = {
   info: () => {},
@@ -41,34 +35,26 @@ afterEach(() => {
   for (const run of cleanup.splice(0).reverse()) run();
 });
 
-/** A live host that answers the handshake with its engine's refusal. */
+/** A live scripted host answers the public handshake with its refusal. */
 async function refusingHost(
-  stateRoot: string,
-  agentId: string,
+  _stateRoot: string,
+  _agentId: string,
   message: string
 ) {
-  const dir = path.join(stateRoot, agentId);
-  mkdirSync(dir, { recursive: true });
-  const host = spawn(
-    process.execPath,
-    ["-e", "setTimeout(() => {}, 120000)", "--", "agent-host", "--state", dir],
-    { detached: true, stdio: "ignore" }
-  );
-  cleanup.push(() => host.kill());
-  writeFileSync(hostFile(dir, "pid"), String(host.pid));
-  const server = net.createServer((socket) => {
-    const decode = ndjsonDecoder<ClientMessage>();
-    socket.on("data", (chunk) => {
+  const decode = ndjsonDecoder<ClientMessage>();
+  const socket = new Duplex({
+    read() {},
+    write(chunk, _encoding, done) {
       for (const frame of decode(chunk))
         if (frame.type === "hello")
-          socket.write(encodeMessage({ type: "error", message } as never));
-    });
+          queueMicrotask(() =>
+            socket.push(encodeMessage({ type: "error", message }))
+          );
+      done();
+    },
   });
-  await new Promise<void>((resolve) =>
-    server.listen(hostFile(dir, "socket"), resolve)
-  );
-  cleanup.push(() => server.close());
-  return hostFile(dir, "socket");
+  cleanup.push(() => socket.destroy());
+  return socket;
 }
 
 async function launch(options: { refusal?: string; launchError?: Error }) {
@@ -89,7 +75,9 @@ async function launch(options: { refusal?: string; launchError?: Error }) {
     return {};
   });
   const runtime = createAcpRuntime({
-    localRunner: localRunnerIn(stateRoot),
+    localRunner: () => {
+      throw new Error("Enrolled refusal must not call the local runner");
+    },
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",
@@ -105,7 +93,7 @@ async function launch(options: { refusal?: string; launchError?: Error }) {
         _runner: string,
         _op: string,
         { session }: { session: string }
-      ) => attachedHost(net.createConnection(socket), session),
+      ) => attachedHost(socket, session),
       available: () => true,
     } as never,
   });
