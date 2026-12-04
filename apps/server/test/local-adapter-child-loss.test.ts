@@ -1,11 +1,7 @@
 /*
- * The local adapter with a real child that dies mid-call. A read answers as
- * a healthy child does, from exactly one in-process call, without waiting
- * for the child to come back; a mutation is sent once, and only one the
- * child never received runs here. The child is stopped (SIGSTOP) so the
- * request is written but never read, then killed (SIGKILL): the reply is
- * lost (`unknown_outcome`). Its supervisor restarts it only after a long
- * backoff, so any wait for a restart shows as time.
+ * Strict delivery through a real child: interrupted repeat-safe calls report
+ * unavailable, other lost acknowledgements remain unknown_outcome. The
+ * controller never executes workload operations to recover a lost child.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -143,12 +139,26 @@ afterAll(async () => {
  * Run `call` on a child that is stopped before it reads the request and
  * killed before it answers; then wait for its replacement.
  */
-async function interrupted(call: () => Promise<unknown>) {
+async function interrupted(call: () => Promise<unknown>, sent?: Promise<void>) {
   const before = child.pids.length;
   const pid = child.current()!.pid;
   process.kill(pid, "SIGSTOP");
   const pending = outcome(call);
-  await delay(150);
+  // Upload setup is asynchronous. Wait for its actual transport handoff,
+  // rather than killing a later child before the request reaches this socket.
+  try {
+    await (sent
+      ? Promise.race([
+          sent,
+          delay(2000).then(() => {
+            throw new Error("The upload never reached its transport.");
+          }),
+        ])
+      : delay(150));
+  } catch (error) {
+    process.kill(pid, "SIGKILL");
+    throw error;
+  }
   const killedAt = performance.now();
   process.kill(pid, "SIGKILL");
   const answer = await pending;
@@ -395,21 +405,36 @@ describe("a mutation whose child dies mid-call", () => {
       ).sessionFilesWorkload,
       "put"
     );
+    let handoff!: () => void;
+    const sent = new Promise<void>((resolve) => {
+      handoff = resolve;
+    });
+    const originalSend = child.session.sendBlob.bind(child.session);
+    const send = vi
+      .spyOn(child.session, "sendBlob")
+      .mockImplementation((...args) => {
+        const pending = originalSend(...args);
+        handoff();
+        return pending;
+      });
     try {
-      const { answer } = await interrupted(() =>
-        putSessionFile(
-          adapter(() => child.session),
-          session,
-          file,
-          "upload.txt",
-          "prompt"
-        )
+      const { answer } = await interrupted(
+        () =>
+          putSessionFile(
+            adapter(() => child.session),
+            session,
+            file,
+            "upload.txt",
+            "prompt"
+          ),
+        sent
       );
       expect(answer).toEqual({ error: "unknown_outcome" });
       expect(put).not.toHaveBeenCalled();
       expect(await readFile(file, "utf8")).toBe("bytes");
     } finally {
       put.mockRestore();
+      send.mockRestore();
     }
   }, 30_000);
 });
@@ -464,39 +489,37 @@ describe("workspace.release whose reply is lost", () => {
     await prepareWorktree("after");
 
     await writeFile(join(root, "die-after"), "");
-    const { answer } = await crashed(release);
+    const answer = await outcome(release);
+    expect(existsSync(join(root, "die-after"))).toBe(false);
+    expect(existsSync(worktree)).toBe(false); // Removal completed before the lost reply.
+    await child.stop();
+    child = startTestLocalRunner(join(root, "state"), {
+      backoffMs: RESTART_BACKOFF_MS,
+    });
+    await child.ready();
     // The controller never infers ownership from a path after a lost reply.
     expect(answer).toEqual({ error: "unavailable" });
     expect(await release()).toEqual({ removed: true });
     expect(existsSync(worktree)).toBe(false);
   }, 60_000);
-
-  it("keeps the lost reply when the worktree is still there, and never removes it here", async () => {
+  it("recovers a release after its child crashes before deletion", async () => {
     await prepareWorktree("before");
-
-    await writeFile(join(root, "die-before"), "");
-    const { answer } = await crashed(release);
+    const marker = join(root, "die-before");
+    await writeFile(marker, "");
+    const answer = await outcome(release);
     expect(answer).toEqual({ error: "unavailable" });
+    expect(existsSync(marker)).toBe(false); // The child reached the fault, not a not-sent failure.
     expect(existsSync(worktree)).toBe(true);
-
-    // Archive's next attempt releases it through the restarted child.
+    await child.stop(); // Cancel backoff; recovery below uses a fresh supervisor.
+    child = startTestLocalRunner(join(root, "state"), {
+      backoffMs: RESTART_BACKOFF_MS,
+    });
+    await child.ready();
+    expect(existsSync(worktree)).toBe(true); // No controller-side deletion during the outage.
     expect(await release()).toEqual({ removed: true });
     expect(existsSync(worktree)).toBe(false);
-  }, 60_000);
+  }, 30_000);
 });
-
-/** Run `call` on a child that kills itself at a marked point; then wait for its replacement. */
-async function crashed(call: () => Promise<unknown>) {
-  const before = child.pids.length;
-  const answer = await outcome(call);
-  await child.ready(before);
-  await child.session.call(
-    "runner.describe",
-    {},
-    { wait: true, signal: AbortSignal.timeout(5000) }
-  );
-  return { answer };
-}
 
 describe("checkout.watch when the child cannot open it", () => {
   it("reports unavailable and opens at the child after it returns", async () => {
