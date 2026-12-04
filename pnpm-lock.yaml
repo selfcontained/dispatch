@@ -467,9 +467,6 @@ importers:
       '@dispatch/runner-utils':
         specifier: workspace:*
         version: link:../runner-utils
-      '@dispatch/shared':
-        specifier: workspace:*
-        version: link:../shared
       fastify:
         specifier: ^5.8.5
         version: 5.8.5

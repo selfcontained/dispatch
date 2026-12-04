@@ -705,7 +705,17 @@ export class AgentManager {
       runtime: this.runtime,
       recorder: this.streamRecorder,
       turns: this.streamStore,
-      getAgent: (id) => this.getAgent(id),
+      getAgent: async (id) => {
+        const agent = await this.getAgent(id);
+        return (
+          agent && {
+            id: agent.id,
+            placement: agent.placement,
+            status: agent.status,
+            cliSessionId: agent.cliSessionId,
+          }
+        );
+      },
       leaving: (id) => this.stoppingOrArchiving.has(id),
       rowClaims: (ids) => this.updateResumeSnapshot(ids),
       resolveSource: async (id, source) =>

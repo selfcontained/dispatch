@@ -151,6 +151,8 @@ describe("vocabulary (E8)", () => {
   it("the wire v1 modules hold only the known leaks (R5), and no new ones", () => {
     expect(vocabularyHits(root, `${root}/src`)).toEqual([
       "src/host.ts: personaContext",
+      // Existing persisted update reason moved from shared; keep its public value.
+      "src/runner-update-types.ts: dispatch_changed",
     ]);
   });
 

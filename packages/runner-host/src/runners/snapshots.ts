@@ -193,9 +193,16 @@ export function runnerReports(
     runnerId: string,
     engine: string
   ): Promise<{ runnerName: string; engineName: string }>;
-  stale(
-    failure: import("@dispatch/shared").BlockLaunchFailure & { detail: string }
-  ): void;
+  stale(failure: {
+    kind:
+      | "engine_missing"
+      | "signed_out"
+      | "incompatible"
+      | "runner_unavailable";
+    engine: string;
+    runnerId: string;
+    detail: string;
+  }): void;
 } {
   return {
     async names(runnerId, engine) {

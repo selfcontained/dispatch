@@ -20,7 +20,7 @@ import {
   type EngineAuthStatus,
   type EngineLogin,
   type EngineLoginEngine,
-} from "@dispatch/shared";
+} from "@dispatch/runner-protocol/engine-sign-in";
 import {
   engineScopeKey,
   isEngineCapabilityOperation,
