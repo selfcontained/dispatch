@@ -27,8 +27,8 @@
  *            file fails it when `mustExist`). Only a call that asked for a
  *            path in place accepts it, and it accepts nothing else.
  *
- * A failure before the request is written is `unavailable` (not sent); a
- * connection lost after it is `unknown_outcome`.
+ * A failure before writing is `unavailable`. A lost repeat-safe reply also
+ * reports `unavailable`; other lost acknowledgements report `unknown_outcome`.
  */
 import {
   MAX_SESSION_FILE_BYTES,

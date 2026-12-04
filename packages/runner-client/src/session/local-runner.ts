@@ -5,10 +5,10 @@
  * - Unavailable is not dead. Calls and opens fail fast while the runner is
  *   down. Startup and supervision may explicitly wait for it with `wait: true`
  *   and a bounded AbortSignal; application operations never wait by default.
- * - A call that was never sent is always sent again (`unavailable` means not
- *   sent). A call lost after it was written (`unknown_outcome`) is sent again
- *   only when its operation's retry rule says a repeat is safe (`repeat-safe`,
- *   `key`, `state`); a `none` operation surfaces `unknown_outcome`.
+ * - A never-sent call and a lost repeat-safe reply both report `unavailable`.
+ *   This means retry is safe, not that nothing ran. Other lost replies report
+ *   `unknown_outcome`. With `wait: true`, only the contract's repeat-safe,
+ *   keyed or state-guarded operations may repeat; default calls fail fast.
  * - The endpoint is never probed: the session dials only when it has calls
  *   to make or channels to open, or to come back after a loss, and holds at
  *   most one connection.
