@@ -1,5 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { useProjectMergeReports } from "./project-merge-notices";
 import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
 import { Markdown } from "@/components/ui/markdown";
@@ -10,6 +8,7 @@ import type { AppVersionInfo } from "./release-utils";
 import { SettingsGroup } from "@/components/app/settings-layout";
 import { Panel } from "@/components/ui/card";
 import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { PreV2RecoveryPoints } from "./pre-v2-recovery-points";
 
 type UpdatesVersionCardProps = {
   status: ReleaseStatus | null;
@@ -30,18 +29,6 @@ export function UpdatesVersionCard({
   onToggleNotes,
 }: UpdatesVersionCardProps): JSX.Element {
   const { data: mergeReports } = useProjectMergeReports();
-  const recovery = useQuery({
-    queryKey: ["pre-v2-recovery"],
-    queryFn: () =>
-      api<
-        {
-          transactionId: string;
-          path: string | null;
-          expiresAt: string;
-          reason: string | null;
-        }[]
-      >("/api/v1/app/pre-v2-recovery"),
-  });
   const version = versionInfo?.version ?? null;
   const headline = status?.tag ?? versionInfo?.releaseTag ?? version;
   // The package version only adds anything when the headline isn't already
@@ -83,22 +70,7 @@ export function UpdatesVersionCard({
           )}
         </div>
 
-        {recovery.data?.map((point) => (
-          <p key={point.transactionId} className="break-words text-body-sm">
-            {point.path ? (
-              <>
-                Pre-v2 recovery point kept until{" "}
-                {formatShortDateTime(point.expiresAt)} at{" "}
-                <code>{point.path}</code>.
-              </>
-            ) : (
-              <>Pre-v2 recovery point unavailable. {point.reason}</>
-            )}
-          </p>
-        ))}
-        {recovery.isError && (
-          <p className="text-body-sm">Couldn’t read recovery history.</p>
-        )}
+        <PreV2RecoveryPoints />
         {!!mergeReports?.length && (
           <details>
             <summary className="cursor-pointer text-body-sm">

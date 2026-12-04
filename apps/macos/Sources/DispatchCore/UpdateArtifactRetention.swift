@@ -1,30 +1,73 @@
 import Foundation
 
+/// What the server reports for a kept pre-v2 point (`pre-v2/<id>/retention.json`).
+public struct PreV2Retention: Codable, Equatable {
+    public var formatVersion = 1
+    public let transactionId: String
+    public let previousVersion: String
+    public let targetVersion: String
+    public let createdAt: Date
+    public let committedAt: Date
+    public let expiresAt: Date
+    public let appPath: String
+    public let stateRoot: String
+}
+
 extension NativeRecoveryStore {
     static let preV2Retention: TimeInterval = 30 * 24 * 60 * 60
-    /// The pinned 1.x launcher records Sparkle build IDs. At handoff both actual
-    /// bundles are still present, so read their marketing versions directly.
-    func recordCrossingExpiry(_ journal: NativeRecoveryJournal) throws {
-        guard journal.phase == .committed else { return }
-        let point = transaction(journal)
-        let marker = point.appendingPathComponent("pre-v2-until.json")
-        guard !fm.fileExists(atPath: marker.path) else { return }
-        let target = URL(fileURLWithPath: journal.appPath)
+    public var preV2Directory: URL { directory.appendingPathComponent("pre-v2", isDirectory: true) }
+    static var isoEncoder: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e }
+    static var isoDecoder: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
+
+    /// A committed 1.x → 2.x point is kept 30 days. It is moved (one rename on the same
+    /// volume) from `<id>` to `pre-v2/<id>/point`, out of the UUID-named entries every
+    /// released 1.x menu prunes, so reinstalling 1.8.x during a restore cannot delete it.
+    /// The pinned 1.x launcher records Sparkle build IDs. At handoff both actual bundles
+    /// are still present, so read their marketing versions directly. Returns true when the
+    /// point is (now) kept; false when this is not a crossing.
+    @discardableResult
+    func preserveCrossing(_ journal: NativeRecoveryJournal) throws -> Bool {
+        guard journal.phase == .committed else { return false }
+        let tx = transaction(journal)
+        let kept = preV2Directory.appendingPathComponent(journal.id, isDirectory: true)
+        let point = kept.appendingPathComponent("point", isDirectory: true)
+        if fm.fileExists(atPath: point.path) { return true }
+        guard fm.fileExists(atPath: tx.path) else { return false }
         func version(_ app: URL) -> String? {
             NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
         }
-        guard (try? Self.build(of: target)) == journal.targetBuild,
-              version(target)?.hasPrefix("2.") == true,
-              version(point.appendingPathComponent("previous.app"))?.hasPrefix("1.") == true else { return }
-        let attrs = try fm.attributesOfItem(atPath: point.appendingPathComponent("manifest.json").path)
-        guard let committed = attrs[.modificationDate] as? Date else { throw ConfigurationError("Missing recovery commit time.") }
-        try Self.durableJSON(committed.addingTimeInterval(Self.preV2Retention), to: marker)
+        let target = URL(fileURLWithPath: journal.appPath)
+        let previous = version(tx.appendingPathComponent("previous.app"))
+        // Points marked by earlier 2.0 betas, which kept them in place.
+        let legacy = tx.appendingPathComponent("pre-v2-until.json")
+        let legacyExpiry = fm.fileExists(atPath: legacy.path) ? try JSONDecoder().decode(Date.self, from: Data(contentsOf: legacy)) : nil
+        guard legacyExpiry != nil || ((try? Self.build(of: target)) == journal.targetBuild &&
+              version(target)?.hasPrefix("2.") == true && previous?.hasPrefix("1.") == true) else { return false }
+        let manifest = try fm.attributesOfItem(atPath: tx.appendingPathComponent("manifest.json").path)
+        guard let committed = manifest[.modificationDate] as? Date else { throw ConfigurationError("Missing recovery commit time.") }
+        let created = (try? fm.attributesOfItem(atPath: tx.path)[.creationDate] as? Date) ?? committed
+        let record = PreV2Retention(transactionId: journal.id, previousVersion: previous ?? "1.x",
+                                    targetVersion: version(target) ?? "2.x", createdAt: created, committedAt: committed,
+                                    expiresAt: legacyExpiry ?? committed.addingTimeInterval(Self.preV2Retention),
+                                    appPath: journal.appPath, stateRoot: root.path)
+        for folder in [preV2Directory, kept] where !fm.fileExists(atPath: folder.path) {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        try Self.durableJSON(record, to: kept.appendingPathComponent("retention.json"), encoder: Self.isoEncoder)
+        try Self.durableData(Data(Self.restoreGuide(record, kept: kept).utf8), to: kept.appendingPathComponent("RESTORE.md"))
+        guard rename(tx.path, point.path) == 0 else { throw ConfigurationError("Cannot move the pre-v2 recovery point into retention.") }
+        try Self.syncDirectory(directory); try Self.syncDirectory(kept)
+        if fm.fileExists(atPath: point.appendingPathComponent("pre-v2-until.json").path) {
+            try? fm.removeItem(at: point.appendingPathComponent("pre-v2-until.json"))
+        }
+        return true
     }
 
-    /// After handoff, discard terminal snapshots except unexpired pre-v2 points.
+    /// After handoff, discard terminal snapshots; a committed crossing moves into retention.
+    /// Kept pre-v2 points are removed once expired; their small record stays for the report.
     /// Keep the root journal, quarantine receipts and unfinished transactions.
     @discardableResult
-    public func pruneHistory() throws -> Int {
+    public func pruneHistory(now: Date = Date()) throws -> Int {
         try initialize()
         let lease = try RecoveryLease(directory.appendingPathComponent("transaction.lock"))
         defer { withExtendedLifetime(lease) {} }
@@ -44,10 +87,8 @@ extension NativeRecoveryStore {
                       let journal = try? JSONDecoder().decode(NativeRecoveryJournal.self, from: data),
                       journal.id == url.lastPathComponent, journal.instanceID == current.instanceID,
                       journal.appPath == current.appPath, journal.terminal else { continue }
-                if journal.id == current.id { try recordCrossingExpiry(journal) }
-                let marker = url.appendingPathComponent("pre-v2-until.json")
-                if journal.phase == .committed, fm.fileExists(atPath: marker.path),
-                   try JSONDecoder().decode(Date.self, from: Data(contentsOf: marker)) > Date() { continue }
+                // A failure throws before anything below removes the point.
+                if try preserveCrossing(journal) { continue }
                 // A completed rollback no longer needs either displaced copy. Remove the
                 // manifest last so an interrupted cleanup can discover and retry the rest.
                 for artifact in [directory.appendingPathComponent("failed-state-" + journal.id),
@@ -62,8 +103,136 @@ extension NativeRecoveryStore {
                 removed += 1
             } catch { deferred = true }
         }
+        if fm.fileExists(atPath: preV2Directory.path) {
+            for kept in try fm.contentsOfDirectory(at: preV2Directory, includingPropertiesForKeys: nil) {
+                guard UUID(uuidString: kept.lastPathComponent) != nil else { continue }
+                let point = kept.appendingPathComponent("point", isDirectory: true)
+                guard let data = try? Data(contentsOf: kept.appendingPathComponent("retention.json")),
+                      let record = try? Self.isoDecoder.decode(PreV2Retention.self, from: data),
+                      record.transactionId == kept.lastPathComponent,
+                      record.expiresAt <= now,
+                      (try? fm.attributesOfItem(atPath: point.path)[.type] as? FileAttributeType) == .typeDirectory else { continue }
+                do {
+                    try fm.removeItem(at: point)
+                    try? fm.removeItem(at: kept.appendingPathComponent("RESTORE.md"))
+                    removed += 1
+                } catch { deferred = true }
+            }
+        }
         if deferred { throw ConfigurationError("Some completed update artifacts could not be removed; cleanup will retry.") }
         return removed
+    }
+
+    static func durableData(_ data: Data, to url: URL) throws {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".guide-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw ConfigurationError("Cannot write the recovery guide.") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: data); try file.synchronize()
+        guard rename(temp.path, url.path) == 0 else { throw ConfigurationError("Cannot write the recovery guide.") }
+        try syncDirectory(url.deletingLastPathComponent())
+    }
+
+    static func restoreGuide(_ r: PreV2Retention, kept: URL) -> String {
+        func q(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let date = ISO8601DateFormatter()
+        return """
+        # Restore Dispatch \(r.previousVersion) from before the \(r.targetVersion) update
+
+        This folder is the verified backup the Dispatch Mac app took immediately before
+        updating from \(r.previousVersion) to \(r.targetVersion) (update transaction
+        `\(r.transactionId)`, created \(date.string(from: r.createdAt)), committed \(date.string(from: r.committedAt))).
+        The update migrated the database, so \(r.previousVersion) cannot run against the current
+        data. Restoring puts back the \(r.previousVersion) app and its data folder, including the
+        PostgreSQL cluster, exactly as they were before the update.
+
+        **Everything done after the update is lost**: projects, agents, tasks, chat and
+        settings changed since then. Get the owner's explicit approval for that loss first.
+
+        Dispatch deletes `point/` on \(date.string(from: r.expiresAt)) (30 days after the
+        update). Copy this folder elsewhere first if you need more time.
+
+        ## What is here
+
+        | Path | Contents |
+        | --- | --- |
+        | `point/previous.app` | The signed \(r.previousVersion) app |
+        | `point/state/` | The stopped data folder `\(r.stateRoot)`, including `postgres/` |
+        | `point/manifest.json` | The update journal for this backup |
+        | `retention.json` | Versions, dates and original paths |
+
+        Not included: `\(r.stateRoot)/files` (agent media, which updates never change).
+        Carry it across from the current install (step 5). Project repositories and
+        worktrees outside the data folder are not part of the backup.
+
+        ## Procedure
+
+        Stop on any error.
+
+        ```sh
+        POINT=\(q(kept.appendingPathComponent("point").path))
+        APP=\(q(r.appPath))
+        DATA=\(q(r.stateRoot))
+        STAMP=$(date +%Y%m%d%H%M%S)
+        ```
+
+        ### 1. Stop Dispatch
+
+        In the menu bar choose **Dispatch → Stop Server**, turn off **Install Updates
+        Automatically**, then choose **Quit Dispatch**. Then:
+
+        ```sh
+        pgrep -fl "Dispatch Worker"                  # must print nothing
+        test ! -e "$DATA/postgres/postmaster.pid" && echo database-stopped
+        ```
+
+        ### 2. Verify this backup
+
+        ```sh
+        codesign --verify --deep --strict "$POINT/previous.app" && echo app-ok
+        defaults read "$POINT/previous.app/Contents/Info" CFBundleShortVersionString   # \(r.previousVersion)
+        cat "$POINT/state/postgres/PG_VERSION"       # the cluster's major version
+        grep -o '"phase":"[a-zA-Z]*"' "$POINT/manifest.json"   # "phase":"committed"
+        ```
+
+        ### 3. Move the current install aside
+
+        ```sh
+        mv "$DATA" "$DATA.v2-$STAMP"
+        mv "$APP" "$APP.v2-$STAMP"
+        ```
+
+        ### 4. Put the backup in place
+
+        `ditto` copies, so this folder stays intact until the result is accepted. If
+        the disk is short of space, use `mv` instead.
+
+        ```sh
+        ditto "$POINT/previous.app" "$APP"
+        ditto "$POINT/state" "$DATA"
+        chmod 700 "$DATA"
+        ```
+
+        ### 5. Carry agent media across
+
+        ```sh
+        mv "$DATA.v2-$STAMP/files" "$DATA/files"
+        ```
+
+        ### 6. Start and check
+
+        ```sh
+        open "$APP"
+        ```
+
+        Choose **Start Server** if it is not running. Settings → Support must show
+        \(r.previousVersion). Keep **Install Updates Automatically** off until the reason for
+        going back is fixed. Spot-check projects, agents and files. Keep
+        `$DATA.v2-$STAMP` and `$APP.v2-$STAMP` until the owner accepts the result;
+        then remove them.
+
+        """
     }
 }
 

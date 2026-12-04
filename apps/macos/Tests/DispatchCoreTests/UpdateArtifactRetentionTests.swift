@@ -39,11 +39,9 @@ final class UpdateArtifactRetentionTests: XCTestCase {
             XCTAssertFalse(exists(store, journal), "Saving a terminal receipt must not recreate its backup")
         }
     }
-    func testCrossingSurvivesLaterPruneUntilExpiry() throws {
-        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
-        let crossing = try transaction(store, phase: .committed)
-        let point = store.transaction(crossing)
-        let old = point.appendingPathComponent("previous.app")
+    private func makeCrossing(_ store: NativeRecoveryStore, phase: NativeRecoveryJournal.Phase = .committed) throws -> NativeRecoveryJournal {
+        let crossing = try transaction(store, phase: phase)
+        let old = store.transaction(crossing).appendingPathComponent("previous.app")
         try fm.removeItem(at: old)
         for (app, build, version) in [(old, "1", "1.8.2"), (URL(fileURLWithPath: crossing.appPath), "2", "2.0.0-beta.1")] {
             let contents = app.appendingPathComponent("Contents")
@@ -52,15 +50,75 @@ final class UpdateArtifactRetentionTests: XCTestCase {
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
                 .write(to: contents.appendingPathComponent("Info.plist"))
         }
+        try fm.createDirectory(at: store.transaction(crossing).appendingPathComponent("state/postgres"), withIntermediateDirectories: true)
+        try Data("17\n".utf8).write(to: store.transaction(crossing).appendingPathComponent("state/postgres/PG_VERSION"))
+        return crossing
+    }
+    private func keptPoint(_ store: NativeRecoveryStore, _ journal: NativeRecoveryJournal) -> URL {
+        store.preV2Directory.appendingPathComponent(journal.id).appendingPathComponent("point")
+    }
+    /// The released 1.8.2 menu's pruneHistory: every terminal UUID-named transaction of
+    /// this instance is deleted once the handoff is handled. It knows nothing of pre-v2.
+    private func legacyPrune(_ store: NativeRecoveryStore) throws {
+        guard let current = try store.read(), current.terminal, store.handoff(for: current)?.handled == true else { return }
+        for url in try fm.contentsOfDirectory(at: store.directory, includingPropertiesForKeys: nil) {
+            guard UUID(uuidString: url.lastPathComponent) != nil,
+                  let data = try? Data(contentsOf: url.appendingPathComponent("manifest.json")),
+                  let journal = try? JSONDecoder().decode(NativeRecoveryJournal.self, from: data),
+                  journal.instanceID == current.instanceID, journal.appPath == current.appPath, journal.terminal else { continue }
+            try fm.removeItem(at: url)
+        }
+    }
+    func testCrossingSurvivesLaterPruneUntilExpiry() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try makeCrossing(store)
         try store.markHandoffHandled(crossing)
         XCTAssertEqual(try store.pruneHistory(), 0)
         let later = try transaction(store, phase: .committed)
         try store.markHandoffHandled(later)
         XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).appendingPathComponent("state/postgres/PG_VERSION").path))
+        let record = try NativeRecoveryStore.isoDecoder.decode(PreV2Retention.self, from: Data(contentsOf: keptPoint(store, crossing).deletingLastPathComponent().appendingPathComponent("retention.json")))
+        XCTAssertEqual(record.previousVersion, "1.8.2"); XCTAssertEqual(record.targetVersion, "2.0.0-beta.1")
+        XCTAssertEqual(record.expiresAt.timeIntervalSince(record.committedAt), 30 * 24 * 60 * 60, accuracy: 1)
+        XCTAssertEqual(try store.pruneHistory(now: record.expiresAt.addingTimeInterval(-1)), 0)
+        XCTAssertEqual(try store.pruneHistory(now: record.expiresAt), 1)
+        XCTAssertFalse(fm.fileExists(atPath: keptPoint(store, crossing).path))
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).deletingLastPathComponent().appendingPathComponent("retention.json").path),
+                      "The small record stays so the expiry can still be reported")
+    }
+    func testReinstalledLegacyMenuCannotPruneTheCrossing() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try makeCrossing(store)
+        try store.markHandoffHandled(crossing)
+        try legacyPrune(store)
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).appendingPathComponent("previous.app/Contents/Info.plist").path))
+        let guide = try String(contentsOf: keptPoint(store, crossing).deletingLastPathComponent().appendingPathComponent("RESTORE.md"), encoding: .utf8)
+        XCTAssertTrue(guide.contains(keptPoint(store, crossing).path))
+        XCTAssertTrue(guide.contains(store.root.path + "/files"))
+        XCTAssertTrue(guide.contains("APP='\(crossing.appPath)'"))
+    }
+    func testCrossingKeptByPruneWhenHandoffCouldNotMoveIt() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try makeCrossing(store)
+        try store.beginHandoff(crossing, opened: true, handled: true)
         XCTAssertTrue(exists(store, crossing))
-        try NativeRecoveryStore.durableJSON(Date.distantPast, to: point.appendingPathComponent("pre-v2-until.json"))
-        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertEqual(try store.pruneHistory(), 0)
         XCTAssertFalse(exists(store, crossing))
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).path))
+    }
+    func testRolledBackCrossingAndEarlierBetaMarkerFollowTheirOwnRules() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let marked = try transaction(store, phase: .committed)
+        let until = Date().addingTimeInterval(3600)
+        try NativeRecoveryStore.durableJSON(until, to: store.transaction(marked).appendingPathComponent("pre-v2-until.json"))
+        let rolledBack = try makeCrossing(store, phase: .rolledBack)
+        try store.markHandoffHandled(rolledBack)
+        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertFalse(exists(store, rolledBack)); XCTAssertFalse(fm.fileExists(atPath: keptPoint(store, rolledBack).path))
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, marked).path))
+        let record = try NativeRecoveryStore.isoDecoder.decode(PreV2Retention.self, from: Data(contentsOf: keptPoint(store, marked).deletingLastPathComponent().appendingPathComponent("retention.json")))
+        XCTAssertEqual(record.expiresAt.timeIntervalSince1970, until.timeIntervalSince1970, accuracy: 1)
     }
     func testRetriesRemoveAbortedAndSuccessfulBackupsAfterHandoff() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }

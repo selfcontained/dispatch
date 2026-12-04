@@ -28,9 +28,6 @@ import { runCommand } from "../shared/lib/run-command.js";
 import { recoveryProof, RECOVERY_ROUTE_PREFIX } from "./protocol.js";
 import { RecoveryCoordinator, type RecoveryEffects } from "./coordinator.js";
 import {
-  preV2History,
-  preservePreV2,
-  PRE_V2_COPY_TIMEOUT_MS,
   hashRegular,
   inventoryState,
   readPrivate,
@@ -47,6 +44,12 @@ import {
   type PostgresBackupMetadata,
 } from "./postgres.js";
 import { childProcessEnv } from "../shared/process/child-environment.js";
+import {
+  keepPreV2,
+  preV2History,
+  sealPreV2,
+  type LinuxPreV2Layout,
+} from "./pre-v2.js";
 
 const policySchema = z
   .object({
@@ -223,13 +226,21 @@ async function load(config: string): Promise<{
   return { installation, env, store };
 }
 
-export async function copyLinuxCrossing(config: string, id: string) {
+function preV2Layout(installation: Installation): LinuxPreV2Layout {
+  return {
+    stateRoot: installation.stateRoot,
+    runtime: installation.runtime,
+    envFile: installation.envFile,
+    service: installation.service,
+    database: installation.policy.database,
+    databaseOwner: installation.policy.owner,
+  };
+}
+
+/** `recovery-seal-crossing`: hash-verify the kept crossing point. No budget. */
+export async function sealLinuxCrossing(config: string, id: string) {
   const { installation, store } = await load(config);
-  // A previous probation process can die while its copy child is still exiting.
-  // Serialize attempts independently of the old helper's instance-wide lease.
-  await withLinuxRequestLease(path.join(store.root, "pre-v2-copy.lock"), () =>
-    preservePreV2(store, id, installation.instanceId)
-  );
+  await sealPreV2(store, id, installation.instanceId);
 }
 
 export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
@@ -251,41 +262,49 @@ export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
       (await realpath(installation.runtime))
   )
     return [];
-  return preV2History(store, installation.instanceId);
+  return preV2History(store, installation.instanceId, installation.stateRoot);
 }
 
-// Use a disposable process: a slow copy, fsync or hash must never hold readiness
-// hostage. The 30-second copy overlaps startup. The 1.8 helper needs 60
-// stable seconds within 180, leaving 90 seconds for other startup work.
-export async function startCrossingCopy(env: NodeJS.ProcessEnv, id: string) {
+/**
+ * Probation only, before readiness. Hard-links the crossing's verified point
+ * out of reach of the installed 1.8.x helper's post-commit prune (instant on
+ * one filesystem), then hashes it in a disposable process with no deadline.
+ * Resolves false when the point could not be kept: readiness must then be
+ * withheld so the helper rolls the trial back instead of committing.
+ */
+export async function startCrossingCopy(
+  env: NodeJS.ProcessEnv,
+  id: string
+): Promise<boolean> {
   if (
     process.platform !== "linux" ||
     env.DISPATCH_RECOVERY_PROBATION !== "1" ||
     !env.DISPATCH_STATE_DIR ||
     env.DISPATCH_RUNTIME_PATH !== process.execPath
   )
-    return;
-  await new Promise<void>((resolve) => {
+    return true;
+  const config = path.join(
+    env.DISPATCH_STATE_DIR + ".recovery",
+    "installation.json"
+  );
+  const { installation, store } = await load(config);
+  const kept = await keepPreV2(
+    store,
+    id,
+    installation.instanceId,
+    preV2Layout(installation)
+  );
+  if (kept) {
+    // A stop before it finishes leaves the links; maintenance seals them.
     const child = spawn(
       process.execPath,
-      [
-        "recovery-preserve-crossing",
-        path.join(env.DISPATCH_STATE_DIR! + ".recovery", "installation.json"),
-        id,
-      ],
+      ["recovery-seal-crossing", config, id],
       { stdio: "ignore" }
     );
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      resolve();
-    }, PRE_V2_COPY_TIMEOUT_MS);
-    const done = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    child.once("exit", done);
-    child.once("error", done);
-  });
+    child.once("error", () => {});
+    child.unref();
+  }
+  return true;
 }
 
 /** Fresh artifact installer enrollment. Dispatch owns its database, whether
@@ -955,7 +974,12 @@ export async function pruneLinuxRecovery(
       }
     }
   });
-  await preV2History(store, installation.instanceId, true);
+  await preV2History(
+    store,
+    installation.instanceId,
+    installation.stateRoot,
+    true
+  );
 }
 
 async function assertLinuxLease(root: string): Promise<void> {

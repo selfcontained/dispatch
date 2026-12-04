@@ -1923,10 +1923,11 @@ export async function initializeApp(options?: {
     routesRegistered = true;
   }
   await app.ready();
-  if (recoveryMaintenance.mode === "probation") {
-    await updateRecoveryRuntime.finishPreservation();
+  if (
+    recoveryMaintenance.mode === "probation" &&
+    (await updateRecoveryRuntime.finishPreservation())
+  )
     recoveryMaintenance.markProbationReady();
-  }
   return app;
 }
 

@@ -1,0 +1,540 @@
+import { constants } from "node:fs";
+import {
+  chmod,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  rm,
+} from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import {
+  hashRegular,
+  readPrivate,
+  syncDirectory,
+  writeAtomic,
+} from "./files.js";
+import {
+  RecoveryStore,
+  type RecoveryManifest,
+  type RecoveryTransaction,
+} from "./store.js";
+
+/**
+ * The 1.x → 2.x crossing migrates the database one way, so its verified
+ * pre-update point is kept for 30 days after commit. Every other update's
+ * point is still discarded on commit.
+ *
+ * Linux: the installed 1.8.x helper commits the crossing and immediately
+ * prunes `points/<tx>`; the v2 code cannot change that helper. While the
+ * probation server is still unready, every sealed point file is hard-linked
+ * into `pre-v2/<tx>/point` on the same filesystem, so the old helper's prune
+ * only removes one name of each file. Readiness waits for the links, so the
+ * helper cannot commit a crossing without them. The integrity seal (hashing)
+ * has no time budget and is finished by a later maintenance run if the
+ * probation process is stopped first. Nothing here deletes an unexpired point
+ * of a committed crossing.
+ */
+export const PRE_V2_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface PreV2RecoveryPoint {
+  transactionId: string;
+  platform: "linux" | "macos";
+  status: "kept" | "unverified" | "missing" | "expired";
+  previousVersion: string | null;
+  targetVersion: string | null;
+  /** The folder holding RESTORE.md and the backup itself. */
+  path: string | null;
+  restoreGuide: string | null;
+  sizeBytes: number | null;
+  createdAt: string | null;
+  expiresAt: string;
+  reason: string | null;
+  notIncluded: string[];
+}
+
+export interface LinuxPreV2Layout {
+  stateRoot: string;
+  runtime: string;
+  envFile: string;
+  service: string;
+  database: string;
+  databaseOwner: string;
+}
+
+export function isCrossing(tx: {
+  previous: { version: string };
+  target: { version: string };
+}) {
+  return /^v?1\./.test(tx.previous.version) && /^v?2\./.test(tx.target.version);
+}
+
+const archive = (store: RecoveryStore) => path.join(store.root, "pre-v2");
+async function privateDirectory(directory: string) {
+  await mkdir(directory, { mode: 0o700, recursive: true });
+  await RecoveryStore.checkDirectory(directory);
+}
+async function exists(file: string) {
+  return lstat(file).then(
+    () => true,
+    (error) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+  );
+}
+
+/** Linux exclusions, mirroring the checkpoint's inventory exclusions. */
+export function linuxNotIncluded(stateRoot: string): string[] {
+  return [
+    `${path.join(stateRoot, "cache")} (re-downloadable cache)`,
+    `${path.join(stateRoot, "files-secrets")} (short-lived secret values)`,
+    "Project repositories and worktrees outside the state directory",
+  ];
+}
+
+/**
+ * Runs in the probation server before it reports ready. Returns false when
+ * the transaction is not a crossing in probation (nothing to keep). Throws
+ * when the point cannot be kept: the caller must then withhold readiness so
+ * the crossing never commits without it.
+ */
+export async function keepPreV2(
+  store: RecoveryStore,
+  id: string,
+  instance: string,
+  layout: LinuxPreV2Layout
+): Promise<boolean> {
+  const tx = await store.read(id);
+  if (tx.instanceId !== instance || tx.phase !== "probation" || !isCrossing(tx))
+    return false;
+  // Checks the manifest against the journal digest; hashing the files is the
+  // seal's job, so readiness never waits on reading the whole dump.
+  const manifest = await store.readManifest(id);
+  await privateDirectory(archive(store));
+  const directory = path.join(archive(store), id);
+  await privateDirectory(directory);
+  const point = path.join(directory, "point");
+  await privateDirectory(point);
+  const source = path.join(store.root, "points", id);
+  for (const name of [
+    ...manifest.files.map((file) => String(file.slot)),
+    "manifest.json",
+  ]) {
+    const origin = path.join(source, name);
+    const destination = path.join(point, name);
+    const [from, to] = await Promise.all([
+      lstat(origin),
+      lstat(destination).catch((error) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      }),
+    ]);
+    if (!from.isFile()) throw new Error("Recovery point file must be regular");
+    if (to && to.isFile() && to.ino === from.ino && to.dev === from.dev)
+      continue;
+    // Only a partial earlier attempt can leave a different file here; the
+    // original point still exists during probation, so replacing it is safe.
+    if (to) await rm(destination, { recursive: true, force: true });
+    try {
+      await link(origin, destination);
+    } catch (error) {
+      // A filesystem without hard links: a full copy, still before readiness.
+      if (
+        !["EPERM", "ENOTSUP", "EXDEV", "EMLINK", "EOPNOTSUPP"].includes(
+          (error as NodeJS.ErrnoException).code ?? ""
+        )
+      )
+        throw error;
+      await copyFile(origin, destination, constants.COPYFILE_EXCL);
+      await chmod(destination, 0o600);
+      await syncFile(destination);
+    }
+  }
+  await writeGuide(store, directory, tx, manifest, layout);
+  await syncDirectory(point);
+  await syncDirectory(directory);
+  await syncDirectory(archive(store));
+  await syncDirectory(store.root);
+  return true;
+}
+
+async function syncFile(file: string) {
+  const handle = await open(file, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function sealed(directory: string, tx: RecoveryTransaction) {
+  let marker;
+  try {
+    marker = await readPrivate(path.join(directory, "complete"), {
+      maxBytes: 64,
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  return (
+    marker === tx.manifestSha256 &&
+    (await hashRegular(path.join(directory, "point", "manifest.json"))) ===
+      marker
+  );
+}
+
+async function readKeptManifest(
+  directory: string,
+  tx: RecoveryTransaction
+): Promise<RecoveryManifest> {
+  const file = path.join(directory, "point", "manifest.json");
+  if ((await hashRegular(file)) !== tx.manifestSha256)
+    throw new Error("Kept manifest does not match the update journal");
+  return JSON.parse(await readPrivate(file)) as RecoveryManifest;
+}
+
+/**
+ * Hash-verifies the kept files and writes `complete`. Idempotent and never
+ * deletes: a mismatch is recorded as the reason and the files stay for
+ * inspection. No time budget.
+ */
+export async function sealPreV2(
+  store: RecoveryStore,
+  id: string,
+  instance: string
+): Promise<boolean> {
+  const tx = await store.read(id);
+  if (tx.instanceId !== instance || !isCrossing(tx)) return false;
+  if (!["probation", "committed"].includes(tx.phase)) return false;
+  const directory = path.join(archive(store), id);
+  await RecoveryStore.checkDirectory(directory);
+  if (await sealed(directory, tx)) return true;
+  try {
+    await RecoveryStore.checkDirectory(path.join(directory, "point"));
+    const manifest = await readKeptManifest(directory, tx);
+    for (const file of manifest.files) {
+      const kept = path.join(directory, "point", String(file.slot));
+      const stat = await lstat(kept);
+      if (
+        !stat.isFile() ||
+        stat.size !== file.bytes ||
+        (await hashRegular(kept)) !== file.sha256
+      )
+        throw new Error("Kept file does not match its manifest");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
+    await writeAtomic(
+      path.join(directory, "reason"),
+      "The kept files did not match their manifest. They are left in place for inspection."
+    );
+    return false;
+  }
+  await writeAtomic(path.join(directory, "complete"), tx.manifestSha256!);
+  await rm(path.join(directory, "reason"), { force: true });
+  return true;
+}
+
+/**
+ * Journal timestamps are authoritative even after the pinned helper pruned
+ * the original point or moved active.json to a later update. With `cleanup`
+ * (maintenance under the instance lease) it removes points of rolled-back or
+ * aborted crossings and expired points, and finishes any pending seal.
+ */
+export async function preV2History(
+  store: RecoveryStore,
+  instance: string,
+  stateRoot: string,
+  cleanup = false,
+  now = Date.now()
+): Promise<PreV2RecoveryPoint[]> {
+  const history: PreV2RecoveryPoint[] = [];
+  let names: string[];
+  try {
+    names = await readdir(path.join(store.root, "transactions"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  for (const id of names.sort()) {
+    if (!z.string().uuid().safeParse(id).success) continue;
+    const tx = await store.read(id).catch(() => null);
+    if (!tx || tx.instanceId !== instance || !isCrossing(tx)) continue;
+    const directory = path.join(archive(store), id);
+    const present = await exists(directory);
+    if (tx.phase === "rolled-back" || tx.phase === "aborted") {
+      // The update did not happen; 1.8.x still runs on its own database.
+      if (cleanup && present) {
+        await RecoveryStore.checkDirectory(directory);
+        await rm(directory, { recursive: true });
+      }
+      continue;
+    }
+    if (tx.phase !== "committed") continue;
+    const expires = Date.parse(tx.updatedAt) + PRE_V2_RETENTION_MS;
+    const entry: PreV2RecoveryPoint = {
+      transactionId: id,
+      platform: "linux",
+      status: "missing",
+      previousVersion: tx.previous.version,
+      targetVersion: tx.target.version,
+      path: null,
+      restoreGuide: null,
+      sizeBytes: null,
+      createdAt: null,
+      expiresAt: new Date(expires).toISOString(),
+      reason: null,
+      notIncluded: linuxNotIncluded(stateRoot),
+    };
+    history.push(entry);
+    if (now >= expires) {
+      if (cleanup && present) {
+        await RecoveryStore.checkDirectory(directory);
+        await rm(directory, { recursive: true });
+      }
+      entry.status = "expired";
+      entry.reason = "The 30-day retention ended.";
+      continue;
+    }
+    const point = path.join(directory, "point");
+    if (!present || !(await exists(path.join(point, "manifest.json")))) {
+      entry.reason =
+        "The update committed without a kept copy (it predates reliable retention).";
+      continue;
+    }
+    try {
+      await RecoveryStore.checkDirectory(directory);
+      let ok = await sealed(directory, tx);
+      if (!ok && cleanup) ok = await sealPreV2(store, id, instance);
+      const manifest = await readKeptManifest(directory, tx);
+      entry.path = directory;
+      entry.restoreGuide = (await exists(path.join(directory, "RESTORE.md")))
+        ? path.join(directory, "RESTORE.md")
+        : null;
+      entry.createdAt = manifest.createdAt;
+      entry.sizeBytes = manifest.files.reduce((sum, f) => sum + f.bytes, 0);
+      entry.status = ok ? "kept" : "unverified";
+      if (!ok)
+        entry.reason = await readPrivate(path.join(directory, "reason"), {
+          maxBytes: 4096,
+        }).catch(() => "The integrity check has not finished yet.");
+    } catch {
+      entry.path = directory;
+      entry.status = "unverified";
+      entry.reason =
+        "The kept copy could not be read. It is left in place for inspection.";
+    }
+  }
+  return history;
+}
+
+function shell(value: string) {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/** RESTORE.md, files.tsv, dirs.tsv and SHA256SUMS with this point's paths. */
+async function writeGuide(
+  store: RecoveryStore,
+  directory: string,
+  tx: RecoveryTransaction,
+  manifest: RecoveryManifest,
+  layout: LinuxPreV2Layout
+) {
+  const point = path.join(directory, "point");
+  const work = path.join(`${store.root}.staging`, tx.id);
+  const slot = (name: string) =>
+    manifest.files.find((file) => file.source === path.join(work, name))?.slot;
+  const inventorySlot = slot("inventory.json");
+  const metadataSlot = slot("database-metadata.json");
+  const dumpSlot = manifest.files.find((f) => f.role === "database")?.slot;
+  const runtimeFile = manifest.files.find((f) => f.role === "runtime");
+  const directories: Array<{ relative: string; mode: number }> = [];
+  if (inventorySlot !== undefined) {
+    const inventory = JSON.parse(
+      await readPrivate(path.join(point, String(inventorySlot)))
+    ) as {
+      roots?: Array<{
+        path: string;
+        directories: Array<{ relative: string; mode: number }>;
+      }>;
+    };
+    for (const root of inventory.roots ?? [])
+      if (root.path === layout.stateRoot) directories.push(...root.directories);
+  }
+  const octal = (mode: number) => mode.toString(8).padStart(4, "0");
+  await writeAtomic(
+    path.join(directory, "files.tsv"),
+    manifest.files
+      .map((f) =>
+        [f.slot, f.role, octal(f.mode), f.sha256, f.bytes, f.source].join("\t")
+      )
+      .join("\n") + "\n"
+  );
+  await writeAtomic(
+    path.join(directory, "dirs.tsv"),
+    directories
+      .map((d) => `${octal(d.mode)}\t${d.relative || "."}`)
+      .join("\n") + "\n"
+  );
+  await writeAtomic(
+    path.join(directory, "SHA256SUMS"),
+    manifest.files.map((f) => `${f.sha256}  point/${f.slot}`).join("\n") +
+      `\n${tx.manifestSha256}  point/manifest.json\n`
+  );
+  const dir = shell(directory);
+  const state = shell(layout.stateRoot);
+  const recovery = shell(store.root);
+  const db = layout.database;
+  const guide = `# Restore Dispatch ${tx.previous.version} from before the ${tx.target.version} update
+
+This folder is the verified backup Dispatch took on this machine immediately
+before updating from ${tx.previous.version} to ${tx.target.version}
+(update transaction \`${tx.id}\`, backup created ${manifest.createdAt}).
+The update migrated the database, so ${tx.previous.version} cannot run against the
+current database. Restoring puts back the database, the state directory and the
+${tx.previous.version} executable exactly as they were before the update.
+
+**Everything done after the update is lost**: projects, agents, tasks, chat and
+settings changed since then. Files uploaded after the update can be carried
+across (step 6). Get the owner's explicit approval for that loss first.
+
+Dispatch keeps this folder for 30 days after the update committed, then deletes
+it. Copy it elsewhere first if you need more time.
+
+## What is here
+
+| Path | Contents |
+| --- | --- |
+| \`point/<slot>\` | Backup files, named by slot number |
+| \`point/manifest.json\` | Original manifest (slot, role, source path, size, SHA-256, mode) |
+| \`files.tsv\` | The manifest as tab-separated \`slot role mode sha256 bytes source\` |
+| \`dirs.tsv\` | State directories to recreate, as \`mode relative-path\` |
+| \`SHA256SUMS\` | Checksums for \`sha256sum -c\` |
+| \`complete\` | SHA-256 of \`point/manifest.json\` once Dispatch verified every file |
+
+Slots: runtime executable = \`${runtimeFile?.slot ?? "?"}\`, database dump
+(pg_dump custom format) = \`${dumpSlot ?? "?"}\`, database metadata =
+\`${metadataSlot ?? "?"}\`, state inventory = \`${inventorySlot ?? "?"}\`. All other
+\`state\` slots are files under \`${layout.stateRoot}\`.
+
+Not included: ${linuxNotIncluded(layout.stateRoot).join("; ")}.
+
+## Procedure
+
+Run every step as the user that runs the Dispatch service. Stop on any error.
+
+\`\`\`sh
+DIR=${dir}
+STATE=${state}
+RECOVERY=${recovery}
+SERVICE=${shell(layout.service)}
+RUNTIME=${shell(layout.runtime)}
+STAMP=$(date +%Y%m%d%H%M%S)
+\`\`\`
+
+### 1. Stop Dispatch
+
+\`\`\`sh
+systemctl --user stop "$SERVICE"
+systemctl --user is-active "$SERVICE"   # must print: inactive
+pgrep -u "$(id -u)" -fa "$RUNTIME"       # must print nothing
+\`\`\`
+
+Stop any other client that writes to the database. Agent host processes that
+are still running belong to the v2 install; stop them too.
+
+### 2. Verify this backup
+
+\`\`\`sh
+cd "$DIR" && sha256sum -c SHA256SUMS     # every line must say OK
+test "$(cat complete)" = "$(sha256sum point/manifest.json | cut -d' ' -f1)" && echo verified
+cat "$RECOVERY/transactions/${tx.id}"
+# must show "phase":"committed", previous ${tx.previous.version}, target ${tx.target.version}
+\`\`\`
+
+If \`complete\` is missing, the \`sha256sum -c\` result alone is the check.
+
+### 3. Put the database back
+
+The backup is a pg_dump of database \`${db}\` (owner \`${layout.databaseOwner}\`). Keep the
+migrated v2 database under a new name, then restore the backup under the
+original name. Read the connection URL from the current env file:
+
+\`\`\`sh
+DATABASE_URL=$(sed -n 's/^DATABASE_URL=//p' ${shell(layout.envFile)} | sed 's/^"//; s/"$//')
+BASE="\${DATABASE_URL%%\\?*}"
+ADMIN_URL="\${BASE%/*}/postgres\${DATABASE_URL#"$BASE"}"
+cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"   # note serverMajor and toolMajor
+pg_restore --version                     # major must equal toolMajor
+psql "$ADMIN_URL" -v ON_ERROR_STOP=1 \\
+  -c "ALTER DATABASE \\"${db}\\" RENAME TO \\"${db}_v2_$STAMP\\"" \\
+  -c "CREATE DATABASE \\"${db}\\" WITH TEMPLATE template0" \\
+  -c "REVOKE CONNECT ON DATABASE \\"${db}\\" FROM PUBLIC"
+pg_restore --format=custom --exit-on-error --single-transaction \\
+  --dbname="$DATABASE_URL" "$DIR/point/${dumpSlot ?? "<dump slot>"}"
+psql "$DATABASE_URL" -c 'select count(*) from pgmigrations'
+\`\`\`
+
+Use the PostgreSQL client tools whose major version matches \`toolMajor\`.
+
+### 4. Put the state directory back
+
+Build the old tree beside the current one, then swap them:
+
+\`\`\`sh
+NEW="$STATE.pre-v2-$STAMP"
+mkdir -m 700 "$NEW"
+while IFS="$(printf '\\t')" read -r mode rel; do
+  mkdir -p -m 700 "$NEW/$rel"
+done < "$DIR/dirs.tsv"
+while IFS="$(printf '\\t')" read -r slot role mode sha bytes source; do
+  [ "$role" = state ] || continue
+  case "$source" in "$STATE"/*) ;; *) continue ;; esac
+  install -m "$mode" "$DIR/point/$slot" "$NEW/\${source#"$STATE"/}"
+done < "$DIR/files.tsv"
+tac "$DIR/dirs.tsv" | while IFS="$(printf '\\t')" read -r mode rel; do
+  chmod "$mode" "$NEW/$rel"
+done
+mv "$STATE" "$STATE.v2-$STAMP"
+mv "$NEW" "$STATE"
+\`\`\`
+
+### 5. Put the ${tx.previous.version} executable back
+
+\`\`\`sh
+install -m ${runtimeFile ? octal(runtimeFile.mode) : "0755"} "$DIR/point/${runtimeFile?.slot ?? "<runtime slot>"}" "$RUNTIME.restore"
+mv "$RUNTIME.restore" "$RUNTIME"
+sha256sum "$RUNTIME"                     # must equal ${tx.previous.sha256}
+\`\`\`
+
+Leave \`$RECOVERY\` (the helper, journals and \`installation.json\`) and the
+systemd unit as they are.
+
+### 6. Carry uploaded files across (optional)
+
+\`\`\`sh
+cp -an "$STATE.v2-$STAMP/files/." "$STATE/files/" 2>/dev/null || true
+\`\`\`
+
+\`-n\` never overwrites a restored file.
+
+### 7. Start and check
+
+\`\`\`sh
+systemctl --user start "$SERVICE"
+journalctl --user -u "$SERVICE" -n 50 --no-pager
+\`\`\`
+
+Open Dispatch and confirm Settings shows ${tx.previous.version}, then spot-check
+projects, agents and files. Do not apply the ${tx.target.version} update again until
+the reason for going back is fixed. Keep \`$STATE.v2-$STAMP\` and the
+\`${db}_v2_$STAMP\` database until the owner accepts the result; then
+remove them.
+`;
+  await writeAtomic(path.join(directory, "RESTORE.md"), guide);
+}

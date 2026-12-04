@@ -62,7 +62,7 @@ export function createUpdateRecoveryRuntime(deps: {
   );
   const recoveryResumeFile = statePath("update-recovery", "resume-hosts.json");
   // Idle agents an update stopped, started once this process is listening.
-  let preservation: Promise<void> | undefined;
+  let preservation: Promise<boolean> | undefined;
   let pendingUpdateResumes: { id: string; updatedAt: string }[] = [];
 
   /** Agents from the fence's receipt whose rows are exactly as it left them. */
@@ -248,12 +248,15 @@ export function createUpdateRecoveryRuntime(deps: {
 
   return {
     maintenance,
-    finishPreservation: () => preservation,
+    /** True when probation may report ready (no crossing, or its point is kept). */
+    finishPreservation: async () => (await preservation) ?? true,
     routeDeps: {
       maintenance,
       keyFile: recoveryKeyFile,
       crossingHistory: async () =>
-        (await import("../update-recovery/linux.js")).linuxCrossingHistory(env),
+        (await import("../update-recovery/pre-v2-report.js")).preV2Recovery(
+          env
+        ),
       alternateKey: () => {
         const token = env.DISPATCH_MAC_APP_TOKEN;
         return env.DISPATCH_UPDATE_OWNER === "macos-app" &&
@@ -271,12 +274,18 @@ export function createUpdateRecoveryRuntime(deps: {
       });
       if (probation && maintenance.mode !== "probation") {
         maintenance.enterProbation(probation);
+        // A crossing that cannot keep its pre-update point must not commit:
+        // readiness is withheld, so the helper rolls the trial back.
         preservation = import("../update-recovery/linux.js")
           .then(({ startCrossingCopy }) =>
             startCrossingCopy(env, probation.transactionId)
           )
-          .catch(() => {
-            log.warn("Pre-v2 recovery copy unavailable");
+          .catch((err) => {
+            log.error(
+              { err },
+              "Could not keep the pre-v2 recovery point; withholding probation readiness"
+            );
+            return false;
           });
         log.warn(
           { transactionId: probation.transactionId },

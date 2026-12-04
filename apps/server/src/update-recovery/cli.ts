@@ -1,6 +1,6 @@
 export async function runRecoveryCli(argv: string[]): Promise<void> {
   const {
-    copyLinuxCrossing,
+    sealLinuxCrossing,
     enrollLinux,
     runLinuxRecovery,
     serveLinuxRecovery,
@@ -16,16 +16,9 @@ export async function runRecoveryCli(argv: string[]): Promise<void> {
     const store = await RecoveryStore.open(path.dirname(path.resolve(config)));
     console.log(JSON.stringify(await store.read(argv[2]), null, 2));
   } else if (mode === "recovery-enroll") await enrollLinux(config);
-  else if (mode === "recovery-preserve-crossing" && argv[2]) {
-    // Bound an orphaned worker even if its probation server crashes.
-    const { PRE_V2_COPY_TIMEOUT_MS } = await import("./files.js");
-    const timer = setTimeout(() => process.exit(2), PRE_V2_COPY_TIMEOUT_MS);
-    try {
-      await copyLinuxCrossing(config, argv[2]);
-    } finally {
-      clearTimeout(timer);
-    }
-  } else if (mode === "recovery-prune") await pruneLinuxRecovery(config);
+  else if (mode === "recovery-seal-crossing" && argv[2])
+    await sealLinuxCrossing(config, argv[2]);
+  else if (mode === "recovery-prune") await pruneLinuxRecovery(config);
   else if (mode === "recovery-serve") await serveLinuxRecovery(config);
   else if (
     mode === "recovery-apply" ||
