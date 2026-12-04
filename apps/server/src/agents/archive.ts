@@ -246,10 +246,31 @@ export async function finishCheckout(
     retainsPreparationLocator(checkoutAgent, outcome);
   if (stopped) {
     try {
-      await runner.call("session.retire", {
-        session: sessionFromWire(agent.id),
-        ...(retainMetadata && { checkoutPending: true }),
-      });
+      const deadline = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          runner.call(
+            "session.retire",
+            {
+              session: sessionFromWire(agent.id),
+              ...(retainMetadata && { checkoutPending: true }),
+            },
+            { signal: deadline.signal }
+          ),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              const error = new Error(
+                "Runner host retirement timed out after 60000ms"
+              );
+              deadline.abort(error);
+              reject(error);
+            }, 60_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       if (!retainMetadata) await deps.runtime?.clearDeliveryState?.(agent.id);
     } catch (err) {
       deps.logger.warn(
