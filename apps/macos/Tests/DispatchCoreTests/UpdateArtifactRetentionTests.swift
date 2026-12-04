@@ -107,6 +107,24 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         XCTAssertFalse(exists(store, crossing))
         XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).path))
     }
+    func testCrossingKeptWhenALater2xBuildIsInstalledBeforeTheMove() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try makeCrossing(store)
+        let info = URL(fileURLWithPath: crossing.appPath).appendingPathComponent("Contents/Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "3", "CFBundleShortVersionString": "2.0.1"], format: .xml, options: 0).write(to: info)
+        try store.beginHandoff(crossing, opened: true, handled: true)
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).appendingPathComponent("previous.app").path))
+        let later = try transaction(store, phase: .committed)
+        let laterPrevious = store.transaction(later).appendingPathComponent("previous.app")
+        try fm.removeItem(at: laterPrevious)
+        try fm.createDirectory(at: laterPrevious.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "2", "CFBundleShortVersionString": "2.0.0"], format: .xml, options: 0)
+            .write(to: laterPrevious.appendingPathComponent("Contents/Info.plist"))
+        try store.markHandoffHandled(later)
+        XCTAssertEqual(try store.pruneHistory(), 1, "A 2.x → 2.y point is still discarded")
+        XCTAssertFalse(exists(store, later))
+    }
     func testRolledBackCrossingAndEarlierBetaMarkerFollowTheirOwnRules() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
         let marked = try transaction(store, phase: .committed)

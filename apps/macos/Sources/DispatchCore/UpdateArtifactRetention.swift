@@ -41,8 +41,10 @@ extension NativeRecoveryStore {
         // Points marked by earlier 2.0 betas, which kept them in place.
         let legacy = tx.appendingPathComponent("pre-v2-until.json")
         let legacyExpiry = fm.fileExists(atPath: legacy.path) ? try JSONDecoder().decode(Date.self, from: Data(contentsOf: legacy)) : nil
-        guard legacyExpiry != nil || ((try? Self.build(of: target)) == journal.targetBuild &&
-              version(target)?.hasPrefix("2.") == true && previous?.hasPrefix("1.") == true) else { return false }
+        // No build match: a later 2.x install (e.g. a manual fix) before a retried move
+        // must not turn the crossing into an ordinary prune. A 2.x → 2.y point has a
+        // 2.x `previous.app`, so it is still discarded.
+        guard legacyExpiry != nil || (version(target)?.hasPrefix("2.") == true && previous?.hasPrefix("1.") == true) else { return false }
         let manifest = try fm.attributesOfItem(atPath: tx.appendingPathComponent("manifest.json").path)
         guard let committed = manifest[.modificationDate] as? Date else { throw ConfigurationError("Missing recovery commit time.") }
         let created = (try? fm.attributesOfItem(atPath: tx.path)[.creationDate] as? Date) ?? committed

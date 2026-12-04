@@ -539,8 +539,18 @@ mv "$RUNTIME.restore" "$RUNTIME"
 sha256sum "$RUNTIME"                     # must equal ${tx.previous.sha256}
 \`\`\`
 
-Leave \`$RECOVERY\` (the helper, journals and \`installation.json\`) and the
-systemd unit as they are.
+A later update that rolled back can have pointed the enrollment at another
+database. Make it name \`${db}\` again:
+
+\`\`\`sh
+grep -o '"database":"[^"]*"' "$RECOVERY/installation.json"   # must print "database":"${db}"
+python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["policy"]["database"] = sys.argv[2]; open(p, "w").write(json.dumps(d))' "$RECOVERY/installation.json" ${shell(db)}
+\`\`\`
+
+The second line is only needed when the first printed another name; that other
+database is the v2 one in use before this restore, so keep or drop it
+deliberately. Otherwise leave \`$RECOVERY\` (the helper, journals and
+\`installation.json\`) and the systemd unit as they are.
 
 ### 6. Carry uploaded files across (optional)
 
