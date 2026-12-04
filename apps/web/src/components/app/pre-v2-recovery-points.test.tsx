@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import {
   daysLeft,
+  shortItem,
   PreV2RecoveryPoints,
   type PreV2RecoveryPoint,
 } from "./pre-v2-recovery-points";
@@ -77,19 +78,19 @@ it("shows a kept backup as labelled facts, the days left, and how to go back", a
       .map((term) => [term.textContent, term.nextElementSibling?.textContent])
   );
   expect(Object.keys(facts)).toEqual(["From", "Size", "Taken", "Kept until"]);
-  expect(facts.From).toBe("1.8.2 → 2.0.0");
+  expect(facts.From).toBe("1.8.2");
   expect(within(point).getByText(kept.path!)).toBeTruthy();
   const restore = within(point).getByTestId("pre-v2-restore");
-  expect(restore.textContent).toContain("Go back to 1.8.2:");
   expect(restore.textContent).toContain(
-    "Everything done since the update is lost."
+    "To go back, open RESTORE.md in this folder."
   );
+  expect(restore.textContent).toContain("Work since the update is lost");
 });
 
 it("keeps what is not in the backup behind a disclosure", async () => {
   renderPoints([kept]);
   const trigger = await screen.findByRole("button", {
-    name: "Not in the backup (2)",
+    name: "What’s not included",
   });
   expect(screen.queryByText("Agent media")).toBeNull();
   fireEvent.click(trigger);
@@ -105,15 +106,16 @@ it("shows a missing backup's reason without a path, expiry or restore step", asy
       restoreGuide: null,
       sizeBytes: null,
       createdAt: null,
-      reason: "The update committed without a kept copy.",
+      reason: "The update committed without a kept copy (long detail).",
       notIncluded: [],
     },
   ]);
   const point = await screen.findByTestId("pre-v2-recovery-point");
   expect(within(point).getByText("Missing")).toBeTruthy();
   expect(
-    within(point).getByText("The update committed without a kept copy.")
+    within(point).getByText("No backup was kept for this update.")
   ).toBeTruthy();
+  expect(within(point).queryByText(/long detail/)).toBeNull();
   expect(
     within(point)
       .getAllByRole("term")
@@ -151,6 +153,15 @@ it("stacks one block per backup", async () => {
   expect(points).toHaveLength(2);
   expect(within(points[1]!).getByText("Not verified")).toBeTruthy();
   expect(
-    within(points[1]!).getByText("The integrity check has not finished yet.")
-  ).toBeTruthy();
+    within(points[1]!).queryByText("The integrity check has not finished yet.")
+  ).toBeNull();
+});
+
+it("shortens what is not included to a label", () => {
+  expect(shortItem("/home/me/.dispatch/cache (re-downloadable cache)")).toBe(
+    "/home/me/.dispatch/cache"
+  );
+  expect(
+    shortItem("Project repositories and worktrees outside the data folder")
+  ).toBe("Project repositories and worktrees");
 });

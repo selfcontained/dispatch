@@ -30,21 +30,18 @@ export type PreV2RecoveryPoint = {
 
 const STATUS: Record<
   PreV2RecoveryPoint["status"],
-  { label: string; tone: BadgeTone; reason: string }
+  { label: string; tone: BadgeTone }
 > = {
-  kept: { label: "Kept", tone: "success", reason: "text-foreground" },
-  unverified: {
-    label: "Not verified",
-    tone: "warning",
-    reason: "text-warning-ink",
-  },
-  missing: { label: "Missing", tone: "danger", reason: "text-danger" },
-  expired: {
-    label: "Expired",
-    tone: "neutral",
-    reason: "text-muted-foreground",
-  },
+  kept: { label: "Kept", tone: "success" },
+  unverified: { label: "Not verified", tone: "warning" },
+  missing: { label: "Missing", tone: "danger" },
+  expired: { label: "Expired", tone: "neutral" },
 };
+
+/** A short label for something the backup leaves out: no explanations. */
+export function shortItem(item: string): string {
+  return item.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+outside the .*$/, "");
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -86,14 +83,7 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
   const expired = point.status === "expired";
   const left = point.path && !expired ? daysLeft(point.expiresAt) : null;
   const facts: Fact[] = [
-    {
-      label: "From",
-      value:
-        point.previousVersion && point.targetVersion
-          ? `${point.previousVersion} → ${point.targetVersion}`
-          : "1.x → 2.x",
-      mono: true,
-    },
+    { label: "From", value: point.previousVersion ?? "1.x", mono: true },
   ];
   if (point.sizeBytes !== null)
     facts.push({ label: "Size", value: formatBytes(point.sizeBytes) });
@@ -136,6 +126,16 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
         ) : null}
       </div>
 
+      {point.status === "missing" ? (
+        <p className="flex items-start gap-2 text-body-sm text-danger">
+          <CircleAlert
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+          No backup was kept for this update.
+        </p>
+      ) : null}
+
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
         {facts.map((fact) => (
           <div key={fact.label} className="min-w-0">
@@ -154,16 +154,6 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
         ))}
       </dl>
 
-      {point.reason ? (
-        <p className={cn("flex items-start gap-2 text-body-sm", status.reason)}>
-          <CircleAlert
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0"
-          />
-          {point.reason}
-        </p>
-      ) : null}
-
       {point.path ? (
         <CommandBlock text={point.path} label="Copy folder path" />
       ) : null}
@@ -171,28 +161,21 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
       {point.restoreGuide && !expired ? (
         <div
           data-testid="pre-v2-restore"
-          className="flex items-start gap-2 text-body-sm"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-body-sm text-foreground"
         >
           <Undo2
             aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+            className="size-3.5 shrink-0 text-muted-foreground"
           />
-          <div className="min-w-0 space-y-0.5">
-            <p className="text-foreground">
-              <span className="font-medium">
-                Go back to {point.previousVersion ?? "1.x"}:
-              </span>{" "}
-              follow <code className="font-mono text-label-sm">RESTORE.md</code>{" "}
-              in this folder, or hand the folder to an agent.
-            </p>
-            <p className="flex items-start gap-1.5 text-warning-ink">
-              <TriangleAlert
-                aria-hidden="true"
-                className="mt-0.5 size-3.5 shrink-0"
-              />
-              Everything done since the update is lost.
-            </p>
-          </div>
+          <span>
+            To go back, open{" "}
+            <code className="font-mono text-label-sm">RESTORE.md</code> in this
+            folder.
+          </span>
+          <Badge tone="warning" size="sm">
+            <TriangleAlert aria-hidden="true" />
+            Work since the update is lost
+          </Badge>
         </div>
       ) : null}
 
@@ -203,12 +186,12 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
               aria-hidden="true"
               className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
             />
-            Not in the backup ({point.notIncluded.length})
+            What’s not included
           </CollapsibleTrigger>
           <CollapsibleContent>
             <ul className="mt-1.5 list-disc space-y-1 break-words pl-9 text-body-sm text-muted-foreground">
               {point.notIncluded.map((item) => (
-                <li key={item}>{item}</li>
+                <li key={item}>{shortItem(item)}</li>
               ))}
             </ul>
           </CollapsibleContent>
