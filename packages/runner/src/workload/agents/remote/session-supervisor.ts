@@ -592,20 +592,29 @@ export async function createSessionSupervisor(
    */
   async function authorizedDirectory(requested: string) {
     if (!isCheckoutPath(requested))
-      throw new Error("Invalid checkout directory.");
+      throw new RunnerCallError({
+        code: "invalid",
+        message: "Invalid checkout directory.",
+      });
     let dir: string;
     try {
       dir = (await asWorkload("realpath", ["-e", "--", requested])).replace(
         /\n$/,
         ""
       );
-      if (!isCheckoutPath(dir)) throw new Error("Invalid checkout directory.");
+      if (!isCheckoutPath(dir))
+        throw new RunnerCallError({
+          code: "invalid",
+          message: "Invalid checkout directory.",
+        });
       await asWorkload("test", ["-d", dir]);
       await asWorkload("test", ["-x", dir]);
     } catch {
-      throw new Error(
-        "The checkout directory is unavailable to the runner workload."
-      );
+      throw new RunnerCallError({
+        code: "invalid",
+        message:
+          "The checkout directory is unavailable to the runner workload.",
+      });
     }
     await checkedDirectory(dir);
     return dir;
