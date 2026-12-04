@@ -91,7 +91,7 @@
         "apps/server/test/launch-admission.test.ts",
         "apps/server/test/launch-model-scope.test.ts",
         "packages/runner/test/local-bindings.test.ts",
-        "apps/server/test/__snapshots__/acp-host-env.test.ts.snap",
+        "packages/runner/test/__snapshots__/acp-host-env.test.ts.snap",
         "apps/server/test/launch-env-listen-hosts.test.ts",
         "packages/runner-conformance/test/local-terminal-pty.test.ts",
         "packages/runner-conformance/test/local-bindings-database.test.ts",

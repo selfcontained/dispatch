@@ -1,4 +1,4 @@
-import {displayPath} from "@dispatch/runner-protocol/contract";
+import { displayPath } from "@dispatch/runner-protocol/contract";
 // App matching over project roots reported through the public host.
 import { realpath } from "node:fs/promises";
 import { resolveTilde } from "../../src/shared/lib/resolve-tilde.js";
@@ -23,7 +23,10 @@ export async function matchingProjects(
   const observation = await runnerDirectory(testCheckoutRunners())
     .for(controllerPlacement())
     .call("path.resolve", { path: directory, projectRoot: true });
-  const root = observation.projectRoot === null ? directory : displayPath(observation.projectRoot);
+  const root =
+    observation.projectRoot === null
+      ? directory
+      : displayPath(observation.projectRoot);
   return matchProjectIdentity(directory, root, projects, (root) =>
     realpath(root).catch(() => null)
   );
