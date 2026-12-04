@@ -1,4 +1,4 @@
-/** Runner-owned session events. Unwired until the event protocol switch. */
+/** Runner-owned session events. */
 import {
   array,
   boolean,
@@ -173,6 +173,7 @@ export const sessionEvent = union(
   object({
     type: literal("message_chunk"),
     stream: literal("assistant", "thought"),
+    messageId: optional(string),
     part: contentPart,
   }),
   object({

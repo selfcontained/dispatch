@@ -40,10 +40,11 @@ beforeEach(async () => {
   await pool.query("DELETE FROM agent_stream_events");
 });
 
-const chunk = (text: string): DriverEvent => ({
+const chunk = (text: string, messageId?: string): DriverEvent => ({
   agentId: A,
   type: "message_chunk",
   stream: "assistant",
+  messageId,
   part: { type: "text", text },
 });
 
@@ -158,6 +159,57 @@ describe("StreamRecorder", () => {
     const rows = (await store.list(A, 10)).filter((r) => r.kind !== "turn");
     expect(rows).toHaveLength(1);
     expect(rows[0].payload).toEqual({ text: "Hello", streaming: false });
+  });
+
+  it.each(["assistant", "thought"] as const)(
+    "starts a separate %s row when the message id changes without a tool call",
+    async (stream) => {
+      const rec = new StreamRecorder(store);
+      const emit = (text: string, messageId?: string) =>
+        rec.handle({
+          agentId: A,
+          type: "message_chunk",
+          stream,
+          messageId,
+          part: { type: "text", text },
+        });
+      await emit("Reply ", "commentary");
+      await emit("DONE", "commentary");
+      await emit(".");
+      await emit("DONE", "final");
+      await emit("!", "final");
+      await rec.handle({ agentId: A, type: "turn", state: "settled" });
+      const rows = (await store.list(A, 10)).reverse();
+      expect(rows.map((r) => [r.kind, r.payload.text])).toEqual([
+        [stream, "Reply DONE."],
+        [stream, "DONE!"],
+      ]);
+      if (stream === "assistant")
+        expect(rows.map((r) => r.payload.streaming)).toEqual([false, false]);
+    }
+  );
+
+  it("adopts the first available message id without splitting preceding anonymous chunks", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle(chunk("anonymous "));
+    await rec.handle(chunk("first", "first"));
+    await rec.handle(chunk("second", "second"));
+    await rec.flush(A);
+    expect(
+      (await store.list(A, 10)).reverse().map((r) => r.payload.text)
+    ).toEqual(["anonymous first", "second"]);
+  });
+
+  it("accepts a new message after the preceding message was truncated", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle(chunk("start", "first"));
+    await rec.handle(chunk("x".repeat(TEXT_MAX_BYTES), "first"));
+    await rec.handle(chunk("fresh", "second"));
+    await rec.handle({ agentId: A, type: "turn", state: "settled" });
+    const rows = (await store.list(A, 10)).reverse();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].payload.truncated).toBe(true);
+    expect(rows[1].payload).toEqual({ text: "fresh", streaming: false });
   });
 
   it("starts a new assistant row after a tool call interrupts the text", async () => {
