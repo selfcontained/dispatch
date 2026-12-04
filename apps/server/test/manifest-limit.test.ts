@@ -1,3 +1,6 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+import { handleMcpRequest } from "../src/shared/mcp/server.js";
 import type { Runner, CallName } from "@dispatch/runner-protocol/contract";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -83,4 +86,38 @@ it("reports an oversized manifest to repo-tool discovery and archive-hook resolu
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("sends the named size diagnostic when MCP catalog setup fails after hijack", async () => {
+  const message =
+    ".dispatch/tools.json exceeds the 256 KiB manifest limit (262144 bytes).";
+  const writeHead = vi.fn(),
+    end = vi.fn();
+  await handleMcpRequest(
+    {} as IncomingMessage,
+    { writeHead, end } as unknown as ServerResponse,
+    { jsonrpc: "2.0", id: 42, method: "initialize" },
+    {
+      agent: {
+        id: "agt_manifest_limit",
+        name: "Fixture",
+        cwd: "/fixture",
+        parentAgentId: null,
+        baseBranch: "main",
+      } as never,
+      repoRoot: "/fixture",
+      worktreeRoot: null,
+      discoverRepoTools: async () => {
+        throw new RunnerCallError({ code: "too_large", message });
+      },
+    }
+  );
+  expect(writeHead).toHaveBeenCalledWith(413, {
+    "content-type": "application/json",
+  });
+  expect(JSON.parse(end.mock.calls[0]![0])).toEqual({
+    jsonrpc: "2.0",
+    id: 42,
+    error: { code: -32000, message, data: { code: "too_large" } },
+  });
 });
