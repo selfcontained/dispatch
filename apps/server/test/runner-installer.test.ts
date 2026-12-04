@@ -12,10 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  issueAuthority,
-  publicKeyPin,
-} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
+import { caPem, pin } from "./fixtures/runner-installer-ca.js";
 import { RunnerRequestError } from "@dispatch/runner-host";
 import {
   registerRunnerInstaller,
@@ -27,8 +24,6 @@ const revision = "2c8f997d5349";
 const version = "1.7.28";
 const sha = (data: Buffer | string) =>
   createHash("sha256").update(data).digest("hex");
-const { cert: caPem } = issueAuthority("Dispatch runner CA test");
-const pin = publicKeyPin(caPem);
 const listenerOrigin = "https://192.168.1.246:62699";
 const webOrigin = "http://192.168.1.246:51838";
 const pinned = runnerInstallCommand({ origin: listenerOrigin, pin });

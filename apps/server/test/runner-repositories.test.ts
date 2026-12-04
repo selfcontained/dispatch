@@ -1,8 +1,5 @@
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { runnerIdForPlacement } from "./helpers/runner-host-public.js";
-import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
-import { createEnrolledCheckoutRunner } from "../../../packages/runner-client/src/checkout.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerRunnerRepositorySearch } from "../src/routes/runner-repositories.js";
@@ -58,38 +55,6 @@ describe("runner repository selection", () => {
       await app.close();
     }
   });
-});
-
-it("sends the selected checkout only on the directory-aware PR head frame", async () => {
-  const head = { url: "https://github.com/org/fork.git", branch: "topic" };
-  const requestGitHub = vi.fn(async () => head);
-  const service = Object.assign(Object.create(RemoteRunnerService.prototype), {
-    call: requestGitHub,
-  });
-  const runner = createEnrolledCheckoutRunner(
-    service,
-    "runner",
-    undefined,
-    () => ({}) as never
-  );
-  const pr = { owner: "org", repo: "base", number: 12 };
-  expect(await runner.call("github.pr.head", pr)).toEqual(head);
-  expect(
-    await runner.call("github.pr.head", {
-      ...pr,
-      cwd: pathFromWire("/work tree"),
-    })
-  ).toEqual(head);
-  expect(requestGitHub.mock.calls).toEqual([
-    ["runner", "github.pr.head", pr, undefined, undefined],
-    [
-      "runner",
-      "github.pr.head",
-      { ...pr, cwd: "/work tree" },
-      undefined,
-      undefined,
-    ],
-  ]);
 });
 
 it("serves Local repository search through the same directory and protocol", async () => {

@@ -8,14 +8,12 @@ import {
   pathFromWire,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
-import {
-  placementForRunner,
-  controllerPlacement,
-} from "./helpers/runner-host-public.js";
-import * as gitContext from "../../../packages/runner/src/workload/shared/git/git-context.js";
-import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { type RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
+import { placementForRunner } from "../../runner-host/src/runners/placement.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
+import * as gitContext from "../../runner/src/workload/shared/git/git-context.js";
+import { inferRepositoryUrl } from "../../runner/src/workload/agents/checkout-worker.js";
 
 it("selects a workspace through the runner with main's directory, Git, and error semantics", async () => {
   const root = await realpath(
