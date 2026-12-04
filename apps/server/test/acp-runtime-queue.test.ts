@@ -87,6 +87,7 @@ async function fastFailingHost(
   let seq = 0;
   const event = (e: unknown): HostMessage =>
     ({
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
@@ -107,6 +108,13 @@ async function fastFailingHost(
             if (socket.destroyed) return;
             socket.write(
               encodeMessage({
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                commands: [],
+                settings: [],
                 type: "welcome",
                 agentId,
                 engine: "claude",
@@ -126,6 +134,7 @@ async function fastFailingHost(
           socket.write(
             [
               event({
+                origin: "prompt",
                 type: "turn",
                 agentId,
                 state: "started",
@@ -288,6 +297,7 @@ describe("AcpRuntime prompt queue", () => {
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -304,6 +314,13 @@ describe("AcpRuntime prompt queue", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -319,6 +336,7 @@ describe("AcpRuntime prompt queue", () => {
               // The engine's own turn opened just before the prompt arrived.
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -330,6 +348,7 @@ describe("AcpRuntime prompt queue", () => {
             } else {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -394,6 +413,7 @@ describe("AcpRuntime user post priority", () => {
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -410,6 +430,13 @@ describe("AcpRuntime user post priority", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -425,6 +452,7 @@ describe("AcpRuntime user post priority", () => {
             if (prompts.length > 1) {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
                   agentId,
                   state: "started",
@@ -466,6 +494,7 @@ describe("AcpRuntime user post priority", () => {
     // The engine's own turn wins the race: the nudge goes back ahead of one.
     write(
       event({
+        origin: "prompt",
         type: "turn",
         agentId,
         state: "started",
@@ -509,10 +538,12 @@ describe("AcpRuntime legacy host replay", () => {
     const hellos: number[] = [];
     const entries: HostMessage[] = [
       {
+        v: 1,
         type: "event",
         seq: 1,
         at: new Date().toISOString(),
         event: {
+          origin: "prompt",
           type: "turn",
           agentId,
           state: "started",
@@ -520,6 +551,7 @@ describe("AcpRuntime legacy host replay", () => {
         },
       },
       {
+        v: 1,
         type: "event",
         seq: 2,
         at: new Date().toISOString(),
@@ -538,6 +570,12 @@ describe("AcpRuntime legacy host replay", () => {
           hellos.push(message.fromSeq);
           socket.write(
             encodeMessage({
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -634,6 +672,7 @@ async function heldTurnHost(
   let live: net.Socket | null = null;
   const event = (e: unknown): HostMessage =>
     ({
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
@@ -647,6 +686,13 @@ async function heldTurnHost(
         if (message.type === "hello") {
           socket.write(
             encodeMessage({
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
               agentId,
               engine: "claude",
@@ -717,6 +763,7 @@ async function heldTurnHost(
           socket.write(
             encodeMessage(
               event({
+                origin: "prompt",
                 type: "turn",
                 agentId,
                 state: "started",
@@ -753,6 +800,7 @@ async function heldTurnHost(
       live?.write(
         encodeMessage(
           event({
+            origin: "prompt",
             type: "turn",
             agentId,
             state: "started",

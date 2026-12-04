@@ -1,3 +1,4 @@
+import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
@@ -16,6 +17,7 @@ import {
   appendFileSync,
   existsSync,
   rmSync,
+  unlinkSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -114,7 +116,16 @@ class Journal {
     let firstLine = "";
     let embeddedId = "";
     if (existsSync(file)) {
-      const lines = readFileSync(file, "utf8").split("\n");
+      const rawLines = readFileSync(file, "utf8").split("\n");
+      const first = rawLines.find((line) => line.trim());
+      let current = !first;
+      try {
+        current = !first || JSON.parse(first).v === SESSION_EVENTS_VERSION;
+      } catch {
+        current = false;
+      }
+      if (!current) unlinkSync(file);
+      const lines = current ? rawLines : [];
       for (const line of lines) {
         if (!line.trim()) continue;
         try {
@@ -156,6 +167,7 @@ class Journal {
   append(event: DriverEvent): JournalEntry {
     this.seq += 1;
     const entry: JournalEntry = {
+      v: SESSION_EVENTS_VERSION,
       seq: this.seq,
       at: new Date().toISOString(),
       event,
@@ -294,8 +306,8 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
 
   driver.onEvent((event) => {
     const entry = journal.append(
-      event.type === "config"
-        ? { ...event, catalogSource: bins.adapter ? "override" : "engine" }
+      event.type === "settings"
+        ? { ...event, source: bins.adapter ? "override" : "engine" }
         : event
     );
     if (event.type === "turn") {
@@ -395,6 +407,14 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     if (socket !== client || shuttingDown) return;
     switch (message.type) {
       case "hello": {
+        if (message.events.version !== SESSION_EVENTS_VERSION) {
+          send(socket, {
+            type: "error",
+            message: "Unsupported session events version",
+          });
+          socket.end();
+          return;
+        }
         greeted.add(socket);
         send(socket, {
           type: "welcome",
@@ -417,7 +437,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
           journalSeq: journal.lastSeq,
           journalId: journal.id,
           commands: driver.getCommands(agentId) ?? [],
-          configOptions: driver.getConfigOptions(agentId) ?? [],
+          settings: driver.getConfigOptions(agentId) ?? [],
           permissions: driver.getPermissions(agentId),
         });
         const fromSeq =
@@ -625,7 +645,11 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
             message.configId,
             message.value
           );
-          send(socket, { type: "config_set", id: message.id, options });
+          send(socket, {
+            type: "config_set",
+            id: message.id,
+            settings: options,
+          });
         } catch (err) {
           send(socket, {
             type: "error",
@@ -733,9 +757,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
     // Other engines keep their own setting if they refuse the saved model.
     if (launch.model && launch.engine !== "opencode") {
       const options = driver.getConfigOptions(agentId) ?? [];
-      const option = options.find(
-        (o) => o.id === "model" || o.category === "model"
-      );
+      const option = options.find((o) => o.role === "model");
       if (!option) {
         logger.warn(
           { agentId, model: launch.model },
@@ -796,7 +818,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       journalSeq: journal.lastSeq,
       journalId: journal.id,
       commands: driver.getCommands(agentId) ?? [],
-      configOptions: driver.getConfigOptions(agentId) ?? [],
+      settings: driver.getConfigOptions(agentId) ?? [],
       permissions: driver.getPermissions(agentId),
     });
   } catch (err) {

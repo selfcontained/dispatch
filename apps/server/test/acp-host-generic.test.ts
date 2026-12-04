@@ -124,7 +124,12 @@ describe("generic agent host", () => {
     await once(socket, "connect");
     try {
       socket.write(
-        encodeMessage({ type: "hello", fromSeq: 0, replayComplete: true })
+        encodeMessage({
+          events: { version: 1 },
+          type: "hello",
+          fromSeq: 0,
+          replayComplete: true,
+        })
       );
       await until(() => frames.some((f) => f.type === "replay_complete"));
       const welcome = decodeHostFrame(frames[0]!);
@@ -342,6 +347,7 @@ describe("the host's import closure", () => {
       "../../../packages/runner/src/host/prompt-images.ts",
       "../../../packages/runner/src/host/types.ts",
       "../../../packages/runner/src/session-events/adapters.generated.ts",
+      "../../../packages/runner/src/session-events/normalize.ts",
     ]);
   });
 });

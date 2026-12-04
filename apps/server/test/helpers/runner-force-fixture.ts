@@ -183,6 +183,7 @@ export async function forceWorld(pool: Pool) {
       attachFails: false,
       append(event) {
         const entry = {
+          v: 1,
           seq: created.journal.length + 1,
           at: new Date().toISOString(),
           event: { agentId: id, ...event },
@@ -198,6 +199,7 @@ export async function forceWorld(pool: Pool) {
           ...(source && { source }),
         };
         created.append({
+          origin: "prompt",
           type: "turn",
           state: "started",
           text,
@@ -226,7 +228,11 @@ export async function forceWorld(pool: Pool) {
       for (const message of decode(chunk)) {
         if (message.type === "hello") {
           send({
+            session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+            settings: [],
             type: "welcome",
+            sessionProtocolVersion: 2,
+            replayCompleteSupported: true,
             agentId: h.id,
             engine: "claude",
             sessionId: h.sessionId,

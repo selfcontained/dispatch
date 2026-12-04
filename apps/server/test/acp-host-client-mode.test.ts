@@ -1,14 +1,5 @@
 import { isPromptSource } from "../src/agents/acp/prompt-source.js";
-/**
- * The host client's mode is negotiated from what the host advertises, never
- * from placement. Fixture hosts on real Unix sockets speak the two feature
- * sets: origin/main and v1.7.28 hosts (no `replay_complete`, receipts,
- * quiesce lease or build identity; every connection evicts the previous one)
- * and this branch's hosts (advertise `replayCompleteSupported`). Hosts built
- * from this branch before that flag existed send `replay_complete` without
- * advertising it, and are told apart from main-era hosts by the welcome
- * fields only this branch's hosts send.
- */
+/** Strict host handshake, replay, reconnect and caller-source boundaries. Older hosts are replaced by the runner. */
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -47,6 +38,7 @@ function welcome(
   branchFields: BranchFields = {}
 ): HostMessage {
   return {
+    session: { eventsVersion: 1, adapter: null, engineProtocol: null },
     type: "welcome",
     agentId,
     engine: "claude",
@@ -73,7 +65,7 @@ function welcome(
     journalSeq: journal.seq,
     journalId: journal.id,
     commands: [],
-    configOptions: [],
+    settings: [],
     permissions: [],
   } as HostMessage;
 }
@@ -97,10 +89,11 @@ async function fixtureHost(
   const entries: HostMessage[] = [];
   const event = (seq: number): HostMessage =>
     ({
+      v: 1,
       type: "event",
       seq,
       at: new Date(0).toISOString(),
-      event: { type: "update", agentId, update: { seq } },
+      event: { agentId, type: "session_info" },
     }) as unknown as HostMessage;
   for (let i = 0; i < (options.seq ?? 0); i++)
     entries.push(event(++journal.seq));
@@ -232,56 +225,6 @@ async function until(condition: () => boolean, ms = 3_000) {
 }
 
 describe("host client mode, negotiated from the host", () => {
-  for (const remote of [true, false]) {
-    it(`a main-era host becomes ready once the replay reaches the welcome's journalSeq (remote: ${remote})`, async () => {
-      const host = await fixtureHost("main", { seq: 3 });
-      const c = client(dial(host.socketPath), undefined, {});
-      const w = await c.host.connect(2_000, undefined, true);
-      expect(w.replayCompleteSupported).toBeUndefined();
-      expect(c.events).toEqual([1, 2, 3]);
-      // Not ready while the replay was being applied; ready after its last entry.
-      expect(c.seen).toEqual([
-        [1, false],
-        [2, false],
-        [3, false],
-      ]);
-      expect(c.host.isReady()).toBe(true);
-      expect(c.onReady).toHaveBeenCalledTimes(1);
-      // The client asked for the marker; the host ignored the field.
-      expect(host.stats.hellos[0]).toMatchObject({ replayComplete: true });
-
-      // Drive: a prompt is accepted; a live event is applied.
-      await expect(c.host.prompt("p1", "hello")).resolves.toBe("accepted");
-      host.append();
-      await until(() => c.events.length === 4);
-      expect(host.stats.prompts).toEqual(["hello"]);
-      expect(await c.host.promptReceipt("p1")).toBe("unsupported");
-      expect(await c.host.quiesce()).toBeNull();
-    });
-  }
-
-  it("a main-era host with nothing to replay is ready at its welcome", async () => {
-    const host = await fixtureHost("main", { seq: 3 });
-    const c = client(dial(host.socketPath), { seq: 3, journalId: "journal-1" });
-    await c.host.connect(2_000, undefined, true);
-    expect(c.events).toEqual([]);
-    expect(c.host.isReady()).toBe(true);
-  });
-
-  it("a main-era host replays from 0 after a journal change and is ready after the full replay", async () => {
-    const host = await fixtureHost("main", {
-      seq: 2,
-      journalId: "journal-new",
-    });
-    const c = client(dial(host.socketPath), {
-      seq: 5,
-      journalId: "journal-old",
-    });
-    await c.host.connect(2_000, undefined, true);
-    expect(c.events).toEqual([1, 2]);
-    expect(c.host.isReady()).toBe(true);
-  });
-
   it("a current host is ready only after replay_complete, even with the replay applied", async () => {
     const host = await fixtureHost("current", { seq: 3, markerDelayMs: 150 });
     const c = client(dial(host.socketPath));
@@ -305,48 +248,9 @@ describe("host client mode, negotiated from the host", () => {
 
   // Hosts started by earlier builds of this branch, e.g. those still running
   // on an enrolled runner when this build attaches them after an update.
-  it.each([
-    [
-      "host identity, receipts and quiesce",
-      {
-        hostInstanceId: "instance",
-        hostBuild: { version: "0.0.0", revision: null },
-        promptReceiptSupported: true,
-        quiesceSupported: true,
-      },
-    ],
-    [
-      "host identity only",
-      {
-        hostInstanceId: "instance",
-        hostBuild: { version: "0.0.0", revision: null },
-      },
-    ],
-    ["prompt receipts only", { promptReceiptSupported: true }],
-  ] as const)(
-    "an earlier branch host without the flag (%s) still waits for replay_complete",
-    async (_case, branchFields) => {
-      for (const remote of [true, false]) {
-        const host = await fixtureHost("branch", {
-          seq: 0,
-          markerDelayMs: 150,
-          branchFields,
-        });
-        const c = client(dial(host.socketPath), undefined, {});
-        const w = await c.host.connect(2_000);
-        expect(w.replayCompleteSupported).toBeUndefined();
-        // Nothing to replay, but the host speaks the marker: not ready yet.
-        expect(c.host.isReady()).toBe(false);
-        expect(c.onReady).not.toHaveBeenCalled();
-        await c.host.connect(2_000, undefined, true);
-        expect(c.host.isReady()).toBe(true);
-        expect(c.onReady).toHaveBeenCalledTimes(1);
-      }
-    }
-  );
 
   it("opens one connection per attach and never probes: reconnects replace, never overlap", async () => {
-    const host = await fixtureHost("main", { seq: 1 });
+    const host = await fixtureHost("current", { seq: 1 });
     const c = client(dial(host.socketPath));
     await c.host.connect(2_000, undefined, true);
     for (let i = 0; i < 2; i++) {
@@ -370,8 +274,10 @@ function memoryHost(prompts: string[]): Duplex {
   const decode = ndjsonDecoder<ClientMessage>();
   toHost.on("data", (chunk) => {
     for (const message of decode(chunk)) {
-      if (message.type === "hello")
-        toClient.write(encodeMessage(welcome("main", { id: "j", seq: 0 })));
+      if (message.type === "hello") {
+        toClient.write(encodeMessage(welcome("current", { id: "j", seq: 0 })));
+        toClient.write(encodeMessage({ type: "replay_complete" }));
+      }
       if (message.type === "prompt") {
         prompts.push(message.text);
         toClient.write(
@@ -435,63 +341,6 @@ describe("reconnect while the runner is unavailable", () => {
   });
 });
 
-describe("byte-pinned main-era host adoption", () => {
-  it("adopts replay, drives a prompt receipt and consumes a live ACP update", async () => {
-    const bytes = JSON.parse(
-      readFileSync(
-        new URL("./fixtures/acp-main-wire.json", import.meta.url),
-        "utf8"
-      )
-    );
-    const incoming = new PassThrough();
-    const outgoing = new PassThrough();
-    const stream = Duplex.from({ readable: incoming, writable: outgoing });
-    const commands: ClientMessage[] = [];
-    const decode = ndjsonDecoder<ClientMessage>();
-    outgoing.on("data", (chunk) => {
-      for (const message of decode(chunk)) {
-        commands.push(message);
-        if (message.type === "hello")
-          incoming.write(bytes.welcome + bytes.replay);
-        if (message.type === "prompt")
-          incoming.write(bytes.receipt + bytes.update);
-      }
-    });
-    const entries: unknown[] = [];
-    // Preserve cursor updates performed by the ordinary helper.
-    const other = new HostClient({
-      validSource: isPromptSource,
-      agentId,
-      logger,
-      openSocket: async () => stream,
-      fromSeq: () => 0,
-      journalId: () => null,
-      onEvent: (entry) => entries.push(entry),
-      onWelcome: () => {},
-      onGone: () => {},
-    });
-    cleanups.push(() => other.close());
-    const welcome = await other.connect(2_000, undefined, true);
-    expect(welcome).toMatchObject({ sessionId: "main-session", journalSeq: 1 });
-    expect(other.isReady()).toBe(true);
-    const journalEntry = (raw: string) => {
-      const { type: _, journalId: __, ...entry } = JSON.parse(raw);
-      return entry;
-    };
-    expect(entries).toEqual([journalEntry(bytes.replay)]);
-    await expect(
-      other.prompt("main-prompt", "drive retained host")
-    ).resolves.toBe("accepted");
-    await until(() => entries.length === 2);
-    expect(entries[1]).toEqual(journalEntry(bytes.update));
-    expect(commands.map((command) => command.type)).toEqual([
-      "hello",
-      "prompt",
-    ]);
-    expect(await other.promptReceipt("main-prompt")).toBe("unsupported");
-  });
-});
-
 describe("host client prompt source boundary", () => {
   for (const valid of [false, true]) {
     it(`${valid ? "keeps" : "drops"} source metadata in both welcome and replay`, async () => {
@@ -509,16 +358,18 @@ describe("host client prompt source boundary", () => {
           if (message.type !== "hello") continue;
           incoming.write(
             JSON.stringify({
-              ...welcome("main", { id: "source-journal", seq: 1 }),
+              ...welcome("current", { id: "source-journal", seq: 1 }),
               turn: { seq: 1, startedAt: "2026-01-01T00:00:00.000Z", source },
             }) + "\n"
           );
           incoming.write(
             JSON.stringify({
+              v: 1,
               type: "event",
               seq: 1,
               at: "2026-01-01T00:00:00.000Z",
               event: {
+                origin: "prompt",
                 type: "turn",
                 state: "started",
                 agentId,
@@ -527,6 +378,7 @@ describe("host client prompt source boundary", () => {
               },
             }) + "\n"
           );
+          incoming.write(JSON.stringify({ type: "replay_complete" }) + "\n");
         }
       });
       const c = client(async () => stream, undefined, {

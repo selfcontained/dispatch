@@ -287,7 +287,16 @@ export async function updateWorld(
               if (message.type !== "hello" || hosts.reply === "socket")
                 continue;
               const welcome = {
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                commands: [],
+                settings: [],
                 type: "welcome",
+                sessionProtocolVersion: 2,
+                replayCompleteSupported: true,
                 agentId: AGENT,
                 engine: "claude",
                 sessionId: "session",

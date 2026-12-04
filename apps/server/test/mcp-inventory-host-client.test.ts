@@ -18,6 +18,9 @@ function fixture(supported = true) {
     onGone: vi.fn(),
   });
   const welcome = {
+    session: { eventsVersion: 1, adapter: null, engineProtocol: null },
+    commands: [],
+    settings: [],
     type: "welcome",
     agentId: "a",
     sessionId: "s",

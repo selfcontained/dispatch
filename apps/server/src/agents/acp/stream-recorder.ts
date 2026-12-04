@@ -1,11 +1,12 @@
+import type {
+  TokenUsage,
+  SessionEvent,
+  ToolContent,
+} from "@dispatch/runner-protocol/contract";
 import path from "node:path";
 import { AUTHENTICATION_REQUIRED } from "@dispatch/shared";
 
-import type {
-  DriverEvent,
-  DriverUpdate,
-  DriverUsage,
-} from "@dispatch/runner-protocol/host";
+import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import { systemPromptSource, type PromptSource } from "./prompt-source.js";
 import type {
   CompactionPayload,
@@ -34,6 +35,7 @@ const TERMINAL_OUTPUT_MAX_BYTES = 32 * 1024;
 const STATUS_MAX_BYTES = 8 * 1024;
 const PLAN_ENTRY_MAX_BYTES = 4 * 1024;
 const PLAN_MAX_ENTRIES = 200;
+const COMPACTION_ID_MAX_CHARS = 256;
 const TITLE_MAX_CHARS = 1024;
 const LOCATIONS_MAX = 200;
 /**
@@ -51,7 +53,7 @@ const LOCATIONS_MAX = 200;
 const RETRYABLE_ERROR_KINDS = new Set([
   "server_error",
   "overloaded",
-  "rate_limit",
+  "rate_limited",
   "unknown",
   "no_result",
   "transport_lost",
@@ -74,33 +76,6 @@ export function isDeliberateCut(error: string | null | undefined): boolean {
 }
 export const FLUSH_INTERVAL_MS = 100;
 
-/**
- * The engine's ACP server sends tool calls without a `kind`; the title is
- * the tool name, which is enough to pick the icon and color the Chat row gets.
- */
-export function inferToolKind(
-  kind: string | null | undefined,
-  title: string
-): string {
-  // The engine sends "other" explicitly, which says nothing; treat it as missing.
-  if (kind && kind !== "other") return kind;
-  const name = title.toLowerCase();
-  if (/^mcp__/.test(name)) return "other";
-  if (/bash|shell|pwsh|exec|terminal|command/.test(name)) return "execute";
-  if (/edit|write|str_replace|patch|create_file/.test(name)) return "edit";
-  if (/^read|read_file|cat\b|view/.test(name)) return "read";
-  if (/grep|glob|search|find|list|^ls\b/.test(name)) return "search";
-  if (/fetch|web|http|browse/.test(name)) return "fetch";
-  if (/think|plan|todo/.test(name)) return "think";
-  return "other";
-}
-
-function textOf(content: { type: string; text?: string } | undefined): string {
-  return content && content.type === "text" && typeof content.text === "string"
-    ? content.text
-    : "";
-}
-
 export function boundOutput(
   text: string,
   maxBytes: number
@@ -120,83 +95,6 @@ function boundTitle(title: string): string {
   return title.length > TITLE_MAX_CHARS
     ? `${title.slice(0, TITLE_MAX_CHARS)}…`
     : title;
-}
-
-/*
- * Notices and compaction updates are UNSTABLE in the Agent Client Protocol:
- * their shape may change or they may go away. Read them as untyped JSON,
- * keep only what matches the shape known today, and drop the rest.
- */
-type Untyped = Record<string, unknown>;
-
-const COMPACTION_ID_MAX_CHARS = 256;
-const COMPACTION_STATUSES = new Set<string>([
-  "in_progress",
-  "completed",
-  "failed",
-  "cancelled",
-]);
-
-function stringField(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-export function noticePayloadOf(update: Untyped): NoticePayload | null {
-  const title = stringField(update.title);
-  if (!title) return null;
-  const severity =
-    update.severity === "warning" || update.severity === "error"
-      ? update.severity
-      : "info";
-  const description = stringField(update.description);
-  return {
-    severity,
-    title: boundTitle(title),
-    ...(description
-      ? { description: boundOutput(description, STATUS_MAX_BYTES).text }
-      : {}),
-  };
-}
-
-function compactionIdOf(update: Untyped): string | null {
-  const id = stringField(update.compactionId);
-  return id ? id.slice(0, COMPACTION_ID_MAX_CHARS) : null;
-}
-
-/** The text of a summary's content blocks; anything but text is skipped. */
-function summaryTextOf(blocks: unknown): string {
-  if (!Array.isArray(blocks)) return "";
-  return blocks
-    .map((b) => textOf(b as { type: string; text?: string } | undefined))
-    .join("");
-}
-
-/** A `compaction_update` over what is stored: summary and error are patches. */
-export function compactionPayloadOf(
-  update: Untyped,
-  prev: Partial<CompactionPayload>
-): CompactionPayload {
-  const status =
-    typeof update.status === "string" && COMPACTION_STATUSES.has(update.status)
-      ? (update.status as CompactionPayload["status"])
-      : (prev.status ?? "in_progress");
-  let summary = prev.summary ?? "";
-  let truncated = prev.truncated === true;
-  if ("summary" in update) {
-    const bounded = boundOutput(summaryTextOf(update.summary), TEXT_MAX_BYTES);
-    summary = bounded.text;
-    truncated = bounded.truncated;
-  }
-  const error =
-    "error" in update ? stringField(update.error) || undefined : prev.error;
-  return {
-    status,
-    summary,
-    ...(error && status === "failed"
-      ? { error: boundOutput(error, STATUS_MAX_BYTES).text }
-      : {}),
-    ...(truncated ? { truncated: true } : {}),
-  };
 }
 
 /**
@@ -219,15 +117,9 @@ export function boundInput(input: unknown): unknown {
   };
 }
 
-function parentToolCallIdOf(meta: unknown): string | null {
-  if (typeof meta !== "object" || meta === null) return null;
-  const claude = (meta as { claudeCode?: unknown }).claudeCode;
-  if (typeof claude !== "object" || claude === null) return null;
-  const parent = (claude as { parentToolUseId?: unknown }).parentToolUseId;
-  return typeof parent === "string" && parent ? parent : null;
-}
-
-function projectToolContent(content: readonly unknown[] | null | undefined): {
+function projectToolContent(
+  content: readonly ToolContent[] | null | undefined
+): {
   diff: ToolPayload["diff"];
   terminalOutput: string | null;
   truncated: boolean;
@@ -235,17 +127,11 @@ function projectToolContent(content: readonly unknown[] | null | undefined): {
   let diff: ToolPayload["diff"] = null;
   let terminalOutput: string | null = null;
   for (const item of content ?? []) {
-    const c = item as {
-      type: string;
-      path?: string;
-      oldText?: string | null;
-      newText?: string;
-      content?: { type: string; text?: string };
-    };
-    if (c.type === "diff" && c.path && typeof c.newText === "string") {
-      diff = { path: c.path, oldText: c.oldText ?? null, newText: c.newText };
-    } else if (c.type === "content" && c.content?.type === "text") {
-      terminalOutput = (terminalOutput ?? "") + (c.content.text ?? "");
+    const c = item;
+    if (c.type === "diff" && c.path) {
+      diff = { path: c.path, oldText: c.oldText, newText: c.newText };
+    } else if (c.type === "text") {
+      terminalOutput = (terminalOutput ?? "") + c.text;
     }
   }
   let truncated = false;
@@ -322,7 +208,7 @@ export type TurnBlocks = {
 };
 
 /** A prompt response's usage as the turn row keeps it. */
-function turnTokens(usage: DriverUsage): NonNullable<TurnPayload["tokens"]> {
+function turnTokens(usage: TokenUsage): NonNullable<TurnPayload["tokens"]> {
   const count = (value: number | null | undefined) =>
     typeof value === "number" && Number.isFinite(value) && value > 0
       ? Math.round(value)
@@ -455,6 +341,21 @@ export class StreamRecorder {
   async handle(event: DriverEvent): Promise<void> {
     await this.ensureLoaded(event.agentId);
     switch (event.type) {
+      case "message_chunk":
+      case "tool_call":
+      case "tool_call_update":
+      case "plan":
+      case "compaction":
+      case "compaction_summary_chunk":
+      case "notice":
+      case "context_usage":
+        return this.handleOutput(event.agentId, event);
+      case "settings":
+      case "commands":
+      case "session_info":
+      case "permissions":
+        return;
+
       case "steered": {
         await this.turnBlocks?.steering?.(event);
         const open = this.openTurn.get(event.agentId);
@@ -530,8 +431,7 @@ export class StreamRecorder {
         open.payload = next;
         return;
       }
-      case "update":
-        return this.handleUpdate(event.agentId, event.update);
+
       case "turn": {
         if (event.state === "started") {
           // A text tail that arrived after the previous prompt settled opened
@@ -547,7 +447,10 @@ export class StreamRecorder {
           }
           // Normal delivery supplies the source explicitly. If an event lacks
           // it, record an internal turn without interpreting its prompt text.
-          let prompt = event.source ?? systemPromptSource(event.text);
+          let prompt: PromptSource =
+            event.origin === "engine"
+              ? { source: "engine", text: event.text }
+              : (event.source ?? systemPromptSource(event.text));
           if (prompt.source === "engine" && !prompt.after) {
             // Preserve the preceding block as source context. The service
             // gives every newly opened turn its own home-root destination.
@@ -635,6 +538,10 @@ export class StreamRecorder {
           `the agent exited with ${how}${detail}`
         );
         return;
+      }
+      default: {
+        const exhaustive: never = event;
+        return exhaustive;
       }
     }
   }
@@ -728,24 +635,39 @@ export class StreamRecorder {
     });
   }
 
-  private async handleUpdate(
+  private async handleOutput(
     agentId: string,
-    update: DriverUpdate
+    update: Extract<
+      SessionEvent,
+      {
+        type:
+          | "message_chunk"
+          | "tool_call"
+          | "tool_call_update"
+          | "plan"
+          | "compaction"
+          | "compaction_summary_chunk"
+          | "notice"
+          | "context_usage";
+      }
+    >
   ): Promise<void> {
-    switch (update.sessionUpdate) {
-      case "agent_message_chunk":
-        return this.appendText(agentId, "assistant", textOf(update.content));
-      case "agent_thought_chunk":
-        return this.appendText(agentId, "thought", textOf(update.content));
+    switch (update.type) {
+      case "message_chunk":
+        return this.appendText(
+          agentId,
+          update.stream,
+          update.part.type === "text" ? update.part.text : ""
+        );
       case "tool_call": {
         await this.closeText(agentId);
         const { diff, terminalOutput, truncated } = projectToolContent(
           update.content
         );
-        const input = boundInput(update.rawInput);
-        const parentToolCallId = parentToolCallIdOf(update._meta);
+        const input = boundInput(update.input);
+        const parentToolCallId = update.parentId;
         const payload: ToolPayload = {
-          toolKind: inferToolKind(update.kind, update.title),
+          toolKind: update.kind,
           title: boundTitle(update.title),
           status: update.status ?? "pending",
           locations: this.projectLocations(agentId, update.locations),
@@ -755,29 +677,15 @@ export class StreamRecorder {
           ...(input !== undefined ? { input } : {}),
           ...(parentToolCallId ? { parentToolCallId } : {}),
         };
-        await this.store.upsertByKey(
-          agentId,
-          "tool_call",
-          update.toolCallId,
-          payload
-        );
+        await this.store.upsertByKey(agentId, "tool_call", update.id, payload);
         return;
       }
       case "tool_call_update": {
         // An update for a call we never saw start still gets a row, so a
         // late-joining feed shows the settled call.
         const existing =
-          (await this.store.getByKey(
-            agentId,
-            "tool_call",
-            update.toolCallId
-          )) ??
-          (await this.store.append(
-            agentId,
-            "tool_call",
-            {},
-            update.toolCallId
-          ));
+          (await this.store.getByKey(agentId, "tool_call", update.id)) ??
+          (await this.store.append(agentId, "tool_call", {}, update.id));
         const prev = existing.payload as Partial<ToolPayload>;
         const projected = update.content
           ? projectToolContent(update.content)
@@ -786,7 +694,7 @@ export class StreamRecorder {
           (projected?.truncated ?? false) || prev.truncated === true;
         const title = boundTitle(update.title ?? prev.title ?? "");
         const next: ToolPayload = {
-          toolKind: inferToolKind(update.kind ?? prev.toolKind, title),
+          toolKind: update.kind ?? prev.toolKind ?? "other",
           title,
           status: update.status ?? prev.status ?? "pending",
           locations: update.locations
@@ -796,8 +704,8 @@ export class StreamRecorder {
           terminalOutput:
             projected?.terminalOutput ?? prev.terminalOutput ?? null,
           ...(truncated ? { truncated: true } : {}),
-          ...(update.rawInput !== undefined
-            ? { input: boundInput(update.rawInput) }
+          ...(update.input !== undefined
+            ? { input: boundInput(update.input) }
             : prev.input !== undefined
               ? { input: prev.input }
               : {}),
@@ -810,96 +718,78 @@ export class StreamRecorder {
       }
       case "plan":
         return this.writePlan(agentId, update.entries);
-      case "plan_update":
-        // Only an item list is a task list; a file or markdown plan is prose.
-        if (update.plan.type !== "items") return;
-        return this.writePlan(agentId, update.plan.entries);
-      case "plan_removed":
-        return this.writePlan(agentId, []);
-      case "usage_update":
+      case "context_usage":
         return this.writeUsage(agentId, update);
       case "notice":
-        return this.unstable(agentId, update.sessionUpdate, () =>
-          this.writeNotice(agentId, update as Untyped)
-        );
-      case "compaction_update":
-        return this.unstable(agentId, update.sessionUpdate, () =>
-          this.writeCompaction(agentId, update as Untyped)
-        );
+        return this.writeNotice(agentId, update);
+      case "compaction":
+        return this.writeCompaction(agentId, update);
       case "compaction_summary_chunk":
-        return this.unstable(agentId, update.sessionUpdate, () =>
-          this.appendCompactionSummary(agentId, update as Untyped)
-        );
-      default:
-        return;
+        return this.appendCompactionSummary(agentId, update);
+      default: {
+        const exhaustive: never = update;
+        return exhaustive;
+      }
     }
   }
 
-  /**
-   * An unstable update never fails the event it came in: whatever goes
-   * wrong recording it, the rest of the stream carries on without it.
-   */
-  private async unstable(
+  private async writeNotice(
     agentId: string,
-    sessionUpdate: string,
-    write: () => Promise<void>
+    update: Extract<SessionEvent, { type: "notice" }>
   ): Promise<void> {
-    try {
-      await write();
-    } catch (err) {
-      this.logger?.warn(
-        { agentId, sessionUpdate, err },
-        "dropped an unstable session update"
-      );
-    }
+    await this.store.append(agentId, "notice", {
+      severity: update.severity,
+      title: boundTitle(update.title),
+      ...(update.description
+        ? {
+            description: boundOutput(update.description, STATUS_MAX_BYTES).text,
+          }
+        : {}),
+    });
   }
-
-  private async writeNotice(agentId: string, update: Untyped): Promise<void> {
-    const payload = noticePayloadOf(update);
-    if (!payload) return;
-    await this.store.append(agentId, "notice", payload);
-  }
-
   private async writeCompaction(
     agentId: string,
-    update: Untyped
+    update: Extract<SessionEvent, { type: "compaction" }>
   ): Promise<void> {
-    const id = compactionIdOf(update);
-    if (!id) return;
+    const id = update.id.slice(0, COMPACTION_ID_MAX_CHARS);
     const existing = await this.store.getByKey(agentId, "compaction", id);
-    // The first update fixes the compaction's place in the stream, as a
-    // tool call's does: text before it ends there.
     if (!existing) await this.closeText(agentId);
     const prev = (existing?.payload ?? {}) as Partial<CompactionPayload>;
-    await this.store.upsertByKey(
-      agentId,
-      "compaction",
-      id,
-      compactionPayloadOf(update, prev)
-    );
+    const summary =
+      update.summary === undefined
+        ? null
+        : boundOutput(update.summary, TEXT_MAX_BYTES);
+    await this.store.upsertByKey(agentId, "compaction", id, {
+      status: update.status,
+      summary: summary?.text ?? prev.summary ?? "",
+      ...(update.error !== undefined
+        ? update.error
+          ? { error: update.error }
+          : {}
+        : prev.error
+          ? { error: prev.error }
+          : {}),
+      ...(summary?.truncated || prev.truncated ? { truncated: true } : {}),
+    } satisfies CompactionPayload);
   }
-
   private async appendCompactionSummary(
     agentId: string,
-    update: Untyped
+    update: Extract<SessionEvent, { type: "compaction_summary_chunk" }>
   ): Promise<void> {
-    const id = compactionIdOf(update);
-    const text = textOf(
-      update.content as { type: string; text?: string } | undefined
-    );
-    if (!id || !text) return;
+    const id = update.id.slice(0, COMPACTION_ID_MAX_CHARS);
+    const text = update.text;
+    if (!text) return;
     const existing = await this.store.getByKey(agentId, "compaction", id);
     if (!existing) await this.closeText(agentId);
     const prev = (existing?.payload ?? {}) as Partial<CompactionPayload>;
     if (prev.truncated) return;
     const bounded = boundOutput((prev.summary ?? "") + text, TEXT_MAX_BYTES);
-    const next: CompactionPayload = {
+    await this.store.upsertByKey(agentId, "compaction", id, {
       status: prev.status ?? "in_progress",
       summary: bounded.text,
       ...(prev.error ? { error: prev.error } : {}),
       ...(bounded.truncated ? { truncated: true } : {}),
-    };
-    await this.store.upsertByKey(agentId, "compaction", id, next);
+    });
   }
 
   /** One plan row per turn, keyed by the turn row, rewritten as the list changes. */
@@ -908,7 +798,7 @@ export class StreamRecorder {
     entries: readonly {
       content: string;
       status: string;
-      priority: string;
+      priority?: string;
     }[]
   ): Promise<void> {
     const open = this.openTurn.get(agentId);
@@ -917,7 +807,7 @@ export class StreamRecorder {
       entries: entries.slice(0, PLAN_MAX_ENTRIES).map((e) => ({
         content: boundOutput(e.content, PLAN_ENTRY_MAX_BYTES).text,
         status: e.status,
-        priority: e.priority,
+        priority: e.priority ?? "medium",
       })),
     };
     await this.store.upsertByKey(agentId, "plan", key, payload);

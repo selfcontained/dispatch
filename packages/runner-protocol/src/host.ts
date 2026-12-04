@@ -48,89 +48,20 @@ export type CallerSource = CallerSourceRegistry extends { source: infer S }
 /** A prompt attachment. A runner name marks an input to stage before ACP submission. */
 export type PromptImage = WirePromptImage & { runnerName?: string };
 
-import type * as acp from "@agentclientprotocol/sdk";
-export type DriverUpdate = acp.SessionUpdate;
-export type DriverUsage = acp.Usage;
-
-export type DriverEvent =
-  /** Input accepted into the existing turn, journaled before its settlement. */
-  | {
-      type: "steered";
-      agentId: string;
-      text: string;
-      source?: CallerSource;
-      receiptId?: string;
-      at?: string;
-    }
-  | {
-      type: "prompt_delivered";
-      agentId: string;
-      receiptId: string;
-      source?: CallerSource;
-      at: string;
-    }
-  | {
-      type: "steering_picked_up";
-      agentId: string;
-      receiptId: string;
-      source?: CallerSource;
-      at: string;
-    }
-  /** Live host snapshot, emitted by the runtime with seq 0; never replayed from the journal. */
-  | { type: "permissions"; agentId: string; requests: PermissionRequest[] }
-  | { type: "update"; agentId: string; update: DriverUpdate }
-  /**
-   * The engine's session config options, whole: once the session opens and
-   * again whenever the engine changes them. The model option is where the
-   * server learns which model is really running and which it could run.
-   */
-  | {
-      type: "config";
-      agentId: string;
-      options: acp.SessionConfigOption[];
-      /** Set by the host before journaling. Older hosts have unknown provenance. */
-      catalogSource?: "engine" | "override";
-    }
-  | {
-      type: "turn";
-      agentId: string;
-      state: "started";
-      text: string;
-      /**
-       * What this prompt is, as the sender knew it. Dispatch puts the
-       * block id in the envelope for the agent to quote back; this is the
-       * same id for Dispatch's own use, so nothing has to read the
-       * envelope back off the wire to find out what opened the turn.
-       */
-      source?: CallerSource;
-      /** The model the engine runs this turn on, when it publishes one. */
-      model?: string;
-      /** The ACP session the turn runs in: its usage belongs to that session. */
-      sessionId?: string;
-    }
-  | {
-      type: "turn";
-      agentId: string;
-      state: "settled";
-      stopReason?: acp.StopReason;
-      /** Cumulative session usage reported with the prompt response. */
-      usage?: DriverUsage;
-      error?: string;
-      /**
-       * The adapter's category for a failed turn (`server_error`,
-       * `overloaded`, `transport_lost`…), when it gave one.
-       */
-      errorKind?: string;
-    }
-  | {
-      type: "exit";
-      agentId: string;
-      code: number | null;
-      signal: string | null;
-      stderrTail: string;
-      /** True when Dispatch asked the child to stop; false for a crash. */
-      expected: boolean;
-    };
+import type {
+  SessionEvent,
+  SessionSetting,
+  SessionCommand as EngineSessionCommand,
+} from "./contract/session-events.js";
+type WithCallerSource<E> = E extends unknown
+  ? Omit<E, "source"> &
+      (E extends { type: "settings" }
+        ? { source: "engine" | "override" }
+        : "source" extends keyof E
+          ? { source?: CallerSource }
+          : {}) & { agentId: string }
+  : never;
+export type DriverEvent = WithCallerSource<SessionEvent>;
 
 /** The engines the ACP runtime can drive. `agents.type` names one of these. */
 export const ACP_ENGINE_IDS = [
@@ -295,9 +226,9 @@ type Welcome = HostWelcome & {
   /** The open turn, if one is running. */
   turn: { seq: number; startedAt: string; source?: CallerSource } | null;
   /** Current ACP commands, including skills; refreshed on each reconnect. */
-  commands: acp.AvailableCommand[];
+  commands: EngineSessionCommand[];
   /** The session's config options as they stand; absent from older hosts. */
-  configOptions?: acp.SessionConfigOption[];
+  settings: SessionSetting[];
   permissions?: PermissionRequest[];
 };
 
@@ -312,7 +243,7 @@ export type HostMessage =
   | { type: "quiesce_result"; id: string; state: "idle" | "busy" }
   | { type: "quiesce_shutdown_result"; id: string; accepted: boolean }
   /** A set_config took; the engine's options after it. */
-  | { type: "config_set"; id: string; options: acp.SessionConfigOption[] }
+  | { type: "config_set"; id: string; settings: SessionSetting[] }
   | { type: "permissions"; requests: PermissionRequest[] }
   | {
       type: "mcp_inventory_result";

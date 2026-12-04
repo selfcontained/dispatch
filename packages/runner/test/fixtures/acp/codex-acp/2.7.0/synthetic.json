@@ -98,14 +98,16 @@
               "status": "pending",
               "priority": "high"
             }
-          ]
+          ],
+          "planId": "plan-1"
         }
       }
     },
     {
       "sessionId": "fixture-session",
       "update": {
-        "sessionUpdate": "plan_removed"
+        "sessionUpdate": "plan_removed",
+        "planId": "plan-1"
       }
     },
     {

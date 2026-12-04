@@ -15,14 +15,6 @@ afterEach(() => {
 /** Every current host has the same strict behavior; only old binaries differ. */
 const hosts = [
   {
-    name: "main-release host",
-    advertised: undefined,
-    journal: false,
-    gaps: true,
-    connectedInput: true,
-    recovery: false,
-  },
-  {
     name: "built-in host",
     advertised: 2,
     journal: true,
@@ -40,7 +32,11 @@ const hosts = [
   },
 ];
 
-async function fixture(protocolVersion: number | undefined) {
+async function fixture(
+  protocolVersion: number | undefined,
+  validSource: (value: unknown) => boolean = () => true
+) {
+  const events: import("../src/host-framing.js").JournalEntry[] = [];
   const commands: ClientMessage[] = [];
   let acceptPrompts = true;
   const deadline = vi.fn(() => Date.now() + 100);
@@ -54,6 +50,12 @@ async function fixture(protocolVersion: number | undefined) {
           queueMicrotask(() => {
             socket.push(
               encodeMessage({
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                settings: [],
                 type: "welcome",
                 agentId: "session",
                 engine: "claude",
@@ -82,12 +84,14 @@ async function fixture(protocolVersion: number | undefined) {
   });
   const client = new HostClient({
     agentId: "session",
-    validSource: () => true,
+    validSource,
     openSocket: async () => socket,
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     fromSeq: () => 0,
     journalId: () => null,
-    onEvent() {},
+    onEvent(entry) {
+      events.push(entry);
+    },
     onWelcome() {},
     onGone() {},
     updateDeadline: deadline,
@@ -97,6 +101,7 @@ async function fixture(protocolVersion: number | undefined) {
   return {
     client,
     socket,
+    events,
     commands,
     deadline,
     holdPrompts() {
@@ -140,7 +145,7 @@ for (const host of hosts)
     });
   });
 
-it.each([1, 2] as const)(
+it.each([2] as const)(
   "reconnects without cursor advance after a pre-welcome event (protocol %s)",
   async (protocolVersion) => {
     let cursor = 10;
@@ -174,14 +179,16 @@ it.each([1, 2] as const)(
                 if (attempt === 1) {
                   socket.push(
                     encodeMessage({
+                      v: 1,
                       type: "event",
                       seq: 50,
                       at: new Date().toISOString(),
                       journalId: "foreign",
                       event: {
-                        type: "config",
+                        type: "settings",
                         agentId: "foreign",
-                        options: [],
+                        settings: [],
+                        source: "engine",
                       },
                     })
                   );
@@ -189,6 +196,12 @@ it.each([1, 2] as const)(
                 }
                 socket.push(
                   encodeMessage({
+                    session: {
+                      eventsVersion: 1,
+                      adapter: null,
+                      engineProtocol: null,
+                    },
+                    settings: [],
                     type: "welcome",
                     sessionProtocolVersion: protocolVersion,
                     agentId: "session",
@@ -206,14 +219,16 @@ it.each([1, 2] as const)(
                 for (let seq = 11; seq <= 50; seq++)
                   socket.push(
                     encodeMessage({
+                      v: 1,
                       type: "event",
                       seq,
                       at: new Date().toISOString(),
                       journalId: "journal",
                       event: {
-                        type: "config",
+                        type: "settings",
                         agentId: "session",
-                        options: [],
+                        settings: [],
+                        source: "engine",
                       },
                     })
                   );
@@ -240,3 +255,31 @@ it.each([1, 2] as const)(
     expect(client.isReady()).toBe(true);
   }
 );
+
+it.each([undefined, 1] as const)(
+  "rejects outdated host session protocol %s",
+  async (version) => {
+    await expect(fixture(version)).rejects.toThrow();
+  }
+);
+
+it("keeps settings provenance outside the caller-source validator", async () => {
+  const { socket, events } = await fixture(2, () => false);
+  socket.push(
+    encodeMessage({
+      v: 1,
+      type: "event",
+      seq: 1,
+      at: "2026-12-04T00:00:00Z",
+      journalId: "journal",
+      event: {
+        type: "settings",
+        agentId: "session",
+        settings: [],
+        source: "engine",
+      },
+    })
+  );
+  expect(events).toHaveLength(1);
+  expect(events[0].event).toMatchObject({ type: "settings", source: "engine" });
+});

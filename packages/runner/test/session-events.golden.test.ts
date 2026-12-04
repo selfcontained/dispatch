@@ -86,6 +86,44 @@ describe("adapter golden fixtures", () => {
     }
     expect([...new Set(tested)].sort()).toEqual([...TESTED_ADAPTERS].sort());
   });
+  it("preserves explicit compaction clears as empty typed patches", () => {
+    expect(
+      normalizeUpdate(
+        {
+          sessionUpdate: "compaction_update",
+          compactionId: "c",
+          status: "failed",
+          summary: null,
+          error: null,
+        } as unknown as acp.SessionUpdate,
+        { adapter: null, droppedKinds: new Set(), log() {} }
+      )
+    ).toEqual({
+      type: "compaction",
+      id: "c",
+      status: "failed",
+      summary: "",
+      error: "",
+    });
+  });
+  it.each([
+    { sessionUpdate: "plan_update", plan: { type: "items", entries: [] } },
+    { sessionUpdate: "plan_removed" },
+    { sessionUpdate: "compaction_update", compactionId: "c", summary: {} },
+    {
+      sessionUpdate: "compaction_summary_chunk",
+      compactionId: "c",
+      content: { type: "text", text: 7 },
+    },
+  ])("drops malformed unstable fields: %j", (update) => {
+    expect(
+      normalizeUpdate(update as unknown as acp.SessionUpdate, {
+        adapter: null,
+        droppedKinds: new Set(),
+        log: () => {},
+      })
+    ).toBeNull();
+  });
   it.each([
     [-32000, "authentication_required"],
     ["oauth_org_not_allowed", "authentication_required"],

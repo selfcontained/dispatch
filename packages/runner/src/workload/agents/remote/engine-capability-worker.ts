@@ -1,3 +1,4 @@
+import { normalizeSettings } from "../../../session-events/normalize.js";
 import { createInterface } from "node:readline";
 import {
   RunnerCallError,
@@ -66,7 +67,7 @@ export async function readCatalog(
       await conn.initialize({ protocolVersion: acp.PROTOCOL_VERSION });
       const session = await conn.newSession({ cwd, mcpServers: [] });
       const options = session.configOptions ?? [];
-      const report = modelOptionOf(options);
+      const report = modelOptionOf(normalizeSettings(options));
       const modelOption = options.find(
         (option) =>
           option.type === "select" &&
@@ -90,9 +91,9 @@ export async function readCatalog(
             value: model,
           }
         ));
-        selected = modelOptionOf(reportedOptions)?.current;
+        selected = modelOptionOf(normalizeSettings(reportedOptions))?.current;
       }
-      const effort = engineEffortOption(reportedOptions);
+      const effort = engineEffortOption(normalizeSettings(reportedOptions));
       return {
         current: selected,
         defaultModel,

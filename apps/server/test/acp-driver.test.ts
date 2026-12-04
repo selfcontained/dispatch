@@ -1,4 +1,8 @@
 import {
+  normalizeUsage,
+  normalizeSettings,
+} from "../../../packages/runner/src/session-events/normalize.js";
+import {
   ownedEnvironment,
   killOwnedProcesses,
 } from "../src/shared/process/owned-processes.js";
@@ -792,17 +796,17 @@ describe("AcpDriver", () => {
     await driver.start(launch());
     const configs = () =>
       events.filter(
-        (e): e is Extract<DriverEvent, { type: "config" }> =>
-          e.type === "config"
+        (e): e is Extract<DriverEvent, { type: "settings" }> =>
+          e.type === "settings"
       );
     expect(configs()).toHaveLength(1);
-    expect(configs()[0]?.options[0]).toMatchObject({
+    expect(configs()[0]?.settings[0]).toMatchObject({
       id: "model",
-      currentValue: "opus",
+      current: "opus",
     });
     await driver.setConfigOption("agt_1", "model", "sonnet");
     expect(configs()).toHaveLength(2);
-    expect(configs()[1]?.options[0]).toMatchObject({ currentValue: "sonnet" });
+    expect(configs()[1]?.settings[0]).toMatchObject({ current: "sonnet" });
     await driver.stop("agt_1");
   });
 
@@ -847,9 +851,9 @@ describe("AcpDriver", () => {
     await driver.prompt("agt_1", "hello");
     expect(fake.seen.prompts).toEqual(["hello"]);
     expect(events.map((e) => e.type)).toEqual([
-      "config",
+      "settings",
       "turn",
-      "update",
+      "message_chunk",
       "turn",
     ]);
     expect(events[3]).toMatchObject({
@@ -943,6 +947,7 @@ describe("AcpDriver", () => {
       state: "settled",
       error: "API Error: 500 Internal server error.",
       errorKind: "server_error",
+      engineErrorCode: "server_error",
     });
     await driver.stop("agt_1");
   });
@@ -1166,8 +1171,8 @@ describe("AcpDriver", () => {
       ]);
       expect(events).toMatchObject([
         {
-          type: "config",
-          options: [{ id: "model", currentValue: "provider/pinned" }],
+          type: "settings",
+          settings: [{ id: "model", current: "provider/pinned" }],
         },
       ]);
     } finally {
@@ -1270,7 +1275,11 @@ describe("ACP steering", () => {
       expect(
         events.filter((e) => e.type === "turn" || e.type === "steered")
       ).toEqual([
-        expect.objectContaining({ type: "turn", state: "started" }),
+        expect.objectContaining({
+          origin: "prompt",
+          type: "turn",
+          state: "started",
+        }),
         { type: "steered", agentId: "agt_1", text: "correction", source },
         expect.objectContaining({
           type: "turn",
@@ -1479,10 +1488,8 @@ describe("normal prompt receipts", () => {
 
 describe("Antigravity steering by prompt", () => {
   const chunks = (events: DriverEvent[]) =>
-    events.filter(
-      (e) =>
-        e.type === "update" && e.update.sessionUpdate === "agent_message_chunk"
-    ).length;
+    events.filter((e) => e.type === "message_chunk" && e.stream === "assistant")
+      .length;
   const lifecycle = (events: DriverEvent[]) =>
     events.filter((e) =>
       ["turn", "steered", "steering_picked_up", "prompt_delivered"].includes(
@@ -1550,6 +1557,7 @@ describe("Antigravity steering by prompt", () => {
         const final = replay.results.at(-1)!;
         expect(lifecycle(events)).toEqual([
           expect.objectContaining({
+            origin: "prompt",
             type: "turn",
             state: "started",
             text: first,
@@ -1566,16 +1574,16 @@ describe("Antigravity steering by prompt", () => {
             agentId: "agt_1",
             state: "settled",
             stopReason: final.stopReason,
-            usage: final.usage,
+            usage: normalizeUsage(final.usage),
           },
         ]);
         // The whole recorded reply streamed inside the one turn.
         const settledAt = events.findIndex(
           (e) => e.type === "turn" && e.state === "settled"
         );
-        expect(events.slice(settledAt).some((e) => e.type === "update")).toBe(
-          false
-        );
+        expect(
+          events.slice(settledAt).some((e) => e.type === "message_chunk")
+        ).toBe(false);
         expect(await driver.steer("agt_1", "after")).toBe("promptRequired");
         expect(fake.seen.prompts).toHaveLength(replay.prompts.length);
       } finally {
@@ -1817,10 +1825,10 @@ describe("self-started turns", () => {
     events.flatMap((e) =>
       e.type === "turn"
         ? [
-            `turn:${e.state}${e.state === "started" ? `:${e.source?.source ?? "-"}` : `:${e.stopReason ?? e.error}`}`,
+            `turn:${e.state}${e.state === "started" ? `:${e.origin === "engine" ? "engine" : (e.source?.source ?? "-")}` : `:${e.stopReason ?? e.error}`}`,
           ]
-        : e.type === "update"
-          ? [e.update.sessionUpdate]
+        : !["settings", "commands"].includes(e.type)
+          ? [e.type]
           : []
     );
 
@@ -1884,13 +1892,12 @@ describe("self-started turns", () => {
     await emit(usage("task-notification"));
     await vi.waitFor(() =>
       expect(shape(events)).toEqual([
-        "available_commands_update",
-        "usage_update",
+        "context_usage",
         "tool_call_update",
         "tool_call",
         "turn:started:engine",
-        "agent_message_chunk",
-        "usage_update",
+        "message_chunk",
+        "context_usage",
         "turn:settled:end_turn",
       ])
     );
@@ -1922,9 +1929,9 @@ describe("self-started turns", () => {
       expect(fake.seen.prompts).toHaveLength(2);
       expect(shape(events).slice(0, 5)).toEqual([
         "turn:started:engine",
-        "agent_message_chunk",
-        "usage_update",
-        "usage_update",
+        "message_chunk",
+        "context_usage",
+        "context_usage",
         "turn:settled:end_turn",
       ]);
       await driver.stop("agt_1");
@@ -1948,14 +1955,14 @@ describe("self-started turns", () => {
     expect(fake.seen.prompts).toHaveLength(2);
     expect(shape(events)).toEqual([
       "turn:started:engine",
-      "agent_message_chunk",
-      "agent_message_chunk",
-      "usage_update",
+      "message_chunk",
+      "message_chunk",
+      "context_usage",
       "turn:settled:end_turn",
       "turn:started:-",
       "tool_call",
-      "agent_message_chunk",
-      "usage_update",
+      "message_chunk",
+      "context_usage",
       "turn:settled:end_turn",
     ]);
     await driver.stop("agt_1");
@@ -2049,11 +2056,9 @@ describe("self-started turns", () => {
     await fake.emit(sessionId, marker("completed", "turn_goal", "interrupted"));
     await vi.waitFor(() =>
       expect(shape(events)).toEqual([
-        "agent_message_chunk",
+        "message_chunk",
         "turn:started:engine",
-        "session_info_update",
-        "agent_message_chunk",
-        "session_info_update",
+        "message_chunk",
         "turn:settled:cancelled",
       ])
     );

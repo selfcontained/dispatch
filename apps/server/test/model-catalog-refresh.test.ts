@@ -238,9 +238,10 @@ function orderingFixture() {
         {
           id: "model",
           name: "Model",
-          type: "select",
-          currentValue: model,
-          options: [{ value: model, name: model }],
+          kind: "select",
+          role: "model",
+          current: model,
+          choices: [{ value: model, name: model }],
         },
       ],
       true,
@@ -330,9 +331,10 @@ describe("discovery FIFO and observation ordering", () => {
             {
               id: "model",
               name: "Model",
-              type: "select",
-              currentValue: "a",
-              options: [
+              kind: "select",
+              role: "model",
+              current: "a",
+              choices: [
                 { value: "a", name: "A" },
                 { value: "b", name: "B" },
               ],

@@ -329,6 +329,30 @@ const written: Scenario[] = [
     },
   },
   {
+    id: "session.attach/events-normalized",
+    op: "session.attach",
+    async run({ runner, session }) {
+      const result = await promptSession(runner, session, "Say hello.");
+      expect(result.events.length > 0, "No normalized events were observed.");
+    },
+  },
+  {
+    id: "session.attach/settings-typed",
+    op: "session.attach",
+    async run({ runner, session }) {
+      const { channel } = await runner.open("session.attach", { session });
+      try {
+        const result = await replay(channel, 0);
+        expect(
+          Array.isArray(result.welcome.settings),
+          "No settings snapshot was returned."
+        );
+      } finally {
+        channel.close();
+      }
+    },
+  },
+  {
     id: "session.attach/unknown",
     op: "session.attach",
     async run({ runner }) {

@@ -1,3 +1,4 @@
+import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import {
   RunnerCallError,
   sessionFromWire,
@@ -269,6 +270,16 @@ export async function sessionHostChannel(
   runner: SessionRunner,
   agentId: string
 ) {
+  const description = runner.describe();
+  if (
+    runner.connection.state === "ready" &&
+    !description.builtIn &&
+    description.capabilities.sessionEvents?.version !== SESSION_EVENTS_VERSION
+  )
+    throw new RunnerCallError({
+      code: "unsupported",
+      message: "Update this runner to open its sessions.",
+    });
   const { channel } = await runner.openStream("session.attach", {
     session: sessionFromWire(agentId),
   });

@@ -57,7 +57,7 @@ try {
       ] as const) {
         const guard = { path: `reference/${name}.txt`, content: name };
         await started.seed(guard.path, guard.content);
-        const { description, exec, events } = await walkthrough(
+        const { description, exec, events, session } = await walkthrough(
           started.runner,
           `reference-${name}`,
           guard,
@@ -71,6 +71,7 @@ try {
         );
         if (exec.exitCode !== 0 || exec.stdout !== guard.content)
           throw new Error(`Unexpected exec ${JSON.stringify(exec)}`);
+        process.stdout.write(`session: ${JSON.stringify(session)}\n`);
         const observed = JSON.parse(turnText(events));
         if (JSON.stringify(observed.mcp) !== JSON.stringify([name]))
           throw new Error(

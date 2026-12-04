@@ -13,7 +13,7 @@ import {
   union,
   type Infer,
 } from "./schema.js";
-import { permissionRequest } from "./events.js";
+import { permissionRequest } from "./permissions.js";
 export const SESSION_EVENTS_VERSION = 1;
 export const adapterIdentity = object({
   name: string,

@@ -21,7 +21,11 @@ import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
 
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import {
+  hostMessage as hostMessageSchema,
+  SESSION_EVENTS_VERSION,
+  type SessionSetting,
+} from "@dispatch/runner-protocol/contract";
 
 import {
   type ClientMessage,
@@ -50,6 +54,7 @@ function withValidSource(
   if (
     message.type === "event" &&
     message.event &&
+    message.event.type !== "settings" &&
     "source" in message.event &&
     message.event.source !== undefined &&
     !validSource(message.event.source)
@@ -181,7 +186,7 @@ export class HostClient {
   private readonly pendingConfig = new Map<
     string,
     {
-      resolve: (options: SessionConfigOption[]) => void;
+      resolve: (options: SessionSetting[]) => void;
       reject: (err: Error) => void;
     }
   >();
@@ -311,6 +316,7 @@ export class HostClient {
     // Always asked: hosts that lack `replay_complete` ignore the field.
     this.send({
       type: "hello",
+      events: { version: SESSION_EVENTS_VERSION },
       fromSeq: this.sentFromSeq,
       journalId: this.sentJournalId,
       replayComplete: true,
@@ -351,15 +357,14 @@ export class HostClient {
         if (socket.destroyed || this.socket !== socket) break;
         if (
           message.type === "welcome" &&
-          message.sessionProtocolVersion !== undefined &&
-          message.sessionProtocolVersion !== 1 &&
-          message.sessionProtocolVersion !== 2
+          (message.session?.eventsVersion !== SESSION_EVENTS_VERSION ||
+            message.sessionProtocolVersion !== 2)
         ) {
           socket.destroy();
           break;
         }
-        // Legacy hosts may broadcast before hello: reconnect without advancing
-        // the saved cursor, then obtain the complete ordered replay suffix.
+        // A journal event needs a validated welcome before it can advance
+        // the saved cursor or enter the ordered replay suffix.
         if (message.type === "event" && !this.lastWelcome) {
           socket.destroy();
           break;
@@ -378,6 +383,14 @@ export class HostClient {
                 !Number.isSafeInteger(message.seq) ||
                 message.seq < 1)))
         ) {
+          socket.destroy();
+          break;
+        }
+        if (!hostMessageSchema.check(message)) {
+          this.deps.logger.warn(
+            { agentId: this.deps.agentId, type: message.type },
+            "Rejected invalid runner session frame"
+          );
           socket.destroy();
           break;
         }
@@ -479,6 +492,7 @@ export class HostClient {
       case "event":
         if (this.reconnectingForLegacyReplay) return;
         this.deps.onEvent({
+          v: message.v,
           seq: message.seq,
           at: message.at,
           event: message.event,
@@ -544,7 +558,7 @@ export class HostClient {
         const pending = this.pendingConfig.get(message.id);
         if (pending) {
           this.pendingConfig.delete(message.id);
-          pending.resolve(message.options);
+          pending.resolve(message.settings);
         }
         return;
       }
@@ -898,8 +912,8 @@ export class HostClient {
     id: string,
     configId: string,
     value: string
-  ): Promise<SessionConfigOption[]> {
-    return new Promise<SessionConfigOption[]>((resolve, reject) => {
+  ): Promise<SessionSetting[]> {
+    return new Promise<SessionSetting[]>((resolve, reject) => {
       this.pendingConfig.set(id, { resolve, reject });
       try {
         this.send({ type: "set_config", id, configId, value });

@@ -141,6 +141,7 @@ export type Walkthrough = {
   description: ReturnType<Runner["describe"]>;
   exec: Res<"checkout.exec">;
   events: Awaited<ReturnType<typeof promptSession>>["events"];
+  session: Awaited<ReturnType<typeof promptSession>>["welcome"]["session"];
 };
 
 /**
@@ -158,7 +159,7 @@ export async function walkthrough(
   const { prompt, ...launch } = config;
   await runner.call("session.launch", launchRequest(handle, launch));
   try {
-    const { events } = await promptSession(runner, handle, prompt);
+    const { events, welcome } = await promptSession(runner, handle, prompt);
     const target = { session: handle, checkout: "current" } as const;
     const file = await runner.call("checkout.read", {
       target,
@@ -181,7 +182,7 @@ export async function walkthrough(
       maxOutput: null,
       shell: "direct",
     });
-    return { description, exec, events };
+    return { description, exec, events, session: welcome.session };
   } finally {
     await runner.call("session.stop", { session: handle, force: false });
     await runner.call("session.discard", { session: handle });

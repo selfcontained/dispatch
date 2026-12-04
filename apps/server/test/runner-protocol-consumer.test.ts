@@ -24,7 +24,12 @@ it("consumes host channel framing without Dispatch server imports", async () => 
   const send = wireFrames<unknown, unknown>(transport, (frame) =>
     received.push(frame)
   );
-  const hello = { type: "hello", journalId: "journal:β", fromSeq: 0 };
+  const hello = {
+    events: { version: 1 },
+    type: "hello",
+    journalId: "journal:β",
+    fromSeq: 0,
+  };
   send(hello);
   const channel = hostChannel("provider:attach/42", send, () => {});
   await new Promise<void>((resolve, reject) => {
@@ -65,8 +70,14 @@ it("decodes the host session vocabulary including legacy and extended prompts", 
     images: [{ path: "/fixture/image", mimeType: "image/png", alt: "Fixture" }],
   };
   for (const command of [
-    { type: "hello", fromSeq: 0 },
-    { type: "hello", fromSeq: 1, journalId: null, replayComplete: true },
+    { events: { version: 1 }, type: "hello", fromSeq: 0 },
+    {
+      events: { version: 1 },
+      type: "hello",
+      fromSeq: 1,
+      journalId: null,
+      replayComplete: true,
+    },
     { type: "prompt", id: "legacy", text: "Hello" },
     prompt,
     { ...prompt, source: { ticket: 42, tags: ["intake"] } },
@@ -90,9 +101,14 @@ it("decodes the host session vocabulary including legacy and extended prompts", 
   }
   for (const command of [
     null,
-    { type: "hello", fromSeq: -1 },
-    { type: "hello", fromSeq: 1.5 },
-    { type: "hello", fromSeq: 0, replayComplete: "true" },
+    { events: { version: 1 }, type: "hello", fromSeq: -1 },
+    { events: { version: 1 }, type: "hello", fromSeq: 1.5 },
+    {
+      events: { version: 1 },
+      type: "hello",
+      fromSeq: 0,
+      replayComplete: "true",
+    },
     { ...prompt, journalId: 7 },
     { ...prompt, images: [{ path: "/fixture/image" }] },
     { type: "steer", id: "steer:1", text: 1 },

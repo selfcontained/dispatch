@@ -75,7 +75,7 @@ export async function connectEnrolledRunner(
             build: { version: "1.0" },
             protocol: 1,
             engines: [],
-            capabilities: {},
+            capabilities: { sessionEvents: { version: 1, adapters: {} } },
           }),
           "runner.health": () => {
             throw new RunnerCallError({

@@ -1,9 +1,13 @@
+import {
+  hostWelcome,
+  SESSION_EVENTS_VERSION,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The local runner's session family over the session core and the
  * `posix-user` ports. It tracks the hosts under the agent state root from
  * the records every build writes, so hosts an older build or the app
- * started are adopted as they are found: nothing is probed, signalled or
- * rewritten to adopt them.
+ * started are tracked without rewriting their ownership records. Attach checks
+ * the host welcome and replaces a host whose event contract is incompatible.
  *
  * This runner is the only one that starts and stops local hosts: launch,
  * stop and discard run here under the session lock, and the core's sweep
@@ -548,7 +552,7 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
        */
       async "session.attach"({ session }) {
         const key = keyOf(session);
-        const socket = await core.lock(key, async () => {
+        let socket = await core.lock(key, async () => {
           try {
             return await connect(layout.socket(key));
           } catch (error) {
@@ -567,6 +571,77 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
             throw error;
           }
         });
+        // Read only the welcome. An outdated host is replaced, never translated.
+        const current = await new Promise<boolean>((resolve, reject) => {
+          const decode = frameDecoder();
+          const timer = setTimeout(
+            () => finish(new Error("Host welcome timed out")),
+            CONNECT_TIMEOUT_MS
+          );
+          const finish = (result: boolean | Error) => {
+            clearTimeout(timer);
+            socket.off("data", data);
+            socket.off("error", error);
+            socket.off("close", closed);
+            result instanceof Error ? reject(result) : resolve(result);
+          };
+          const data = (chunk: Buffer) => {
+            for (const frame of decode(chunk))
+              if (frame.type === "welcome") {
+                const session = frame.session as
+                  | { eventsVersion?: number }
+                  | undefined;
+                finish(
+                  session?.eventsVersion === SESSION_EVENTS_VERSION &&
+                    frame.sessionProtocolVersion === 2 &&
+                    hostWelcome.check(frame)
+                );
+                return;
+              }
+          };
+          const error = (err: Error) => finish(err);
+          const closed = () => finish(new Error("Host closed before welcome"));
+          socket.on("data", data);
+          socket.once("error", error);
+          socket.once("close", closed);
+          socket.write(
+            JSON.stringify({
+              type: "hello",
+              fromSeq: Number.MAX_SAFE_INTEGER,
+              events: { version: SESSION_EVENTS_VERSION },
+            }) + "\n"
+          );
+        }).catch((error) => {
+          socket.destroy();
+          throw error;
+        });
+        if (!current) {
+          socket.write(JSON.stringify({ type: "shutdown" }) + "\n");
+          socket.on("data", () => {}); // Drain without reading any old journal payload.
+          await core.lock(key, async () => {
+            const deadline = Date.now() + STOP_GRACE_MS;
+            while ((await running(key)) && Date.now() < deadline)
+              await sleep(50);
+            if (await running(key)) {
+              const identity = await core.readIdentity(key);
+              if (identity) await core.stop(key, false);
+              else
+                await processes.stop(
+                  { marker: "", dir: layout.hostDir(key) },
+                  false
+                );
+            }
+          });
+          socket.destroy();
+          throw new RunnerCallError({
+            code: "host_replaced",
+            message: "host_replaced",
+          });
+        }
+        // The probe greeted its socket. A fresh caller must receive no live
+        // event before its own hello and welcome establish the replay cursor.
+        socket.destroy();
+        socket = await core.lock(key, () => connect(layout.socket(key)));
         return {
           info: {},
           channel: fencedWrites(

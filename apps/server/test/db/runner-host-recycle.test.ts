@@ -147,6 +147,16 @@ async function fixture({ periodicRescan = false } = {}) {
   }
 
   const remote = {
+    runnerDescriptions: () => [
+      {
+        runnerId: "r1",
+        displayName: "r1",
+        build: { version: "fixture" },
+        protocol: 1,
+        engines: [],
+        capabilities: { sessionEvents: { version: 1, adapters: {} } },
+      },
+    ],
     available: () => true,
     originFor: () => "https://example.test",
     connectionEpoch: () => (online ? 1 : undefined),
