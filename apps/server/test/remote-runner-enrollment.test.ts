@@ -536,6 +536,14 @@ describe("runner enrollment service", () => {
       ...alpha,
       label: "capabilities",
       capabilities: advertised,
+      health: {
+        version: "1",
+        sessions: 0,
+        working: 0,
+        cpuPercent: 0,
+        memoryUsed: 0,
+        memoryTotal: 1,
+      },
       builtIn: false,
     });
     runners.push(peer);
@@ -739,6 +747,46 @@ describe("runner enrollment service", () => {
     await expect(restarted.revoke("rnr_missing")).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  it("rejects an unknown certificate signed by the listener CA", async () => {
+    const service = makeService();
+    const a = await enroll(service, "alpha");
+    const authority = await new RunnerRegistry(pool).authority([HOST]);
+    const key = generateRunnerKey();
+    const cert = issueClient(
+      authority.ca,
+      a.id,
+      runnerPublicKey(key.publicKey)
+    );
+    const peer = await dialRunner({
+      endpoint: a.endpoint,
+      ca: a.ca,
+      cert,
+      key: key.key,
+      label: "unknown",
+    });
+    runners.push(peer);
+    await peer.closed;
+    expect(service.available(a.id)).toBe(false);
+    expect(peer.requests).toEqual([]);
+  });
+
+  it("rejects a revoked certificate while its registration remains stored", async () => {
+    const service = makeService();
+    const a = await enroll(service, "alpha");
+    await service.revoke(a.id);
+    const peer = await dialRunner({
+      endpoint: a.endpoint,
+      ca: a.ca,
+      cert: a.cert,
+      key: a.key,
+      label: "revoked",
+    });
+    runners.push(peer);
+    await peer.closed;
+    expect(service.available(a.id)).toBe(false);
+    expect(peer.requests).toEqual([]);
   });
 
   it("rejects a client certificate from another CA", async () => {
@@ -1112,6 +1160,7 @@ describe("runner listener request prefixes", () => {
   let listener: ReturnType<typeof createServer>;
   let service: RemoteRunnerService;
   let bootstrapStarted = false;
+  let claimAuthorizedWithoutCertificate = false;
 
   beforeAll(async () => {
     api = http.createServer((request, response) => {
@@ -1140,7 +1189,11 @@ describe("runner listener request prefixes", () => {
         requestCert: true,
         rejectUnauthorized: false,
       },
-      (socket) => service["accept"](socket, "enrolled")
+      (socket) => {
+        if (claimAuthorizedWithoutCertificate)
+          Object.defineProperty(socket, "authorized", { value: true });
+        service["accept"](socket, "enrolled");
+      }
     );
     listener.listen(0, HOST);
     await once(listener, "listening");
@@ -1184,6 +1237,37 @@ describe("runner listener request prefixes", () => {
   }
 
   const rest = "ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+  it.each([false, true])(
+    "rejects cert-only RPC without a certificate (resumed=%s)",
+    async (resume) => {
+      const first = await dial();
+      const session = first.getSession();
+      const closed = once(first, "close");
+      first.end();
+      await closed;
+      claimAuthorizedWithoutCertificate = true;
+      const socket = await dial(resume ? session : undefined);
+      try {
+        if (resume) expect(socket.isSessionReused()).toBe(true);
+        const attached = vi.spyOn(service as never, "gateFor" as never);
+        let response = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk) => (response += chunk));
+        const done = once(socket, "close");
+        socket.write(
+          JSON.stringify({ id: 1, op: "runner.describe", input: {} }) + "\n"
+        );
+        await done;
+        expect(attached).not.toHaveBeenCalled();
+        expect(response).not.toContain('"ok":true');
+        attached.mockRestore();
+      } finally {
+        claimAuthorizedWithoutCertificate = false;
+        socket.destroy();
+      }
+    }
+  );
+
   it("relays HTTP after establishing a second TLS connection with a saved session", async () => {
     const first = await dial();
     const session = first.getSession();
