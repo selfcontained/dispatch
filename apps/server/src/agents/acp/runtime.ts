@@ -1009,11 +1009,23 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     if (event.type === "settings") entry.configOptions = event.settings;
     if (event.type === "exit") {
       entry.turnOpen = false;
-      if (!preserving(entry))
-        failWaiting(entry, new Error("The agent exited before delivery."));
-      const waiters = entry.settleWaiters;
-      entry.settleWaiters = [];
-      for (const resolve of waiters) resolve();
+      // A host's exit is its last event. One at or before the journal head of
+      // the welcome of a host that is running, or still starting its engine
+      // (no session yet), is an earlier host's, replayed from the journal it
+      // resumed: it ends nothing this host holds.
+      const welcome = entry.client.welcome;
+      const earlier =
+        seq > 0 &&
+        !!welcome &&
+        (welcome.running || !welcome.sessionId) &&
+        seq <= welcome.journalSeq;
+      if (!earlier) {
+        if (!preserving(entry))
+          failWaiting(entry, new Error("The agent exited before delivery."));
+        const waiters = entry.settleWaiters;
+        entry.settleWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
     }
     const journalId = entry.journalId;
     const inbox = seq > 0 && journalId ? entry.inbox : undefined;

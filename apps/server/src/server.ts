@@ -267,6 +267,7 @@ const { directory: appRunners, management: runnerManagement } =
   createManagedRunnerDirectory(
     {
       pool,
+      authorityKeyDirectory: statePath("tls", "runner"),
       host: config.listenHosts?.[0] ?? config.host,
       apiPort: config.port,
       apiTls: Boolean(config.tls),

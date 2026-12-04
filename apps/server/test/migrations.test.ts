@@ -75,6 +75,10 @@ describe("block_reactions uniqueness migration", () => {
 
 /** Rewinds task migrations, which depend on projects and agents, so older eras can replay. */
 async function dropTasks(): Promise<void> {
+  // runner_authority itself is dropped with 0058 below; 0075 replays after it.
+  await pool.query(
+    "DELETE FROM pgmigrations WHERE name = '0075_runner_authority_keys_on_disk'"
+  );
   await pool.query("DROP TABLE IF EXISTS runner_selection");
   await pool.query(
     "DROP FUNCTION IF EXISTS preserve_runner_built_in() CASCADE"

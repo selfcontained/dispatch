@@ -1,7 +1,15 @@
 import type { RunnerHealth } from "@dispatch/runner-protocol";
 import { createHash, randomBytes } from "node:crypto";
 import { X509Certificate } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { Pool } from "pg";
+import {
+  AuthorityKeys,
+  keyMatches,
+  RunnerAuthorityKeyMissing,
+} from "./authority-keys.js";
 import { validRunnerName } from "@dispatch/runner-protocol";
 import {
   issueAuthority,
@@ -121,9 +129,35 @@ function registration(row: Row): Registration {
   };
 }
 
+let temporaryKeys: string | undefined;
+function processKeyDirectory() {
+  if (!temporaryKeys) {
+    const directory = mkdtempSync(
+      path.join(tmpdir(), "dispatch-runner-authority-")
+    );
+    process.once("exit", () =>
+      rmSync(directory, { recursive: true, force: true })
+    );
+    temporaryKeys = directory;
+  }
+  return temporaryKeys;
+}
+
 /** PostgreSQL persistence for the runner CA, registrations and pairing codes. */
 export class RunnerRegistry {
-  constructor(private readonly pool: Pool) {}
+  private readonly keys: AuthorityKeys;
+  /**
+   * @param keyDirectory where the authority's private keys live: the
+   *   install's state directory in production. Omitted only where no
+   *   authority outlives the process (tests): they share one private
+   *   temporary directory, removed when the process exits.
+   */
+  constructor(
+    private readonly pool: Pool,
+    keyDirectory?: string
+  ) {
+    this.keys = new AuthorityKeys(keyDirectory ?? processKeyDirectory());
+  }
 
   /** Archived rows retain their placement while a bound release is pending. */
   async ownsSessions(runnerId: string, sessions: string[]) {
@@ -143,58 +177,76 @@ export class RunnerRegistry {
         `SELECT ca_cert, ca_key, server_cert, server_key, server_hosts, port
            FROM runner_authority WHERE id = 1 FOR UPDATE`
       );
-      let row = rows[0] as
+      const row = rows[0] as
         | {
             ca_cert: string;
-            ca_key: string;
+            ca_key: string | null;
             server_cert: string;
-            server_key: string;
+            server_key: string | null;
             server_hosts: string[];
             port: number | null;
           }
         | undefined;
-      const ca = row
-        ? { cert: row.ca_cert, key: row.ca_key }
-        : issueAuthority(
-            `Dispatch runner CA ${randomBytes(4).toString("hex")}`
-          );
+      // Keys live only in files. A key still in a column (written before
+      // 0075) is copied out and verified before the column is cleared, in
+      // this transaction; a crash in between leaves the column to retry.
+      let ca: Required<Issued>;
+      if (row) {
+        if (keyMatches(row.ca_cert, row.ca_key))
+          this.keys.writeCa(row.ca_cert, row.ca_key!);
+        const key = this.keys.readCa(row.ca_cert);
+        if (!key) throw this.missingCaKey();
+        ca = { cert: row.ca_cert, key };
+      } else {
+        ca = issueAuthority(
+          `Dispatch runner CA ${randomBytes(4).toString("hex")}`
+        );
+        this.keys.writeCa(ca.cert, ca.key);
+      }
+      if (row && keyMatches(row.server_cert, row.server_key))
+        this.keys.writeServer(row.server_cert, row.server_key!);
       const known = row?.server_hosts ?? [];
       const wanted = [...new Set([...known, ...hosts])];
-      const renew =
-        !row ||
+      let server = row && {
+        cert: row.server_cert,
+        key: this.keys.readServer(row.server_cert),
+      };
+      // The listener key is disposable: a missing one is re-issued by the CA.
+      if (
+        !server?.key ||
         wanted.length !== known.length ||
-        new Date(new X509Certificate(row.server_cert).validTo).getTime() -
+        new Date(new X509Certificate(server.cert).validTo).getTime() -
           Date.now() <
-          30 * 24 * 60 * 60 * 1000;
-      if (renew) {
-        const server = issueServer(ca, wanted.length ? wanted : ["localhost"]);
+          30 * 24 * 60 * 60 * 1000
+      ) {
+        server = issueServer(ca, wanted.length ? wanted : ["localhost"]);
+        this.keys.writeServer(server.cert, server.key!);
+      }
+      if (
+        !row ||
+        row.ca_key !== null ||
+        row.server_key !== null ||
+        row.server_cert !== server.cert ||
+        wanted.length !== known.length
+      )
         await client.query(
           `INSERT INTO runner_authority
-             (id, ca_cert, ca_key, server_cert, server_key, server_hosts)
-           VALUES (1, $1, $2, $3, $4, $5::jsonb)
-           ON CONFLICT (id) DO UPDATE SET
-             server_cert = EXCLUDED.server_cert,
-             server_key = EXCLUDED.server_key,
-             server_hosts = EXCLUDED.server_hosts,
-             updated_at = now()`,
-          [ca.cert, ca.key, server.cert, server.key, JSON.stringify(wanted)]
+           (id, ca_cert, ca_key, server_cert, server_key, server_hosts)
+         VALUES (1, $1, NULL, $2, NULL, $3::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           ca_key = NULL,
+           server_cert = EXCLUDED.server_cert,
+           server_key = NULL,
+           server_hosts = EXCLUDED.server_hosts,
+           updated_at = now()`,
+          [ca.cert, server.cert, JSON.stringify(wanted)]
         );
-        row = {
-          ca_cert: ca.cert,
-          ca_key: ca.key,
-          server_cert: server.cert,
-          server_key: server.key,
-          server_hosts: wanted,
-          port: row?.port ?? null,
-        };
-      }
       await client.query("COMMIT");
-      const stored = row!;
       return {
         ca,
-        server: { cert: stored.server_cert, key: stored.server_key },
-        hosts: stored.server_hosts,
-        port: stored.port,
+        server: { cert: server.cert, key: server.key! },
+        hosts: wanted,
+        port: row?.port ?? null,
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -202,6 +254,43 @@ export class RunnerRegistry {
     } finally {
       client.release();
     }
+  }
+
+  private missingCaKey() {
+    return new RunnerAuthorityKeyMissing(
+      `The runner CA private key for this database is missing from ${this.keys.directory}. ` +
+        "Restore that directory from the same backup as the database (back the two up together). " +
+        "Dispatch will not create a new CA by itself, because paired runners trust only the existing one. " +
+        "If no copy exists, start over deliberately: stop Dispatch, run `DELETE FROM runner_authority;` " +
+        "on its database, start it again, and pair every runner again."
+    );
+  }
+
+  /** The CA that signs client certificates, read from its key file. */
+  private async signingCa(client: Pick<Pool, "query">) {
+    const { rows } = await client.query<{
+      ca_cert: string;
+      ca_key: string | null;
+    }>(`SELECT ca_cert, ca_key FROM runner_authority WHERE id = 1`);
+    const row = rows[0];
+    if (!row)
+      throw new RunnerAuthorityKeyMissing("The runner CA does not exist yet.");
+    if (keyMatches(row.ca_cert, row.ca_key))
+      this.keys.writeCa(row.ca_cert, row.ca_key!);
+    const key = this.keys.readCa(row.ca_cert);
+    if (!key) throw this.missingCaKey();
+    return { cert: row.ca_cert, key };
+  }
+
+  /**
+   * Startup: move any key a pre-0075 database still holds into its file and
+   * prove the stored CA's key is present. No-op before the CA exists.
+   */
+  async verifyAuthorityKeys() {
+    const { rowCount } = await this.pool.query(
+      "SELECT 1 FROM runner_authority WHERE id = 1"
+    );
+    if (rowCount) await this.authority();
   }
 
   async savePort(port: number) {
@@ -343,10 +432,7 @@ export class RunnerRegistry {
         throw new PairingRejected(
           "The pairing code is invalid, expired or already used."
         );
-      const { rows: authority } = await client.query(
-        `SELECT ca_cert, ca_key FROM runner_authority WHERE id = 1`
-      );
-      const ca = { cert: authority[0].ca_cert, key: authority[0].ca_key };
+      const ca = await this.signingCa(client);
       const cert = issueClient(ca, row.id, publicKey);
       const parsed = new X509Certificate(cert);
       await client.query(
@@ -535,10 +621,7 @@ export class RunnerRegistry {
         await client.query("COMMIT");
         throw new PairingRejected("The code is incorrect.");
       }
-      const { rows: authority } = await client.query(
-        `SELECT ca_cert, ca_key FROM runner_authority WHERE id = 1`
-      );
-      const ca = { cert: authority[0].ca_cert, key: authority[0].ca_key };
+      const ca = await this.signingCa(client);
       const registrationId = `rnr_${randomBytes(6).toString("hex")}`;
       const publicKey = runnerPublicKey(row.public_key_pem);
       const cert = issueClient(ca, registrationId, publicKey);

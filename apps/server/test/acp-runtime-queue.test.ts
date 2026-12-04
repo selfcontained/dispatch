@@ -68,7 +68,19 @@ function recordFixtureHostPid(dir: string) {
  * ack and both turn events written to the socket in a single chunk.
  */
 async function fastFailingHost(
-  options: { welcomeDelayMs?: number; dropFirstHello?: boolean } = {}
+  options: {
+    welcomeDelayMs?: number;
+    dropFirstHello?: boolean;
+    /** Journal events from an earlier host incarnation, before this one's. */
+    journal?: unknown[];
+    /** Holds each answer to a hello until this settles. */
+    replayGate?: Promise<void>;
+    /**
+     * Answer as a real host still starting its engine: a welcome without a
+     * running engine or session, the replay, then the running welcome.
+     */
+    engineStarting?: boolean;
+  } = {}
 ): Promise<{
   stateRoot: string;
   prompts: string[];
@@ -97,6 +109,7 @@ async function fastFailingHost(
     history.push(frame);
     return frame;
   };
+  for (const e of options.journal ?? []) event(e);
   const server = net.createServer((socket) => {
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {
@@ -108,9 +121,10 @@ async function fastFailingHost(
             socket.destroy();
             continue;
           }
-          setTimeout(() => {
+          setTimeout(async () => {
+            await options.replayGate;
             if (socket.destroyed) return;
-            socket.write(
+            const welcome = (running: boolean) =>
               encodeMessage({
                 sessionProtocolVersion: 2,
                 session: {
@@ -123,20 +137,21 @@ async function fastFailingHost(
                 type: "welcome",
                 agentId,
                 engine: "claude",
-                sessionId: "sess",
+                sessionId: running ? "sess" : "",
                 resumed: false,
-                running: true,
+                running,
                 turn: null,
                 journalSeq: seq,
                 journalId: "fixture-journal",
-              } satisfies HostMessage)
-            );
+              } satisfies HostMessage);
+            socket.write(welcome(!options.engineStarting));
             const from = message.fromSeq > seq ? 0 : message.fromSeq;
             for (const frame of history)
               if (frame.type === "event" && frame.seq > from)
                 socket.write(encodeMessage(frame));
             if (message.replayComplete)
               socket.write(encodeMessage({ type: "replay_complete" }));
+            if (options.engineStarting) socket.write(welcome(true));
           }, options.welcomeDelayMs ?? 0);
         } else if (message.type === "prompt") {
           prompts.push(message.text);
@@ -233,6 +248,61 @@ describe("AcpRuntime prompt queue", () => {
     expect(fixture.prompts).toEqual(["before restart", "after restart"]);
     second.disownRunnerHost?.(agentId);
   });
+
+  it.each([false, true])(
+    "delivers input queued during replay past an earlier host's exit (engine starting=%s)",
+    async (engineStarting) => {
+      // A resumed host keeps the journal, so attaching from a cursor behind
+      // the stopped host's exit replays it. That exit ends nothing this host
+      // holds, whether the replay runs before or after its engine is up.
+      let releaseReplay!: () => void;
+      const replayGate = new Promise<void>((resolve) => {
+        releaseReplay = resolve;
+      });
+      const fixture = await fastFailingHost({
+        journal: [
+          {
+            type: "exit",
+            agentId,
+            code: 0,
+            signal: null,
+            stderrTail: "",
+            expected: true,
+          },
+        ],
+        replayGate,
+        engineStarting,
+      });
+      const runtime = createAcpRuntime({
+        localRunner: localRunnerIn(fixture.stateRoot),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: "fixture-journal" }),
+        syncJournal: async () => {},
+      });
+      const exits: number[] = [];
+      runtime.onEvent((_agentId, event, seq) => {
+        if (event.type === "exit") exits.push(seq);
+      });
+      const attaching = runtime.attach(agentId);
+      await fixture.firstHello;
+      // Queued on the attaching host, ahead of its replay.
+      const next = runtime.prompt(agentId, "after resume", {
+        userMessage: true,
+      });
+      releaseReplay();
+      await expect(attaching).resolves.toBe(true);
+      await Promise.all([next.accepted, next.settled]);
+      expect(fixture.prompts).toEqual(["after resume"]);
+      // Still recorded as history.
+      expect(exits).toEqual([1]);
+      runtime.disownRunnerHost?.(agentId);
+    }
+  );
 
   it("attaches a surviving remote host on the first prompt after service startup", async () => {
     const { stateRoot, prompts } = await fastFailingHost();
