@@ -194,7 +194,7 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
         command: [
           process.versions.bun ? process.execPath : "bun",
           fileURLToPath(
-            new URL("../fixtures/local-runner-entry.ts", import.meta.url)
+            new URL("../fixtures/public-app-runner-entry.ts", import.meta.url)
           ),
           "local-runner",
         ],
