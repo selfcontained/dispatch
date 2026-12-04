@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "sessionEvents": {
     "version": 1,
     "event": {
@@ -1016,7 +1016,13 @@
       "response": {
         "object": {}
       },
-      "errors": ["conflict", "not_found", "unauthenticated", "unsupported"],
+      "errors": [
+        "conflict",
+        "not_found",
+        "unauthenticated",
+        "unsupported",
+        "busy"
+      ],
       "retry": {
         "kind": "key",
         "key": ["launchId"]
@@ -2285,7 +2291,7 @@
           }
         }
       },
-      "errors": ["conflict", "not_found", "forbidden"],
+      "errors": ["conflict", "not_found", "forbidden", "busy"],
       "retry": {
         "kind": "key",
         "key": ["session"]
@@ -2392,7 +2398,7 @@
           }
         }
       },
-      "errors": ["conflict", "not_found"],
+      "errors": ["conflict", "not_found", "busy"],
       "retry": {
         "kind": "key",
         "key": ["session"]
@@ -3845,7 +3851,7 @@
           }
         }
       },
-      "errors": ["not_found", "conflict"],
+      "errors": ["not_found", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["name", "digest"]
@@ -4327,7 +4333,7 @@
           }
         ]
       },
-      "errors": ["busy"],
+      "errors": ["busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -4763,7 +4769,7 @@
           }
         }
       },
-      "errors": ["busy", "unsupported"],
+      "errors": ["busy", "unsupported", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -4817,7 +4823,7 @@
           }
         }
       },
-      "errors": ["busy", "unsupported"],
+      "errors": ["busy", "unsupported", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5019,7 +5025,7 @@
           "pid": "integer"
         }
       },
-      "errors": ["busy"],
+      "errors": ["busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5041,7 +5047,7 @@
       "response": {
         "object": {}
       },
-      "errors": ["not_found"],
+      "errors": ["not_found", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["operationId", "abort"]
@@ -5200,7 +5206,7 @@
           }
         }
       },
-      "errors": ["unsupported", "busy"],
+      "errors": ["unsupported", "busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5256,7 +5262,10 @@
       "request": {
         "object": {
           "loginId": "string",
-          "code": "string"
+          "code": "string",
+          "requestId": {
+            "optional": "string"
+          }
         }
       },
       "response": {
@@ -5294,9 +5303,10 @@
           }
         }
       },
-      "errors": ["not_found"],
+      "errors": ["not_found", "conflict", "busy"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "default",
       "capability": "baseline"
@@ -5614,7 +5624,7 @@
           }
         }
       },
-      "errors": ["stale"],
+      "errors": ["stale", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5738,7 +5748,7 @@
           }
         }
       },
-      "errors": ["unsupported", "busy"],
+      "errors": ["unsupported", "busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5833,7 +5843,7 @@
           }
         }
       },
-      "errors": ["unsupported", "conflict"],
+      "errors": ["unsupported", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -5938,7 +5948,7 @@
           }
         }
       },
-      "errors": ["stale"],
+      "errors": ["stale", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -5998,7 +6008,7 @@
           }
         }
       },
-      "errors": ["stale"],
+      "errors": ["stale", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -6060,7 +6070,7 @@
           }
         }
       },
-      "errors": ["stale"],
+      "errors": ["stale", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]

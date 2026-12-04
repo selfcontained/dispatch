@@ -665,11 +665,14 @@ export class EngineManager {
           this.track(scope, login as EngineLogin);
           break;
         case "login_submit": {
+          const request = {
+            loginId: operation.loginId,
+            code: operation.code,
+            requestId: randomUUID(),
+          };
           const outcome = await mutationOutcome(
-            engines.call("engine.login.submit", {
-              loginId: operation.loginId,
-              code: operation.code,
-            })
+            engines.call("engine.login.submit", request),
+            (signal) => engines.call("engine.login.submit", request, { signal })
           );
           if (outcome.outcome === "confirmed") login = outcome.value;
           else {

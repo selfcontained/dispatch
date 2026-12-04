@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   RetainedRequests,
@@ -160,4 +160,164 @@ it("bounds retained output without allowing an oversized result to execute twice
     receipts.result("checkout.exec", { requestId: "large" }, run)
   ).rejects.toMatchObject({ code: "unknown_outcome" });
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("retains every contract-keyed handler, including plugin apply, rather than an operation allowlist", async () => {
+  const receipts = new RetainedRequests(await fixture());
+  const apply = vi.fn(async () => ({ installed: true }));
+  const launch = vi.fn(async () => ({ started: true }));
+  const handlers = retainMutationHandlers(receipts, {
+    calls: {
+      "engine.plugin.apply": apply as never,
+      "session.launch": launch as never,
+    },
+  });
+  const context = { emit() {}, receiveBlob: async () => {} };
+  const input = {
+    requestId: "plugin",
+    engine: "codex",
+    plugin: "test",
+    action: "install",
+  } as never;
+  await handlers.calls["engine.plugin.apply"]!(input, context);
+  await handlers.calls["engine.plugin.apply"]!(input, context);
+  expect(apply).toHaveBeenCalledTimes(1);
+  const request = { launchId: "launch", session: "one" } as never;
+  await handlers.calls["session.launch"]!(request, context);
+  await handlers.calls["session.launch"]!(request, context);
+  await handlers.calls["session.launch"]!(
+    { launchId: "launch", session: "two" } as never,
+    context
+  );
+  expect(launch).toHaveBeenCalledTimes(2);
+});
+
+it("uses the contract compound key and session namespace, independent of a transfer's blob ID", async () => {
+  const receipts = new RetainedRequests(await fixture());
+  const run = vi.fn(async () => ({ path: "/tmp/file" }));
+  await receipts.result(
+    "files.put",
+    {
+      session: "one",
+      name: "f",
+      digest: "hash",
+      size: 4,
+      blob: "transfer-one",
+    },
+    run
+  );
+  await receipts.result(
+    "files.put",
+    {
+      session: "one",
+      name: "f",
+      digest: "hash",
+      size: 4,
+      blob: "transfer-two",
+    },
+    run
+  );
+  await receipts.result(
+    "files.put",
+    {
+      session: "two",
+      name: "f",
+      digest: "hash",
+      size: 4,
+      blob: "transfer-three",
+    },
+    run
+  );
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it("does not retain inline command output above the existing 32 MiB collection ceiling", async () => {
+  const command = vi.fn(async () => ({
+    stdout: "x".repeat(32 * 1024 * 1024 + 1),
+    stderr: "",
+    exitCode: 0,
+  }));
+  const handlers = retainMutationHandlers(
+    new RetainedRequests(await fixture()),
+    { calls: { "checkout.exec": command } }
+  );
+  const input = { requestId: "oversized-inline", maxOutput: null } as never;
+  const context = { emit() {}, receiveBlob: async () => {} };
+  await expect(
+    handlers.calls["checkout.exec"]!(input, context)
+  ).rejects.toMatchObject({ code: "too_large" });
+  await expect(
+    handlers.calls["checkout.exec"]!(input, context)
+  ).rejects.toMatchObject({ code: "too_large" });
+  expect(command).toHaveBeenCalledTimes(1);
+});
+
+it("registers and drains file transfers before durable intent awaits, including receipt replays", async () => {
+  const run = vi.fn(async (input: any, context: any) => {
+    let value = "";
+    await context.receiveBlob(
+      input.blob,
+      new Writable({
+        write(chunk, _, done) {
+          value += chunk.toString();
+          done();
+        },
+      })
+    );
+    expect(value).toBe("body");
+    return { path: "/tmp/file" };
+  });
+  const receiveBlob = vi.fn(
+    (_id, sink) =>
+      new Promise<void>((resolve, reject) => {
+        sink.once("end", resolve).once("error", reject);
+        queueMicrotask(() => sink.end("body"));
+      })
+  );
+  const handlers = retainMutationHandlers(
+    new RetainedRequests(await fixture()),
+    { calls: { "files.put": run as never } }
+  );
+  const input = {
+    session: "one",
+    name: "file",
+    digest: "hash",
+    size: 4,
+    blob: "upload:one",
+  } as never;
+  const context = { emit() {}, receiveBlob };
+  const first = handlers.calls["files.put"]!(input, context);
+  expect(receiveBlob).toHaveBeenCalledTimes(1);
+  await first;
+  await handlers.calls["files.put"]!(
+    {
+      session: "one",
+      name: "file",
+      digest: "hash",
+      size: 4,
+      blob: "upload:two",
+    } as never,
+    context
+  );
+  expect(receiveBlob).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("retains protected-update acknowledgements across the operation's own fence transition", async () => {
+  let writable = true;
+  const write = vi.fn(() => (writable ? () => {} : null));
+  const run = vi.fn(async () => {
+    writable = false;
+    return { state: "fenced" };
+  });
+  const receipts = new RetainedRequests(await fixture(), { write });
+  const input = { attempt: "update", retained: true };
+  expect(await receipts.result("update.fence", input, run)).toEqual({
+    state: "fenced",
+  });
+  expect(await receipts.result("update.fence", input, run)).toEqual({
+    state: "fenced",
+  });
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(write).not.toHaveBeenCalled();
 });

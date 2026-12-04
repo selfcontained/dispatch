@@ -3,10 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, connect, type Socket } from "node:net";
 import { once } from "node:events";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
-import { pathFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  pathFromWire,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { serveOperationSocket } from "../src/local/socket-server.js";
 import { RetainedRequests } from "../src/local/request-results.js";
 const cleanups: (() => Promise<void>)[] = [];
@@ -174,4 +177,84 @@ it("keeps a generated request ID across a waiting client's reconnect", async () 
   );
   expect(result.stdout).toBe("once");
   expect(executions).toBe(1);
+});
+
+it("admits queued uploads after intent preparation without waiting for an earlier keyed effect", async () => {
+  const root = await mkdtemp(join(tmpdir(), "receipt-upload-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const sockets = new Set<Socket>();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  let files = 0;
+  const receipts = new RetainedRequests(root);
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    serveOperationSocket(
+      socket,
+      { kind: "enrolled" },
+      {
+        calls: {
+          "engine.update.spawn": async () => {
+            await pending;
+            return { operationId: "effect", pid: 1 };
+          },
+          "files.put": async (input, context) => {
+            files++;
+            let body = "";
+            await context.receiveBlob(
+              input.blob,
+              new Writable({
+                write(chunk, _, done) {
+                  body += chunk.toString();
+                  done();
+                },
+              })
+            );
+            expect(body).toBe("body");
+            return { path: pathFromWire("/tmp/file") };
+          },
+        },
+      },
+      undefined,
+      receipts
+    );
+  });
+  server.listen(join(root, "runner.sock"));
+  await once(server, "listening");
+  const socket = connect(join(root, "runner.sock"));
+  await once(socket, "connect");
+  const client = LocalSocketConnection.fromAuthenticatedSocket(socket);
+  cleanups.push(async () => {
+    release();
+    client.close();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const spawn = client.call("engine.update.spawn", {
+    requestId: "slow",
+    command: { executable: "fake", args: [] },
+    timeoutMs: 1000,
+  });
+  void spawn.catch(() => {});
+  const file = {
+    session: sessionFromWire("session"),
+    name: "file",
+    digest: "digest",
+    size: 4,
+    blob: "upload:one",
+  };
+  expect(
+    await client.putFile(file, () => Readable.from([Buffer.from("body")]))
+  ).toEqual({
+    path: "/tmp/file",
+  });
+  expect(
+    await client.putFile({ ...file, blob: "upload:two" }, () =>
+      Readable.from([Buffer.from("body")])
+    )
+  ).toEqual({ path: "/tmp/file" });
+  expect(files).toBe(1);
+  release();
+  expect(await spawn).toEqual({ operationId: "effect", pid: 1 });
 });

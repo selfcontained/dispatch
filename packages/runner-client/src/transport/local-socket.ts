@@ -627,11 +627,12 @@ export class LocalSocketConnection {
     } = {}
   ): Promise<Res<K>> {
     const spec = operations[op] as OperationSpec;
-    if (op === "checkout.exec") {
+    if (spec?.retry.kind === "key" && spec.retry.key.includes("requestId"))
       input = {
         ...input,
-        requestId: (input as Req<"checkout.exec">).requestId ?? randomUUID(),
+        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
       } as Req<K>;
+    if (op === "checkout.exec") {
       return this.exec(
         input as Req<"checkout.exec">,
         opts.signal,
@@ -861,10 +862,10 @@ export class LocalSocketConnection {
     opts: { signal?: AbortSignal; timeoutMs?: number } = {}
   ): Promise<{ info: Res<K>; channel: Duplex }> {
     const spec = operations[op] as OperationSpec;
-    if (op === "terminal.open")
+    if (spec?.retry.kind === "key" && spec.retry.key.includes("requestId"))
       input = {
         ...input,
-        requestId: (input as Req<"terminal.open">).requestId ?? randomUUID(),
+        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
       } as Req<K>;
     const toRunner = new PassThrough();
     const fromRunner = new PassThrough();

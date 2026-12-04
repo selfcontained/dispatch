@@ -240,12 +240,12 @@ export class LocalRunnerSession implements Runner {
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
   ): Promise<Res<K>> {
-    if (op === "checkout.exec")
+    const spec = operations[op] as OperationSpec;
+    if (spec.retry.kind === "key" && spec.retry.key.includes("requestId"))
       req = {
         ...req,
-        requestId: (req as Req<"checkout.exec">).requestId ?? randomUUID(),
+        requestId: (req as { requestId?: string }).requestId ?? randomUUID(),
       } as Req<K>;
-    const spec = operations[op] as OperationSpec;
     const repeatable = spec.retry.kind !== "none";
     for (;;) {
       const connection = await this.connected(opts.wait === true, opts.signal);

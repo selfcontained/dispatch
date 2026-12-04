@@ -5,36 +5,43 @@ const lost = new RunnerCallError({
   code: "unknown_outcome",
   message: "lost reply",
 });
-it("reads plugin state after a lost apply reply without repeating the mutation", async () => {
-  const call = vi.fn().mockRejectedValueOnce(lost).mockResolvedValueOnce({
+it("reads the same plugin receipt after a lost apply reply", async () => {
+  const result = {
     installed: true,
     enabled: true,
     currentVersion: "2",
     latestVersion: "2",
     updateAvailable: false,
-  });
-  const result = await runnerPluginChecker({ call }).update("codex");
-  expect(result.status.currentVersion).toBe("2");
-  expect(call.mock.calls.map(([op]) => op)).toEqual([
-    "engine.plugin.apply",
-    "engine.plugin.status",
-  ]);
-});
-it("does not claim success when plugin state cannot confirm completion", async () => {
+    ranCommands: ["install"],
+    error: null,
+    probeFailed: false,
+  };
   const call = vi
     .fn()
     .mockRejectedValueOnce(lost)
-    .mockResolvedValueOnce({ installed: false });
-  await expect(runnerPluginChecker({ call }).install("codex")).rejects.toThrow(
-    "review it before retrying"
-  );
+    .mockResolvedValueOnce(result);
+  expect(
+    (await runnerPluginChecker({ call }).update("codex")).status.currentVersion
+  ).toBe("2");
+  expect(call.mock.calls.map(([op]) => op)).toEqual([
+    "engine.plugin.apply",
+    "engine.plugin.apply",
+  ]);
+  expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
+});
+it("keeps plugin completion uncertain when its retained result is unavailable", async () => {
+  const call = vi.fn().mockRejectedValue(lost);
+  await expect(
+    runnerPluginChecker({ call }).install("codex")
+  ).rejects.toMatchObject({ code: "unknown_outcome" });
   expect(call).toHaveBeenCalledTimes(2);
+  expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 });
 
 import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
-it("reads the login after a lost submission without resending the code", async () => {
+it("reads the same login submission receipt after a lost acknowledgement", async () => {
   const login = { id: "login", status: "succeeded", needsCode: false };
   const call = vi.fn().mockRejectedValueOnce(lost).mockResolvedValueOnce(login);
   const manager = new EngineManager({
@@ -47,8 +54,9 @@ it("reads the login after a lost submission without resending the code", async (
   expect(result).toEqual({ ok: true, login });
   expect(call.mock.calls.map(([op]) => op)).toEqual([
     "engine.login.submit",
-    "engine.login.status",
+    "engine.login.submit",
   ]);
+  expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 });
 function directory(runner: unknown): any {
   return {
@@ -113,24 +121,13 @@ it("finishes from the command receipt instead of re-running an uncertain action"
   expect(call.mock.calls[0][1].requestId).toBe(call.mock.calls[1][1].requestId);
 });
 
-it("does not confirm a plugin update when the latest version could not be read", async () => {
-  const call = vi
-    .fn()
-    .mockRejectedValueOnce(lost)
-    .mockResolvedValueOnce({
-      installed: true,
-      currentVersion: "1",
-      latestVersion: null,
-      updateAvailable: false,
-    });
-  await expect(
-    runnerPluginChecker({ call }).update("codex")
-  ).rejects.toMatchObject({ code: "unknown_outcome" });
-});
 it.each(["waiting", "unavailable"])(
   "keeps a lost code submission explicitly uncertain when readback is %s",
   async (status) => {
-    const call = vi.fn().mockRejectedValueOnce(lost);
+    const call = vi
+      .fn()
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(lost);
     if (status === "waiting")
       call.mockResolvedValueOnce({
         id: "login",
@@ -153,6 +150,7 @@ it.each(["waiting", "unavailable"])(
       error: expect.stringContaining("outcome is unknown"),
     });
     expect(call.mock.calls.map(([op]) => op)).toEqual([
+      "engine.login.submit",
       "engine.login.submit",
       "engine.login.status",
     ]);

@@ -106,7 +106,7 @@ const program = object({ path: string, args: optional(array(string)) });
 const engineEvent = union(engineProgress, engineComplete);
 const loginOp = (
   request: Parameters<typeof object>[0],
-  retry: typeof repeatSafe | typeof none
+  retry: typeof repeatSafe | typeof none | ReturnType<typeof key>
 ) =>
   op({
     scope: "runner",
@@ -990,7 +990,10 @@ export const operations = {
     capability: "baseline",
     events: object({ type: literal("login_update"), login: engineLogin }),
   }),
-  "engine.login.submit": loginOp({ loginId: string, code: string }, none),
+  "engine.login.submit": loginOp(
+    { loginId: string, code: string, requestId: optional(string) },
+    key("requestId")
+  ),
   "engine.login.status": loginOp({ loginId: string }, repeatSafe),
   // Cancellation is scoped to loginId; repeats return its cancelled state.
   "engine.login.cancel": loginOp({ loginId: string }, repeatSafe),

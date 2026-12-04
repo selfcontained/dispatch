@@ -454,9 +454,11 @@ describe("local runner child (real processes)", () => {
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
 
-    // Two calls in flight when the child dies: a keyed one and a `none` one.
-    const keyed = launch("hang-keyed");
-    const unkeyed = submit("hang-unkeyed").catch((error: unknown) => error);
+    // Two keyed effects interrupted before their results are durably recorded.
+    const keyed = launch("hang-keyed").catch((error: unknown) => error);
+    const interruptedSubmit = submit("hang-submit").catch(
+      (error: unknown) => error
+    );
     await until(() => received().length === 2);
     process.kill(first.pid!, "SIGKILL");
     await a.next(waiting);
@@ -471,22 +473,18 @@ describe("local runner child (real processes)", () => {
     const second = await a.next(ready);
     expect(second.pid).not.toBe(first.pid);
     session.setEndpoint({ socket: second.socket!, nonce: second.nonce! });
-    await expect(keyed).resolves.toEqual({});
+    expect(await keyed).toMatchObject({ code: "unknown_outcome" });
     await expect(queued).resolves.toEqual({});
-    const lost = (await unkeyed) as RunnerCallError;
+    const lost = (await interruptedSubmit) as RunnerCallError;
     expect(lost).toBeInstanceOf(RunnerCallError);
     expect(lost.code).toBe("unknown_outcome");
 
     const byKey = (key: string) => received().filter((r) => r.key === key);
-    // The keyed call was repeated by its rule; the runner applied it once.
-    expect(byKey("hang-keyed").map((r) => r.pid)).toEqual([
-      first.pid,
-      second.pid,
-    ]);
-    // A `none` call is never repeated; a queued call is sent exactly once.
-    expect(byKey("hang-unkeyed").map((r) => r.pid)).toEqual([first.pid]);
+    // The dispatcher keeps the interrupted IDs as tombstones; replacement never repeats an effect.
+    expect(byKey("hang-keyed").map((r) => r.pid)).toEqual([first.pid]);
+    expect(byKey("hang-submit").map((r) => r.pid)).toEqual([first.pid]);
     expect(byKey("queued").map((r) => r.pid)).toEqual([second.pid]);
-    expect(effects().sort()).toEqual(["hang-keyed", "queued"]);
+    expect(effects()).toEqual(["queued"]);
     expect(states).toContain("unavailable");
     expect(session.connection.state).toBe("ready");
     expect(session.connection.epoch).toBe(2);

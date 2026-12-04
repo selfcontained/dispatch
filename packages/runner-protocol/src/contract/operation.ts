@@ -45,5 +45,10 @@ export interface OperationSpec<Req = unknown, Res = unknown> {
 /** Keeps each entry's literal kind, schemas and optional parts in its type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function op<const S extends OperationSpec<any, any>>(spec: S): S {
-  return spec;
+  // A keyed dispatcher may reject changed input or refuse a full retention store.
+  const errors: readonly DeclarableError[] =
+    spec.retry.kind === "key"
+      ? [...new Set<DeclarableError>([...spec.errors, "conflict", "busy"])]
+      : spec.errors;
+  return { ...spec, errors };
 }

@@ -94,7 +94,8 @@ export function runnerPluginChecker(
   engines: {
     call<K extends "engine.plugin.status" | "engine.plugin.apply">(
       op: K,
-      request: Req<K>
+      request: Req<K>,
+      opts?: { signal?: AbortSignal }
     ): Promise<Res<K>>;
   },
   plugin = PLUGIN_ID
@@ -120,50 +121,18 @@ export function runnerPluginChecker(
     engine: "claude" | "codex" | "antigravity",
     action: "install" | "update"
   ) => {
+    const request = { engine, plugin, action, requestId: randomUUID() };
     const outcome = await mutationOutcome(
-      engines.call("engine.plugin.apply", {
-        engine,
-        plugin,
-        action,
-        requestId: randomUUID(),
-      })
+      engines.call("engine.plugin.apply", request),
+      (signal) => engines.call("engine.plugin.apply", request, { signal })
     );
-    if (outcome.outcome === "unknown_outcome") {
-      let observed: Res<"engine.plugin.status">;
-      try {
-        observed = await engines.call("engine.plugin.status", {
-          engine,
-          plugin,
-          refresh: true,
-        });
-      } catch {
-        throw new RunnerCallError({
-          code: "unknown_outcome",
-          message:
-            "Plugin operation outcome is unknown. Refresh its status before retrying.",
-        });
-      }
-      if (
-        observed.installed &&
-        !observed.detectionError &&
-        (action === "install" ||
-          (observed.currentVersion != null &&
-            observed.latestVersion != null &&
-            observed.currentVersion === observed.latestVersion &&
-            !observed.updateAvailable))
-      )
-        return {
-          status: status(engine, observed),
-          ranCommands: [],
-          error: null,
-          probeFailed: false,
-        };
+    if (outcome.outcome === "unknown_outcome")
       throw new RunnerCallError({
         code: "unknown_outcome",
         message:
-          "Plugin operation may have completed. Status was refreshed; review it before retrying.",
+          "Plugin operation outcome is unknown. Its retained result could not be read back.",
+        details: { requestId: request.requestId },
       });
-    }
     const result = outcome.value;
     if (
       result.ranCommands === undefined ||
