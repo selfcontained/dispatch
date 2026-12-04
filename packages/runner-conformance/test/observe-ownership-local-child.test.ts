@@ -57,6 +57,11 @@ it("the local child reads no checkout state for an ownership observation", async
       workspace: {
         runner,
         repository: `file://${bare}`,
+        async readRetained() {
+          throw new Error(
+            "Retained-file reads are outside the ownership scenario"
+          );
+        },
         async interrupt() {},
         async proveIsolation() {},
         async proveRelease() {},

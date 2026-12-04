@@ -83,7 +83,7 @@
         "apps/server/test/archive-local-budget.test.ts",
         "packages/runner-conformance/test/enrolled-archive-operations.test.ts",
         "apps/server/test/archive-seam-policy.test.ts",
-        "apps/server/test/observe-ownership-local-child.test.ts",
+        "packages/runner-conformance/test/observe-ownership-local-child.test.ts",
         "apps/server/test/db/archive-co-owner-parity.test.ts",
         "apps/server/test/effective-base.test.ts",
         "apps/server/test/default-branch-client-routing.test.ts",

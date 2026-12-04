@@ -5,16 +5,11 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
-/*
- * Conformance on the temporary in-app local adapter (`runners/local.ts`),
- * for the operations it routes today: here its in-process workload, the
- * path a session the child holds no binding for takes (T18). Any red entry
- * goes in packages/runner-conformance/baseline.json under the `adapter` lane.
- */
+/* Public host-directory composition over a real local runner. The routed
+ * operations retain the adapter conformance lane's expected outcomes. */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { FastifyBaseLogger } from "fastify";
 import { afterAll, expect, it, vi } from "vitest";
 
 import {
@@ -23,10 +18,9 @@ import {
   runLane,
   scenarios,
 } from "@dispatch/runner-conformance";
-import { checkoutRunners } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+import { checkoutRunners } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 
-const logger = { info: vi.fn(), warn: vi.fn() } as unknown as FastifyBaseLogger;
 const root = mkdtempSync(path.join(os.tmpdir(), "runner-conformance-adapter-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
