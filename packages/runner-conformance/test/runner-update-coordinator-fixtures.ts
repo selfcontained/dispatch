@@ -1,7 +1,12 @@
-import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
+import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
+import { createHostSessionClient } from "../../runner-host/src/runners/session-client.js";
+import { RunnerUpdateHolds as FixtureHolds } from "../../runner-host/src/agents/remote/update-hold.js";
+const createTestRunnerHolds = (
+  options: ConstructorParameters<typeof FixtureHolds>[0]
+) => new FixtureHolds(options);
 /**
  * An update world without systemd: the real service, holds, coordinator, ACP
- * runtime and runner update agent, with a scripted updater and scripted hosts.
+ * session client and runner update agent, with a scripted agent port, updater and hosts.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -18,33 +23,29 @@ import {
 import {
   encodeMessage,
   ndjsonDecoder,
-} from "../../../packages/runner-client/src/host-framing.js";
-import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { AgentManager } from "./helpers/agent-manager.js";
-import { enrolledUpdates } from "../../../packages/runner/src/workload/agents/remote/update-operations.js";
-import { serveOperationSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { frameWriter } from "../../../packages/runner-client/src/v1/node.js";
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+} from "../../runner-client/src/host-framing.js";
+import { enrolledUpdates } from "../../runner/src/workload/agents/remote/update-operations.js";
+import { serveOperationSocket } from "../../runner/src/local/socket-server.js";
+import { frameWriter } from "../../runner-client/src/v1/node.js";
+import { RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
-import { UpdateAdmission } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
+import { UpdateAdmission } from "../../runner/src/workload/agents/remote/update-admission.js";
 import {
   createRunnerUpdateAgent,
   type HandoffInventory,
   type RunnerUpdater,
   type StageReport,
-} from "../../../packages/runner/src/workload/agents/remote/update-agent.js";
+} from "../../runner/src/workload/agents/remote/update-agent.js";
 import {
   RunnerUpdateCoordinator,
   type RunnerUpdateRecord,
-} from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+} from "../../runner-host/src/agents/remote/update-coordinator.js";
 import {
   type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "./helpers/runner-host-public.js";
-import { placementForRunner } from "./helpers/runner-host-public.js";
-import type { TrialRecord } from "../../../packages/runner/src/workload/agents/remote/update-trial.js";
+} from "../../runner-host/src/agents/remote/update-hold.js";
+import type { TrialRecord } from "../../runner/src/workload/agents/remote/update-trial.js";
 import { identity, memoryStore, target } from "./runner-update-fixtures.js";
-import { localRunnerIn } from "./helpers/local-runner-child.js";
 
 export const RUNNER = "rnr_one";
 export const AGENT = "agt_retained";
@@ -255,29 +256,15 @@ export async function updateWorld(
       for (const channel of channels) channel.destroy();
       channels.clear();
     });
-    const runtime = createAcpRuntime({
-      localRunner: localRunnerIn(directory),
-      config: {
-        agentStateRoot: directory,
-        agentRuntime: "acp",
-        dispatchBinDir: directory,
-      },
+    let attachedEpoch: number | undefined;
+    const client = createHostSessionClient({
+      agentId: AGENT,
       logger,
-      holds,
-      hostSeq: async () => ({ seq: 0, journalId: null }),
-      syncJournal: async () => {},
-      placement: async (agentId) => (agentId === AGENT ? RUNNER : null),
-      remote: {
-        available: () => service.connectionEpoch(RUNNER) !== undefined,
-        connectionEpoch: (id) => service.connectionEpoch(id),
-        call: (async (_id, op) => {
-          if (service.connectionEpoch(RUNNER) === undefined)
-            throw new RunnerUnavailable("offline");
-          if (op === "session.alive")
-            return { state: hosts.reply === "gone" ? "gone" : "live" };
-          return {};
-        }) as RemoteRunnerService["call"],
-        openStream: (async () => {
+      fromSeq: () => 0,
+      journalId: () => null,
+      openSocket: async () => {
+        attachedEpoch = service.connectionEpoch(RUNNER);
+        return (async () => {
           if (hosts.reply === "gone") throw new RunnerUnavailable("gone");
           hosts.attaches++;
           const [ours, theirs] = socketPair();
@@ -313,28 +300,29 @@ export async function updateWorld(
                 theirs.write(encodeMessage({ type: "replay_complete" }));
             }
           });
-          return { channel: ours };
-        }) as RemoteRunnerService["openStream"],
+          return ours;
+        })();
       },
+      onEvent() {},
+      onWelcome() {},
+      onGone() {},
     });
-    const manager = {
-      runtime,
-      streamRecorder: { setCwd: () => {} },
-      getAgent: async (id: string) =>
-        id === AGENT
-          ? {
-              id,
-              cwd: "/runner/work",
-              placement: placementForRunner(RUNNER),
-            }
-          : null,
-    };
+    const runtime = { close: () => client.close() };
     const agents = {
-      isRunnerSessionAttached:
-        AgentManager.prototype.isRunnerSessionAttached.bind(manager as never),
-      attachRunnerSession: vi.fn(
-        AgentManager.prototype.attachRunnerSession.bind(manager as never)
-      ),
+      isRunnerSessionAttached: (
+        runnerId: string,
+        session: { sessionId: string; instanceId: string },
+        epoch: number
+      ) =>
+        runnerId === RUNNER &&
+        session.sessionId === AGENT &&
+        attachedEpoch === epoch &&
+        client.isReady() &&
+        client.welcome?.hostInstanceId === session.instanceId,
+      attachRunnerSession: vi.fn(async (runnerId: string, agentId: string) => {
+        if (runnerId === RUNNER && agentId === AGENT)
+          await client.attach(5_000);
+      }),
       runnerHostRecycleProgress: vi.fn(
         () =>
           null as null | { oldBuild: number; recycled: number; waiting: number }
@@ -370,9 +358,37 @@ export async function updateWorld(
           };
         }
       ),
+      abandonRunnerResume: async () => {
+        throw new Error("Unexpected abandon in drain fixture");
+      },
+      runnerForce: {
+        hold: () => {
+          throw new Error("Unexpected force port hold");
+        },
+        release: () => {
+          throw new Error("Unexpected force port release");
+        },
+        snapshot: () => {
+          throw new Error("Unexpected force port snapshot");
+        },
+        interrupt: () => {
+          throw new Error("Unexpected force port interrupt");
+        },
+        prepareStop: () => {
+          throw new Error("Unexpected force port prepareStop");
+        },
+        stop: () => {
+          throw new Error("Unexpected force port stop");
+        },
+        continue: () => {
+          throw new Error("Unexpected force port continue");
+        },
+      },
       resumeRunnerDrainHost: vi.fn(async (_runner, _attempt, { id }) => {
         await drain.recovery;
         drain.resumed.push({ id, revision: runner.identity.revision });
+        // These fixture resumes carry no retained turns.
+        return false;
       }),
       setRunnerDrainReceipt: vi.fn(),
       endedRunnerResumes: vi.fn(async (): Promise<string[]> => []),
@@ -484,7 +500,7 @@ export async function updateWorld(
               for (const frame of pending.splice(0)) safeSend(frame);
             });
             return {
-              runnerId: RUNNER,
+              runnerId: runnerIdFromWire(RUNNER),
               displayName: RUNNER,
               build: {
                 version: runner.identity.version,
@@ -565,6 +581,7 @@ export async function updateWorld(
         beforeStart?: () => Promise<void>;
       } = {}
     ) {
+      current.runtime.close();
       current.coordinator.close();
       current.holds.close();
       await api.disconnect();
@@ -612,6 +629,7 @@ export async function updateWorld(
       return saved.records[0]?.attempt;
     },
     async close() {
+      current.runtime.close();
       current.coordinator.close();
       current.holds.close();
       link?.socket.destroy();
