@@ -865,7 +865,10 @@ describe("ChatPane", () => {
 
   it("answers a child's mirrored question inline without changing the composer recipient", () => {
     H.rootId = "agt_1";
-    H.agents = [agent, { ...agent, id: "agt_child", parentAgentId: "agt_1" }];
+    H.agents = [
+      agent,
+      { ...agent, id: "agt_child", name: "child", parentAgentId: "agt_1" },
+    ];
     H.entries = [
       blockEntry(
         block({
@@ -891,11 +894,9 @@ describe("ChatPane", () => {
       expect.any(Object)
     );
     expect(H.send).not.toHaveBeenCalled();
-    expect(
-      screen
-        .getByTestId("chat-composer-recipient")
-        .getAttribute("data-agent-id")
-    ).toBe("agt_1");
+    expect(screen.getByTestId("chat-composer-routing").textContent).toBe(
+      "To: demo"
+    );
   });
 
   it("keeps a custom draft on its question when a newer question arrives", () => {

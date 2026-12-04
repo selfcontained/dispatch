@@ -157,6 +157,8 @@ type Live = {
   channelEpoch?: number;
   client: HostSessionClient;
   commands: AvailableCommand[];
+  sessionIdentity?: import("@dispatch/runner-protocol/contract").SessionIdentity;
+  warnedUntestedAdapter?: string;
   configOptions: SessionConfigOption[];
   /** Serializes submission/acceptance, not the lifetime of a turn. */
   pumping: boolean;
@@ -1116,6 +1118,27 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       onPermissions: (requests) =>
         emit(agentId, entry, { type: "permissions", agentId, requests }, 0),
       onWelcome: (welcome) => {
+        entry.sessionIdentity = welcome.session;
+        logger.info(
+          {
+            agentId,
+            engine: welcome.engine,
+            ...welcome.session,
+            hostBuild: welcome.hostBuild,
+          },
+          "runner session attached"
+        );
+        if (
+          welcome.session?.adapter?.tested === false &&
+          entry.warnedUntestedAdapter !== welcome.sessionId
+        ) {
+          entry.warnedUntestedAdapter = welcome.sessionId;
+          logger.warn(
+            { agentId, adapter: welcome.session.adapter },
+            "runner adapter has no golden fixtures"
+          );
+        }
+
         entry.inbox = entry.client.sessionPolicy.durableProjectionRequired
           ? deps.remoteInbox
           : undefined;
@@ -2015,6 +2038,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     isBusy(agentId) {
       const entry = inputEntry(agentId);
       return entry ? entry.turnOpen || entry.queue.pending > 0 : false;
+    },
+
+    sessionIdentity(agentId) {
+      return live.get(agentId)?.sessionIdentity ?? null;
     },
 
     inputState(agentId) {

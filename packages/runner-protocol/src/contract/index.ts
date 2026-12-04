@@ -11,3 +11,5 @@ export * from "./host.js";
 export { operations } from "./operations.js";
 export * from "./runner.js";
 export * from "./surface.js";
+
+export * from "./session-events.js";

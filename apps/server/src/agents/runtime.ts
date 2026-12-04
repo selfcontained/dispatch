@@ -181,6 +181,9 @@ export type AgentRuntime = {
   isBusy(agentId: string): boolean;
   /** A turn is actually running, excluding prompts waiting in the queue. */
   hasOpenTurn(agentId: string): boolean;
+  sessionIdentity?(
+    agentId: string
+  ): import("@dispatch/runner-protocol/contract").SessionIdentity | null;
   inputState?(agentId: string): AgentInputState;
   cancel(agentId: string): Promise<void>;
   /** Shut the host down; `force` skips the graceful ACP close. */

@@ -1,0 +1,398 @@
+{
+  "provenance": "Synthetic ACP boundary cases, based on repository fake engine and recorder tests; not a live recording.",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.108.0"
+    }
+  },
+  "notifications": [
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "assistant"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": "thought"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-1",
+        "title": "Edit",
+        "rawInput": {
+          "path": "sample.txt"
+        },
+        "content": [
+          {
+            "type": "diff",
+            "path": "sample.txt",
+            "oldText": null,
+            "newText": "hello"
+          }
+        ],
+        "_meta": {
+          "claudeCode": {
+            "parentToolUseId": "parent"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "done"
+            }
+          },
+          {
+            "type": "terminal",
+            "terminalId": "term-1"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan",
+        "entries": [
+          {
+            "content": "Review",
+            "status": "pending",
+            "priority": "high"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan_update",
+        "plan": {
+          "type": "items",
+          "entries": [
+            {
+              "content": "Review",
+              "status": "pending",
+              "priority": "high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan_removed"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 10,
+        "size": 100,
+        "cost": {
+          "amount": 0.01,
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "compaction_update",
+        "compactionId": "compact-1",
+        "status": "completed",
+        "summary": [
+          {
+            "type": "text",
+            "text": "summary"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "compaction_summary_chunk",
+        "compactionId": "compact-1",
+        "content": {
+          "type": "text",
+          "text": "chunk"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "notice",
+        "severity": "new",
+        "title": "Notice"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "help",
+            "description": "Help",
+            "input": {
+              "hint": "topic"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "type": "select",
+            "currentValue": "small",
+            "options": [
+              {
+                "group": "models",
+                "name": "Models",
+                "options": [
+                  {
+                    "value": "small",
+                    "name": "Small"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "effort",
+            "name": "Effort",
+            "type": "select",
+            "currentValue": "low",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "Session"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "user_message_chunk"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "progress"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "future_update"
+      }
+    }
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 2,
+        "outputTokens": 3,
+        "totalTokens": 5,
+        "cachedReadTokens": null
+      }
+    },
+    {
+      "errorKind": "worker_shutdown"
+    }
+  ],
+  "expected": [
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "part": {
+        "type": "text",
+        "text": "assistant"
+      }
+    },
+    {
+      "type": "message_chunk",
+      "stream": "thought",
+      "part": {
+        "type": "text",
+        "text": "thought"
+      }
+    },
+    {
+      "type": "tool_call",
+      "id": "edit-1",
+      "title": "Edit",
+      "kind": "edit",
+      "status": "pending",
+      "content": [
+        {
+          "type": "diff",
+          "path": "sample.txt",
+          "oldText": null,
+          "newText": "hello"
+        }
+      ],
+      "locations": [],
+      "input": {
+        "path": "sample.txt"
+      },
+      "parentId": "parent"
+    },
+    {
+      "type": "tool_call_update",
+      "id": "edit-1",
+      "status": "completed",
+      "content": [
+        {
+          "type": "text",
+          "text": "done"
+        },
+        {
+          "type": "terminal",
+          "terminalId": "term-1"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": [
+        {
+          "content": "Review",
+          "status": "pending",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": [
+        {
+          "content": "Review",
+          "status": "pending",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": []
+    },
+    {
+      "type": "context_usage",
+      "used": 10,
+      "size": 100,
+      "cost": {
+        "amount": 0.01,
+        "currency": "USD"
+      }
+    },
+    {
+      "type": "compaction",
+      "id": "compact-1",
+      "status": "completed",
+      "summary": "summary"
+    },
+    {
+      "type": "compaction_summary_chunk",
+      "id": "compact-1",
+      "text": "chunk"
+    },
+    {
+      "type": "notice",
+      "severity": "info",
+      "title": "Notice"
+    },
+    {
+      "type": "commands",
+      "commands": [
+        {
+          "name": "help",
+          "description": "Help",
+          "inputHint": "topic"
+        }
+      ]
+    },
+    {
+      "type": "settings",
+      "source": "engine",
+      "settings": [
+        {
+          "id": "model",
+          "name": "Model",
+          "role": "model",
+          "kind": "select",
+          "current": "small",
+          "choices": [
+            {
+              "value": "small",
+              "name": "Small",
+              "group": "Models"
+            }
+          ]
+        },
+        {
+          "id": "effort",
+          "name": "Effort",
+          "role": "effort",
+          "kind": "select",
+          "current": "low",
+          "choices": [
+            {
+              "value": "low",
+              "name": "Low"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "session_info",
+      "title": "Session"
+    }
+  ]
+}

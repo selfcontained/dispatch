@@ -128,7 +128,20 @@ describe("generic agent host", () => {
       );
       await until(() => frames.some((f) => f.type === "replay_complete"));
       const welcome = decodeHostFrame(frames[0]!);
-      expect(welcome).toMatchObject({ type: "welcome", running: true });
+      expect(welcome).toMatchObject({
+        type: "welcome",
+        running: true,
+        session: {
+          eventsVersion: 1,
+          adapter: {
+            name: "fake-claude",
+            version: "0.0.0",
+            patched: true,
+            tested: false,
+          },
+          engineProtocol: { name: "acp", version: 1 },
+        },
+      });
       socket.write(
         encodeMessage({
           type: "prompt",
@@ -328,6 +341,7 @@ describe("the host's import closure", () => {
       "../../../packages/runner/src/host/permissions.ts",
       "../../../packages/runner/src/host/prompt-images.ts",
       "../../../packages/runner/src/host/types.ts",
+      "../../../packages/runner/src/session-events/adapters.generated.ts",
     ]);
   });
 });

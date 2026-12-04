@@ -12,7 +12,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Agent } from "@/components/app/types";
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 const { api } = await import("@/lib/api");
-const { ComposerMeta } = await import("./composer-meta");
+const { ComposerModelControl } = await import("./composer-agent-controls");
 afterEach(cleanup);
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
@@ -32,6 +32,7 @@ it("edits engine-reported effort independently of model and follows updated capa
       category: "thought_level",
       currentValue: "future",
       choices: [
+        { value: "default", name: "Default" },
         { value: "future", name: "Deliberate" },
         { value: "new", name: "Thorough" },
       ],
@@ -61,26 +62,47 @@ it("edits engine-reported effort independently of model and follows updated capa
   });
   render(
     <QueryClientProvider client={client}>
-      <ComposerMeta
+      <ComposerModelControl
         agentId="test"
         agent={{ id: "test", type: "codex" } as Agent}
         active
-        liveUsage={null}
-        turnKey="idle"
       />
     </QueryClientProvider>
   );
-  const effort = await screen.findByTestId("composer-effort-chip");
-  expect(effort.textContent).toContain("Deliberate");
-  fireEvent.click(screen.getByTestId("composer-model-chip"));
-  expect(
-    within(screen.getByTestId("composer-model-picker")).queryByText("Effort")
-  ).toBeNull();
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  fireEvent.click(effort);
-  expect(screen.queryByRole("radio", { name: "Default" })).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Thorough" }));
-  await waitFor(() => expect(effort.textContent).toContain("Thorough"));
+  const chip = await screen.findByTestId("composer-model-chip");
+  await waitFor(() =>
+    expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
+      "Deliberate"
+    )
+  );
+  expect(chip.textContent).toContain("Model A");
+  fireEvent.click(chip);
+  const picker = screen.getByTestId("composer-model-picker");
+  // Model and effort share one picker; the engine's "default" stays pickable.
+  expect(within(picker).getByTestId("composer-model-select")).toBeTruthy();
+  expect(within(picker).getByRole("radio", { name: "Default" })).toBeTruthy();
+  fireEvent.click(within(picker).getByRole("radio", { name: "Thorough" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
+      "Thorough"
+    )
+  );
+  // ...and the engine's Default can be chosen again.
+  fireEvent.click(within(picker).getByRole("radio", { name: "Default" }));
+  await waitFor(() =>
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/v1/agents/test/config",
+      expect.objectContaining({
+        body: JSON.stringify({ configId: "reasoning", value: "default" }),
+      })
+    )
+  );
+  fireEvent.click(within(picker).getByRole("radio", { name: "Thorough" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
+      "Thorough"
+    )
+  );
   expect(apiMock).toHaveBeenCalledWith(
     "/api/v1/agents/test/config",
     expect.objectContaining({
@@ -102,14 +124,88 @@ it("edits engine-reported effort independently of model and follows updated capa
       },
     ],
   });
-  await waitFor(() => expect(effort.textContent).toContain("Updated"));
-  fireEvent.click(effort);
+  await waitFor(() =>
+    expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
+      "Updated"
+    )
+  );
   expect(screen.queryByRole("radio", { name: "Thorough" })).toBeNull();
   expect(screen.getByRole("radio", { name: "Updated" })).toBeTruthy();
   apiMock.mockRejectedValueOnce(new Error("Session stopped"));
   fireEvent.click(screen.getByRole("radio", { name: "Retry" }));
   await screen.findByRole("alert");
+  // Closing the picker clears a failed change.
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-  fireEvent.click(effort);
-  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByTestId("composer-model-picker")).toBeNull()
+  );
+  fireEvent.click(chip);
+  await screen.findByTestId("composer-model-picker");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows the short model name within its group, never a blank label", async () => {
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.endsWith("/config"))
+      return {
+        running: true,
+        options: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            currentValue: "h",
+            choices: [{ value: "h", name: "Hydrogen", group: "Gemini 4" }],
+          },
+        ],
+      };
+    return { models: {} };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ComposerModelControl
+        agentId="grouped"
+        agent={{ id: "grouped", type: "codex" } as Agent}
+        active
+      />
+    </QueryClientProvider>
+  );
+  const chip = await screen.findByTestId("composer-model-chip");
+  await waitFor(() => expect(chip.textContent).toContain("Hydrogen"));
+  expect(chip.textContent).not.toContain("Gemini 4");
+  fireEvent.click(chip);
+  // Without effort levels the picker says so instead of an empty control.
+  expect(
+    within(screen.getByTestId("composer-model-picker")).getByText(
+      /has no effort levels/
+    )
+  ).toBeTruthy();
+});
+
+it("falls back to Default model before the session reports a model", async () => {
+  vi.mocked(api).mockImplementation(async (url) => {
+    if (url.endsWith("/config")) return { running: false, options: [] };
+    return { models: {} };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ComposerModelControl
+        agentId="idle"
+        agent={{ id: "idle", type: "codex" } as Agent}
+        active
+      />
+    </QueryClientProvider>
+  );
+  const chip = await screen.findByTestId("composer-model-chip");
+  expect(chip.textContent).toContain("Default model");
+  expect((chip as HTMLButtonElement).disabled).toBe(true);
+  expect(chip.getAttribute("title")).toBe(
+    "Start the agent to change its model"
+  );
 });

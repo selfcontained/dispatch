@@ -1,3 +1,4 @@
+import { sessionIdentity } from "./session-events.js";
 /*
  * The `session.attach` channel: what a caller sends a session host and what
  * the host answers, typed from the host protocol (`session.ts`) and its
@@ -26,6 +27,7 @@ export const clientMessage = union(
   object({
     type: literal("hello"),
     fromSeq: integer,
+    events: optional(object({ version: integer })),
     journalId: optional(nullable(string)),
     /** Asks for `replay_complete` after the replay; older hosts ignore it. */
     replayComplete: optional(boolean),
@@ -109,6 +111,7 @@ const backgroundWork = object({
 export const hostWelcome = object({
   sessionProtocolVersion: optional(literal(1, 2)),
   type: literal("welcome"),
+  session: optional(sessionIdentity),
   engine: string,
   sessionId: string,
   resumed: boolean,

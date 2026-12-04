@@ -1,3 +1,4 @@
+import { sessionEvent, SESSION_EVENTS_VERSION } from "./session-events.js";
 import { runnerDescription } from "./description.js";
 import { COMMON_ERRORS, ERROR_CODES } from "./errors.js";
 import type { OperationSpec } from "./operation.js";
@@ -37,6 +38,10 @@ function describeOperation(spec: OperationSpec) {
 export function surface() {
   return {
     version: CONTRACT_VERSION,
+    sessionEvents: {
+      version: SESSION_EVENTS_VERSION,
+      event: sessionEvent.shape,
+    },
     errors: [...ERROR_CODES],
     commonErrors: [...COMMON_ERRORS],
     description: runnerDescription.shape,

@@ -1825,6 +1825,10 @@ export class AgentManager {
     return row ? this.agentFromRow(row) : null;
   }
 
+  getSessionIdentity(agentId: string) {
+    return this.runtime.sessionIdentity?.(agentId) ?? null;
+  }
+
   private agentFromRow({ runner_id, ...agent }: AgentRow): AgentRecord {
     return this.withLiveActivity({
       ...agent,

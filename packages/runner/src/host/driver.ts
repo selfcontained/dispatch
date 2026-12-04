@@ -1,3 +1,11 @@
+import {
+  SESSION_EVENTS_VERSION,
+  type SessionIdentity,
+} from "@dispatch/runner-protocol/contract";
+import {
+  BUNDLED_ADAPTERS,
+  TESTED_ADAPTERS,
+} from "../session-events/adapters.generated.js";
 import type { ServiceMcp } from "@dispatch/runner-protocol";
 import {
   backgroundIngress,
@@ -20,6 +28,7 @@ import {
 } from "./types.js";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { access, constants as fsConstants } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
@@ -467,6 +476,7 @@ function isCodexSqliteInitializationExit(message: string): boolean {
 class InitializationExit extends Error {}
 
 export class AcpDriver {
+  private readonly identities = new Map<string, SessionIdentity>();
   private readonly starting = new Map<string, AbortController>();
   private readonly permissions: PermissionRequests;
   private readonly live = new Map<string, Live>();
@@ -572,6 +582,27 @@ export class AcpDriver {
     const bin = await this.resolveBinary(engine.bin, env);
     signal.throwIfAborted();
     const child = this.spawnFn(bin, engine.args, { cwd: launch.cwd, env });
+    // Opt-in developer capture of inbound ACP wire data; never enabled by default.
+    const recordDir = process.env.RUNNER_ACP_RECORD;
+    if (recordDir) {
+      let recording = true;
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (!recording) return;
+        try {
+          appendFileSync(
+            path.join(recordDir, `${launch.agentId}.jsonl`),
+            chunk,
+            { mode: 0o600 }
+          );
+        } catch (err) {
+          recording = false;
+          this.opts.logger.warn(
+            { err },
+            "ACP fixture recording disabled after write failure"
+          );
+        }
+      });
+    }
     const killOnAbort = () =>
       signalChild(child, "SIGKILL", this.opts.ownership);
     signal.addEventListener("abort", killOnAbort, { once: true });
@@ -803,6 +834,21 @@ export class AcpDriver {
       });
       if (abandoned) throw new Error("Startup attempt abandoned");
       signal.throwIfAborted();
+      const bundled =
+        BUNDLED_ADAPTERS[engine.id as keyof typeof BUNDLED_ADAPTERS];
+      const info = initialized.agentInfo ?? bundled;
+      this.identities.set(launch.agentId, {
+        eventsVersion: SESSION_EVENTS_VERSION,
+        adapter: info
+          ? {
+              name: info.name,
+              version: info.version,
+              patched: !!bundled,
+              tested: TESTED_ADAPTERS.includes(`${info.name}@${info.version}`),
+            }
+          : null,
+        engineProtocol: { name: "acp", version: initialized.protocolVersion },
+      });
       initializing = false;
       supportsImages =
         initialized.agentCapabilities?.promptCapabilities?.image === true;
@@ -1105,6 +1151,10 @@ export class AcpDriver {
       "acp session ready"
     );
     return outcome.session;
+  }
+
+  getSessionIdentity(agentId: string): SessionIdentity | undefined {
+    return this.identities.get(agentId);
   }
 
   getConfigOptions(agentId: string): acp.SessionConfigOption[] | null {

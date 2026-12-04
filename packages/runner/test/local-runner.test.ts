@@ -1,3 +1,4 @@
+import { BUNDLED_ADAPTERS } from "../src/session-events/adapters.generated.js";
 /*
  * The local runner child with real processes: a fixture app (bun) supervises
  * the runner (bun) on a temp state root. Every process a test starts is
@@ -246,6 +247,7 @@ describe("local runner child (real processes)", () => {
     expect(description.builtIn).toBe(true);
     expect(description.build).toEqual({ version: "0.0.0-test" });
     expect(description.capabilities).toEqual({
+      sessionEvents: { version: 1, adapters: BUNDLED_ADAPTERS },
       repositoryPicker: true,
       pathCheckoutViews: true,
       revoke: false,
