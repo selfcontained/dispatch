@@ -1,11 +1,13 @@
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -140,6 +142,23 @@ it.each([
   }
 );
 
+it("keeps a pre-0075 key in its column when the file cannot be written, then moves it on retry", async () => {
+  const { keys, command } = await installed();
+  await preMove(keys);
+  rmSync(keys, { recursive: true });
+  writeFileSync(keys, "not a directory");
+  await expect(controller(keys).start()).rejects.toThrow();
+  const kept = await stored();
+  expect(kept.ca_key !== null, "ca_key column kept").toBe(true);
+  expect(kept.server_key !== null, "server_key column kept").toBe(true);
+  rmSync(keys);
+  await controller(keys).start();
+  const moved = await stored();
+  expect(moved.ca_key === null, "ca_key column cleared").toBe(true);
+  expect(moved.server_key === null, "server_key column cleared").toBe(true);
+  expect(await fingerprint(keys)).toBe(command);
+});
+
 it("a moved database whose CA key file is gone fails loudly and mints nothing", async () => {
   const { keys } = await installed();
   const before = await stored();
@@ -150,6 +169,26 @@ it("a moved database whose CA key file is gone fails loudly and mints nothing", 
   await expect(fingerprint(keys)).rejects.toThrow(/missing/);
   expect((await stored()).ca_cert).toBe(before.ca_cert);
   expect(files(keys).filter((name) => name.startsWith("ca-"))).toEqual([]);
+});
+
+it("the documented reset (delete the authority row) starts a new CA", async () => {
+  const { keys, command } = await installed();
+  rmSync(caFile(keys));
+  await expect(controller(keys).start()).rejects.toThrow(
+    /DELETE FROM runner_authority/
+  );
+  await pool.query("DELETE FROM runner_authority");
+  await controller(keys).start();
+  expect(await fingerprint(keys)).not.toBe(command);
+});
+
+it("makes a hand-restored key directory private again on start", async () => {
+  const { keys } = await installed();
+  chmodSync(keys, 0o755);
+  for (const name of files(keys)) chmodSync(path.join(keys, name), 0o644);
+  await controller(keys).start();
+  expect(statSync(keys).mode & 0o777).toBe(0o700);
+  expect(statSync(caFile(keys)).mode & 0o777).toBe(0o600);
 });
 
 it("refuses key files restored from a different install's backup", async () => {

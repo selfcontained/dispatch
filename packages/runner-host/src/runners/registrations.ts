@@ -195,10 +195,7 @@ export class RunnerRegistry {
         if (keyMatches(row.ca_cert, row.ca_key))
           this.keys.writeCa(row.ca_cert, row.ca_key!);
         const key = this.keys.readCa(row.ca_cert);
-        if (!key)
-          throw new RunnerAuthorityKeyMissing(
-            `The runner CA private key for this database is missing from ${this.keys.directory}. Restore that directory from the same backup as the database. Dispatch will not create a new CA, because paired runners trust only the existing one.`
-          );
+        if (!key) throw this.missingCaKey();
         ca = { cert: row.ca_cert, key };
       } else {
         ca = issueAuthority(
@@ -259,6 +256,16 @@ export class RunnerRegistry {
     }
   }
 
+  private missingCaKey() {
+    return new RunnerAuthorityKeyMissing(
+      `The runner CA private key for this database is missing from ${this.keys.directory}. ` +
+        "Restore that directory from the same backup as the database (back the two up together). " +
+        "Dispatch will not create a new CA by itself, because paired runners trust only the existing one. " +
+        "If no copy exists, start over deliberately: stop Dispatch, run `DELETE FROM runner_authority;` " +
+        "on its database, start it again, and pair every runner again."
+    );
+  }
+
   /** The CA that signs client certificates, read from its key file. */
   private async signingCa(client: Pick<Pool, "query">) {
     const { rows } = await client.query<{
@@ -271,10 +278,7 @@ export class RunnerRegistry {
     if (keyMatches(row.ca_cert, row.ca_key))
       this.keys.writeCa(row.ca_cert, row.ca_key!);
     const key = this.keys.readCa(row.ca_cert);
-    if (!key)
-      throw new RunnerAuthorityKeyMissing(
-        `The runner CA private key for this database is missing from ${this.keys.directory}. Restore that directory from the same backup as the database.`
-      );
+    if (!key) throw this.missingCaKey();
     return { cert: row.ca_cert, key };
   }
 

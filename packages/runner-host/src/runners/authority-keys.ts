@@ -69,12 +69,18 @@ export class AuthorityKeys {
   }
 
   private read(file: string) {
+    let key: string;
     try {
-      return readFileSync(file, "utf8");
+      key = readFileSync(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     }
+    // A directory restored by hand (cp under umask 022) is made private again.
+    if ((lstatSync(this.directory).mode & 0o077) !== 0)
+      chmodSync(this.directory, 0o700);
+    if ((lstatSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
+    return key;
   }
 
   /** Write atomically (0600), then prove the file reads back as `cert`'s key. */
