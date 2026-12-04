@@ -15,6 +15,8 @@ import type { Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 import { Group, Row, RowList } from "./parts";
 
+const githubCliInstallUrl = "https://github.com/cli/cli#installation";
+
 const icon = (
   <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-subtle">
     <Github className="size-5" aria-hidden="true" />
@@ -100,11 +102,32 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   if (!state && account.isPending) {
     title = "GitHub";
     meta = "Checking the account…";
-  } else if ((live && account.isError && !state) || missingCli) {
+  } else if (missingCli) {
+    title = "GitHub CLI not installed";
+    meta = `Install GitHub CLI on ${runner.name}, then check again`;
+    metaTone = "warning";
+    trailing = (
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="sm" variant="ghost">
+          <a href={githubCliInstallUrl} target="_blank" rel="noreferrer">
+            Install guide
+            <ExternalLink aria-hidden="true" />
+          </a>
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          pending={live && account.isFetching}
+          disabled={!live}
+          onClick={() => void account.refetch()}
+        >
+          Check again
+        </Button>
+      </div>
+    );
+  } else if (live && account.isError && !state) {
     title = "GitHub";
-    meta = account.isError
-      ? "Couldn’t read the account"
-      : (state as { message?: string }).message;
+    meta = "Couldn’t read the account";
     metaTone = "danger";
     trailing = (
       <Button
