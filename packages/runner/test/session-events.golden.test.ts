@@ -1,11 +1,11 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type * as acp from "@agentclientprotocol/sdk";
 import { sessionEvent } from "@dispatch/runner-protocol/contract";
 import {
   normalizeUpdate,
   normalizeUsage,
+  normalizeSettings,
   mapErrorKind,
 } from "../src/session-events/normalize.js";
 import {
@@ -46,6 +46,28 @@ describe("adapter golden fixtures", () => {
           );
           for (const n of fixture.notifications) normalizeUpdate(n.update, ctx);
           expect(new Set(dropped).size).toBe(dropped.length);
+          if (fixture.provenance?.kind === "real") {
+            expect(fixture.configResponses.map(normalizeSettings)).toEqual(
+              fixture.expectedSettings
+            );
+            expect(
+              fixture.promptResponses.map(
+                (r: { usage: unknown }) => normalizeUsage(r.usage) ?? null
+              )
+            ).toEqual(fixture.expectedUsage);
+            expect(
+              events.some((e: { type: string }) => e.type === "message_chunk")
+            ).toBe(true);
+            expect(
+              events.some((e: { type: string; content?: { type: string }[] }) =>
+                e.content?.some((c) => c.type === "diff")
+              )
+            ).toBe(true);
+            expect(
+              events.some((e: { type: string }) => e.type === "context_usage")
+            ).toBe(true);
+            return;
+          }
           expect(normalizeUsage(fixture.promptResponses[0].usage)).toEqual({
             inputTokens: 2,
             outputTokens: 3,

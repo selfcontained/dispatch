@@ -12,4 +12,5 @@ export const BUNDLED_ADAPTERS = {
 export const TESTED_ADAPTERS: readonly string[] = [
   "@agentclientprotocol/claude-agent-acp@0.108.0",
   "@agentclientprotocol/codex-acp@2.7.0",
+  "Antigravity ACP Server@1.5.23",
 ];

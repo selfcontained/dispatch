@@ -28,6 +28,7 @@ import {
 } from "./types.js";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { access, constants as fsConstants } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
@@ -581,6 +582,27 @@ export class AcpDriver {
     const bin = await this.resolveBinary(engine.bin, env);
     signal.throwIfAborted();
     const child = this.spawnFn(bin, engine.args, { cwd: launch.cwd, env });
+    // Opt-in developer capture of inbound ACP wire data; never enabled by default.
+    const recordDir = process.env.RUNNER_ACP_RECORD;
+    if (recordDir) {
+      let recording = true;
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (!recording) return;
+        try {
+          appendFileSync(
+            path.join(recordDir, `${launch.agentId}.jsonl`),
+            chunk,
+            { mode: 0o600 }
+          );
+        } catch (err) {
+          recording = false;
+          this.opts.logger.warn(
+            { err },
+            "ACP fixture recording disabled after write failure"
+          );
+        }
+      });
+    }
     const killOnAbort = () =>
       signalChild(child, "SIGKILL", this.opts.ownership);
     signal.addEventListener("abort", killOnAbort, { once: true });
