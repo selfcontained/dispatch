@@ -15,7 +15,7 @@ import {
   encodeMessage,
   hostFile,
   ndjsonDecoder,
-} from "../../../packages/runner-client/src/host-framing.js";
+} from "./runner-update-hold-fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAcpRuntime } from "./helpers/acp-runtime.js";

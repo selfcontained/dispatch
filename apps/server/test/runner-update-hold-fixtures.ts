@@ -1,15 +1,88 @@
-import {
-  decodeSessionFrame,
-  mapIncomingFrames,
-} from "../../../packages/runner-client/src/v1/host.js";
-import type { Duplex } from "node:stream";
-export function attachedHost(channel: Duplex, session: string) {
-  return {
-    info: {},
-    channel: mapIncomingFrames(channel, (frame) =>
-      decodeSessionFrame(frame, session)
-    ),
+import { Duplex } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+/** Scripted v1 host fixture presented as session-contract frames. */
+export function attachedHost(source: Duplex, session: string) {
+  const decode = ndjsonDecoder<Record<string, any>>();
+  const channel = new Duplex({
+    read() {
+      source.resume();
+    },
+    write(data, _encoding, done) {
+      source.write(data, done);
+    },
+    final(done) {
+      source.end();
+      done();
+    },
+    destroy(error, done) {
+      source.destroy();
+      done(error);
+    },
+  });
+  source.on("data", (chunk) => {
+    for (const message of decode(chunk)) {
+      if (
+        message.type === "mcp_inventory_result" &&
+        message.result?.agentId !== session
+      ) {
+        channel.push(
+          encodeMessage({
+            type: "error",
+            id: message.id,
+            message: "The host answered for another session.",
+          })
+        );
+        continue;
+      }
+      // The scripted source names its agent; the receiving contract is already session-scoped.
+      const frame = { ...message };
+      if (frame.type === "welcome") delete frame.agentId;
+      if (frame.type === "event") {
+        frame.event = { ...frame.event };
+        delete frame.event.agentId;
+      }
+      if (frame.type === "mcp_inventory_result") {
+        frame.result = { ...frame.result };
+        delete frame.result.agentId;
+      }
+      if (!channel.push(encodeMessage(frame))) source.pause();
+    }
+  });
+  source.once("end", () => channel.push(null));
+  source.once("close", () => channel.destroy());
+  source.on("error", () => channel.destroy());
+  return { info: {}, channel };
+}
+
+export function encodeMessage(value: unknown) {
+  return JSON.stringify(value) + "\n";
+}
+export function ndjsonDecoder<T>() {
+  const utf8 = new StringDecoder("utf8");
+  let pending = "";
+  return (chunk: Buffer | string): T[] => {
+    pending += typeof chunk === "string" ? chunk : utf8.write(chunk);
+    const lines = pending.split("\n");
+    pending = lines.pop()!;
+    return lines
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as T);
   };
+}
+export function hostFile(
+  root: string,
+  name: "pid" | "socket" | "launch" | "journal" | "log"
+) {
+  return path.join(
+    root,
+    {
+      pid: "host.pid",
+      socket: "host.sock",
+      launch: "launch.json",
+      journal: "journal.jsonl",
+      log: "host.log",
+    }[name]
+  );
 }
 /** Scripted agent hosts on real sockets, for runner update hold tests. */
 import { spawn } from "node:child_process";
@@ -21,11 +94,6 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "@dispatch/runner-protocol/host";
-import {
-  encodeMessage,
-  hostFile,
-  ndjsonDecoder,
-} from "../../../packages/runner-client/src/host-framing.js";
 
 /** A host for one agent that accepts and settles every prompt at once. */
 export async function scriptedHost(

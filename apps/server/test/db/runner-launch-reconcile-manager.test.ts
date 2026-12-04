@@ -39,44 +39,18 @@ import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../../src/shared/lib/run-command.js")
-);
 vi.mock("../../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
-// Local agents create a worktree; keep git off the host.
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/worktree.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/worktree.js")
-    >("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    return {
-      ...actual,
-      createGitWorktree: vi.fn(async () => ({
-        worktreePath: "/tmp",
-        branchName: "main",
-      })),
-    };
-  }
-);
-vi.mock(
-  "../../../../packages/runner/src/workload/agents/workspace-prep.js",
-  () => ({
-    installWorkspaceDependencies: vi.fn(async () => {}),
-  })
-);
-
 const { AgentManager: HostAgentManager } =
   await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager);
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
 const { RunnerUpdateFenced, RunnerUnavailable } =
-  await import("../../../../packages/runner-host/src/runners/enrolled/service.js");
-const { RunnerUpdateHolds, fileRunnerHoldStore } =
-  await import("../../../../packages/runner-host/src/agents/remote/update-hold.js");
+  await import("@dispatch/runner-host");
+const { createTestRunnerHolds, fileRunnerHoldStore } =
+  await import("../helpers/runner-host-public.js");
+import type { RunnerUpdateHoldsService } from "@dispatch/runner-host";
 
 const noopLogger = {
   info: () => {},
@@ -113,9 +87,9 @@ const OTHER = enrolledTarget("r2");
 let pool: Pool;
 let dir: string;
 let holdsFile: string;
-let opened: InstanceType<typeof RunnerUpdateHolds>[] = [];
+let opened: RunnerUpdateHoldsService[] = [];
 let work = new Map<
-  InstanceType<typeof RunnerUpdateHolds>,
+  RunnerUpdateHoldsService,
   ReturnType<typeof trackHoldWork>
 >();
 
@@ -152,7 +126,7 @@ const { remote, call } = managerEnrolledRunner({
 });
 
 async function openHolds() {
-  const holds = new RunnerUpdateHolds({
+  const holds = createTestRunnerHolds({
     store: fileRunnerHoldStore(holdsFile, undefined, hostPrivateState),
     logger: noopLogger,
   });
@@ -162,10 +136,7 @@ async function openHolds() {
   return holds;
 }
 
-function managerOn(
-  holds: InstanceType<typeof RunnerUpdateHolds>,
-  runtime: Spy
-) {
+function managerOn(holds: RunnerUpdateHoldsService, runtime: Spy) {
   return new AgentManager(pool, noopLogger, testConfig(dir), {
     runtime,
     remote,
@@ -232,7 +203,7 @@ describe("launch IDs", () => {
     await holds.begin("r1", ATTEMPT);
     const held = await manager.createAgent({ ...HELD, initialPrompt: "a" });
     const other = await manager.createAgent({ ...OTHER });
-    const local = await manager.createAgent({ cwd: "/tmp" });
+    const local = await manager.createAgent({ cwd: dir, useWorktree: false });
     expect(holds.counts("r1").launches).toBe(1);
     const heldId = holds.current("r1")!.launches[0]!.launchId;
     expect(heldId).toMatch(UUID);
@@ -445,6 +416,7 @@ describe("durable agent stop", () => {
   it.each([
     {
       cwd: "/tmp",
+      useWorktree: false,
       target: null,
       error: new RunnerCallError({ code: "unavailable", message: "offline" }),
       superseded: false,
@@ -461,7 +433,9 @@ describe("durable agent stop", () => {
       const holds = await openHolds();
       const firstRuntime = spyRuntime();
       const first = managerOn(holds, firstRuntime);
-      const agent = await first.createAgent(target ? HELD : { cwd });
+      const agent = await first.createAgent(
+        target ? HELD : { cwd, useWorktree: false }
+      );
       await pool.query("UPDATE agents SET host_launch_id = $2 WHERE id = $1", [
         agent.id,
         ATTEMPT,
