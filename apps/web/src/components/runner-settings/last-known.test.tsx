@@ -320,3 +320,25 @@ it("holds the engine rows on a skeleton until their status is known", () => {
   expect(skeleton?.children.length).toBe(1);
   expect(screen.queryByTestId("runner-engine-claude")).toBeNull();
 });
+
+it("says when checking again for GitHub CLI fails", async () => {
+  vi.mocked(api).mockRejectedValue(new Error("offline"));
+  const base = runner("rnr_ubu", true);
+  show(
+    <RunnerDetail
+      runner={{
+        ...base,
+        lastKnown: {
+          ...base.lastKnown,
+          github: {
+            status: "unavailable",
+            message: "GitHub CLI is missing on this runner.",
+          },
+        },
+      }}
+    />
+  );
+  const github = screen.getByTestId("runner-github");
+  await within(github).findByText("Couldn’t check the account. Try again.");
+  expect(github.textContent).toContain("GitHub CLI not installed");
+});

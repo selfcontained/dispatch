@@ -104,8 +104,12 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
     meta = "Checking the account…";
   } else if (missingCli) {
     title = "GitHub CLI not installed";
-    meta = `Install GitHub CLI on ${runner.name}, then check again`;
-    metaTone = "warning";
+    // A failed check keeps the last state; say the check itself failed.
+    const checkFailed = live && account.isError && !account.isFetching;
+    meta = checkFailed
+      ? "Couldn’t check the account. Try again."
+      : `Install GitHub CLI on ${runner.name}, then check again`;
+    metaTone = checkFailed ? "danger" : "warning";
     trailing = (
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm" variant="ghost">
