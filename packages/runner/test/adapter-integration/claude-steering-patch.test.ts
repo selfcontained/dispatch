@@ -1,6 +1,5 @@
 import { SessionBackgroundWork } from "@agentclientprotocol/claude-agent-acp/dispatch-test/background-work";
 import { ClaudeAcpAgent } from "@agentclientprotocol/claude-agent-acp/dispatch-test/acp-agent";
-import type { AgentSideConnection } from "@agentclientprotocol/sdk";
 import { describe, expect, it, vi } from "vitest";
 
 describe("bundled Claude steering receipt patch", () => {
@@ -12,7 +11,9 @@ describe("bundled Claude steering receipt patch", () => {
       // Exercise the installed patched consumer, not a replacement ACP fixture.
       // Only the SDK query is fake: no credentials or live model are needed.
       const adapter = new ClaudeAcpAgent(
-        { sessionUpdate } as unknown as AgentSideConnection,
+        { sessionUpdate } as unknown as ConstructorParameters<
+          typeof ClaudeAcpAgent
+        >[0],
         { error, log: vi.fn() }
       ) as unknown as {
         sessions: Record<string, unknown>;
@@ -31,7 +32,12 @@ describe("bundled Claude steering receipt patch", () => {
         reject: vi.fn(),
         resolve: vi.fn(),
       };
-      const session = {
+      let session!: {
+        activeTurn: typeof turn | undefined;
+        turnQueue: unknown[];
+        [key: string]: unknown;
+      };
+      session = {
         activeTurn: turn as typeof turn | undefined,
         cancelController: new AbortController(),
         turnQueue: kind.startsWith("prompt") ? [turn] : [],

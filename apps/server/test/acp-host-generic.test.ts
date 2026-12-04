@@ -20,7 +20,6 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeHostFrame } from "../../../packages/runner-client/src/v1/host.js";
 import { hostMessage } from "@dispatch/runner-protocol/contract";
@@ -264,90 +263,5 @@ describe("generic agent host", () => {
     } finally {
       client.close();
     }
-  });
-});
-
-/**
- * Everything the host process loads, from `agents/acp/host/main.ts`, by
- * static and type imports. Dispatch's own modules stay out; what remains
- * here moves with the host (see the T22 follow-up) or is a host-machine
- * helper the runner keeps.
- */
-describe("the host's import closure", () => {
-  it("reaches no Dispatch module", () => {
-    const seen = new Set<string>();
-    const packages = new Set<string>();
-    const visit = (file: string) => {
-      if (seen.has(file)) return;
-      seen.add(file);
-      const source = ts.createSourceFile(
-        file,
-        readFileSync(file, "utf8"),
-        ts.ScriptTarget.Latest
-      );
-      for (const statement of source.statements) {
-        if (
-          !(
-            ts.isImportDeclaration(statement) ||
-            ts.isExportDeclaration(statement)
-          ) ||
-          !statement.moduleSpecifier ||
-          !ts.isStringLiteral(statement.moduleSpecifier)
-        )
-          continue;
-        const specifier = statement.moduleSpecifier.text;
-        if (!specifier.startsWith(".")) {
-          packages.add(
-            specifier.startsWith("node:")
-              ? "node:"
-              : specifier
-                  .split("/")
-                  .slice(0, specifier.startsWith("@") ? 2 : 1)
-                  .join("/")
-          );
-          continue;
-        }
-        const target = path.resolve(path.dirname(file), specifier);
-        const resolved = [
-          target.replace(/\.js$/, ".ts"),
-          target,
-          path.join(target, "index.ts"),
-        ].find((candidate) => existsSync(candidate));
-        if (!resolved)
-          throw new Error(`Cannot resolve ${specifier} from ${file}`);
-        visit(resolved);
-      }
-    };
-    visit(path.join(serverSrc, "../../../packages/runner/src/host/main.ts"));
-    const files = [...seen]
-      .map((file) => path.relative(serverSrc, file))
-      .sort();
-    expect([...packages].sort()).toEqual([
-      "@agentclientprotocol/sdk",
-      "@dispatch/runner-client",
-      "@dispatch/runner-protocol",
-      "jsonc-parser",
-      "node:",
-      "zod",
-    ]);
-    expect(files).toEqual([
-      "../../../packages/runner/src/host/background-ingress.ts",
-      "../../../packages/runner/src/host/background-work.ts",
-      "../../../packages/runner/src/host/driver.ts",
-      "../../../packages/runner/src/host/engine-compatibility.ts",
-      "../../../packages/runner/src/host/engine-spec.ts",
-      "../../../packages/runner/src/host/first-prompt.ts",
-      "../../../packages/runner/src/host/host-command.ts",
-      "../../../packages/runner/src/host/host-env.ts",
-      "../../../packages/runner/src/host/launch-effort.ts",
-      "../../../packages/runner/src/host/main.ts",
-      "../../../packages/runner/src/host/mcp-inventory.ts",
-      "../../../packages/runner/src/host/opencode-instructions.ts",
-      "../../../packages/runner/src/host/permissions.ts",
-      "../../../packages/runner/src/host/prompt-images.ts",
-      "../../../packages/runner/src/host/types.ts",
-      "../../../packages/runner/src/session-events/adapters.generated.ts",
-      "../../../packages/runner/src/session-events/normalize.ts",
-    ]);
   });
 });

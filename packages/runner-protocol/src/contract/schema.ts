@@ -26,7 +26,7 @@ export interface Schema<T> {
 
 export type Infer<S> = S extends Schema<infer T> ? T : never;
 
-/** A JSON value passed through without interpretation (for example a raw ACP update). */
+/** A JSON value passed through without interpretation, such as caller metadata or tool input. */
 export type Json =
   | null
   | boolean

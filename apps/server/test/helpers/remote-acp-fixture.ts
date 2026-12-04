@@ -5,7 +5,7 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createFakeAcpAgent } from "./fake-acp-agent.js";
+import { createFakeAcpAgent } from "../../../../packages/runner/test/helpers/fake-acp-agent.js";
 
 const fake = createFakeAcpAgent({
   supportsImages: true,

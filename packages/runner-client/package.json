@@ -26,11 +26,8 @@
     "test": "vitest run --root .",
     "surface": "tsx scripts/write-launcher-surface.ts"
   },
-  "peerDependencies": {
-    "@agentclientprotocol/sdk": "1.8.0"
-  },
+  "peerDependencies": {},
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.8.0",
     "vitest": "^4.1.2"
   }
 }

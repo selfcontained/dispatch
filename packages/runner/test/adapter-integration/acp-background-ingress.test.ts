@@ -6,7 +6,7 @@ import {
   backgroundIngress,
   backgroundCapability,
   type BackgroundNotification,
-} from "../../../packages/runner/src/host/background-ingress.js";
+} from "../../src/host/background-ingress.js";
 
 // Inert wire peers: no process, provider request, filesystem or model call.
 function peer() {

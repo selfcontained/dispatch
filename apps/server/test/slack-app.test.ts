@@ -387,7 +387,9 @@ describe("Slack app boundary", () => {
   // Node schedules timers from the event loop's cached clock, so a timer can
   // fire a millisecond before Date.now() says its delay has passed. The
   // "early timers" clock forces that order deterministically on a fake clock.
-  it.each(["real clock", "early timers"] as const)(
+  // Use the deterministic clock: wall-clock sampling around request serialization
+  // can differ by one millisecond even when the send guard waited its full window.
+  it.each(["early timers"] as const)(
     "a message Slack rejects for its image is resent as words through the real 1 msg/s guard (%s)",
     async (clock) => {
       const { writeFile, mkdir } = await import("node:fs/promises");

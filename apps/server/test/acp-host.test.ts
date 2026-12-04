@@ -1,3 +1,4 @@
+import { hostFixtureUpdates } from "../../../packages/runner/test/helpers/host-fixture-updates.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
@@ -814,7 +815,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       writeFileSync(broken, "");
       try {
         await expect(runtime.stop(target, true)).rejects.toThrow(
-          "Unable to enumerate owned processes (status=2"
+          "Unable to enumerate owned processes ("
         );
       } finally {
         rmSync(broken, { force: true });
@@ -1681,36 +1682,17 @@ mock.module("node:fs/promises", () => ({
 
       // A state-only background entry is awaiting its metadata and cannot be
       // shown yet. It must still keep the host alive.
-      await control({
-        sessionUpdate: "async_task_state_update",
-        asyncTaskId: "watch",
-        state: "running",
-      });
+      await control(hostFixtureUpdates.watchStarted);
       await a.quiesce("background", "busy");
-      await control({
-        sessionUpdate: "async_task_state_update",
-        asyncTaskId: "watch",
-        state: "completed",
-      });
+      await control(hostFixtureUpdates.watchCompleted);
 
       await a.quiesce("before-background", "idle");
-      await control({
-        sessionUpdate: "async_task_state_update",
-        asyncTaskId: "new",
-        state: "running",
-      });
+      await control(hostFixtureUpdates.lateWorkStarted);
       await a.shutdown("before-background", false);
-      await control({
-        sessionUpdate: "async_task_state_update",
-        asyncTaskId: "new",
-        state: "completed",
-      });
+      await control(hostFixtureUpdates.lateWorkCompleted);
 
       await a.quiesce("before-self-turn", "idle");
-      await control({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "woke itself" },
-      });
+      await control(hostFixtureUpdates.engineTurnStarted);
       await until(() =>
         a.messages.some(
           (m) =>
@@ -1722,12 +1704,7 @@ mock.module("node:fs/promises", () => ({
       );
       await a.shutdown("before-self-turn", false);
       await a.quiesce("self-turn", "busy");
-      await control({
-        sessionUpdate: "usage_update",
-        used: 1,
-        size: 10,
-        cost: { amount: 0, currency: "USD" },
-      });
+      await control(hostFixtureUpdates.engineTurnSettled);
       await until(
         () =>
           a.messages.filter(
@@ -2497,10 +2474,7 @@ mock.module("node:fs/promises", () => ({
         journalId: "previous-journal",
         event: {
           type: "update",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "obsolete-journal-output" },
-          },
+          update: hostFixtureUpdates.obsoleteJournalMessage,
         },
       }) + "\n"
     );

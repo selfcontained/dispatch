@@ -1,43 +1,41 @@
 import {
   normalizeUsage,
   normalizeSettings,
-} from "../../../packages/runner/src/session-events/normalize.js";
+} from "../../src/session-events/normalize.js";
 import {
   ownedEnvironment,
   killOwnedProcesses,
-} from "../src/shared/process/owned-processes.js";
-import { firstPromptContext } from "../../../packages/runner/src/host/first-prompt.js";
+} from "../../src/workload/shared/process/owned-processes.js";
+import { firstPromptContext } from "../../src/host/first-prompt.js";
 import { chmod, mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
-import recordedOptions from "./fixtures/antigravity/config-options.json";
-import recordedUsage from "./fixtures/antigravity/usage.json";
-import cancelAfterSteerTrace from "./fixtures/antigravity/steering/cancel-after-steer.json";
-import doubleSteerTrace from "./fixtures/antigravity/steering/double-steer.json";
-import lateAfterEndTrace from "./fixtures/antigravity/steering/late-after-end.json";
-import raceEndOfTurnTrace from "./fixtures/antigravity/steering/race-end-of-turn.json";
-import steerTrace from "./fixtures/antigravity/steering/steer.json";
+import recordedOptions from "../fixtures/antigravity/config-options.json" with { type: "json" };
+import recordedUsage from "../fixtures/antigravity/usage.json" with { type: "json" };
+import cancelAfterSteerTrace from "../fixtures/antigravity/steering/cancel-after-steer.json" with { type: "json" };
+import doubleSteerTrace from "../fixtures/antigravity/steering/double-steer.json" with { type: "json" };
+import lateAfterEndTrace from "../fixtures/antigravity/steering/late-after-end.json" with { type: "json" };
+import raceEndOfTurnTrace from "../fixtures/antigravity/steering/race-end-of-turn.json" with { type: "json" };
+import steerTrace from "../fixtures/antigravity/steering/steer.json" with { type: "json" };
 import os from "node:os";
 import path from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  engineSpecFor,
-  type EngineBins,
-} from "../../../packages/runner/src/host/engine-spec.js";
+import { engineSpecFor, type EngineBins } from "../../src/host/engine-spec.js";
 import {
   AcpDriver,
   type DriverEvent,
   type DriverLaunch,
+  type SpawnFn,
   resolveExecutable,
   unstableSessionCapabilities,
-} from "../../../packages/runner/src/host/driver.js";
-import { isPackageBinDir } from "../../../packages/runner/src/host/package-bin-dir.js";
-import { selfCommand } from "../../../packages/runner/src/host/host-command.js";
+} from "../../src/host/driver.js";
+import { isPackageBinDir } from "../../src/host/package-bin-dir.js";
+import { selfCommand } from "../../src/host/host-command.js";
 import {
   replayAntigravity,
   type RecordedTrace,
-} from "./helpers/antigravity-replay.js";
-import { createFakeAcpAgent } from "./helpers/fake-acp-agent.js";
+} from "../helpers/antigravity-replay.js";
+import { createFakeAcpAgent } from "../helpers/fake-acp-agent.js";
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
@@ -72,7 +70,7 @@ function launch(
 }
 
 function driverWith(fake: ReturnType<typeof createFakeAcpAgent>) {
-  const spawn = vi.fn(() => fake.child);
+  const spawn = vi.fn<SpawnFn>(() => fake.child);
   return {
     spawn,
     driver: new AcpDriver({
@@ -292,7 +290,7 @@ describe("AcpDriver", () => {
         driver.killAll();
       }),
     };
-    const spawn = vi.fn(() => fake.child);
+    const spawn = vi.fn<SpawnFn>(() => fake.child);
     const driver = new AcpDriver({
       ownership: { ownedEnvironment, killOwnedProcesses },
       spawn,
@@ -495,16 +493,12 @@ describe("AcpDriver", () => {
         )
       );
       try {
-        expect(fake.seen.setMode).toEqual(
-          engine === "opencode"
-            ? []
-            : [
-                {
-                  sessionId: "existing",
-                  modeId: engine === "claude" ? "default" : "read-only",
-                },
-              ]
-        );
+        expect(fake.seen.setMode).toEqual([
+          {
+            sessionId: "existing",
+            modeId: engine === "claude" ? "default" : "read-only",
+          },
+        ]);
         if (engine === "claude")
           expect(fake.seen.resumeSession[0]?._meta).toMatchObject({
             claudeCode: { options: { allowDangerouslySkipPermissions: false } },
@@ -727,11 +721,7 @@ describe("AcpDriver", () => {
     const fake = createFakeAcpAgent();
     const { spawn, driver } = driverWith(fake);
     await driver.start(launch({}, "codex"));
-    const [, , opts] = spawn.mock.calls[0] as [
-      string,
-      string[],
-      { env: NodeJS.ProcessEnv },
-    ];
+    const [, , opts] = spawn.mock.calls[0]!;
     expect(opts.env.CLAUDE_CODE_ARTIFACT).toBeUndefined();
     await driver.stop("agt_1");
   });
@@ -1824,7 +1814,7 @@ describe("self-started turns", () => {
     events.flatMap((e) =>
       e.type === "turn"
         ? [
-            `turn:${e.state}${e.state === "started" ? `:${e.origin === "engine" ? "engine" : (e.source?.source ?? "-")}` : `:${e.stopReason ?? e.error}`}`,
+            `turn:${e.state}${e.state === "started" ? `:${e.origin === "engine" ? "engine" : e.source && typeof e.source === "object" && !Array.isArray(e.source) && "source" in e.source ? (e.source.source ?? "-") : "-"}` : `:${e.stopReason ?? e.error}`}`,
           ]
         : !["settings", "commands"].includes(e.type)
           ? [e.type]
