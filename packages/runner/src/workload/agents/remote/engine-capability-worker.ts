@@ -1,3 +1,7 @@
+import {
+  installEngineProbeShutdown,
+  stopEngineProbes,
+} from "../../shared/process/engine-probes.js";
 import { normalizeSettings } from "../../../session-events/normalize.js";
 import { createInterface } from "node:readline";
 import {
@@ -132,6 +136,7 @@ export async function runEngineHostWorker(): Promise<void> {
   const updates: Partial<Record<RunnerEngine, ManagedCommand>> = {};
   const installs: Partial<Record<RunnerEngine, ManagedCommand>> = {};
   const port = localEngineWorkload(bins, { updates, installs });
+  installEngineProbeShutdown(() => port.close());
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     void (async () => {
@@ -232,4 +237,5 @@ export async function runEngineHostWorker(): Promise<void> {
   });
   await new Promise<void>((resolve) => lines.on("close", resolve));
   port.close();
+  await stopEngineProbes();
 }
