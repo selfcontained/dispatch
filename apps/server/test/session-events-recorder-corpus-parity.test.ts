@@ -38,9 +38,10 @@ afterEach(async () => {
   for (const recorder of active) await recorder.flush(A);
   active.clear();
   const ctx = { adapter: null, droppedKinds: new Set<string>(), log() {} };
-  const updates = rawUpdates
-    .map((raw) => ({ raw, event: normalizeUpdate(raw.update, ctx) }))
-    .filter((x) => x.event !== null);
+  const updates = rawUpdates.map((raw) => ({
+    raw,
+    event: normalizeUpdate(raw.update, ctx),
+  }));
   if (!updates.length) return;
   const run = async (normalized: boolean) => {
     await pool.query("DELETE FROM agent_stream_events");
@@ -55,10 +56,12 @@ afterEach(async () => {
       origin: "prompt",
       text: "parity",
     } as never);
-    for (const { raw, event } of updates)
+    for (const { raw, event } of updates) {
+      if (normalized && !event) continue;
       await recorder.handle(
         (normalized ? { ...event, agentId: A } : raw) as never
       );
+    }
     await recorder.flush(A);
     const rows = await store.list(A, 1000);
     return rows.reverse().map((row) => ({

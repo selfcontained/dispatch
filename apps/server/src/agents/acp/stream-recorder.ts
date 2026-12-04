@@ -759,17 +759,16 @@ export class StreamRecorder {
       update.summary === undefined
         ? null
         : boundOutput(update.summary, TEXT_MAX_BYTES);
+    const error = update.error === undefined ? prev.error : update.error;
     await this.store.upsertByKey(agentId, "compaction", id, {
       status: update.status,
       summary: summary?.text ?? prev.summary ?? "",
-      ...(update.error !== undefined
-        ? update.error
-          ? { error: update.error }
-          : {}
-        : prev.error
-          ? { error: prev.error }
-          : {}),
-      ...(summary?.truncated || prev.truncated ? { truncated: true } : {}),
+      ...(error && update.status === "failed"
+        ? { error: boundOutput(error, STATUS_MAX_BYTES).text }
+        : {}),
+      ...((summary ? summary.truncated : prev.truncated)
+        ? { truncated: true }
+        : {}),
     } satisfies CompactionPayload);
   }
   private async appendCompactionSummary(

@@ -989,6 +989,63 @@ describe("StreamRecorder context compactions", () => {
     ]);
   });
 
+  it.each(["reset", ""])(
+    "resets truncation on a replacement summary %j before accepting more chunks",
+    async (summary) => {
+      const rec = new StreamRecorder(store);
+      await rec.handle({
+        agentId: A,
+        type: "compaction",
+        id: "reset",
+        status: "in_progress",
+        summary: "x".repeat(TEXT_MAX_BYTES + 100),
+      });
+      await rec.handle({
+        agentId: A,
+        type: "compaction",
+        id: "reset",
+        status: "in_progress",
+        summary,
+      });
+      await rec.handle({
+        agentId: A,
+        type: "compaction_summary_chunk",
+        id: "reset",
+        text: " continued",
+      });
+      expect(await rowsOf("compaction")).toEqual([
+        {
+          key: "reset",
+          payload: { status: "in_progress", summary: summary + " continued" },
+        },
+      ]);
+    }
+  );
+
+  it("bounds compaction failures and clears their error after success", async () => {
+    const rec = new StreamRecorder(store);
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "error",
+      status: "failed",
+      error: "x".repeat(20_000),
+    });
+    const rows = await rowsOf("compaction");
+    const error = (rows[0]!.payload as { error: string }).error;
+    expect(error).toContain("[truncated]");
+    expect(Buffer.byteLength(error)).toBeLessThan(9_000);
+    await rec.handle({
+      agentId: A,
+      type: "compaction",
+      id: "error",
+      status: "completed",
+    });
+    expect(await rowsOf("compaction")).toEqual([
+      { key: "error", payload: { status: "completed", summary: "" } },
+    ]);
+  });
+
   it("ends the reply text before a compaction, as a tool call does", async () => {
     const rec = new StreamRecorder(store);
     await rec.handle(chunk("before"));
