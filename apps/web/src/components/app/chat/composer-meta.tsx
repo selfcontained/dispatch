@@ -258,7 +258,7 @@ function PlansChip({
                 />
               ) : null}
             </span>
-            <span>Usage</span>
+            <span className="composer-usage-word">Usage</span>
           </Button>
         </Hint>
       </PopoverTrigger>

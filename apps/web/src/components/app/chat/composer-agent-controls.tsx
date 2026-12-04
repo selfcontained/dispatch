@@ -149,7 +149,12 @@ function EffortMark({ controls }: { controls: Controls }): JSX.Element {
         size="md"
         mono
       />
-      <span className={cn(!effort && "text-muted-foreground")}>
+      <span
+        className={cn(
+          "composer-effort-word",
+          !effort && "text-muted-foreground"
+        )}
+      >
         {controls.effortName ?? "Effort"}
       </span>
     </span>

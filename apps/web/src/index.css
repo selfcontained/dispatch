@@ -1849,6 +1849,29 @@ html[data-hidden] .animate-sidebar-nav-pulse {
   .chat-composer-footer-layout {
     padding-top: 0.5rem;
   }
+
+  /* Collapsed at rest, the row's padding would hold 8px open below the box. */
+  .chat-composer[data-mobile-idle="true"]:not(:focus-within):not(
+      :has([data-state="open"])
+    )
+    .chat-composer-footer-layout {
+    padding-top: 0;
+  }
+}
+
+/* A narrow row sheds words before the model name loses a letter: the effort
+   word first (its bars stay), then "Usage" (its icon and label stay). The
+   context number always stays. */
+@container composer-footer (max-width: 21rem) {
+  .composer-effort-word {
+    display: none;
+  }
+}
+
+@container composer-footer (max-width: 19.5rem) {
+  .composer-usage-word {
+    display: none;
+  }
 }
 
 /* Stop keeps its slot with no turn running; only the button hides. */
