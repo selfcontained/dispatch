@@ -24,7 +24,7 @@ import { agentComparisonBase } from "../src/agents/effective-base.js";
 import {
   readAgentView,
   inspectAgentCheckout,
-} from "./helpers/checkout-runner.js";
+} from "./helpers/public-checkout-runner.js";
 import { runnerWorktree } from "../src/agents/workspace-launch.js";
 
 /**

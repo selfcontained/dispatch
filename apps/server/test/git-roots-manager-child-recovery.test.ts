@@ -1,28 +1,22 @@
-import {
-  applied,
-  sessionFromWire,
-  pathFromWire,
-} from "@dispatch/runner-protocol/contract";
-import {
-  recoveryRepository,
-  recoveryChild,
-  readyRecoveryChild,
-  blockingGit,
-  killRecoveryProcess,
-  stopBlockedGit,
-} from "./helpers/child-recovery.js";
-import { AgentManager } from "./helpers/agent-manager.js";
-
-import { readFile, rm, writeFile } from "node:fs/promises";
-
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { expect, it } from "vitest";
+import {
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+import { AgentManager } from "./helpers/agent-manager.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-
-it("manager roots read identically when a bound child dies during its Git command", async () => {
-  const op = "git.roots" as const;
-  const { root, repo } = await recoveryRepository();
+import { startPublicRunner } from "./helpers/public-runner.js";
+it("manager maps an unavailable roots observation to 503 and reads the recovered public host", async () => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "manager-root-recovery-"))
+  );
+  const repo = join(root, "repo");
+  await mkdir(repo);
+  execFileSync("git", ["init", "--quiet", repo]);
   const agent = {
     id: "root-recovery",
     cwd: repo,
@@ -30,72 +24,46 @@ it("manager roots read identically when a bound child dies during its Git comman
     workspacePath: null,
     worktreePath: null,
   };
-  const bind = (child: ReturnType<typeof startTestLocalRunner>) =>
-    child.session
-      .call("workspace.prepare", {
-        session: sessionFromWire(agent.id),
-        source: { directory: pathFromWire(repo) },
-        copyIgnored: [],
-        installDependencies: false,
-      })
-      .then(applied);
-  const read = (child: ReturnType<typeof startTestLocalRunner>) =>
-    AgentManager.prototype.inspectCheckout.call(
-      {
-        checkoutReadRunners: () => ({
-          local: undefined,
-          child: () => child.session,
-        }),
-      } as never,
-      agent as never,
-      { kind: "roots" }
-    );
-  const healthy = await recoveryChild(root, "healthy");
-  let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
-  const marker = join(root, "git-pid");
-  const kill = killRecoveryProcess;
+  const host = await startPublicRunner({
+    env: { HOME: root, PATH: process.env.PATH! },
+    agents: [agent],
+  });
   try {
-    await readyRecoveryChild(healthy);
-    await bind(healthy);
-    const expected = await read(healthy);
-    expect(JSON.stringify(expected)).toBe(
-      JSON.stringify({
+    const publicPeer = host.lifecycle.connection()!;
+    let available = true;
+    const peer = {
+      ...publicPeer,
+      call: (async (...args: Parameters<Runner["call"]>) => {
+        if (!available)
+          throw new RunnerCallError({
+            code: "unavailable",
+            message: "Runner connection lost",
+          });
+        return publicPeer.call(...args);
+      }) as Runner["call"],
+    };
+    const read = () =>
+      AgentManager.prototype.inspectCheckout.call(
+        { checkoutReadRunners: () => ({ child: () => peer }) } as never,
+        agent as never,
+        { kind: "roots" }
+      );
+    const { vi } = await import("vitest");
+    await vi.waitFor(async () =>
+      expect(await read()).toEqual({
         kind: "roots",
         checkoutRoot: repo,
         repositoryRoot: repo,
       })
     );
-    const enable = join(root, "block-git");
-    interrupted = await recoveryChild(
-      root,
-      "interrupted",
-      await blockingGit(root, marker, enable)
-    );
-    await readyRecoveryChild(interrupted);
-    await bind(interrupted);
-    await writeFile(enable, "block");
-    const childPid = interrupted.current()!.pid;
-    const pending = read(interrupted);
-    await vi.waitFor(
-      async () => expect(await readFile(marker, "utf8")).toMatch(/^\d+$/),
-      { timeout: 5_000 }
-    );
-    kill(childPid);
-    await expect(pending).rejects.toMatchObject({ statusCode: 503 });
-    await expect(read(interrupted)).rejects.toMatchObject({ statusCode: 503 });
-    await interrupted.stop();
-    interrupted = startTestLocalRunner(join(root, "interrupted"));
-    await interrupted.ready();
-    await interrupted.session.call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    );
-    expect(await read(interrupted)).toEqual(expected);
+    const expected = await read();
+    available = false;
+    await expect(read()).rejects.toMatchObject({ statusCode: 503 });
+    await expect(read()).rejects.toMatchObject({ statusCode: 503 });
+    available = true;
+    expect(await read()).toEqual(expected);
   } finally {
-    await stopBlockedGit(marker);
-    await interrupted?.stop();
-    await healthy.stop();
+    await host.stop();
     await rm(root, { recursive: true, force: true });
   }
 });

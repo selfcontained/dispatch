@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./checkout-runner.js";
+import { testCheckoutRunners } from "./public-checkout-runner.js";
 import type { PersonaDefinition } from "../../src/personas/loader.js";
 /** Test-only wiring for native folder loader construction without an app registry. */
 import {

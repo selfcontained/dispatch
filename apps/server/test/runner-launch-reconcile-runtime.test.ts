@@ -24,7 +24,10 @@ import {
 } from "./helpers/runner-host-public.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
-import { localRunnerIn } from "./helpers/local-runner-child.js";
+import {
+  publicSessionRunnerFor,
+  stopPublicSessionRunners,
+} from "./helpers/public-session-runner.js";
 
 const logger = {
   info: () => {},
@@ -99,7 +102,7 @@ async function fixture(options: {
     return true;
   });
   const runtime = createAcpRuntime({
-    localRunner: localRunnerIn(stateRoot),
+    localRunner: () => publicSessionRunnerFor(stateRoot).session,
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",

@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./checkout-runner.js";
+import { testCheckoutRunners } from "./public-checkout-runner.js";
 import { personaScopeFor as scopeFor } from "../../src/personas/persona-scope.js";
 export * from "../../src/personas/persona-scope.js";
 type Target = Parameters<typeof scopeFor>[0];

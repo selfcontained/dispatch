@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";

@@ -1,5 +1,5 @@
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +56,7 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   const requested = Promise.withResolvers<void>();
   const healthy = Promise.withResolvers<void>();
   const compose = publicHost.createRunnerDirectory;
+  let lifecycle: ReturnType<typeof compose>["lifecycle"];
   vi.spyOn(publicHost, "createRunnerDirectory").mockImplementation((ports) => {
     if (!ports.lifecycle) return compose(ports);
     const databaseReady = ports.lifecycle.databaseReady;
@@ -70,6 +71,7 @@ it("imports main-era live rows only after the opaque runner identity has migrate
         },
       },
     });
+    lifecycle = directory.lifecycle;
     const start = directory.lifecycle!.start.bind(directory.lifecycle!);
     directory.lifecycle!.start = (input) =>
       start({
@@ -91,26 +93,48 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   const server = await import("../../src/server.js");
   close = server.closeApp;
 
+  const configuration = join(root, "public-runner.json");
+  const { embeddedBuild } = await import("../../src/agents/build-identity.js");
+  writeFileSync(
+    configuration,
+    JSON.stringify({
+      env: {
+        HOME: root,
+        PATH: process.env.PATH!,
+        CODEX_HOME: join(root, ".codex"),
+      },
+      build: embeddedBuild,
+    }),
+    { mode: 0o600 }
+  );
   await server.initializeApp({
     reconcileState: false,
     superviseRunners: {
       command: [
         "bun",
         fileURLToPath(
-          new URL("../fixtures/local-runner-entry.ts", import.meta.url)
+          new URL("../fixtures/public-runner-entry.ts", import.meta.url)
         ),
+        configuration,
         "local-runner",
       ],
     },
   });
-  const stored = join(
-    root,
-    ".bindings",
-    `${createHash("sha256").update("legacy-live").digest("hex")}.json`
-  );
-  await expect.poll(() => existsSync(stored), { timeout: 2000 }).toBe(true);
-  // Binding import and the describe/health self-check are independent. The
-  // file proves import completed, not that the reconnect callback ran yet.
+  await expect
+    .poll(
+      async () => {
+        try {
+          return await lifecycle!.connection()!.call("workspace.describe", {
+            session: sessionFromWire("legacy-live"),
+          });
+        } catch {
+          return null;
+        }
+      },
+      { timeout: 5000 }
+    )
+    .toMatchObject({ path: root });
+  // The public session observation proves the migrated row was imported.
   await healthy.promise;
   expect(databaseReadyTimes).toEqual([true, true]);
   expect(stopTimes).toEqual([true]);

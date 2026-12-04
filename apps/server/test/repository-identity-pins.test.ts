@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * T34 pins: the exact bytes of every local repository key Dispatch stores
  * Brain memory, task scope and loop handoffs under. Brain memory and task
@@ -19,12 +19,14 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { AgentRecord } from "./helpers/agent-manager.js";
-import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
+import { inspectAgentCheckout } from "./helpers/public-checkout-runner.js";
 import { JobService } from "../src/jobs/service.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 const resolveRepoRoot = async (cwd: string) => {
-  const { inspectAgentCheckout } = await import("./helpers/checkout-runner.js");
-  const { testCheckoutRunners } = await import("./helpers/checkout-runner.js");
+  const { inspectAgentCheckout } =
+    await import("./helpers/public-checkout-runner.js");
+  const { testCheckoutRunners } =
+    await import("./helpers/public-checkout-runner.js");
   const { defaultRunnerPlacement } =
     await import("./helpers/runner-host-public.js");
   const agent = {

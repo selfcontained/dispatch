@@ -21,7 +21,10 @@ import {
   type RunnerUpdateHolds,
   type RunnerHoldState,
 } from "./helpers/runner-host-public.js";
-import { localRunnerIn } from "./helpers/local-runner-child.js";
+import {
+  publicSessionRunnerFor,
+  stopPublicSessionRunners,
+} from "./helpers/public-session-runner.js";
 
 const logger = {
   info: () => {},
@@ -39,6 +42,7 @@ const OTHER_ATTEMPT = "22222222-2222-4222-8222-222222222222";
 
 let cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
+  await stopPublicSessionRunners();
   for (const run of cleanup.splice(0).reverse()) await run();
 });
 
@@ -110,8 +114,9 @@ async function fixture(
     }
   );
   const holds = memoryHolds();
+  await publicSessionRunnerFor(stateRoot).ready();
   const runtime = createAcpRuntime({
-    localRunner: localRunnerIn(stateRoot),
+    localRunner: () => publicSessionRunnerFor(stateRoot).session,
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",

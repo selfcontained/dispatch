@@ -13,7 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { createCheckoutWorkload } from "../src/workload/agents/checkout-worker.js";
+const checkoutWorkload = createCheckoutWorkload();
 let root: string;
 beforeAll(async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), "checkout-access-")));
