@@ -1,5 +1,6 @@
 import {
   type CallResult,
+  type CallOptions,
   RunnerCallError,
   runnerIdToWire,
   type Req,
@@ -391,7 +392,8 @@ export function scopedEngineCalls(
         callEngine<K extends EngineHostCallName>(
           runnerId: string,
           op: K,
-          request: Req<K>
+          request: Req<K>,
+          options?: CallOptions<K>
         ): Promise<CallResult<K>>;
         engineInventorySnapshot?(
           runnerId: string
@@ -408,7 +410,7 @@ export function scopedEngineCalls(
   const runnerId = scope.runnerId;
   return {
     settings: enrolledRunnerSettings(runnerId),
-    call: async (op, request) => {
+    call: async (op, request, options) => {
       if (!remote)
         throw new RunnerCallError({
           code: "unavailable",
@@ -419,7 +421,7 @@ export function scopedEngineCalls(
         if (cached) return { entries: cached } as CallResult<typeof op>;
       }
       try {
-        return await remote.callEngine(runnerId, op, request);
+        return await remote.callEngine(runnerId, op, request, options);
       } catch (error) {
         if (
           liveInventory ||

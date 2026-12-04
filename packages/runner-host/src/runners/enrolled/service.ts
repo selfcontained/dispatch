@@ -1681,9 +1681,10 @@ export class RemoteRunnerService {
   async callEngine<K extends EngineHostCallName>(
     runnerId: string,
     op: K,
-    request: Req<K>
+    request: Req<K>,
+    options?: CallOptions<K>
   ): Promise<CallResult<K>> {
-    return this.call(runnerId, op, request);
+    return this.call(runnerId, op, request, options);
   }
 
   async githubAccount(
