@@ -409,7 +409,7 @@ describe("recordEngineModels", () => {
   it("manager learns a runner report through the same catalog path", async () => {
     const { AgentManager } = await import("./helpers/agent-manager.js");
     const { placementForRunner } =
-      await import("../../../packages/runner-host/src/runners/placement.js");
+      await import("./helpers/runner-host-public.js");
     const p = pool();
     const before = getAgentModelOptions("codex");
     const agent = {
@@ -462,7 +462,7 @@ describe("recordEngineModels", () => {
     async (runnerId) => {
       const { AgentManager } = await import("./helpers/agent-manager.js");
       const { placementForRunner } =
-        await import("../../../packages/runner-host/src/runners/placement.js");
+        await import("./helpers/runner-host-public.js");
       const { setLearnedAgentModels } =
         await import("../src/shared/agent-models.js");
       setLearnedAgentModels(

@@ -5,9 +5,9 @@
 CREATE TABLE runner_authority (
   id smallint PRIMARY KEY CHECK (id = 1),
   ca_cert text NOT NULL,
-  ca_key text NOT NULL,
+  ca_key text,
   server_cert text NOT NULL,
-  server_key text NOT NULL,
+  server_key text,
   server_hosts jsonb NOT NULL DEFAULT '[]'::jsonb,
   port integer,
   created_at timestamptz NOT NULL DEFAULT now(),

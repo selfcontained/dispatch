@@ -11,7 +11,13 @@ import {
   type RunnerDirectoryPorts,
 } from "./runner-host-public.js";
 import { type CheckoutDirectory } from "@dispatch/runner-host";
-import type { LocalSessionRunner } from "../../../../packages/runner-client/src/session/operations.js";
+type Lifecycle = NonNullable<
+  import("@dispatch/runner-host").RunnerDirectory["lifecycle"]
+>;
+type LocalSessionRunner = Pick<
+  NonNullable<ReturnType<Lifecycle["connection"]>>,
+  "call" | "openStream"
+>;
 import type { Runner } from "@dispatch/runner-protocol/contract";
 type SessionTransport = LocalSessionRunner &
   Partial<Pick<Runner, "describe" | "connection">>;

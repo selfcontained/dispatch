@@ -53,9 +53,7 @@ const remote = {
 } as unknown as RemoteRunnerService;
 const runnerAgents = new Map<
   string,
-  Partial<
-    import("../../../packages/runner-host/src/runners/local.js").CheckoutSession
-  >
+  Partial<import("@dispatch/runner-host").CheckoutSession>
 >();
 const agents = {
   getAgent: async (id: string) => runnerAgents.get(id) ?? null,

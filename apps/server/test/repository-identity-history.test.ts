@@ -126,13 +126,12 @@ it("agrees with TypeScript identities for stored rows, including borrowed reposi
   const {
     HISTORY_IDENTITY_SQL,
     identityKey,
-    projectKey,
+    repositoryKey,
     repositoryRecord,
     sessionRepositoryKey,
-  } =
-    await import("../../../packages/runner-host/src/runners/repository-identity.js");
+  } = await import("./helpers/runner-host-public.js");
   const { placementForRunner } =
-    await import("../../../packages/runner-host/src/runners/placement.js");
+    await import("./helpers/runner-host-public.js");
   const cases = [
     {
       id: "local-folder",
@@ -217,7 +216,11 @@ it("agrees with TypeScript identities for stored rows, including borrowed reposi
         ? row.project.repository
         : identityKey(placement, row.launch ?? row.root ?? row.cwd)) ??
       (row.project
-        ? projectKey(row.project)
+        ? await repositoryKey({
+            placement,
+            repositoryRoot: async () => null,
+            project: async () => row.project,
+          })
         : sessionRepositoryKey(row.repository));
     const actual = await pool.query(
       `SELECT a.history_identity AS key FROM ${HISTORY_IDENTITY_SQL} a WHERE id=$1`,

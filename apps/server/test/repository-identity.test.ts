@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { projectRepositoryUrl } from "./helpers/runner-host-public.js";
-import { repositoryUrl } from "../../../packages/runner-host/src/agents/remote/repository.js";
+import { repositoryUrl } from "@dispatch/runner-protocol";
 import { iconCacheKey } from "../src/agents/checkout-icon.js";
 import { JobService } from "../src/jobs/service.js";
 import { resolveProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
@@ -26,7 +26,6 @@ import {
   repositoryKey,
   SESSION_REPOSITORY_SQL,
 } from "./helpers/runner-host-public.js";
-import { projectKey } from "../../../packages/runner-host/src/runners/repository-identity.js";
 import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
 
 const runner = placementForRunner("rnr_identity");
@@ -172,14 +171,6 @@ describe("repository identity (D5, D8)", () => {
       })
     ).resolves.toBeNull();
     expect(repository).not.toHaveBeenCalled();
-  });
-
-  it("project keys follow D8's order", () => {
-    expect(projectKey(null)).toBeNull();
-    expect(projectKey({ repoRoot: null, repository: null })).toBeNull();
-    expect(projectKey({ repoRoot: "/a", repository: "https://x/y" })).toBe(
-      "/a"
-    );
   });
 
   it("reads each project once", async () => {
