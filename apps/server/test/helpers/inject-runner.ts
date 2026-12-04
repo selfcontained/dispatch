@@ -1,110 +1,169 @@
-import { once } from "node:events";
-import { connect } from "node:tls";
-import { setTimeout as delay } from "node:timers/promises";
+/** Typed runner observations for app policy tests; enrollment/wire proofs live in the runner family. */
+import { json } from "node:stream/consumers";
+import type { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
+import type { Pool } from "pg";
 import { expect } from "vitest";
-import { exchangeCode } from "../../../../packages/runner/src/workload/agents/remote/enrollment.js";
-import { serveOperationSocket } from "../../../../packages/runner/src/local/socket-server.js";
-import type { Handlers } from "../../../../packages/runner/src/handlers.js";
-import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { generateRunnerKey } from "../../../../packages/runner/src/workload/agents/remote/x509.js";
-
-export type EnrolledRunnerOptions = Handlers;
-
-/** Pair over the enrolled listener and answer actual service commands over mTLS. */
-export async function connectEnrolledRunner(
-  app: FastifyInstance,
-  cookie: string,
-  options: EnrolledRunnerOptions
-) {
-  const url = "/api/v1/runners";
-  const registration = await app.inject({
-    method: "POST",
-    url,
-    headers: { cookie },
-    payload: { name: "Inject test runner" },
+import {
+  RUNNER_WIRE_VERSION,
+  isCheckoutReadName,
+  type CheckoutReadName,
+} from "@dispatch/runner-protocol";
+import {
+  operationOutcome,
+  runnerIdFromWire,
+  RunnerCallError,
+  type CallName,
+  type Req,
+  type Res,
+  type CallOptions,
+} from "@dispatch/runner-protocol/contract";
+import type { EnrolledFixture } from "./runner-host-public.js";
+type FixtureContext = {
+  signal?: AbortSignal;
+  emit(event: unknown): void;
+  sendFile?(source: Readable): Promise<string>;
+};
+export type EnrolledRunnerOptions = {
+  calls: Partial<{
+    [K in CallName]: (
+      input: Req<K>,
+      context: FixtureContext
+    ) => Res<K> | Promise<Res<K>>;
+  }>;
+  checkoutRead?(
+    op: CheckoutReadName,
+    input: Req<CheckoutReadName>,
+    signal: AbortSignal
+  ): Promise<Readable>;
+};
+export function createInjectedRunner(options: EnrolledRunnerOptions) {
+  let id: string | undefined;
+  const context = (signal?: AbortSignal): FixtureContext => ({
+    signal,
+    emit() {},
+    async sendFile(source) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of source) chunks.push(Buffer.from(chunk));
+      return Buffer.concat(chunks).toString("base64");
+    },
   });
-  expect(registration.statusCode).toBe(201);
-  // The registration response publishes the same pairing flags used by the CLI.
-  const { command } = registration.json<{ command: string }>();
-  function flag(name: string) {
-    const value = new RegExp(`--${name} (\\S+)`).exec(command)?.[1];
-    if (!value) throw new Error(`Pairing command is missing --${name}`);
-    return value;
-  }
-
-  const endpoint = flag("endpoint");
-  const key = generateRunnerKey();
-  const enrolled = await exchangeCode({
-    endpoint,
-    pin: flag("ca-sha256"),
-    code: flag("code"),
-    publicKey: key.publicKey,
-    timeoutMs: 3_000,
-  });
-  const address = new URL(endpoint);
-  const socket = connect({
-    host: address.hostname,
-    port: Number(address.port),
-    ca: enrolled.ca,
-    cert: enrolled.cert,
-    key: key.key,
-  });
-  const closed = new Promise<void>((resolve) => socket.once("close", resolve));
-  // Keep a socket error after the initial handshake from escaping teardown.
-  socket.on("error", () => socket.destroy());
-  const close = async () => {
-    socket.destroy();
-    await closed;
-  };
-
-  try {
-    serveOperationSocket(
-      socket,
-      { kind: "enrolled" },
-      {
-        ...options,
-        calls: {
-          ...options.calls,
-          "runner.describe": () => ({
-            runnerId: runnerIdFromWire(enrolled.id),
-            displayName: "Inject test runner",
-            build: { version: "1.0" },
-            protocol: 1,
-            engines: [],
-            capabilities: { sessionEvents: { version: 1, adapters: {} } },
-          }),
-          "runner.health": () => ({
+  const remote = {
+    available: (selected: string) => selected === id,
+    permitsAgentMcp: (selected: string) => selected === id,
+    originFor: (selected: string) =>
+      selected === id ? "https://runner.fixture.invalid" : undefined,
+    connectionEpoch: (selected: string) => (selected === id ? 1 : undefined),
+    lastConnectionEpoch: (selected: string) =>
+      selected === id ? 1 : undefined,
+    onConnectionChange: () => () => {},
+    runnerDescriptions: () =>
+      id
+        ? [
+            {
+              runnerId: runnerIdFromWire(id),
+              displayName: "Inject test runner",
+              build: { version: "1.0" },
+              protocol: RUNNER_WIRE_VERSION,
+              engines: [],
+              capabilities: { sessionEvents: { version: 1, adapters: {} } },
+            },
+          ]
+        : [],
+    async list() {
+      return id
+        ? [
+            {
+              id,
+              name: "Inject test runner",
+              status: "online",
+              engineManagement: true,
+            },
+          ]
+        : [];
+    },
+    async call<K extends CallName>(
+      selected: string,
+      op: K,
+      input: Req<K>,
+      opts?: CallOptions<K>
+    ) {
+      if (selected !== id)
+        throw new RunnerCallError({
+          code: "unavailable",
+          message: "Unknown fixture runner",
+        });
+      return operationOutcome(op, async () => {
+        if (op === "engine.list") return { entries: [] } as Res<K>;
+        if (op === "runner.health")
+          return {
             version: "1.0",
             sessions: 0,
             working: 0,
             cpuPercent: 0,
             memoryUsed: 0,
             memoryTotal: 1,
-          }),
-          "engine.list": () => ({ entries: [] }),
+          } as Res<K>;
+        const handler = options.calls[op];
+        if (handler) return handler(input, context(opts?.signal));
+        if (isCheckoutReadName(op) && options.checkoutRead) {
+          const reply = (await json(
+            await options.checkoutRead(
+              op,
+              input as Req<CheckoutReadName>,
+              opts?.signal ?? new AbortController().signal
+            )
+          )) as { data?: Res<K>; error?: string };
+          if (reply.error)
+            throw new RunnerCallError({ code: "failed", message: reply.error });
+          return reply.data as Res<K>;
+        }
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: `Unexpected fixture operation: ${op}`,
+        });
+      });
+    },
+    async getFile(
+      selected: string,
+      session: string,
+      file: string,
+      signal?: AbortSignal
+    ) {
+      if (selected !== id || !options.calls["files.get"])
+        throw new Error("Unexpected fixture file read");
+      const { sessionFromWire } =
+        await import("@dispatch/runner-protocol/contract");
+      const reply = await options.calls["files.get"](
+        { session: sessionFromWire(session), path: file },
+        context(signal)
+      );
+      return Buffer.from(reply.blob, "base64");
+    },
+    async openStream() {
+      throw new Error("No session host in this app fixture");
+    },
+  } as unknown as EnrolledFixture;
+  return {
+    remote,
+    async register(app: FastifyInstance, cookie: string, pool: Pool) {
+      const registration = await app.inject({
+        method: "POST",
+        url: "/api/v1/runners",
+        headers: { cookie },
+        payload: { name: "Inject test runner" },
+      });
+      expect(registration.statusCode).toBe(201);
+      id = registration.json<{ id: string }>().id;
+      expect(id).toBeTypeOf("string");
+      const { loadRunnerDirectory } = await import("../../src/runners/host.js");
+      await loadRunnerDirectory(pool);
+      return {
+        id: id!,
+        close: async () => {
+          id = undefined;
         },
-      }
-    );
-    await once(socket, "secureConnect", { signal: AbortSignal.timeout(3_000) });
-    const deadline = Date.now() + 3_000;
-    do {
-      const response = await app.inject({ url, headers: { cookie } });
-      expect(response.statusCode).toBe(200);
-      const { runners } = response.json<{
-        runners: Array<{ id: string; status: string }>;
-      }>();
-      if (
-        runners.some(
-          (runner) => runner.id === enrolled.id && runner.status === "online"
-        )
-      )
-        return { id: enrolled.id, close };
-      await delay(20);
-    } while (Date.now() < deadline && !socket.destroyed);
-    throw new Error("The enrolled test runner did not come online.");
-  } catch (error) {
-    await close();
-    throw error;
-  }
+      };
+    },
+  };
 }

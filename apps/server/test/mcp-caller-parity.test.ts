@@ -13,12 +13,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import {
-  applied,
   pathFromWire,
-  sessionToWire,
+  sessionFromWire,
+  type CallName,
+  type Req,
+  type Res,
 } from "@dispatch/runner-protocol/contract";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
+import { startPublicRunner } from "./helpers/public-runner.js";
 import { REPO_TOOL_MANIFEST_PATH } from "../src/shared/mcp/repo-tools.js";
 import baseline from "./fixtures/mcp-caller-parity-baseline.json";
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -36,15 +39,35 @@ const root = await realpath(
 );
 const callers = ["agt_parity_local", "agt_parity_runner"] as const;
 const runnerState = path.join(root, "runner");
-const runnerKey = "fixture";
-const checkout = path.join(runnerState, "sessions", runnerKey, "checkout");
+const checkout = path.join(runnerState, "checkout");
 const outside = path.join(runnerState, "outside");
 const state = "a".repeat(64);
 
-import { startPublicRunner } from "./helpers/public-runner.js";
-let backend: Awaited<ReturnType<typeof startPublicRunner>>;
+// App policy coverage uses a real native reader through the public host lifecycle.
+let native: Promise<Awaited<ReturnType<typeof startPublicRunner>>> | undefined;
+const readNative = async <K extends CallName>(op: K, input: Req<K>) => {
+  if (!native)
+    native = (async () => {
+      const home = path.join(root, "read-home");
+      await mkdir(home);
+      const fixture = await startPublicRunner({
+        env: { HOME: home, PATH: process.env.PATH! },
+      });
+      await fixture.lifecycle.connection()!.call("workspace.prepare", {
+        session: sessionFromWire(callers[1]),
+        source: { directory: pathFromWire(checkout) },
+        copyIgnored: [],
+        installDependencies: false,
+      });
+      return fixture;
+    })();
+  const connection = (await native).lifecycle.connection();
+  if (!connection) throw new Error("Native reader is unavailable");
+  return connection.call(op, input, { wait: true } as never);
+};
+const currentFolders = new Map<string, string>();
 afterAll(async () => {
-  await backend?.stop();
+  await (await native)?.stop();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -56,27 +79,37 @@ const ctx = useInjectApp({
   },
   enrolledRunner: {
     calls: {
-      "workspace.select": (input) =>
-        backend.lifecycle.connection()!.call("workspace.select", input),
-      "session.alive": async () => ({ state: "gone" as const }),
-      "session.describe": async () => null,
-      "session.stop": async () => ({}),
-      "session.discard": async () => ({}),
-      "session.list": async () => ({ sessions: [] }),
-      "checkout.write": ({ target: _target, ...write }) =>
-        backend.lifecycle
-          .connection()!
-          .call("checkout.write", { target: _target, ...write })
-          .then(applied),
-      "path.resolve": ({ path: raw, ...options }) =>
-        backend.lifecycle
-          .connection()!
-          .call("path.resolve", { path: raw, ...options }),
-      "git.roots": async () => {
-        return backend.lifecycle
-          .connection()!
-          .call("git.roots", { target: { path: pathFromWire(checkout) } });
+      "workspace.resume": ({ session }) =>
+        currentFolders.has(String(session))
+          ? {
+              path: pathFromWire(currentFolders.get(String(session))!),
+              moved: currentFolders.get(String(session)) !== checkout,
+              origin: null,
+            }
+          : null,
+      "workspace.describe": ({ session }) => ({
+        path: pathFromWire(currentFolders.get(String(session)) ?? checkout),
+        moved: currentFolders.get(String(session)) !== checkout,
+        origin: null,
+      }),
+      "workspace.select": ({ session, path: selected }) => {
+        const folder = selected === null ? checkout : String(selected);
+        currentFolders.set(String(session), folder);
+        return {
+          path: pathFromWire(folder),
+          moved: folder !== checkout,
+          origin: null,
+        };
       },
+      "session.list": () => ({ sessions: [] }),
+      "checkout.write": async ({ target: _target, ...write }) =>
+        readNative("checkout.write", {
+          target: { session: sessionFromWire(callers[1]), checkout: "current" },
+          ...write,
+        }),
+      "path.resolve": (request) => readNative("path.resolve", request),
+      "git.roots": () =>
+        readNative("git.roots", { target: { path: pathFromWire(checkout) } }),
       "git.defaultBranch": () => ({ branch: "main", currentBranch: null }),
       "workspace.prepare": async ({ source, worktree }) => {
         if ("directory" in source && source.directory === outside) {
@@ -95,11 +128,10 @@ const ctx = useInjectApp({
         stderr: "",
       }),
       "files.get": async ({ path: file }, { sendFile }) => {
-        const bytes = await readFile(
-          path.isAbsolute(file) ? file : path.join(checkout, file)
-        );
+        const name = path.isAbsolute(file) ? file : path.join(checkout, file);
+        const bytes = await readFile(name);
         return {
-          name: path.basename(file),
+          name: path.basename(name),
           size: bytes.length,
           digest: createHash("sha256").update(bytes).digest("hex"),
           blob: await sendFile!(Readable.from([bytes])),
@@ -122,9 +154,10 @@ const ctx = useInjectApp({
           digest: state,
         };
       else
-        data = await backend.lifecycle
-          .connection()!
-          .call(op, input as never, { signal });
+        data = await readNative(op, {
+          target: { path: pathFromWire(checkout) },
+          ...request,
+        } as Req<typeof op>);
       return Readable.from([Buffer.from(JSON.stringify({ data }))]);
     },
   },
@@ -162,8 +195,8 @@ function git(...args: string[]) {
   }).trim();
 }
 
-// This is one end-to-end matrix of paired RPCs, including real runner checkout
-// operations and asynchronous launches. Give the whole matrix a bounded budget
+// This app RPC matrix pairs typed runner observations and real public checkout
+// operations with asynchronous launches. Give the whole matrix a bounded budget
 // distinct from the default budget for a single operation; under full-suite
 // contention its cumulative work can exceed 30 seconds.
 it(
@@ -253,23 +286,8 @@ it(
       ]
     );
 
-    backend = await startPublicRunner({
-      env: { HOME: root, PATH: process.env.PATH! },
-      agents: [
-        {
-          id: callers[1],
-          cwd: checkout,
-          worktreePath: null,
-          workspacePath: null,
-        },
-      ],
-    });
-    await vi.waitFor(async () => {
-      await backend.lifecycle
-        .connection()!
-        .call("workspace.describe", { session: callers[1] as never });
-    });
     await ctx.prepareWorkspace(callers[0], checkout);
+    currentFolders.set(callers[1], checkout);
 
     async function request(
       id: string,

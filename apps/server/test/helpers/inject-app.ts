@@ -21,7 +21,7 @@ import { afterAll, beforeAll, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
-  connectEnrolledRunner,
+  createInjectedRunner,
   type EnrolledRunnerOptions,
 } from "./inject-runner.js";
 import { launchBlockId } from "../../src/chat/service.js";
@@ -138,6 +138,23 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
 
     const auth = await import("../../src/auth.js");
     const composition = await import("../../src/runners/host.js");
+    const injectedRunner =
+      opts?.enrolledRunner && createInjectedRunner(opts.enrolledRunner);
+    const createManaged = composition.createManagedRunnerDirectory;
+    const managedObserver =
+      injectedRunner &&
+      vi
+        .spyOn(composition, "createManagedRunnerDirectory")
+        .mockImplementation((enrollment, ports) => {
+          const managed = createManaged(enrollment, ports);
+          return {
+            ...managed,
+            directory: composition.runnerDirectory({
+              ...ports,
+              remote: injectedRunner.remote,
+            }),
+          };
+        });
     const createLifecycle = composition.createRunnerLifecycle;
     let lifecycle: ReturnType<typeof createLifecycle> | undefined;
     const observer = vi
@@ -151,6 +168,7 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
       serverModule = await import("../../src/server.js");
     } finally {
       observer.mockRestore();
+      managedObserver?.mockRestore();
     }
     ctx.prepareWorkspace = async (agentId, directory) => {
       const { pathFromWire, sessionFromWire } =
@@ -204,10 +222,10 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
       return `${auth.sessionCookieName(secret)}=${signed}`;
     };
     if (opts?.enrolledRunner) {
-      const runner = await connectEnrolledRunner(
+      const runner = await injectedRunner!.register(
         app,
         await ctx.sessionCookie(),
-        opts.enrolledRunner
+        pool
       );
       ctx.runner = { id: runner.id };
       closeRunner = runner.close;

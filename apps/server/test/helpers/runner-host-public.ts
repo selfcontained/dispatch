@@ -129,3 +129,18 @@ export const createTestSnapshots = (
     engines: hostEnginePorts,
     snapshots: { pool, logger },
   }).snapshots!;
+
+/** Public update composition for app orchestration fixtures. */
+export type TestRunnerUpdateOptions = NonNullable<RunnerHostPorts["updates"]>;
+export type TestRunnerUpdateRecord = Awaited<
+  ReturnType<TestRunnerUpdateOptions["store"]["read"]>
+>[number];
+export type TestRunnerUpdateEvent = Parameters<
+  Parameters<TestRunnerUpdateOptions["service"]["onUpdateStatus"]>[0]
+>[0];
+export const createTestRunnerUpdates = (updates: TestRunnerUpdateOptions) =>
+  createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    updates,
+  }).updates!;
