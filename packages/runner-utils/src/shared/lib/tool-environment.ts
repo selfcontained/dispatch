@@ -61,13 +61,9 @@ export function withToolSearchPath(
   };
 }
 
-/** Repo tools also identify the agent that owns the command. */
+/** A repo command's environment: the scrubbed child env with tool paths. */
 export function repoCommandEnvironment(
-  agentId: string,
   inherited: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  return {
-    ...withToolSearchPath(childProcessEnv(inherited)),
-    DISPATCH_AGENT_ID: agentId,
-  };
+  return withToolSearchPath(childProcessEnv(inherited));
 }

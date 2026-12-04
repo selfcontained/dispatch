@@ -13,22 +13,10 @@ import {
 } from "@dispatch/runner-client/host-framing";
 import type { HostSearchPath } from "./types.js";
 
-/** Bind the common variables for an agent started by a configured runner. */
-export function agentLaunchBindings(
-  engine: AcpEngineId
-): Req<"session.launch">["env"] {
-  return {
-    DISPATCH_AGENT_ID: { from: "session.id" },
-    DISPATCH_FILES_DIR: { from: "session.filesDir" },
-    ...(engine === "claude" && {
-      CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1",
-    }),
-  };
-}
-
 /** Runner-owned launch bindings, before the host loads the login shell. */
 export function buildLaunchEnv(input: {
   agentId: string;
+  engine: AcpEngineId;
   filesDir: string;
   helperBin: string;
   env?: Req<"session.launch">["env"];
@@ -42,7 +30,11 @@ export function buildLaunchEnv(input: {
     "mcp.origin": input.mcpOrigin,
     "mcp.caFile": input.mcpCaFile,
   };
-  const env: Record<string, string> = {};
+  const env: Record<string, string> = {
+    ...(input.engine === "claude" && {
+      CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1",
+    }),
+  };
   for (const [name, value] of Object.entries(input.env ?? {})) {
     const resolved = typeof value === "string" ? value : bindings[value.from];
     if (resolved !== undefined) env[name] = resolved;
@@ -56,13 +48,14 @@ export function buildLaunchEnv(input: {
 export async function prepareHostLaunch(
   dir: string,
   launch: Omit<HostLaunch, "env" | "pathPrefix">,
-  environment: Omit<Parameters<typeof buildLaunchEnv>[0], "agentId">
+  environment: Omit<Parameters<typeof buildLaunchEnv>[0], "agentId" | "engine">
 ): Promise<HostLaunch> {
   return {
     ...launch,
     ...buildLaunchEnv({
       ...environment,
       agentId: launch.agentId,
+      engine: launch.engine,
     }),
     personaContext: await preparePromptContext(dir, launch.personaContext),
   };
@@ -95,7 +88,7 @@ export async function preparePromptContext(
 /** Called in the host, after the login shell and ~/.dispatch/env are loaded. */
 export function buildHostEnv(
   launch: Pick<HostLaunch, "env" | "engine" | "pathPrefix"> &
-    Partial<Pick<HostLaunch, "bins" | "effort">>,
+    Partial<Pick<HostLaunch, "bins" | "effort" | "trustCaFile">>,
   stateDir: string,
   searchPath: HostSearchPath,
   shellEnv: NodeJS.ProcessEnv = process.env
@@ -106,8 +99,7 @@ export function buildHostEnv(
     delete env.CLAUDE_EFFORT;
     delete env.CLAUDE_CODE_EFFORT_LEVEL;
   }
-  const ca = launch.env.DISPATCH_LOCAL_CA_CERTIFICATE;
-  delete env.DISPATCH_LOCAL_CA_CERTIFICATE;
+  const ca = launch.trustCaFile;
   if (ca) {
     // Each host and consumer owns its bundle: corporate roots for one agent
     // or tool must never replace another agent's or tool's trust configuration.

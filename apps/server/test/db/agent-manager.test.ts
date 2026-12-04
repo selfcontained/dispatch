@@ -1902,9 +1902,8 @@ describe("AgentManager", () => {
         },
         resumeSessionId: null,
       });
-      expect(launch.env).toEqual({
-        DISPATCH_FILES_DIR: path.join(testConfig.filesRoot, agent.id),
-      });
+      // The default files folder is the runner's binding, not a literal.
+      expect(launch.env).toBeUndefined();
       expect(launch.systemPrompt).toContain(agent.id);
     });
 

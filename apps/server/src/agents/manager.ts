@@ -3756,16 +3756,19 @@ export class AgentManager {
                 : createAgentMcpToken(this.config.authToken, agent.id),
             }
           : undefined,
-        // Retain the recorded directory for sessions created under older files roots.
-        ...(agent.filesDir != null && {
-          env: {
-            DISPATCH_FILES_DIR: resolveFilesDir(
-              agent.id,
-              agent.filesDir,
-              this.config.filesRoot
-            ),
-          },
-        }),
+        // Retain the recorded directory for sessions created under older
+        // files roots; every other session uses the runner's own folder.
+        ...(agent.filesDir != null &&
+          resolveFilesDir(agent.id, agent.filesDir, this.config.filesRoot) !==
+            resolveFilesDir(agent.id, null, this.config.filesRoot) && {
+            env: {
+              DISPATCH_FILES_DIR: resolveFilesDir(
+                agent.id,
+                agent.filesDir,
+                this.config.filesRoot
+              ),
+            },
+          }),
         resumeSessionId: opts.resumeSessionId,
         ...(opts.launchId && {
           launchId: opts.launchId,

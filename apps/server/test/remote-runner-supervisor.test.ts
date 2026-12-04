@@ -1,4 +1,5 @@
 import { enrolledWorkspace } from "../../../packages/runner/src/workload/agents/remote/workspace-operations.js";
+import { agentEnvironment } from "../src/agents/acp/launch-env.js";
 import { enrolledSessions } from "../../../packages/runner/src/workload/agents/remote/session-operations.js";
 import { placementForRunner } from "../../../packages/runner-host/src/runners/placement.js";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
@@ -340,7 +341,8 @@ describe("runner session supervision", () => {
       systemText: host.systemPrompt ?? null,
       firstText: host.personaContext ?? null,
       overflowNotice: null,
-      env: {},
+      // The controller's own variables, as its runtime sends them.
+      env: agentEnvironment(host.mcp),
       mcp: host.mcp ? [{ ...host.mcp, name: host.mcp.name ?? "dispatch" }] : [],
     });
   }
@@ -782,6 +784,7 @@ describe("runner session supervision", () => {
       overflowNotice: null,
       mcp: [server],
       env: {
+        ...agentEnvironment(server),
         CONFORMANCE_LITERAL: "literal ; $HOME",
         CONFORMANCE_UNICODE: "café",
       },
@@ -813,15 +816,24 @@ describe("runner session supervision", () => {
     const payload: HostLaunch = JSON.parse(
       await readFile(path.join(dir, "launch.json"), "utf8")
     );
-    expect(payload.env).toMatchObject(request.env);
+    // The engine gets the controller's variables exactly as an enrolled
+    // runner set them itself before the controller sent them.
+    expect(payload.env).toEqual({
+      DISPATCH_AGENT_ID: agentId,
+      DISPATCH_FILES_DIR: path.join(dir, "files"),
+      DISPATCH_API_URL: "https://controller.invalid",
+      DISPATCH_API_BASE: "https://controller.invalid",
+      DISPATCH_PORT: "443",
+      DISPATCH_SCHEME: "https",
+      CONFORMANCE_LITERAL: "literal ; $HOME",
+      CONFORMANCE_UNICODE: "café",
+    });
     expect(payload.mcp).toEqual({
       name: server.name,
       url: server.url,
       token: server.token,
     });
-    expect(
-      await readFile(payload.env.DISPATCH_LOCAL_CA_CERTIFICATE!, "utf8")
-    ).toBe("enrolled CA");
+    expect(await readFile(payload.trustCaFile!, "utf8")).toBe("enrolled CA");
     expect(processes.spawn).toHaveBeenCalledOnce();
   });
 
@@ -1584,7 +1596,7 @@ describe("runner session supervision", () => {
       expect(payload.mcp).toEqual(mcp);
       expect(payload.fullAccess).toBe(false);
       expect(payload.env.DISPATCH_API_URL).toBe(origin);
-      const caPath = payload.env.DISPATCH_LOCAL_CA_CERTIFICATE!;
+      const caPath = payload.trustCaFile!;
       expect(await readFile(caPath, "utf8")).toBe(ca.cert);
       expect((await stat(caPath)).mode & 0o777).toBe(0o600);
       if (codex) {

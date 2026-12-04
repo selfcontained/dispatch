@@ -29,7 +29,7 @@ function runLocalRepoCommand(
 ) {
   return runCommand(command, args, {
     cwd,
-    env: repoCommandEnvironment(agentId),
+    env: { ...repoCommandEnvironment(), DISPATCH_AGENT_ID: agentId },
     // Return output and exit status even on failure.
     allowedExitCodes: Array.from({ length: 256 }, (_, i) => i),
   });

@@ -103,8 +103,8 @@ it("filters inherited configuration and orders tool search directories identical
     expect(runnerTools.withToolSearchPath(fixture)).toEqual(
       controllerTools.withToolSearchPath(fixture)
     );
-    expect(runnerTools.repoCommandEnvironment("owner", fixture)).toEqual(
-      controllerTools.repoCommandEnvironment("owner", fixture)
+    expect(runnerTools.repoCommandEnvironment(fixture)).toEqual(
+      controllerTools.repoCommandEnvironment(fixture)
     );
   }
 });

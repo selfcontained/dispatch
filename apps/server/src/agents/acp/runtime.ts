@@ -2,6 +2,7 @@ import { AgentError } from "../errors.js";
 import { classifyStartError, withLaunchFailure } from "../launch-failure.js";
 import { isPromptImageMimeType } from "./prompt-source.js";
 import type { RuntimeLaunch } from "../runtime.js";
+import { agentEnvironment } from "./launch-env.js";
 import { sameConversation, type PromptConversation } from "@dispatch/shared";
 import { removeHostState } from "../../files/session-directories.js";
 import type { Duplex } from "node:stream";
@@ -381,7 +382,7 @@ function launchRequest(
     systemText: input.systemPrompt,
     firstText: input.personaContext ?? null,
     overflowNotice: null,
-    env: input.env ?? {},
+    env: { ...agentEnvironment(input.mcp), ...input.env },
     mcp: input.mcp
       ? [
           {

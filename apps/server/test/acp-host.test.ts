@@ -1429,7 +1429,8 @@ mock.module("node:fs/promises", () => ({
           ...hostLaunchFor(`agt_files_${engine}`, cwd),
           engine,
           reportTurnActivity: true,
-          env: { DISPATCH_LOCAL_CA_CERTIFICATE: ca },
+          env: {},
+          trustCaFile: ca,
           personaContext: await preparePromptContext(
             dir,
             "Persona rule\n".repeat(6000)
