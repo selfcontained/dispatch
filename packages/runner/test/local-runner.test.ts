@@ -249,6 +249,7 @@ describe("local runner child (real processes)", () => {
     expect(description.capabilities).toEqual({
       sessionEvents: { version: 1, adapters: BUNDLED_ADAPTERS },
       repositoryPicker: true,
+      pathCheckoutViews: true,
       revoke: false,
       rename: false,
       ideOpen: true,

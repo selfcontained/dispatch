@@ -86,7 +86,7 @@ export interface CheckoutDirectory extends Runners {
           repositoryPicker: boolean;
         };
         updateMode: "self" | "with-dispatch";
-        engineScope: import("@dispatch/shared").EngineScope;
+        engineScope: import("@dispatch/runner-protocol/engine-management").EngineScope;
         launchFields: Record<string, string>;
       }
     >

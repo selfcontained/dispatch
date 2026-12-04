@@ -20,7 +20,7 @@ import {
   type EngineAuthStatus,
   type EngineLogin,
   type EngineLoginEngine,
-} from "@dispatch/shared";
+} from "@dispatch/runner-protocol/engine-sign-in";
 import {
   engineScopeKey,
   isEngineCapabilityOperation,
@@ -41,8 +41,7 @@ import {
 /**
  * One place to read engine status and run install/update/sign-in, for any
  * placement. The inventory (`engine.list`) and sign-in (`engine.login.*`)
- * go through the placement's runner: the local child (or, while it is away,
- * the same port in process) or an enrolled runner over its transport.
+ * go through the placement's runner transport on both carriers.
  * Install/update use the same durable coordinator for every target. This class has
  * no socket of its own.
  */

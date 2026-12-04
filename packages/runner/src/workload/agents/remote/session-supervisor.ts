@@ -155,6 +155,10 @@ type SupervisorOptions = {
    * session's binding files, so it records them.
    */
   bindingWritten?: (agentId: string) => Promise<void>;
+  /** Public session ids from the protected binding store; storage keys stay private. */
+  checkoutOwnership?: (
+    agentId: string
+  ) => Promise<Pick<CheckoutObservation, "owner" | "borrowers"> | null>;
   /** False while the update fence holds process admission closed. */
   mayStartProcess?: () => boolean;
 };
@@ -592,20 +596,29 @@ export async function createSessionSupervisor(
    */
   async function authorizedDirectory(requested: string) {
     if (!isCheckoutPath(requested))
-      throw new Error("Invalid checkout directory.");
+      throw new RunnerCallError({
+        code: "invalid",
+        message: "Invalid checkout directory.",
+      });
     let dir: string;
     try {
       dir = (await asWorkload("realpath", ["-e", "--", requested])).replace(
         /\n$/,
         ""
       );
-      if (!isCheckoutPath(dir)) throw new Error("Invalid checkout directory.");
+      if (!isCheckoutPath(dir))
+        throw new RunnerCallError({
+          code: "invalid",
+          message: "Invalid checkout directory.",
+        });
       await asWorkload("test", ["-d", dir]);
       await asWorkload("test", ["-x", dir]);
     } catch {
-      throw new Error(
-        "The checkout directory is unavailable to the runner workload."
-      );
+      throw new RunnerCallError({
+        code: "invalid",
+        message:
+          "The checkout directory is unavailable to the runner workload.",
+      });
     }
     await checkedDirectory(dir);
     return dir;
@@ -708,6 +721,15 @@ export async function createSessionSupervisor(
   ): Promise<CheckoutObservation> {
     const binding = await readBinding(key);
     if (binding === null) {
+      // Retirement keeps the checkout, so its directory is not a live binding.
+      if ((await readOptional(retireFile(key))) !== null)
+        return {
+          ownership: "none",
+          owner: null,
+          borrowers: [],
+          checkout: null,
+        };
+
       if (
         (await lstat(path.join(sessions, key)).catch(missingPath)) ||
         (await readOptional(repositoryFile(key))) !== null
@@ -1191,7 +1213,9 @@ export async function createSessionSupervisor(
       return withLaunchLocks([key, owner], async () => {
         if ((checkoutOwner(await readBinding(key)) ?? key) !== owner)
           throw new Error("The checkout binding changed; retry the request.");
-        return observeRelease(key, policy);
+        const observation = await observeRelease(key, policy);
+        const identities = await config.checkoutOwnership?.(agentId);
+        return identities ? { ...observation, ...identities } : observation;
       });
     },
     async withCommandCheckout<T>(

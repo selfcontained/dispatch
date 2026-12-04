@@ -451,3 +451,17 @@ export function parseEngineInventory(
   }
   return entries;
 }
+
+export type EngineUpdateOperation = {
+  id: string;
+  engineId: string;
+  action?: "install" | "update";
+  status: "running" | "succeeded" | "failed" | "interrupted";
+  phase: "starting" | "refreshing" | "updating" | "complete";
+  message: string;
+  output: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  retryBlocked: boolean;
+};

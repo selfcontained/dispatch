@@ -70,6 +70,11 @@ class FakeFs implements PrivsepFs {
       target,
     });
   }
+  async list(path: string) {
+    return [...this.nodes.keys()]
+      .filter((name) => dirname(name) === path)
+      .map((name) => name.slice(path.length + 1));
+  }
   async lstat(path: string) {
     const node = this.nodes.get(path);
     if (!node) return null;
@@ -913,6 +918,14 @@ describe("linux-privsep bindings across builds", () => {
     });
     log = [];
     await borrow(made);
+    expect(await made.checkoutOwnership(owner)).toEqual({
+      owner,
+      borrowers: [child],
+    });
+    expect(await made.checkoutOwnership(child)).toEqual({
+      owner,
+      borrowers: [child],
+    });
     expect(legacyEntries(log)).toEqual([
       `write ${bindings}/${child}.borrowed-cwd`,
       `write ${bindings}/${child}.borrowed-from`,

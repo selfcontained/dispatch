@@ -15,3 +15,4 @@ export * from "./git-helpers.js";
 export * from "./path-classification.js";
 export * from "./checkout-helpers.js";
 export * from "./checkout-observation.js";
+export * from "./runner-update-types.js";

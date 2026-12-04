@@ -282,7 +282,7 @@ it("covers every read operation's declared target kinds on both lanes", async ()
   const declared = Object.entries(operations)
     .filter(
       ([, op]) =>
-        op.retry.kind === "read" && targets(op.request.shape).length > 1
+        op.retry.kind === "repeat-safe" && targets(op.request.shape).length > 1
     )
     .map(([name]) => name)
     .sort();

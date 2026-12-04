@@ -833,7 +833,7 @@ describe("runner session supervision", () => {
     const bindings = path.join(state, "bindings");
     const before = await readdir(bindings);
     await expect(opens["session.attach"]({ session })).rejects.toMatchObject({
-      code: "not_found",
+      code: "host_gone",
     });
     await expect(calls["session.alive"]({ session })).resolves.toEqual({
       state: "gone",

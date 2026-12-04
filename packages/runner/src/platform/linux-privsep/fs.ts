@@ -13,6 +13,7 @@ import {
   mkdir,
   open,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -44,6 +45,8 @@ export interface PrivsepFs {
   rm(path: string): Promise<void>;
   /** A file's text, or null when it is missing. */
   read(path: string): Promise<string | null>;
+  /** Names in a supervisor-owned directory. */
+  list(path: string): Promise<string[]>;
   /** Replace `file` in `dir` durably: 0600, flushed, renamed, directory synced. */
   writePrivate(dir: string, file: string, contents: string): Promise<void>;
 }
@@ -86,6 +89,7 @@ export const nodeFs: PrivsepFs = {
   rmdir,
   rm: (path) => rm(path, { recursive: true, force: true }),
   read: (path) => readFile(path, "utf8").catch(missing),
+  list: (path) => readdir(path),
   async writePrivate(dir, file, contents) {
     const temp = join(dir, `.pending-${randomUUID()}`);
     try {

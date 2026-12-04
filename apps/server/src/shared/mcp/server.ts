@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { BlockFormData } from "@dispatch/shared";
 import {
   registerPullRequestRiskTool,
@@ -448,7 +449,35 @@ export async function handleMcpRequest(
   }
 ): Promise<void> {
   const requestWork = new Set<Promise<unknown>>();
-  const server = await createDispatchMcpServer(context, requestWork);
+  let server: McpServer;
+  try {
+    server = await createDispatchMcpServer(context, requestWork);
+  } catch (error) {
+    if (!(error instanceof RunnerCallError) || error.code !== "too_large")
+      throw error;
+    // Routes have already hijacked the response before catalog discovery.
+    // Send the manifest diagnostic explicitly instead of leaving initialization open.
+    const id =
+      parsedBody &&
+      typeof parsedBody === "object" &&
+      "id" in parsedBody &&
+      (typeof parsedBody.id === "string" || typeof parsedBody.id === "number")
+        ? parsedBody.id
+        : null;
+    res.writeHead(413, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: error.message,
+          data: { code: error.code },
+        },
+      })
+    );
+    return;
+  }
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
   });

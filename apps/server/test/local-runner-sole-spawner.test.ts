@@ -1,3 +1,4 @@
+import { LocalSocketConnection } from "../../../packages/runner-client/src/transport/local-socket.js";
 /*
  * The local runner child as the only spawner and stopper of local hosts,
  * with real processes: the child killed right after it spawned a host and
@@ -18,7 +19,15 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   pathFromWire,
   sessionFromWire,
@@ -282,7 +291,7 @@ describe("the local runner child is the only spawner", () => {
     mark(proof, "total", t0);
   }, 90_000);
 
-  it("child killed mid-stop: the stop is sent again and completes; no host or record is left half-stopped", async () => {
+  it("child killed after a stop is written: retry completes without orphaning the host", async () => {
     const proof = "kill-mid-stop";
     const { stateRoot, runner } = childFor("kill-stop");
     const agentId = "agt_kill_stop";
@@ -301,19 +310,32 @@ describe("the local runner child is the only spawner", () => {
     // Keep termination in flight deliberately: graceful stop now signals
     // immediately on every carrier, so an unblocked host may already exit.
     process.kill(host!, "SIGSTOP");
-    const stop = requestLocalSession(runner.session, "session.stop", {
-      session: sessionFromWire(agentId),
-      force: false,
-    }).then(() => (answers += 1));
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const original = LocalSocketConnection.prototype.call;
+    const send = vi
+      .spyOn(LocalSocketConnection.prototype, "call")
+      .mockImplementation(function (
+        this: LocalSocketConnection,
+        ...args: Parameters<typeof original>
+      ) {
+        const reply = original.apply(this, args);
+        // Kill synchronously after the socket write, before the host's graceful
+        // stop deadline. A one-second sleep raced that deadline under load.
+        if (args[0] === "session.stop")
+          process.kill(runner.current()!.pid, "SIGKILL");
+        return reply;
+      });
+    try {
+      const stop = requestLocalSession(runner.session, "session.stop", {
+        session: sessionFromWire(agentId),
+        force: false,
+      }).then(() => (answers += 1));
+      await expect(stop).rejects.toMatchObject({ code: "unavailable" });
+    } finally {
+      send.mockRestore();
+    }
     expect(pidAlive(host!)).toBe(true);
-    const lost = expect(stop).rejects.toMatchObject({
-      code: "unknown_outcome",
-    });
-    process.kill(runner.current()!.pid, "SIGKILL");
     const killed = performance.now();
     mark(proof, "killedAt", t0);
-    await lost;
     process.kill(host!, "SIGCONT");
     await runner.ready(1);
     await requestLocalSession(runner.session, "session.stop", {

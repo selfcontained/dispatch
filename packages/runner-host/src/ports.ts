@@ -79,14 +79,14 @@ export interface RunnerArtifactSource {
 export type AgentModelOption = {
   id: string;
   label: string;
-  effort?: import("@dispatch/shared").AgentConfigChoice[];
+  effort?: import("@dispatch/runner-protocol/engine-management").EngineChoice[];
 };
 export interface EngineUpdateOperations {
   read(): Promise<
     Partial<
       Record<
         import("@dispatch/runner-protocol/host").AcpEngineId,
-        import("@dispatch/shared").EngineUpdateOperation
+        import("@dispatch/runner-protocol/engine-management").EngineUpdateOperation
       >
     >
   >;
@@ -96,13 +96,17 @@ export interface EngineUpdateOperations {
       Record<import("@dispatch/runner-protocol/host").AcpEngineId, string>
     >,
     action?: "install" | "update"
-  ): Promise<import("@dispatch/shared").EngineUpdateOperation>;
+  ): Promise<
+    import("@dispatch/runner-protocol/engine-management").EngineUpdateOperation
+  >;
 }
 export interface RunnerUsage {
   providerPlans(options?: {
     force?: boolean;
     refreshAntigravity?: boolean;
-  }): Promise<import("@dispatch/shared").ProviderPlansResponse>;
+  }): Promise<
+    import("@dispatch/runner-protocol/engine-plans").ProviderPlansResponse
+  >;
   redeemCodexReset(idempotencyKey?: string): Promise<{
     outcome:
       | import("@dispatch/runner-protocol/engine-plans").CodexResetOutcome
@@ -112,7 +116,9 @@ export interface RunnerUsage {
       message: string;
       possiblyConsumed: boolean;
     } | null;
-    usage: import("@dispatch/shared").ProviderPlansResponse | null;
+    usage:
+      | import("@dispatch/runner-protocol/engine-plans").ProviderPlansResponse
+      | null;
     refreshError: string | null;
   }>;
 }
@@ -132,7 +138,9 @@ export interface EnginePorts {
         update: NonNullable<
           import("@dispatch/runner-protocol/contract").Res<"engine.update.inspect">["status"]
         >["update"] & {
-          operation: import("@dispatch/shared").EngineUpdateOperation | null;
+          operation:
+            | import("@dispatch/runner-protocol/engine-management").EngineUpdateOperation
+            | null;
         };
       }
     >

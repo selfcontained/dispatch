@@ -206,6 +206,14 @@ export async function createRemoteWorkspacePreparation(
   return {
     /** A repository's cached clone, as a launch from it uses: the same cache entry and step. */
     repositoryClone: repositoryClone(port.repository!, paths.repositories),
+    /** Public ownership ids live in protected binding records, not directory keys. */
+    async checkoutOwnership(session: string) {
+      const held = await bindings.get(session);
+      const owner =
+        held?.borrowedFrom ??
+        (held?.checkout.ownership === "owned" ? session : null);
+      return { owner, borrowers: owner ? await bindings.borrowers(owner) : [] };
+    },
     /** The supervisor changed the session's binding files: record them now. */
     async bindingWritten(session: string) {
       await bindings.get(session);

@@ -90,6 +90,10 @@ export function privsepFiles(
       await guard();
     },
     read,
+    async list() {
+      await guard();
+      return fs.list(dir);
+    },
     exists: async (name) => (await read(name)) !== null,
     async create(name, text) {
       if ((await read(name)) !== null) return false;

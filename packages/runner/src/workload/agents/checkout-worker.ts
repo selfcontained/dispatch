@@ -334,7 +334,7 @@ async function work<K extends WorkerOp>(
         )
           throw new RunnerCallError({
             code: "too_large",
-            message: `The file is larger than ${native.maxBytes} bytes`,
+            message: `${native.path} exceeds the ${native.maxBytes / 1024} KiB file limit (${native.maxBytes} bytes).`,
           });
         return { data: content, digest };
       }
@@ -352,7 +352,7 @@ async function work<K extends WorkerOp>(
           if (native.maxBytes !== null && bytes.length > native.maxBytes)
             throw new RunnerCallError({
               code: "too_large",
-              message: `The file is larger than ${native.maxBytes} bytes`,
+              message: `${native.path} exceeds the ${native.maxBytes / 1024} KiB file limit (${native.maxBytes} bytes).`,
             });
           data = bytes.toString(native.encoding);
         } catch (error) {

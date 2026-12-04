@@ -718,6 +718,9 @@
           "repositoryPicker": {
             "optional": "boolean"
           },
+          "pathCheckoutViews": {
+            "optional": "boolean"
+          },
           "revoke": {
             "optional": "boolean"
           },
@@ -819,6 +822,9 @@
               "repositoryPicker": {
                 "optional": "boolean"
               },
+              "pathCheckoutViews": {
+                "optional": "boolean"
+              },
               "revoke": {
                 "optional": "boolean"
               },
@@ -846,7 +852,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -883,7 +889,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -1033,7 +1039,7 @@
       },
       "errors": ["host_gone"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -1777,7 +1783,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1807,7 +1813,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1827,7 +1833,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1850,7 +1856,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1873,7 +1879,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1922,7 +1928,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1970,7 +1976,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -2489,7 +2495,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2583,7 +2589,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2638,7 +2644,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2664,7 +2670,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2762,7 +2768,7 @@
       },
       "errors": ["forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -2788,7 +2794,7 @@
       },
       "errors": ["forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -2877,7 +2883,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2921,7 +2927,7 @@
       "response": "boolean",
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3034,7 +3040,7 @@
       },
       "errors": ["forbidden", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3171,7 +3177,7 @@
       },
       "errors": ["not_found", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3225,7 +3231,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3296,7 +3302,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3416,7 +3422,7 @@
       },
       "errors": ["too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3473,7 +3479,7 @@
       },
       "errors": ["not_found", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3533,7 +3539,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3625,7 +3631,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3670,7 +3676,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -3859,7 +3865,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3920,7 +3926,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3942,7 +3948,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4009,7 +4015,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4061,7 +4067,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4083,7 +4089,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4135,7 +4141,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4190,7 +4196,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4250,7 +4256,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4375,7 +4381,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4435,7 +4441,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4462,7 +4468,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4488,7 +4494,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4516,7 +4522,7 @@
       },
       "errors": ["unauthenticated", "not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4557,7 +4563,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4606,7 +4612,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4651,7 +4657,7 @@
       },
       "errors": ["unauthenticated", "stale"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4724,7 +4730,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4969,7 +4975,7 @@
       },
       "errors": ["unsupported"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -5060,7 +5066,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -5133,7 +5139,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -5329,7 +5335,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -5379,7 +5385,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -5428,7 +5434,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -5555,7 +5561,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -5661,7 +5667,7 @@
       },
       "errors": ["unsupported"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -6108,7 +6114,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "selfUpdate"

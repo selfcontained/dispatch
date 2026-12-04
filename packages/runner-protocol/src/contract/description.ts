@@ -49,6 +49,10 @@ export const runnerDescription = object({
     ),
     selfUpdate: optional(selfUpdateCapability),
     repositoryPicker: optional(boolean),
+    /** Explicit filesystem path targets for checkout views and git.context.
+     * Without this capability, use a bound session or supported repository target.
+     * Git discovery queries keep their own path-target schemas. */
+    pathCheckoutViews: optional(boolean),
     revoke: optional(boolean),
     rename: optional(boolean),
     ideOpen: optional(boolean),

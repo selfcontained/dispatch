@@ -251,6 +251,7 @@ export async function runLocalRunner(
       },
       sources: { directory: true, repository: true, defaultBaseBranch: "" },
       repositoryPicker: true,
+      pathCheckoutViews: true,
       revoke: false,
       rename: false,
       ideOpen: true,
