@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createFakeAcpAgent } from "./fake-acp-agent.js";
+import { createFakeAcpAgent } from "../../../../packages/runner/test/helpers/fake-acp-agent.js";
 
 const fake = createFakeAcpAgent({
   backgroundTasks: true,

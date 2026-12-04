@@ -1,4 +1,4 @@
-import compactionFixtures from "../../../test-fixtures/provider-compactions.json";
+import compactionFixtures from "../../../../test-fixtures/provider-compactions.json" with { type: "json" };
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";

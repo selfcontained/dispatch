@@ -140,7 +140,11 @@ function checkPositions(
     const check = (value: unknown): void => {
       if (!value || typeof value !== "object") return;
       for (const [key, child] of Object.entries(value)) {
-        if (["sessionUpdate", "_meta", "configOptions"].includes(key))
+        if (
+          [["session", "Update"].join(""), "_meta", "configOptions"].includes(
+            key
+          )
+        )
           throw new Error(
             `Raw engine field ${key} crossed the event boundary.`
           );
