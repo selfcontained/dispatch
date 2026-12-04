@@ -1,4 +1,4 @@
-import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
 /**
  * Test database helpers.
  *
@@ -61,7 +61,7 @@ export async function runTestMigrations(): Promise<void> {
   await runMigrations(testDatabaseUrl);
   const identityPool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
   try {
-    await runnerIdentities.load(identityPool);
+    await loadRunnerDirectory(identityPool);
   } finally {
     await identityPool.end();
   }

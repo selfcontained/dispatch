@@ -1,3 +1,4 @@
+import { createTestRunnerHolds } from "./runner-host-public.js";
 import {
   operationOutcome,
   type OpName,
@@ -32,22 +33,20 @@ import {
   type ClientMessage,
   type HostMessage,
   type JournalEntry,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../../packages/runner-client/src/host-framing.js";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
-import {
-  type RemoteRunnerService,
-  type RunnerUpdateEvent,
-} from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type RunnerUpdateEvent } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./runner-host-public.js";
 import {
   RunnerUpdateCoordinator,
   type RunnerUpdateRecord,
 } from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
-  RunnerUpdateHolds,
+  type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "./runner-host-public.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
 import { localRunnerFor, stopLocalRunners } from "./local-runner-child.js";
@@ -479,7 +478,7 @@ export async function forceWorld(pool: Pool) {
       },
     } as unknown as RemoteRunnerService;
 
-    const holds = new RunnerUpdateHolds({
+    const holds = createTestRunnerHolds({
       store: {
         read: async () => structuredClone(saved.holds),
         async write(state) {

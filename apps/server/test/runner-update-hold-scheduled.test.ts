@@ -1,3 +1,4 @@
+import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
 /**
  * Scheduled occurrences for an agent on a held runner, through the real
  * scheduled-message service and the real runtime queue: the occurrence keeps
@@ -24,9 +25,9 @@ import {
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import type { AgentManager } from "./helpers/agent-manager.js";
 import {
-  RunnerUpdateHolds,
+  type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "./helpers/runner-host-public.js";
 import type { StreamService } from "../src/chat/service.js";
 import { ScheduledMessageService } from "../src/scheduled-messages/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
@@ -70,7 +71,7 @@ afterEach(() => {
 
 /** One controller process: holds read from the shared record, a runtime, a scheduler. */
 async function controller(socket: string, stateRoot: string) {
-  const holds = new RunnerUpdateHolds({
+  const holds = createTestRunnerHolds({
     store: {
       read: async () => saved,
       write: async (next) => {

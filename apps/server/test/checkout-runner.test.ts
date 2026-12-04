@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import { checkoutRunners } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,

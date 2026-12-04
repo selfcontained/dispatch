@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
+import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MAX_CHECKOUT_WRITE_BYTES,

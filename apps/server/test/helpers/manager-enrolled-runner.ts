@@ -8,7 +8,7 @@ import {
 import { vi } from "vitest";
 import type { Pool } from "pg";
 
-import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./runner-host-public.js";
 import { placementForRunner } from "./runner-host-public.js";
 
 export const enrolledProject = "manager-runner-fixture";

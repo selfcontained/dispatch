@@ -7,7 +7,7 @@ import {
 import { shouldSkipAutomaticMacPathProbe } from "../../src/shared/mac-path-privacy.js";
 
 import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
-import { operationChannel } from "@dispatch/runner-client/session";
+import { operationChannel } from "../../../../packages/runner-client/src/session/local-runner.js";
 import {
   checkoutOpens,
   checkoutHandlers,

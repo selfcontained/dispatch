@@ -1,5 +1,5 @@
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
-import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { localRunnerSettings } from "./helpers/runner-host-public.js";
 import {
   PLUGIN_ENGINES,
   PLUGIN_ID,

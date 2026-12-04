@@ -14,7 +14,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AgentManager } from "./helpers/agent-manager.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   controllerPlacement,

@@ -52,7 +52,7 @@ import {
   managerEnrolledRunner,
 } from "../helpers/manager-enrolled-runner.js";
 import { placementForRunner } from "../helpers/runner-host-public.js";
-import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 import type {

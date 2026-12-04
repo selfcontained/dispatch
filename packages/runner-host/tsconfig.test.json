@@ -1,5 +1,7 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": "." },
+  "compilerOptions": {
+    "rootDir": "../.."
+  },
   "include": ["src/**/*.ts", "test/**/*.ts", "../runner/src/adapters.d.ts"]
 }

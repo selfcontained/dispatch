@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { vi } from "vitest";
-import { createSessionCore } from "@dispatch/runner/cli";
+import { createSessionCore } from "../../../../packages/runner/src/cli.js";
 
 import { createSessionSupervisor } from "../../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
 import { enrolledSessions } from "../../../../packages/runner/src/workload/agents/remote/session-operations.js";

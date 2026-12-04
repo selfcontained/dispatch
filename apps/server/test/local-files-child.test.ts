@@ -25,7 +25,7 @@ import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { workspaceHandlers } from "../../../packages/runner/src/core/workspace.js";
@@ -35,7 +35,7 @@ import {
   sessionFilesWorkload,
   workspaceWorkload,
 } from "./helpers/checkout-workload.js";
-import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
+import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
 

@@ -34,7 +34,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { localEngineCalls } from "./helpers/runner-host-public.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 const roots: string[] = [];

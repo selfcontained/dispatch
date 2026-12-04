@@ -4,7 +4,7 @@ import {
   type Req,
 } from "@dispatch/runner-protocol/contract";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
-import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { localRunnerSettings } from "./helpers/runner-host-public.js";
 import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { Duplex } from "node:stream";
 import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";

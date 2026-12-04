@@ -70,7 +70,7 @@ import { reviewFingerprint } from "../src/agents/merge-risk/sources.js";
 import { projectPullRequest } from "../src/agents/pull-request-reader.js";
 import { githubWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { githubHandlers } from "../../../packages/runner/src/core/github.js";
-import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
+import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
 import { RoutingSettings } from "../src/chat/routing-settings.js";
 
 /** Captured from main's local path; see the file comment. */

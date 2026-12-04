@@ -30,7 +30,7 @@ class EngineManager extends ActualEngineManager {
 }
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { localEngineCalls } from "./helpers/runner-host-public.js";
 import { type EngineCalls } from "@dispatch/runner-host";
 
 vi.mock(

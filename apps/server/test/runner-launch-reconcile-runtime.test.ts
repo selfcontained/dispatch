@@ -1,3 +1,4 @@
+import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
 /**
  * A launch whose reply was lost while its runner was held for an update is
  * sent again with the same launch ID once the runner is back, against the
@@ -18,9 +19,9 @@ import {
   RunnerUpdateFenced,
 } from "@dispatch/runner-host";
 import {
-  RunnerUpdateHolds,
+  type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "./helpers/runner-host-public.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";
@@ -56,7 +57,7 @@ async function fixture(options: {
   cleanup.push(() => rmSync(stateRoot, { recursive: true, force: true }));
   const host = await scriptedHost(cleanup, stateRoot, "agt_held");
   let saved: RunnerHoldState = { holds: [], resuming: [] };
-  const holds = new RunnerUpdateHolds({
+  const holds = createTestRunnerHolds({
     store: {
       read: async () => saved,
       write: async (next) => {

@@ -79,3 +79,39 @@ export type RunnerDirectoryPorts = Exclude<
   NonNullable<Parameters<RunnerDirectory["runnerDirectory"]>[0]>,
   import("@dispatch/runner-host").CheckoutDirectory
 >;
+
+/** Fixture composition through existing public metadata and client adapters. */
+export const localRunnerSettings = runnerDirectory({}).for(
+  controllerPlacement()
+).settings;
+export const enrolledRunnerSettings = (runnerId: string) =>
+  runnerDirectory({}).for(placementForRunner(runnerId)).settings;
+export const localEngineCalls = (
+  child: NonNullable<RunnerDirectoryPorts["child"]>
+) => runnerDirectory({ child }).engines(localRunnerSettings.runnerId);
+
+import { createLocalCheckoutRunner as localCheckoutClient } from "../../../../packages/runner-client/src/checkout.js";
+type LocalCheckoutInput = Parameters<typeof localCheckoutClient>[0];
+export const createLocalCheckoutRunner = (
+  agent: LocalCheckoutInput["agent"],
+  description: LocalCheckoutInput["description"],
+  child?: LocalCheckoutInput["child"]
+) => localCheckoutClient({ agent, description, child });
+
+import type {
+  RunnerHostPorts,
+  RunnerUpdateHoldsService,
+} from "@dispatch/runner-host";
+export type EnrolledFixture = NonNullable<RunnerDirectoryPorts["remote"]>;
+export type RunnerUpdateHolds = RunnerUpdateHoldsService;
+export type RunnerHoldState = Awaited<
+  ReturnType<NonNullable<RunnerHostPorts["holds"]>["store"]["read"]>
+>;
+export const createTestRunnerHolds = (
+  holds: NonNullable<RunnerHostPorts["holds"]>
+) =>
+  createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    holds,
+  }).holds!;

@@ -28,7 +28,7 @@ import {
 import {
   localRunnerSettings,
   enrolledRunnerSettings,
-} from "../../../packages/runner-host/src/runners/settings-namespace.js";
+} from "./helpers/runner-host-public.js";
 import { namespaced } from "./helpers/runner-host-public.js";
 
 let pool: Pool;

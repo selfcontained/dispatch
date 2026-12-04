@@ -1,15 +1,19 @@
 import {
   RunnerRegistry,
   RunnerNameTaken,
-} from "../../../../packages/runner-host/src/runners/registrations.js";
+} from "../../src/runners/registrations.js";
 import { afterEach, expect, it } from "vitest";
-import { RunnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
-import { runnerIdForPlacement } from "../helpers/runner-host-public.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
+import { RunnerIdentities } from "../../src/runners/identity.js";
+import { runnerIdForPlacement } from "../../src/runners/placement.js";
+import {
+  initializeHostSchema,
+  setupTestDb,
+  teardownTestDb,
+} from "../helpers/database.js";
 afterEach(teardownTestDb);
 it("keeps built-in identity separate from a moveable default and permits absent built-in", async () => {
   const pool = await setupTestDb();
-  await runTestMigrations();
+  await initializeHostSchema();
   const identities = new RunnerIdentities();
   await identities.load(pool);
   const builtin = identities.builtIn()!;
@@ -34,7 +38,7 @@ it("keeps built-in identity separate from a moveable default and permits absent 
 
 it("never presents the built-in registration as an enrollment or certificate peer", async () => {
   const pool = await setupTestDb();
-  await runTestMigrations();
+  await initializeHostSchema();
   const identities = new RunnerIdentities();
   await identities.load(pool);
   const builtin = identities.builtIn()!;

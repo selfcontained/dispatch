@@ -29,8 +29,8 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
-import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+} from "../../../../packages/runner-client/src/host-framing.js";
+import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

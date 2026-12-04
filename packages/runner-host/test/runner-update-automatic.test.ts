@@ -3,9 +3,9 @@ import {
   RunnerUpdateCoordinator,
   UPDATE_TIMING,
   type RunnerUpdateRecord,
-} from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
-import type { RunnerUpdateEvent } from "../../../packages/runner-host/src/runners/enrolled/service.js";
-import { identity, target } from "./runner-update-fixtures.js";
+} from "../src/agents/remote/update-coordinator.js";
+import type { RunnerUpdateEvent } from "../src/runners/enrolled/service.js";
+import { identity, target } from "./helpers/update-fixtures.js";
 
 const build = (version: string) => ({ version, revision: target.revision });
 

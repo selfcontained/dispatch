@@ -1,3 +1,4 @@
+import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
 /**
  * An update world without systemd: the real service, holds, coordinator, ACP
  * runtime and runner update agent, with a scripted updater and scripted hosts.
@@ -15,12 +16,12 @@ import {
   ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
-} from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner-client/src/host-framing.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { enrolledUpdates } from "../../../packages/runner/src/workload/agents/remote/update-operations.js";
 import { serveOperationSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { frameWriter } from "@dispatch/runner-client/v1/node";
+import { frameWriter } from "../../../packages/runner-client/src/v1/node.js";
 import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
 import { UpdateAdmission } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
@@ -35,9 +36,9 @@ import {
   type RunnerUpdateRecord,
 } from "../../../packages/runner-host/src/agents/remote/update-coordinator.js";
 import {
-  RunnerUpdateHolds,
+  type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "./helpers/runner-host-public.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import type { TrialRecord } from "../../../packages/runner/src/workload/agents/remote/update-trial.js";
 import { identity, memoryStore, target } from "./runner-update-fixtures.js";
@@ -239,7 +240,7 @@ export async function updateWorld(
     };
     internals.enrolled.set("fp", registration);
 
-    const holds = new RunnerUpdateHolds({
+    const holds = createTestRunnerHolds({
       store: {
         read: async () => structuredClone(saved.holds),
         write: async (state) => void (saved.holds = structuredClone(state)),

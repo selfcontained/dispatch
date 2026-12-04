@@ -30,8 +30,8 @@ import {
   type EnrollmentRequest,
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "@dispatch/runner-client/v1/node";
-import type { StreamFrame } from "@dispatch/runner-client/v1/node";
+import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
+import type { StreamFrame } from "../../../packages/runner-client/src/v1/node.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 const HOST = "127.0.0.1";

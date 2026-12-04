@@ -5,7 +5,10 @@ import {
   parseSessionCommand,
   sessionCommandId,
 } from "@dispatch/runner-protocol";
-import { hostChannel, wireFrames } from "@dispatch/runner-client/v1/node";
+import {
+  hostChannel,
+  wireFrames,
+} from "../../../packages/runner-client/src/v1/node.js";
 import { expect, it } from "vitest";
 
 it("consumes host channel framing without Dispatch server imports", async () => {

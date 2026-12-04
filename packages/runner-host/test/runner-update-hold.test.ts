@@ -1,4 +1,4 @@
-import { hostPrivateState } from "./helpers/runner-host-ports.js";
+import { hostPrivateState } from "./helpers/private-state.js";
 import {
   chmod,
   mkdtemp,
@@ -12,12 +12,12 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fileRunnerHoldStore } from "./helpers/runner-host-public.js";
+import { fileRunnerHoldStore } from "../src/agents/remote/update-hold.js";
 import {
   RUNNER_HOLD_BOUND_MS,
   RunnerHoldConflict,
   RunnerUpdateHolds,
-} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "../src/agents/remote/update-hold.js";
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";

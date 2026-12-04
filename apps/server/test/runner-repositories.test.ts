@@ -2,7 +2,7 @@ import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { runnerIdForPlacement } from "./helpers/runner-host-public.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
-import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
+import { createEnrolledCheckoutRunner } from "../../../packages/runner-client/src/checkout.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerRunnerRepositorySearch } from "../src/routes/runner-repositories.js";

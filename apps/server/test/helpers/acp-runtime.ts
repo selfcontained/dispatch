@@ -11,7 +11,10 @@ import {
   type RunnerDirectoryPorts,
 } from "./runner-host-public.js";
 import { type CheckoutDirectory } from "@dispatch/runner-host";
-import type { SessionTransport } from "../../../../packages/runner-host/src/runners/session.js";
+import type { LocalSessionRunner } from "../../../../packages/runner-client/src/session/operations.js";
+import type { Runner } from "@dispatch/runner-protocol/contract";
+type SessionTransport = LocalSessionRunner &
+  Partial<Pick<Runner, "describe" | "connection">>;
 export * from "../../src/agents/acp/runtime.js";
 export type AcpRuntimeDeps = Omit<ActualDeps, "runners"> & {
   runners?: CheckoutDirectory;

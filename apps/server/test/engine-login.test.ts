@@ -43,7 +43,7 @@ class EngineManager extends ActualEngineManager {
   }
 }
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { localEngineCalls } from "./helpers/runner-host-public.js";
 
 const CLAUDE_OUTPUT = `Opening browser to sign in…
 If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz

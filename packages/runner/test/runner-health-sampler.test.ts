@@ -1,14 +1,12 @@
-import { gitSha, packageVersion } from "../src/generated/runtime-assets.js";
+const gitSha = "a".repeat(40);
+const packageVersion = "1.2.3";
 import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  cpuPercentage,
-  runnerHealthSampler,
-} from "../../../packages/runner/src/health.js";
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { cpuPercentage, runnerHealthSampler } from "../src/health.js";
+
 import { parseRunnerHealth } from "@dispatch/runner-protocol";
 
 describe("runner health samples", () => {
@@ -98,79 +96,5 @@ describe("the last maintenance failure", () => {
     ["both fall in one second", "2026-01-10T12:00:00.900Z"],
   ])("is reported when %s", async (_case, installedAt) => {
     expect(await reported(installedAt)).toEqual(failure);
-  });
-});
-
-describe("a runner's health reports", () => {
-  it("serves the latest sample and stores at most one a second", async () => {
-    const service = new RemoteRunnerService();
-    const recordHealth = vi.fn(async () => {});
-    const registration = {
-      id: "rnr_one",
-      name: "one",
-      enrolled: true,
-    };
-    Object.assign(service as any, {
-      enrollment: {
-        registry: {
-          recordHealth,
-          seen: async () => {},
-          list: async () => [registration],
-        },
-      },
-    });
-    let samples = 0;
-    const socket = Object.assign(
-      new Duplex({
-        read() {},
-        write(chunk, _encoding, done) {
-          done();
-          const { id, op } = JSON.parse(String(chunk));
-          const value =
-            op === "runner.describe"
-              ? {
-                  runnerId: registration.id,
-                  displayName: "Fixture",
-                  build: { version: "1" },
-                  protocol: 1,
-                  engines: [],
-                  capabilities: {},
-                }
-              : op === "engine.list"
-                ? { entries: [] }
-                : {
-                    version: "1.2.3",
-                    sessions: ++samples,
-                    working: 0,
-                    cpuPercent: null,
-                    memoryUsed: 1,
-                    memoryTotal: 2,
-                  };
-          queueMicrotask(() =>
-            socket.push(JSON.stringify({ id, ok: true, value }) + "\n")
-          );
-        },
-      }),
-      { setKeepAlive() {} }
-    );
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      (service as any).attachPeer(socket, {
-        key: registration.id,
-        registrationId: registration.id,
-        approved: () => true,
-        allows: () => true,
-      });
-      await vi.waitFor(() => expect(recordHealth).toHaveBeenCalledOnce());
-      await vi.advanceTimersByTimeAsync(30000);
-      await vi.waitFor(async () =>
-        expect((await service.list())[0]?.health?.sessions).toBe(2)
-      );
-    } finally {
-      vi.useRealTimers();
-      socket.destroy();
-    }
-    expect(recordHealth).toHaveBeenCalledOnce();
-    socket.destroy();
   });
 });

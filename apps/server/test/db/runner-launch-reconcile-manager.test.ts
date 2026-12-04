@@ -34,7 +34,7 @@ import {
   vi,
 } from "vitest";
 
-import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";

@@ -6,10 +6,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { exchangeCode } from "../../../packages/runner/src/workload/agents/remote/enrollment.js";
 import type { SocketRequest } from "@dispatch/runner-client/transport/local-socket";
 import { wireFrames } from "@dispatch/runner-client/v1/node";
-import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RunnerRegistry } from "../src/runners/registrations.js";
+import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
+import {
+  initializeHostSchema,
+  setupTestDb,
+  teardownTestDb,
+} from "./helpers/database.js";
 
 const HOST = "127.0.0.1";
 
@@ -110,7 +114,7 @@ describe("engine wire integration", () => {
 
   beforeAll(async () => {
     pool = await setupTestDb();
-    await runTestMigrations();
+    await initializeHostSchema();
   }, 60_000);
 
   afterEach(async () => {

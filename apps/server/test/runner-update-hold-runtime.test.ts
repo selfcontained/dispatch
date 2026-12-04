@@ -1,3 +1,4 @@
+import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
  * A runner update hold against the real ACP runtime and scripted hosts on
@@ -17,9 +18,9 @@ import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { scriptedHost } from "./runner-update-hold-fixtures.js";
 import { RunnerUpdateFenced } from "@dispatch/runner-host";
 import {
-  RunnerUpdateHolds,
+  type RunnerUpdateHolds,
   type RunnerHoldState,
-} from "../../../packages/runner-host/src/agents/remote/update-hold.js";
+} from "./helpers/runner-host-public.js";
 import { localRunnerIn } from "./helpers/local-runner-child.js";
 
 const logger = {
@@ -43,7 +44,7 @@ afterEach(async () => {
 
 function memoryHolds() {
   let saved: RunnerHoldState = { holds: [], resuming: [] };
-  const holds = new RunnerUpdateHolds({
+  const holds = createTestRunnerHolds({
     store: {
       read: async () => saved,
       write: async (next) => {

@@ -11,7 +11,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 
 import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
 import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
 import type { Platform } from "../../../packages/runner/src/platform/types.js";
@@ -30,7 +30,7 @@ class EngineManager extends ActualEngineManager {
   }
 }
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
-import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { localEngineCalls } from "./helpers/runner-host-public.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
 

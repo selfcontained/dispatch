@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { ownedCheckoutFixture } from "./helpers/owned-checkout-fixture.js";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;

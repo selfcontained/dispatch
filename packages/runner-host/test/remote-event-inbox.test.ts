@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { RemoteEventInbox } from "../../../packages/runner-host/src/agents/remote/event-inbox.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
+import { RemoteEventInbox } from "../src/agents/remote/event-inbox.js";
+import {
+  initializeHostSchema,
+  setupTestDb,
+  teardownTestDb,
+} from "./helpers/database.js";
 
 let pool: Pool;
 const agentId = "agt_remote_receipt";
@@ -15,7 +19,7 @@ const event = {
 
 beforeAll(async () => {
   pool = await setupTestDb();
-  await runTestMigrations();
+  await initializeHostSchema();
   await pool.query(
     "INSERT INTO agents (id, name, cwd, status, host_journal_id) VALUES ($1, 'Receipt', '/srv/checkout', 'running', $2)",
     [agentId, journalId]

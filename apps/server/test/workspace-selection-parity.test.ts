@@ -9,7 +9,7 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import {
   placementForRunner,
   controllerPlacement,

@@ -31,7 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook as runHook } from "../src/agents/lifecycle-hooks.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import {
   controllerPlacement,

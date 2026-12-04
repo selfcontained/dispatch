@@ -1,5 +1,6 @@
-import { embeddedBuild } from "../src/agents/build-identity.js";
-import { gitSha, packageVersion } from "../src/generated/runtime-assets.js";
+const gitSha = "a".repeat(40);
+const packageVersion = "1.2.3";
+const embeddedBuild = { version: packageVersion, revision: gitSha };
 import { issueAuthority } from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import { channelStreams } from "@dispatch/runner-client/transport/local-socket";
 
@@ -24,7 +25,7 @@ import {
   memoryStore,
   mockUpdater,
   target,
-} from "./runner-update-fixtures.js";
+} from "./relocated-fixtures/runner-update-fixtures.js";
 
 const { reportIdentity, dial, spawnChild, supervisorConfig, supervisor } =
   vi.hoisted(() => {
@@ -76,7 +77,7 @@ const { reportIdentity, dial, spawnChild, supervisorConfig, supervisor } =
   });
 
 vi.mock("node:process", async (original) => {
-  const { default: process } = await original<typeof import("node:process")>();
+  const { default: process } = await original<{ default: NodeJS.Process }>();
   return {
     default: Object.create(process, {
       platform: { value: "linux" },
@@ -94,10 +95,10 @@ vi.mock("node:tls", async (original) => ({
   connect: dial,
 }));
 vi.mock(
-  "../../../packages/runner/src/workload/agents/remote/session-supervisor.js",
+  "../src/workload/agents/remote/session-supervisor.js",
   async (original) => ({
     ...(await original<
-      typeof import("../../../packages/runner/src/workload/agents/remote/session-supervisor.js")
+      typeof import("../src/workload/agents/remote/session-supervisor.js")
     >()),
     createSessionSupervisor: async (config: unknown) => {
       supervisorConfig(config);
@@ -112,8 +113,8 @@ vi.mock(
 import {
   runRemoteRunner,
   type RunnerUpdateOptions,
-} from "../../../packages/runner/src/workload/agents/remote/runner.js";
-import { fileFenceStore } from "../../../packages/runner/src/workload/agents/remote/update-fence-store.js";
+} from "../src/workload/agents/remote/runner.js";
+import { fileFenceStore } from "../src/workload/agents/remote/update-fence-store.js";
 
 const unprivilegedStatus = [
   "Uid:\t1000\t1000\t1000\t1000",
@@ -473,7 +474,7 @@ describe("runner update fence", () => {
       });
       let finish!: () => void;
       supervisor.stop.mockReturnValue(
-        new Promise((resolve) => (finish = resolve))
+        new Promise<void>((resolve) => (finish = resolve))
       );
       update("offer", { attempt: attemptId, target, retry: false });
       await vi.waitFor(() =>

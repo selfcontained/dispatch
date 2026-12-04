@@ -8,7 +8,7 @@ import {
   type LaunchCheckout,
 } from "../src/agents/effective-base.js";
 import { recordedDiffDirectory as agentDiffPath } from "../src/agents/workspace-target.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 
 const LOCAL = {
   cwd: "/repo/.dispatch/worktrees/a",

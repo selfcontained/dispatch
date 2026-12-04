@@ -7,7 +7,7 @@ import {
   getReportedModelHistory,
   modelChoicesForRunner,
 } from "../src/shared/agent-models.js";
-import { enrolledRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
+import { enrolledRunnerSettings } from "./helpers/runner-host-public.js";
 import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

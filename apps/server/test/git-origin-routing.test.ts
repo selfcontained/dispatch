@@ -3,10 +3,10 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { createEnrolledCheckoutRunner } from "../../../packages/runner-host/src/runners/enrolled/checkout.js";
+import { createEnrolledCheckoutRunner } from "../../../packages/runner-client/src/checkout.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
-import type { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 
 it("asks a ready local child for the verbatim origin path", async () => {
   const call = vi.fn(async () => ({ url: "https://example.com/repo" }));

@@ -12,7 +12,7 @@ import { observeModelUpdates } from "./helpers/native-engine-updates.js";
 import {
   enrolledRunnerSettings,
   localRunnerSettings,
-} from "../../../packages/runner-host/src/runners/settings-namespace.js";
+} from "./helpers/runner-host-public.js";
 import { namespaced } from "./helpers/runner-host-public.js";
 import {
   forgetLearnedAgentModels,

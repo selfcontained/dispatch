@@ -28,11 +28,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   hostCommand,
   loginShellCommand,
-} from "@dispatch/runner/host/host-command";
-import { HOST_FILES } from "@dispatch/runner-client/host-framing";
+} from "../../../packages/runner/src/host/host-command.js";
+import { HOST_FILES } from "../../../packages/runner-client/src/host-framing.js";
 import type { PromptSource } from "../src/agents/acp/prompt-source.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import type { DriverEvent } from "@dispatch/runner/host/driver";
+import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import {
   localRunnerFor,

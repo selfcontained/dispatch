@@ -7,7 +7,7 @@ import { engineRunner } from "./helpers/engine-runner.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { EngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { localEngineCalls } from "./helpers/runner-host-public.js";
 import { runnerPluginChecker } from "../src/routes/plugin.js";
 
 const status = {

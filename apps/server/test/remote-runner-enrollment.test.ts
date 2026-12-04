@@ -23,7 +23,7 @@ import {
   type EnrollmentRequest,
   type EnrollmentReply,
 } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "@dispatch/runner-client/v1/node";
+import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
 import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
 import {
   advertisedHost,
