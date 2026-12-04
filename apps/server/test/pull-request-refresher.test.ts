@@ -8,7 +8,12 @@ import type { Pool } from "pg";
 import type { AgentPullRequest, Block } from "@dispatch/shared";
 import { PullRequestRefresher } from "../src/agents/pull-request-refresher.js";
 
-function fixture(count = 1) {
+function fixture(
+  count = 1,
+  observations?: ConstructorParameters<
+    typeof PullRequestRefresher
+  >[0]["observations"]
+) {
   const rows = Array.from({ length: count }, (_, i) => ({
     id: `post-${i}`,
     author_agent_id: "a",
@@ -49,6 +54,7 @@ function fixture(count = 1) {
   ]);
   const service = new PullRequestRefresher({
     pool: { query } as unknown as Pool,
+    observations,
     read,
     publish,
     notify,
@@ -990,3 +996,28 @@ it.each([false, true])(
     await service.stop();
   }
 );
+
+it("retains persisted PR details and observation time across disconnect and server restart", async () => {
+  const saved = new Map<string, Record<string, AgentPullRequest>>();
+  const observations = {
+    get: (id: string) => saved.get(id),
+    set: (id: string, values: Record<string, AgentPullRequest>) => {
+      saved.set(id, values);
+    },
+  };
+  const first = fixture(1, observations);
+  await first.service.refresh();
+  const observed = first.service.get("a")[0];
+  expect(observed.observedAt).toBeDefined();
+  first.service.stop();
+  const next = fixture(1, observations);
+  next.read.mockRejectedValue(new Error("runner offline"));
+  await next.service.refresh().catch(() => {});
+  expect(next.service.get("a")[0]).toMatchObject({
+    status: "Open",
+    stale: true,
+    observedAt: observed.observedAt,
+    title: observed.title,
+  });
+  next.service.stop();
+});

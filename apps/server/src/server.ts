@@ -496,6 +496,10 @@ const githubAccounts = new RunnerGitHubAccounts(runnerSnapshots, (id) =>
 );
 const pullRequests = new PullRequestRefresher({
   pool,
+  observations: {
+    get: (id) => runnerSnapshots.get(id, "pull-requests"),
+    set: (id, values) => runnerSnapshots.set(id, "pull-requests", values),
+  },
   listAgents: async () =>
     (await agentManager.listAgents()).map((agent) => ({
       id: agent.id,
@@ -517,7 +521,7 @@ const pullRequests = new PullRequestRefresher({
   warn: (error) => app.log.warn({ err: error }, "PR status refresh failed"),
 });
 runnerManagement?.onConnectionChange((id) => {
-  pullRequests.invalidateRunner(id);
+  pullRequests.invalidateRunner(id, false);
   if (runnerManagement.connectionEpoch(id) !== undefined)
     agentManager.retryStopsOnReconnect();
 });
