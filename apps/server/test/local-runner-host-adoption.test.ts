@@ -119,7 +119,11 @@ function launchFor(agentId: string): RuntimeLaunch {
     model: null,
     bins: { claudeBin: "claude", codexBin: null },
     systemPrompt: "Be brief.",
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     env: {},
     pathPrefix: [],
     resumeSessionId: null,

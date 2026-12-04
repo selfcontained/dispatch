@@ -883,7 +883,7 @@ export class AcpDriver {
         ? [
             {
               type: "http",
-              name: mcp.name ?? "dispatch",
+              name: mcp.name,
               url: mcp.url,
               headers: [
                 { name: "Authorization", value: `Bearer ${mcp.token}` },

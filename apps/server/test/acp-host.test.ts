@@ -42,7 +42,7 @@ import {
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { preparePromptContext } from "../../../packages/runner/src/host/host-env.js";
+import { prepareFirstText } from "../../../packages/runner/src/host/host-env.js";
 import {
   HostClient,
   type HostClientDeps,
@@ -138,7 +138,11 @@ function launchFor(agentId: string, cwd: string): RuntimeLaunch {
       codexBin: null,
     },
     systemPrompt: "Be brief.",
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     env: {},
     pathPrefix: [],
     resumeSessionId: null,
@@ -957,18 +961,18 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         const session = await runtime.launch({
           ...launchFor(id, cwd),
           engine,
-          personaContext: context,
+          firstText: context,
           resumeSessionId,
         });
         resumeSessionId = session.sessionId;
         try {
-          const file = path.join(stateRoot, id, "persona-context.md");
+          const file = path.join(stateRoot, id, "first-text.md");
           expect(readFileSync(file, "utf8")).toBe(context);
           const launch = JSON.parse(
             readFileSync(path.join(stateRoot, id, "launch.json"), "utf8")
           );
           expect(launch.systemPrompt).toBe("Be brief.");
-          expect(launch.personaContext).toContain(JSON.stringify(file));
+          expect(launch.firstText).toContain(JSON.stringify(file));
           await runtime.prompt(id, "Begin the review.").settled;
           await until(() =>
             seen.some(
@@ -1431,10 +1435,7 @@ mock.module("node:fs/promises", () => ({
           reportTurnActivity: true,
           env: {},
           trustCaFile: ca,
-          personaContext: await preparePromptContext(
-            dir,
-            "Persona rule\n".repeat(6000)
-          ),
+          firstText: await prepareFirstText(dir, "Persona rule\n".repeat(6000)),
         })
       );
       const host = spawn("bun", [mainTs, "agent-host", "--state", dir], {
@@ -2299,7 +2300,11 @@ mock.module("node:fs/promises", () => ({
     });
     const launch = launchFor(id, cwd);
     const token = "reauthentication-is-not-required-on-attach";
-    launch.mcp = { url: "https://127.0.0.1:1/service", token };
+    launch.mcp = {
+      name: "dispatch",
+      url: "https://127.0.0.1:1/service",
+      token,
+    };
     await runtime.launch(launch);
     const dir = path.join(stateRoot, id);
     async function attach() {

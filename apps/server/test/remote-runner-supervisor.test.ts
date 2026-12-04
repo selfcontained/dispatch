@@ -339,7 +339,7 @@ describe("runner session supervision", () => {
       access: host.fullAccess ? "full" : "default",
       resume: host.resumeSessionId ?? null,
       systemText: host.systemPrompt ?? null,
-      firstText: host.personaContext ?? null,
+      firstText: host.firstText ?? null,
       overflowNotice: null,
       // The controller's own variables, as its runtime sends them.
       env: agentEnvironment(host.mcp),
@@ -977,15 +977,15 @@ describe("runner session supervision", () => {
     const runner = await start();
     await startHost(runner, {
       ...command,
-      launch: { ...command.launch, personaContext: context },
+      launch: { ...command.launch, firstText: context },
     });
 
     const dir = path.join(state, "hosts", agentId);
-    const file = path.join(dir, HOST_FILES.personaContext);
+    const file = path.join(dir, HOST_FILES.firstText);
     const payload: HostLaunch = JSON.parse(
       await readFile(path.join(dir, HOST_FILES.launch), "utf8")
     );
-    expect(payload.personaContext).toContain(JSON.stringify(file));
+    expect(payload.firstText).toContain(JSON.stringify(file));
     expect(await readFile(file, "utf8")).toBe(context);
     expect((await stat(file)).mode & 0o777).toBe(0o600);
   });

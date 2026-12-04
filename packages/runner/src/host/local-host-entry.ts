@@ -57,9 +57,6 @@ export function localHostEntry(settings = configuredLaunchEnvironment()) {
   };
 }
 
-/** The MCP server name a host uses when its launch names none. */
-const DEFAULT_MCP_NAME = "dispatch";
-
 /**
  * The launch's programs as the host's engine bins: a program sent as null
  * is null, one not sent is absent, exactly as the app wrote them.
@@ -159,12 +156,9 @@ export async function writeLocalHostLaunch(
       effort: request.effort,
       fullAccess: request.access === "full",
       systemPrompt: request.systemText,
-      personaContext: request.firstText,
-      mcp: mcp && {
-        url: mcp.url,
-        token: mcp.token,
-        ...(mcp.name !== DEFAULT_MCP_NAME && { name: mcp.name }),
-      },
+      firstText: request.firstText,
+      overflowNotice: request.overflowNotice,
+      mcp: mcp && { name: mcp.name, url: mcp.url, token: mcp.token },
       resumeSessionId: request.resume,
       ...(local?.trustCaFile && { trustCaFile: local.trustCaFile }),
     },

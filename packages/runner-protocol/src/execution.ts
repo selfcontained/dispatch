@@ -10,8 +10,8 @@ export type RunnerEngine = "claude" | "codex" | "opencode" | "antigravity";
 export type ServiceMcp = {
   url: string;
   token: string;
-  /** Legacy launchers omit the name and use "dispatch". */
-  name?: string;
+  /** The server's name as the engine shows it. */
+  name: string;
 };
 
 export type RepositoryCheckout =
@@ -31,6 +31,11 @@ export type RemoteLaunch = {
   effort?: string | null;
   systemPrompt: string | null;
   firstText?: string | null;
+  /**
+   * What the engine reads in place of a first text over the inline budget;
+   * `{path}` names the file that holds it.
+   */
+  overflowNotice?: string | null;
   mcp?: ServiceMcp;
   resumeSessionId: string | null;
   /** Durable identity used to reconcile the same launch after an update. */

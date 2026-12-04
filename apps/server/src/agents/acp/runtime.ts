@@ -344,6 +344,13 @@ function binsToPrograms(
   };
 }
 
+/**
+ * What an agent reads in place of a first text (a persona's instructions,
+ * scope and briefing) too large to send inline; the runner fills `{path}`.
+ */
+export const FIRST_TEXT_OVERFLOW_NOTICE =
+  "The complete persona instructions, ownership scope, and briefing exceed the inline message budget. Nothing has been trimmed. Before beginning the task, read the entire UTF-8 launch context file at {path}. If your file tool limits output, read it in chunks until you reach the end. If you cannot read it, report the problem to the launching agent instead of reviewing with incomplete instructions.";
+
 /** How often a launch checks that its host is still running while it connects. */
 const LAUNCH_EXIT_POLL_MS = 250;
 
@@ -361,7 +368,7 @@ function launchRequest(
     | "effort"
     | "fullAccess"
     | "systemPrompt"
-    | "personaContext"
+    | "firstText"
     | "mcp"
     | "env"
     | "pathPrefix"
@@ -380,13 +387,13 @@ function launchRequest(
     access: input.fullAccess === false ? "default" : "full",
     resume: input.resumeSessionId,
     systemText: input.systemPrompt,
-    firstText: input.personaContext ?? null,
-    overflowNotice: null,
+    firstText: input.firstText ?? null,
+    overflowNotice: FIRST_TEXT_OVERFLOW_NOTICE,
     env: { ...agentEnvironment(input.mcp), ...input.env },
     mcp: input.mcp
       ? [
           {
-            name: input.mcp.name ?? "dispatch",
+            name: input.mcp.name,
             url: input.mcp.url,
             token: input.mcp.token,
           },

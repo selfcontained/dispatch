@@ -3743,9 +3743,10 @@ export class AgentManager {
             ? agent.requestedEffort
             : agent.effort) ?? null,
         systemPrompt,
-        personaContext: extractPersonaContext(agent.agentArgs ?? []),
+        firstText: extractPersonaContext(agent.agentArgs ?? []),
         mcp: mcpUrl
           ? {
+              name: "dispatch",
               url: mcpUrl,
               token: opts.jobRunId
                 ? createJobMcpToken(

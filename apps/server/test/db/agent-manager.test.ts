@@ -2823,13 +2823,13 @@ describe("AgentManager", () => {
         expect(lastLaunch().systemPrompt).toContain(
           "Name the session. Once the topic of work is clear"
         );
-        expect(lastLaunch().personaContext).toBe(
+        expect(lastLaunch().firstText).toBe(
           "Implement the requested feature and verify it."
         );
         expect(lastLaunch().systemPrompt).not.toContain("Feedback Guidelines");
         await manager.stopAgent(agent.id);
         await manager.startAgent(agent.id);
-        expect(lastLaunch().personaContext).toBe(
+        expect(lastLaunch().firstText).toBe(
           "Implement the requested feature and verify it."
         );
         await expect(
@@ -2882,7 +2882,7 @@ describe("AgentManager", () => {
           persona: "builder",
           useWorktree: false,
         });
-        expect(lastLaunch().personaContext).toBe("Catalog body");
+        expect(lastLaunch().firstText).toBe("Catalog body");
         await manager.stopAgent(remote.id);
         await manager.createAgent({
           cwd,
@@ -2890,7 +2890,7 @@ describe("AgentManager", () => {
           personaSource: "workspace",
           useWorktree: false,
         });
-        expect(lastLaunch().personaContext).toBe("Workspace body");
+        expect(lastLaunch().firstText).toBe("Workspace body");
         const before = await pool.query("SELECT count(*) FROM agents");
         await expect(
           manager.createAgent({ cwd, persona: "missing", useWorktree: false })
@@ -3083,10 +3083,10 @@ describe("AgentManager", () => {
             );
             expect(runtime.launch).not.toHaveBeenCalled();
           } else {
-            expect(lastLaunch().personaContext).toBe("Deferred body");
+            expect(lastLaunch().firstText).toBe("Deferred body");
             await manager.stopAgent(agent.id);
             await manager.startAgent(agent.id);
-            expect(lastLaunch().personaContext).toBe("Deferred body");
+            expect(lastLaunch().firstText).toBe("Deferred body");
           }
         } finally {
           release();
@@ -3138,14 +3138,14 @@ describe("AgentManager", () => {
             context,
           ],
         });
-        expect(lastLaunch().personaContext).toBe(context);
+        expect(lastLaunch().firstText).toBe(context);
         expect(lastLaunch().systemPrompt).toContain(
           "Protected review instructions"
         );
         expect(lastLaunch().systemPrompt).not.toContain("FINAL BRIEFING");
         await manager.stopAgent(agent.id);
         await manager.startAgent(agent.id);
-        expect(lastLaunch().personaContext).toBe(context);
+        expect(lastLaunch().firstText).toBe(context);
       });
 
       it("folds an appended system prompt in, ahead of the active personality", async () => {

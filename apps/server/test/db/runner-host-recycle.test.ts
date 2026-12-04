@@ -179,7 +179,7 @@ async function fixture({ periodicRescan = false } = {}) {
           effort: input.effort,
           resumeSessionId: input.resume,
           systemPrompt: input.systemText,
-          personaContext: input.firstText,
+          firstText: input.firstText,
           fullAccess: input.access === "full",
           ...(attempts.length > 1 &&
             wrongSession.has(id) && { resumeSessionId: "different-session" }),

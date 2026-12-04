@@ -920,7 +920,7 @@ export async function createSessionSupervisor(
       dir,
       {
         ...launchOptions,
-        personaContext: firstText,
+        firstText,
         agentId,
         cwd,
         bins: config.resolveBins
@@ -942,12 +942,10 @@ export async function createSessionSupervisor(
         },
       }
     );
-    if (firstText && launch.personaContext !== firstText)
-      await chown(
-        hostFile(dir, "personaContext"),
-        config.uid,
-        config.gid
-      ).catch(missingPath);
+    if (firstText && launch.firstText !== firstText)
+      await chown(hostFile(dir, "firstText"), config.uid, config.gid).catch(
+        missingPath
+      );
     if (mcpCa) {
       await writeFile(mcpCaPath, mcpCa, { mode: 0o600, flag: "wx" });
       await chown(mcpCaPath, config.uid, config.gid);
@@ -1138,6 +1136,7 @@ export async function createSessionSupervisor(
         resumeSessionId: request.resume,
         systemPrompt: request.systemText,
         firstText: request.firstText,
+        overflowNotice: request.overflowNotice,
         ...(mcp && {
           mcp: { name: mcp.name, url: mcp.url, token: mcp.token },
         }),

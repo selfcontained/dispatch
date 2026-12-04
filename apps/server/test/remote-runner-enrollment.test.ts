@@ -530,7 +530,7 @@ describe("runner enrollment service", () => {
       rename: false,
       repositoryPicker: false,
       ideOpen: true,
-      updateMode: "with-dispatch",
+      updateMode: "with-controller",
     };
     const peer = await dialRunner({
       ...alpha,

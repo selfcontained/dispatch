@@ -56,7 +56,11 @@ function launch(
     cwd: "/tmp/w",
     engine: engineSpecFor(engine, bins),
     systemPromptAppend: engine === "claude" ? "Be brief." : null,
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     sessionId: null,
     env: { PATH: "/usr/bin", HOME: "/home/u" },
     ...overrides,

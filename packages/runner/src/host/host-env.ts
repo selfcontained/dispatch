@@ -7,6 +7,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { rootCertificates } from "node:tls";
 import type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
+import type { RemoteLaunch } from "@dispatch/runner-protocol";
 import {
   hostFile,
   type HostLaunch,
@@ -47,17 +48,19 @@ export function buildLaunchEnv(input: {
 /** Materialize oversized first text in the runner's private host directory. */
 export async function prepareHostLaunch(
   dir: string,
-  launch: Omit<HostLaunch, "env" | "pathPrefix">,
+  launch: Omit<HostLaunch, "env" | "pathPrefix"> &
+    Pick<RemoteLaunch, "overflowNotice">,
   environment: Omit<Parameters<typeof buildLaunchEnv>[0], "agentId" | "engine">
 ): Promise<HostLaunch> {
+  const { overflowNotice, ...host } = launch;
   return {
-    ...launch,
+    ...host,
     ...buildLaunchEnv({
       ...environment,
       agentId: launch.agentId,
       engine: launch.engine,
     }),
-    personaContext: await preparePromptContext(dir, launch.personaContext),
+    firstText: await prepareFirstText(dir, launch.firstText, overflowNotice),
   };
 }
 
@@ -72,17 +75,29 @@ export async function writeHostLaunch(
   });
 }
 
-/** Keep the snapshot in the private host directory so restarts can recover it. */
-export async function preparePromptContext(
+/** What the engine reads when the caller sends no overflow notice. */
+const DEFAULT_OVERFLOW_NOTICE =
+  "Your instructions exceed the inline message budget. Nothing has been trimmed. Before you begin, read the entire UTF-8 file at {path}. If your file tool limits output, read it in chunks until you reach the end.";
+
+/**
+ * Keep a first text over the inline budget in the private host directory,
+ * so restarts can recover it, and give the engine the caller's notice
+ * naming that file instead.
+ */
+export async function prepareFirstText(
   stateDir: string,
-  context: string | null | undefined
+  text: string | null | undefined,
+  overflowNotice?: string | null
 ): Promise<string | null> {
-  if (!context) return null;
-  if (Buffer.byteLength(context, "utf8") <= MAX_INLINE_FIRST_TEXT_BYTES)
-    return context;
-  const file = hostFile(stateDir, "personaContext");
-  await writeFile(file, context, { mode: 0o600 });
-  return `The complete persona instructions, ownership scope, and briefing exceed the inline message budget. Nothing has been trimmed. Before beginning the task, read the entire UTF-8 launch context file at ${JSON.stringify(file)}. If your file tool limits output, read it in chunks until you reach the end. If you cannot read it, report the problem to the launching agent instead of reviewing with incomplete instructions.`;
+  if (!text) return null;
+  if (Buffer.byteLength(text, "utf8") <= MAX_INLINE_FIRST_TEXT_BYTES)
+    return text;
+  const file = hostFile(stateDir, "firstText");
+  await writeFile(file, text, { mode: 0o600 });
+  return (overflowNotice ?? DEFAULT_OVERFLOW_NOTICE).replaceAll(
+    "{path}",
+    JSON.stringify(file)
+  );
 }
 
 /** Called in the host, after the login shell and ~/.dispatch/env are loaded. */

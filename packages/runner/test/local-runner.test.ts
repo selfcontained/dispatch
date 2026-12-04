@@ -253,7 +253,7 @@ describe("local runner child (real processes)", () => {
       revoke: false,
       rename: false,
       ideOpen: true,
-      updateMode: "with-dispatch",
+      updateMode: "with-controller",
       sources: { directory: true, repository: true, defaultBaseBranch: "" },
     });
     const health = await callLocalSocket(

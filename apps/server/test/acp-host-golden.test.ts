@@ -237,8 +237,12 @@ describe("agent host goldens", () => {
           opencodeBin: "/opt/golden/opencode",
         },
         systemPrompt: testCase.systemPrompt,
-        personaContext: testCase.personaContext,
-        mcp: { url: "http://127.0.0.1:1/api/mcp/agt_golden", token: "tok" },
+        firstText: testCase.personaContext,
+        mcp: {
+          name: "dispatch",
+          url: "http://127.0.0.1:1/api/mcp/agt_golden",
+          token: "tok",
+        },
         env: {
           RECORD_DIR: record,
           DISPATCH_GOLDEN_LAUNCH_VALUE: "kept",
@@ -317,7 +321,7 @@ describe("agent host goldens", () => {
       const contents: Record<string, unknown> = {};
       for (const name of [
         HOST_FILES.launch,
-        HOST_FILES.personaContext,
+        HOST_FILES.firstText,
         HOST_FILES.instructions,
       ]) {
         const file = path.join(dir, name);

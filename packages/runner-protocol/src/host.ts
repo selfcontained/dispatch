@@ -208,9 +208,7 @@ export const STRICT_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
   validateFrames: true,
 };
 
-export type HostLaunch = Omit<RemoteLaunch, "firstText"> & {
-  /** Persisted main-era launch.json field. */
-  personaContext?: string | null;
+export type HostLaunch = Omit<RemoteLaunch, "overflowNotice"> & {
   cwd: string;
   hostInstanceId?: string;
   bins: EngineBins;

@@ -176,8 +176,9 @@
       "effort": null,
       "fullAccess": true,
       "systemPrompt": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed.",
-      "personaContext": "Persona: review only the parent's diff.",
+      "firstText": "Persona: review only the parent's diff.",
       "mcp": {
+        "name": "dispatch",
         "url": "http://127.0.0.1:1/api/mcp/agt_golden",
         "token": "tok"
       },

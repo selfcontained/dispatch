@@ -714,7 +714,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       firstPromptAppend: firstPromptContext(
         spec.guidanceDelivery,
         launch.systemPrompt,
-        launch.personaContext
+        launch.firstText
       ),
       mcp: launch.mcp,
       sessionId: resume,

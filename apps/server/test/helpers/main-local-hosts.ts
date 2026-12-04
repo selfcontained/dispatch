@@ -19,7 +19,7 @@ import {
   hostCommand,
   loginShellCommand,
 } from "../../../../packages/runner/src/host/host-command.js";
-import { preparePromptContext } from "../../../../packages/runner/src/host/host-env.js";
+import { prepareFirstText } from "../../../../packages/runner/src/host/host-env.js";
 import {
   hostFile,
   type HostLaunch,
@@ -116,7 +116,7 @@ export function mainLocalHosts(agentStateRoot: string) {
       effort: input.effort ?? null,
       fullAccess: input.fullAccess ?? true,
       systemPrompt: input.systemPrompt,
-      personaContext: await preparePromptContext(dir, input.personaContext),
+      firstText: await prepareFirstText(dir, input.firstText),
       mcp: input.mcp,
       env: input.env,
       pathPrefix: input.pathPrefix,
