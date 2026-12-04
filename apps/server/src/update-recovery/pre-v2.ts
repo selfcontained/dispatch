@@ -63,6 +63,8 @@ export interface LinuxPreV2Layout {
   service: string;
   database: string;
   databaseOwner: string;
+  databaseHost: string;
+  databasePort: number;
 }
 
 export function isCrossing(tx: {
@@ -94,6 +96,29 @@ export function linuxNotIncluded(stateRoot: string): string[] {
     `${path.join(stateRoot, "files-secrets")} (short-lived secret values)`,
     "Project repositories and worktrees outside the state directory",
   ];
+}
+
+/**
+ * Only a 1.x → 2.x crossing may withhold probation readiness. Decide that
+ * from the journal alone, before any enrollment checks, so an ordinary update
+ * is never rolled back by this step. A journal that cannot be read also stops
+ * the helper's own commit (it re-reads and verifies it), so nothing can
+ * commit unkept; readiness is not withheld for it here.
+ */
+export async function keepIfCrossing(
+  recoveryRoot: string,
+  id: string,
+  keep: () => Promise<unknown>
+): Promise<boolean> {
+  let crossing = false;
+  try {
+    const tx = await (await RecoveryStore.open(recoveryRoot)).read(id);
+    crossing = tx.phase === "probation" && isCrossing(tx);
+  } catch {
+    return true;
+  }
+  if (crossing) await keep();
+  return true;
 }
 
 /**
@@ -463,21 +488,23 @@ If \`complete\` is missing, the \`sha256sum -c\` result alone is the check.
 
 The backup is a pg_dump of database \`${db}\` (owner \`${layout.databaseOwner}\`). Keep the
 migrated v2 database under a new name, then restore the backup under the
-original name. Read the connection URL from the current env file:
+original name. Connection settings go in libpq environment variables, never
+in command arguments, so the password is not visible in the process list:
 
 \`\`\`sh
-DATABASE_URL=$(sed -n 's/^DATABASE_URL=//p' ${shell(layout.envFile)} | sed 's/^"//; s/"$//')
-BASE="\${DATABASE_URL%%\\?*}"
-ADMIN_URL="\${BASE%/*}/postgres\${DATABASE_URL#"$BASE"}"
+export PGHOST=${shell(layout.databaseHost)} PGPORT=${layout.databasePort} PGUSER=${shell(layout.databaseOwner)}
+export PGPASSWORD="$(sed -n 's/^DATABASE_URL=//p' ${shell(layout.envFile)} | sed 's/^"//; s/"$//' |
+  python3 -c 'import sys, urllib.parse as u; print(u.unquote(u.urlsplit(sys.stdin.read().strip()).password or ""))')"
 cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"   # note serverMajor and toolMajor
 pg_restore --version                     # major must equal toolMajor
-psql "$ADMIN_URL" -v ON_ERROR_STOP=1 \\
+psql -d postgres -v ON_ERROR_STOP=1 \\
   -c "ALTER DATABASE \\"${db}\\" RENAME TO \\"${db}_v2_$STAMP\\"" \\
   -c "CREATE DATABASE \\"${db}\\" WITH TEMPLATE template0" \\
   -c "REVOKE CONNECT ON DATABASE \\"${db}\\" FROM PUBLIC"
 pg_restore --format=custom --exit-on-error --single-transaction \\
-  --dbname="$DATABASE_URL" "$DIR/point/${dumpSlot ?? "<dump slot>"}"
-psql "$DATABASE_URL" -c 'select count(*) from pgmigrations'
+  --dbname=${shell(db)} "$DIR/point/${dumpSlot ?? "<dump slot>"}"
+psql -d ${shell(db)} -c 'select count(*) from pgmigrations'
+unset PGPASSWORD
 \`\`\`
 
 Use the PostgreSQL client tools whose major version matches \`toolMajor\`.

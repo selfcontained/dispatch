@@ -115,7 +115,11 @@ export async function macPreV2History(
     }
     entry.status = "kept";
     entry.path = directory;
-    entry.restoreGuide = path.join(directory, "RESTORE.md");
+    const guide = path.join(directory, "RESTORE.md");
+    entry.restoreGuide = await lstat(guide).then(
+      (stat) => (stat.isFile() ? guide : null),
+      () => null
+    );
     entry.sizeBytes = await treeSize(point).catch(() => null);
   }
   return history;

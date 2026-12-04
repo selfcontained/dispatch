@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   lstat,
@@ -13,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  keepIfCrossing,
   keepPreV2,
   preV2History,
   PRE_V2_RETENTION_MS,
@@ -104,6 +106,8 @@ async function fixture(previous: string, target: string) {
     service: "dispatch",
     database: "dispatch",
     databaseOwner: "dispatch",
+    databaseHost: "127.0.0.1",
+    databasePort: 5432,
   };
   const kept = path.join(store.root, "pre-v2", tx.id);
   return { store, tx, layout, kept, stateRoot };
@@ -154,6 +158,13 @@ describe("pre-v2 recovery point", () => {
     expect(guide).toContain(`DIR='${kept}'`);
     expect(guide).toContain(`STATE='${stateRoot}'`);
     expect(guide).toContain(`"$DIR/point/${dump.slot}"`);
+    expect(guide).toContain("unset PGPASSWORD");
+    expect(guide).not.toMatch(
+      /(psql|pg_restore)[^\n]*(DATABASE_URL|ADMIN_URL)/
+    );
+    // Every shell block parses.
+    for (const [, block] of guide.matchAll(/```sh\n([\s\S]*?)```/g))
+      execFileSync("sh", ["-n"], { input: block });
     expect(await readFile(path.join(kept, "SHA256SUMS"), "utf8")).toContain(
       `${dump.sha256}  point/${dump.slot}`
     );
@@ -241,6 +252,28 @@ describe("pre-v2 recovery point", () => {
     expect(await readdir(path.join(kept, "point"))).toContain("1");
   });
 
+  it("withholds readiness only for a crossing whose keep fails", async () => {
+    const failing = vi.fn(async () => {
+      throw new Error("enrollment check failed");
+    });
+    const ordinary = await fixture("2.0.0-beta.2", "2.0.0-beta.3");
+    expect(
+      await keepIfCrossing(ordinary.store.root, ordinary.tx.id, failing)
+    ).toBe(true);
+    expect(failing).not.toHaveBeenCalled();
+    expect(
+      await keepIfCrossing(
+        ordinary.store.root,
+        "00000000-0000-4000-8000-000000000000",
+        failing
+      )
+    ).toBe(true);
+    const crossing = await fixture("1.8.2", "2.0.0");
+    await expect(
+      keepIfCrossing(crossing.store.root, crossing.tx.id, failing)
+    ).rejects.toThrow("enrollment check failed");
+  });
+
   it("says why when a committed crossing has no kept copy", async () => {
     const { store, tx, stateRoot } = await fixture("1.8.2", "2.0.0");
     await store.transition(tx.id, "probation", "committed");
@@ -313,6 +346,7 @@ describe("Mac pre-v2 report", () => {
       path.join(kept, "point", "state", "postgres", "PG_VERSION"),
       "17\n"
     );
+    await writeFile(path.join(kept, "RESTORE.md"), "# Restore\n");
     if (!point) await rm(path.join(kept, "point"), { recursive: true });
     await writeFile(
       path.join(kept, "retention.json"),

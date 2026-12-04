@@ -37,7 +37,9 @@ export function PreV2RecoveryPoints(): JSX.Element | null {
     queryKey: ["pre-v2-recovery"],
     queryFn: () => api<PreV2RecoveryPoint[]>("/api/v1/app/pre-v2-recovery"),
   });
-  if (recovery.isError)
+  // Keep cached rows through a failed refetch: the path matters most while
+  // the server is down for a restore.
+  if (recovery.isError && !recovery.data)
     return (
       <p className="text-body-sm text-muted-foreground">
         Couldn’t read the pre-v2 backup record.
@@ -91,7 +93,7 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
       {point.path ? (
         <CommandBlock text={point.path} label="Copy folder path" />
       ) : null}
-      {point.path && point.status !== "expired" ? (
+      {point.restoreGuide && point.status !== "expired" ? (
         <p className="text-body-sm text-foreground">
           To go back to {point.previousVersion ?? "1.x"}, follow{" "}
           <code className="font-mono text-label-sm">RESTORE.md</code> in this

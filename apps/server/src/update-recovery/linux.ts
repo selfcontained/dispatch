@@ -45,6 +45,7 @@ import {
 } from "./postgres.js";
 import { childProcessEnv } from "../shared/process/child-environment.js";
 import {
+  keepIfCrossing,
   keepPreV2,
   preV2History,
   sealPreV2,
@@ -234,6 +235,8 @@ function preV2Layout(installation: Installation): LinuxPreV2Layout {
     service: installation.service,
     database: installation.policy.database,
     databaseOwner: installation.policy.owner,
+    databaseHost: installation.policy.host,
+    databasePort: installation.policy.port,
   };
 }
 
@@ -283,18 +286,19 @@ export async function startCrossingCopy(
     env.DISPATCH_RUNTIME_PATH !== process.execPath
   )
     return true;
-  const config = path.join(
-    env.DISPATCH_STATE_DIR + ".recovery",
-    "installation.json"
-  );
-  const { installation, store } = await load(config);
-  const kept = await keepPreV2(
-    store,
-    id,
-    installation.instanceId,
-    preV2Layout(installation)
-  );
-  if (kept) {
+  const root = env.DISPATCH_STATE_DIR + ".recovery";
+  const config = path.join(root, "installation.json");
+  return keepIfCrossing(root, id, async () => {
+    const { installation, store } = await load(config);
+    if (
+      !(await keepPreV2(
+        store,
+        id,
+        installation.instanceId,
+        preV2Layout(installation)
+      ))
+    )
+      throw new Error("The crossing's recovery point was not kept");
     // A stop before it finishes leaves the links; maintenance seals them.
     const child = spawn(
       process.execPath,
@@ -303,8 +307,7 @@ export async function startCrossingCopy(
     );
     child.once("error", () => {});
     child.unref();
-  }
-  return true;
+  });
 }
 
 /** Fresh artifact installer enrollment. Dispatch owns its database, whether
