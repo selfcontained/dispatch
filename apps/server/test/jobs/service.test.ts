@@ -1,6 +1,6 @@
 import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
 
-import { testCheckoutRunners } from "../helpers/checkout-runner.js";
+import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
 import {
   describe,
   it,

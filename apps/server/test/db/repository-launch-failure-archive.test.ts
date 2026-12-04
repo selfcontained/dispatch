@@ -23,7 +23,7 @@ import { createInertRuntime } from "../../src/agents/runtime.js";
 import type { AgentRuntime } from "../../src/agents/runtime.js";
 import { removeHostState } from "../../src/files/session-directories.js";
 import { runCommand } from "../../src/shared/lib/run-command.js";
-import { startTestLocalRunner } from "../helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "../helpers/public-session-runner.js";
 
 const { AgentManager } = await import("../helpers/agent-manager.js");
 
@@ -45,7 +45,7 @@ const git = async (cwd: string, ...args: string[]) =>
 let pool: Pool;
 let root: string;
 let state: string;
-let child: ReturnType<typeof startTestLocalRunner>;
+let child: ReturnType<typeof startPublicSessionRunner>;
 const repository = "https://github.com/fixture/hello-world";
 
 beforeAll(async () => {
@@ -75,7 +75,7 @@ beforeAll(async () => {
     `url.file://${remote}.insteadOf`,
     repository,
   ]);
-  child = startTestLocalRunner(state, {
+  child = startPublicSessionRunner(state, {
     env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
   });
   await child.ready();

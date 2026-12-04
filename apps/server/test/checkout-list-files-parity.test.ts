@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
+import { inspectAgentCheckout } from "./helpers/public-checkout-runner.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import type { AgentRecord } from "../src/agents/types.js";
 import { startPublicRunner } from "./helpers/public-runner.js";

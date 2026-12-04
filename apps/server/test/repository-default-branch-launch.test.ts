@@ -23,7 +23,7 @@ import { runCommand } from "../src/shared/lib/run-command.js";
 import { resolveTemplateLaunch } from "../src/templates/resolve-launch.js";
 import type { TemplateRecord } from "../src/templates/store.js";
 import { templateWorktreeConfig } from "../src/templates/worktree-config.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -128,7 +128,7 @@ it("prepares a Local worktree from the repository's default branch when it is ma
     `url.file://${remote}.insteadOf`,
     repository,
   ]);
-  const child = startTestLocalRunner(path.join(root, "hosts"), {
+  const child = startPublicSessionRunner(path.join(root, "hosts"), {
     env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
   });
   cleanups.push(() => child.stop());

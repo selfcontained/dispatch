@@ -1,5 +1,5 @@
-import { testCheckoutRunners } from "./checkout-runner.js";
-// Test wiring: the same reader port as production, with no child process.
+import { testCheckoutRunners } from "./public-checkout-runner.js";
+// Test wiring uses the app reader with the public child lifecycle.
 import {
   agentTaskProject as scopedProject,
   runnerTaskRootReader,
@@ -8,7 +8,10 @@ export const readRepositoryRoot: ReturnType<typeof runnerTaskRootReader> = (
   agent
 ) =>
   runnerTaskRootReader(() =>
-    testCheckoutRunners({ ...agent, cwd: agent.cwd ?? "" })
+    testCheckoutRunners({
+      ...agent,
+      cwd: agent.cwd || agent.workspacePath || agent.worktreePath || "",
+    })
   )(agent);
 export const agentTaskProject = (
   agent: Parameters<typeof scopedProject>[0],

@@ -15,7 +15,7 @@ import {
   readAgentStats,
   readAgentView,
   inspectAgentCheckout,
-} from "./helpers/checkout-runner.js";
+} from "./helpers/public-checkout-runner.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";

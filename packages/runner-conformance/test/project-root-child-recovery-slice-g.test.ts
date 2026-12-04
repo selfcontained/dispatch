@@ -5,14 +5,14 @@ import {
   blockingGit,
   killRecoveryProcess,
   stopBlockedGit,
-} from "./helpers/child-recovery.js";
+} from "./helpers/child-recovery-slice-g.js";
 
 import { readFile, rm } from "node:fs/promises";
 
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+import { runnerDirectory } from "./helpers/operation-directory-slice-g.js";
+import { controllerPlacement } from "./helpers/operation-directory-slice-g.js";
 
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 

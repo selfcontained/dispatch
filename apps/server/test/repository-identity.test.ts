@@ -16,7 +16,7 @@ import { repositoryUrl } from "@dispatch/runner-protocol";
 import { iconCacheKey } from "../src/agents/checkout-icon.js";
 import { JobService } from "../src/jobs/service.js";
 import { resolveProjectRoot as publicProjectRoot } from "../src/routes/projects.js";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 const resolveProjectRoot = (input: string) =>
   publicProjectRoot(input, testCheckoutRunners());
 import {
@@ -30,8 +30,10 @@ import {
   SESSION_REPOSITORY_SQL,
 } from "./helpers/runner-host-public.js";
 const resolveRepoRoot = async (cwd: string) => {
-  const { inspectAgentCheckout } = await import("./helpers/checkout-runner.js");
-  const { testCheckoutRunners } = await import("./helpers/checkout-runner.js");
+  const { inspectAgentCheckout } =
+    await import("./helpers/public-checkout-runner.js");
+  const { testCheckoutRunners } =
+    await import("./helpers/public-checkout-runner.js");
   const { defaultRunnerPlacement } =
     await import("./helpers/runner-host-public.js");
   const agent = {

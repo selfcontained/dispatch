@@ -32,7 +32,10 @@ import type { StreamService } from "../src/chat/service.js";
 import { ScheduledMessageService } from "../src/scheduled-messages/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
-import { localRunnerIn } from "./helpers/local-runner-child.js";
+import {
+  publicSessionRunnerFor,
+  stopPublicSessionRunners,
+} from "./helpers/public-session-runner.js";
 
 const logger = {
   info: () => {},
@@ -84,7 +87,7 @@ async function controller(socket: string, stateRoot: string) {
   holds.start();
   cleanup.push(() => holds.close());
   const runtime = createAcpRuntime({
-    localRunner: localRunnerIn(stateRoot),
+    localRunner: () => publicSessionRunnerFor(stateRoot).session,
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",

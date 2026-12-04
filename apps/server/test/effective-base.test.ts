@@ -1,6 +1,9 @@
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { describe, expect, it, vi } from "vitest";
-import { readAgentStats, readAgentView } from "./helpers/checkout-runner.js";
+import {
+  readAgentStats,
+  readAgentView,
+} from "./helpers/public-checkout-runner.js";
 import {
   agentComparisonBase,
   type ComparisonBaseAgent,

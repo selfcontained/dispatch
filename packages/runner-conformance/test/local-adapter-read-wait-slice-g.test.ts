@@ -1,4 +1,4 @@
-import { fifoWriter, writeFifo } from "./helpers/fifo.js";
+import { fifoWriter, writeFifo } from "./helpers/fifo-slice-g.js";
 /*
  * A read sent to the local child is waited for, as main's read is, until it
  * answers, its connection is lost, or the caller cancels: never read twice.
@@ -17,8 +17,8 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+import { runnerDirectory } from "./helpers/operation-directory-slice-g.js";
+import { controllerPlacement } from "./helpers/operation-directory-slice-g.js";
 import {
   startTestLocalRunner,
   type TestLocalRunner,

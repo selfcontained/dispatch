@@ -1,5 +1,5 @@
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -56,6 +56,23 @@ vi.mock("node:child_process", async (original) =>
   disk.record(await original())
 );
 
+const operationPaths: string[] = [];
+const publicRunners = () => {
+  const fixture = testCheckoutRunners() as {
+    child: () => import("@dispatch/runner-protocol/contract").Runner;
+  };
+  const peer = fixture.child();
+  return {
+    child: () => ({
+      ...peer,
+      call: (async (op, input, options) => {
+        if (op === "checkout.read" && "path" in input.target)
+          operationPaths.push(path.join(input.target.path, input.path));
+        return peer.call(op, input, options);
+      }) as typeof peer.call,
+    }),
+  };
+};
 const HOME = "/srv/checkout";
 const tools = [
   "create_job",
@@ -179,7 +196,7 @@ beforeAll(async () => {
 
   const logger = { info() {}, warn() {}, error() {}, debug() {} } as never;
   const manager = {
-    checkoutReadRunners: () => testCheckoutRunners(),
+    checkoutReadRunners: publicRunners,
     getAgent: async () => ({
       id: "agt_caller",
       name: "Caller",
@@ -247,6 +264,7 @@ describe.each(routes)("a runner agent on the %s route", (route) => {
       caller.projectId = projectId;
       const args = await argsFor(tool, HOME);
       disk.calls.length = 0;
+      operationPaths.length = 0;
       const result = await call(
         tool,
         { ...args, projectId: otherProjectId, persona: "runner-builder" },
@@ -272,13 +290,14 @@ describe.each(["runner", "local"])("a %s agent", (location) => {
     const folder = await controllerFolder(`local-${tool}`);
     const args = await argsFor(tool, root);
     disk.calls.length = 0;
+    operationPaths.length = 0;
     const result = await call(tool, {
       ...args,
       directory: folder,
       persona: "secret",
     });
     expect(result.error, result.text).toBe(false);
-    expect(disk.calls).toContain(
+    expect(operationPaths).toContain(
       path.join(folder, ".agents/personas/secret.md")
     );
     expect(await saved(tool, args)).toEqual({

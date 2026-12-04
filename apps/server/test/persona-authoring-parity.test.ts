@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * Persona authoring through an agent's checkout (its runner) answers
  * exactly as main's in-process authoring at the same root: the bytes, the

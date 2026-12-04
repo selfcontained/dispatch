@@ -57,8 +57,10 @@ import {
 import { agentTaskProject, taskScopeInput } from "./helpers/task-scope.js";
 import { chatUrlSchema } from "../src/chat/validation.js";
 const resolveRepoRoot = async (cwd: string) => {
-  const { inspectAgentCheckout } = await import("./helpers/checkout-runner.js");
-  const { testCheckoutRunners } = await import("./helpers/checkout-runner.js");
+  const { inspectAgentCheckout } =
+    await import("./helpers/public-checkout-runner.js");
+  const { testCheckoutRunners } =
+    await import("./helpers/public-checkout-runner.js");
   const { defaultRunnerPlacement } =
     await import("./helpers/runner-host-public.js");
   const agent = {

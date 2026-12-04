@@ -1,6 +1,6 @@
 import { startPublicRunner } from "./helpers/public-runner.js";
 import type { RunnerLifecycle } from "@dispatch/runner-host";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * T09: checkout reads for a local agent go Dispatch → Runners → the local
  * runner session → the child's socket → the core → the workload. The child
@@ -27,7 +27,7 @@ import {
   readAgentView,
   sessionRunner,
   target,
-} from "./helpers/checkout-runner.js";
+} from "./helpers/public-checkout-runner.js";
 
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";

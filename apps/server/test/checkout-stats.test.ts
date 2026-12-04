@@ -1,7 +1,7 @@
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { readAgentStats } from "./helpers/checkout-runner.js";
+import { readAgentStats } from "./helpers/public-checkout-runner.js";
 import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 
 afterEach(() => vi.restoreAllMocks());

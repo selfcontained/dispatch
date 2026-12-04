@@ -1,7 +1,4 @@
-import {
-  startTestLocalRunner,
-  type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 
 /*
@@ -24,7 +21,7 @@ import {
 } from "../src/agents/effective-base.js";
 
 let root: string;
-let child: TestLocalRunner;
+let child: ReturnType<typeof startPublicSessionRunner>;
 const runners = { child: () => child.session };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" })
@@ -64,7 +61,7 @@ beforeAll(async () => {
   fixtures.plain = join(root, "plain");
   await mkdir(fixtures.plain);
   fixtures.gone = join(root, "gone");
-  child = startTestLocalRunner(join(root, "state"));
+  child = startPublicSessionRunner(join(root, "state"));
   await child.ready();
   await child.session.call(
     "runner.describe",

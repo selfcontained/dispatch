@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import Fastify from "fastify";
 import {
   chmodSync,
@@ -15,9 +15,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AgentManager } from "./helpers/agent-manager.js";
 import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
 import {
   controllerPlacement,
+  defaultRunnerPlacement,
   placementForRunner,
 } from "./helpers/runner-host-public.js";
 import { registerAgentCrudRoutes } from "../src/routes/agents/crud-routes.js";
@@ -45,7 +46,7 @@ const remote = {
     served.push(`${op} ${String(target.session)}`);
     const directory = checkouts.get(String(target.session));
     if (!directory) return Promise.resolve(null);
-    return checkoutWorkload.run(
+    return checkoutOperations.run(
       op as never,
       { directory, request: rest } as never
     );
@@ -377,7 +378,7 @@ describe("GET /api/v1/agents/:id/repo-icon: the icon cache key", () => {
       gitContext: null,
       baseBranch: null,
       projectId,
-      placement: controllerPlacement(),
+      placement: defaultRunnerPlacement(),
     });
     return id;
   }

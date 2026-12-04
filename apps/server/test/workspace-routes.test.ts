@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import Fastify from "fastify";
@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readAgentView } from "./helpers/checkout-runner.js";
+import { readAgentView } from "./helpers/public-checkout-runner.js";
 import { registerAgentWorkspaceRoutes } from "../src/routes/agents/workspace-routes.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 
@@ -22,6 +22,7 @@ describe("workspace browsing", () => {
   );
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), "dispatch-files-test-"));
+    await mkdir(root + "-launch");
     await mkdir(path.join(root, "src"));
     await mkdir(path.join(root, ".git"));
     await writeFile(
@@ -36,7 +37,8 @@ describe("workspace browsing", () => {
           id === "missing"
             ? null
             : {
-                cwd: "/not-the-workspace",
+                id,
+                cwd: root + "-launch",
                 workspacePath: root,
                 worktreePath: null,
               },
@@ -46,6 +48,7 @@ describe("workspace browsing", () => {
   afterEach(async () => {
     await app.close();
     await rm(root, { recursive: true, force: true });
+    await rm(root + "-launch", { recursive: true, force: true });
   });
   const get = (relative = "", file = false, workspace?: string) =>
     app.inject({
