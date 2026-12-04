@@ -27,8 +27,9 @@ afterEach(async () => {
 export function testCheckoutRunners(
   agent?:
     | Partial<CheckoutSession>
-    | ((id: string) => Partial<CheckoutSession> | undefined)
-): CheckoutCommandRunners {
+    | ((id: string) => Partial<CheckoutSession> | undefined),
+  options: { env?: Record<string, string> } = {}
+): { child: () => Runner } {
   const runners = new Map<
     string,
     Promise<Awaited<ReturnType<typeof startPublicRunner>>>
@@ -48,7 +49,7 @@ export function testCheckoutRunners(
         let runner: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
         try {
           runner = await startPublicRunner({
-            env: { HOME: home, PATH: process.env.PATH! },
+            env: { HOME: home, PATH: process.env.PATH!, ...options.env },
             agents: row && row.id === id ? [row] : [],
           });
           const stop = runner.stop;
@@ -105,6 +106,6 @@ export function testCheckoutRunners(
     open: async (op, input, options) =>
       (await get(input)).open(op, input, options),
   };
-  return { child: () => peer };
+  return { child: () => peer } satisfies CheckoutCommandRunners;
 }
 export * from "./checkout-reads.js";
