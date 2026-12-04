@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { afterAll, expect, it, vi } from "vitest";

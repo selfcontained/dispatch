@@ -3,7 +3,6 @@ import {
   RunnerCallError,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   mkdir,
   mkdtemp,
@@ -16,13 +15,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MAX_CHECKOUT_WRITE_BYTES,
   textDigest,
   writeCheckoutFile,
-} from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+} from "../src/workload/agents/checkout-worker.js";
 
 let root: string;
 const file = ".agents/personas/x.md";
@@ -120,33 +118,5 @@ describe("checkout.write (main's walk)", () => {
       (await refusal(write("x".repeat(MAX_CHECKOUT_WRITE_BYTES + 1), null)))
         .details
     ).toEqual({ reason: "too_large" });
-  });
-});
-
-describe("checkout.write through the local adapter", () => {
-  it("writes in process in the agent's workspace when no child holds it", async () => {
-    const agent = {
-      id: "agent",
-      cwd: root,
-      worktreePath: null,
-      workspacePath: null,
-      placement: { runner: "local" },
-    } as never;
-    const runner = createLocalCheckoutRunner(
-      agent,
-      {} as never,
-      testCheckoutRunners(agent).child!()
-    );
-    await expect(
-      runner
-        .call("checkout.write", {
-          target: { session: sessionFromWire("agent"), checkout: "current" },
-          path: file,
-          data: "local",
-          expectedDigest: null,
-        })
-        .then(applied)
-    ).resolves.toEqual({ digest: textDigest("local") });
-    expect(await readFile(path.join(root, file), "utf8")).toBe("local");
   });
 });

@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * Local persona discovery and resolution as origin/main does them. Every
  * expectation here was taken from main's `discoverPersonas` and

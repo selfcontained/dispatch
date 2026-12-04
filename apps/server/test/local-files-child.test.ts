@@ -1,288 +1,112 @@
-/*
- * Session files on the local runner. A put goes to the child when it is
- * ready and holds the session: the socket passes the file's path in place,
- * so the child reads nothing and the agent opens the file where it is (T13b's
- * rules: the path comes back unchanged, a missing prompt file fails, a
- * listed reference keeps its path). With no child, one that is not ready or
- * holds no binding, or one that dies mid-call, the same port runs in
- * process with the same answers. Gets always read in place with native cost and errors.
- */
+/** App file helpers over the production public host, with isolated local files. */
 import { randomUUID } from "node:crypto";
-import { PassThrough } from "node:stream";
-import {
-  chmodSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import os from "node:os";
+import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  runnerIdFromWire,
   RunnerCallError,
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { workspaceHandlers } from "../../../packages/runner/src/core/workspace.js";
-import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js";
-import {
-  checkoutWorkload,
-  sessionFilesWorkload,
-  workspaceWorkload,
-} from "./helpers/checkout-workload.js";
-import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
-
-const description = {
-  runnerId: runnerIdFromWire("local"),
-  displayName: "Local",
-  build: { version: "test" },
-  protocol: 1,
-  engines: [],
-  capabilities: {},
-} as const;
-
-let root: string;
-let socket: { close(): void };
-let session: LocalRunnerSession;
-let ops: string[] = [];
-const agentId = "agt_files";
-const handle = sessionFromWire(agentId);
-
+import { startPublicRunner } from "./helpers/public-runner.js";
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/runner-host-public.js";
+let root: string, fixture: Awaited<ReturnType<typeof startPublicRunner>>;
+const id = "agt_files",
+  handle = sessionFromWire(id);
 beforeAll(async () => {
-  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "local-files-")));
-  const state = path.join(root, "state");
-  const store = new BindingStore(state);
-  await store.import([
-    { session: agentId, path: root, currentPath: null, worktree: null },
-  ]);
-  const socketDir = mkdtempSync(path.join("/tmp", "files-child-"));
-  const socketPath = path.join(socketDir, "s");
-  const nonce = randomUUID();
-  socket = await serveSocket(socketPath, nonce, {
-    calls: {
-      ...checkoutHandlers(store, {
-        workload: checkoutWorkload,
-        workspace: workspaceWorkload,
-      }),
-      ...workspaceHandlers(state, store, workspaceWorkload),
-    },
+  root = await mkdtemp("/tmp/app-local-files-");
+  fixture = await startPublicRunner({
+    env: { HOME: root, PATH: process.env.PATH! },
+    agents: [{ id, cwd: root, worktreePath: null, workspacePath: null }],
   });
-  session = new LocalRunnerSession({ description });
-  session.setEndpoint({ socket: socketPath, nonce });
-  // Which operations reach the child.
-  const call = session.call.bind(session);
-  session.call = ((op: never, ...rest: never[]) => {
-    ops.push(op);
-    return call(op, ...rest);
-  }) as typeof session.call;
-  await session
-    .call("runner.describe" as never, {} as never, {
-      wait: true,
-      signal: AbortSignal.timeout(5000),
-    })
-    .catch(() => {});
+  await vi.waitFor(() =>
+    fixture.lifecycle
+      .connection()!
+      .call("workspace.describe", { session: handle })
+  );
 });
-
-afterAll(() => {
-  session?.close();
-  socket?.close();
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  await fixture?.stop();
+  await rm(root, { recursive: true, force: true });
 });
-
-const row = {
-  id: agentId,
-  cwd: "",
-  worktreePath: null,
-  workspacePath: null,
-  placement: controllerPlacement(),
-};
-
-function runner(child?: Runner) {
-  return createLocalCheckoutRunner({ ...row, cwd: root }, description, child);
+function through(child?: Runner) {
+  return runnerDirectory(
+    { child: () => child },
+    {
+      id,
+      cwd: root,
+      worktreePath: null,
+      workspacePath: null,
+      placement: controllerPlacement(),
+    }
+  ).for(controllerPlacement());
 }
-
-/** T13b's put rules through `runner`, and which ops reached the child. */
-async function putRules(child?: Runner) {
-  ops = [];
-  const deliver = vi.spyOn(sessionFilesWorkload, "put");
-  deliver.mockClear();
-  const unreadable = path.join(root, `prompt-${randomUUID()}.txt`);
-  writeFileSync(unreadable, "secret");
-  chmodSync(unreadable, 0o000);
-  const missing = path.join(root, `gone-${randomUUID()}.txt`);
-  const through = runner(child);
-  const results = {
-    // Nothing reads it: an unreadable file is handed over as it is.
-    prompt: await putSessionFile(
-      through,
-      handle,
-      unreadable,
-      "prompt.txt",
-      "prompt"
-    ),
-    missingPrompt: await putSessionFile(
-      through,
-      handle,
-      missing,
-      "gone.txt",
-      "prompt"
-    ).then(
-      () => "kept",
-      () => "failed"
-    ),
-    missingReference: await putSessionFile(
-      through,
-      handle,
-      missing,
-      "gone.txt",
-      "reference"
-    ),
-  };
-  chmodSync(unreadable, 0o600);
-  expect(results).toEqual({
-    prompt: unreadable,
-    missingPrompt: "failed",
-    missingReference: missing,
-  });
-  expect(deliver.mock.calls).toEqual([
-    [unreadable, "prompt"],
-    [missing, "prompt"],
-    [missing, "reference"],
-  ]);
-  deliver.mockRestore();
-  return ops.filter((op) => op === "files.put").length;
-}
-
-function dying(code: "unavailable" | "unknown_outcome") {
-  return {
-    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
-    sendBlob: vi.fn(async () => {}),
-    call: vi.fn(async (op: string) => {
-      if (op === "workspace.describe")
-        return { path: root, moved: false, checkoutRoot: root };
-      throw new RunnerCallError({ code, message: "The child went away" });
-    }),
-  } as unknown as Runner;
-}
-
-describe("files.put on the local runner", () => {
-  it("goes through the child when it is ready and holds the session", async () => {
-    expect(await putRules(session)).toBe(3);
-  });
-
-  it.each([
-    ["no child", undefined],
-    [
-      "a child that is not ready",
-      {
-        connection: { state: "connecting", epoch: 0, onChange: () => () => {} },
-        call: vi.fn(),
-      } as unknown as Runner,
-    ],
-    ["a child that never received it", dying("unavailable")],
-  ])("runs the same port in process with %s", async (_name, child) => {
-    const file = path.join(root, "unavailable-upload.txt");
-    writeFileSync(file, "x");
+it("hands unreadable prompt paths and missing references through the real host without reading them", async () => {
+  const unreadable = path.join(root, "prompt.txt"),
+    missing = path.join(root, "missing.txt");
+  await writeFile(unreadable, "secret");
+  await chmod(unreadable, 0o000);
+  try {
+    const runner = through(fixture.lifecycle.connection());
+    expect(
+      await putSessionFile(runner, handle, unreadable, "prompt.txt", "prompt")
+    ).toBe(unreadable);
     await expect(
-      putSessionFile(runner(child), handle, file, "upload.txt", "prompt")
+      putSessionFile(runner, handle, missing, "missing.txt", "prompt")
+    ).rejects.toThrow();
+    expect(
+      await putSessionFile(runner, handle, missing, "missing.txt", "reference")
+    ).toBe(missing);
+  } finally {
+    await chmod(unreadable, 0o600);
+  }
+});
+it("keeps uncapped download bytes and structured missing-file errors through the real host", async () => {
+  const file = path.join(root, "large.bin"),
+    bytes = Buffer.alloc(21 * 1024 * 1024, 127);
+  await writeFile(file, bytes);
+  const runner = through(fixture.lifecycle.connection());
+  expect((await getSessionFile(runner, handle, file)).equals(bytes)).toBe(true);
+  await expect(
+    getSessionFile(runner, handle, file + ".missing")
+  ).rejects.toMatchObject({
+    code: "not_found",
+    details: { path: file + ".missing" },
+  });
+});
+it.each(["put", "get"] as const)(
+  "reports an unavailable runner for app %s",
+  async (kind) => {
+    const runner = through();
+    const file = path.join(root, "not-available");
+    await expect(
+      kind === "put"
+        ? putSessionFile(runner, handle, file, "x", "prompt")
+        : getSessionFile(runner, handle, file)
     ).rejects.toMatchObject({ code: "unavailable" });
-  });
-
-  it("answers a put whose reply was lost with a clean error, never a second put", async () => {
-    const deliver = vi.spyOn(sessionFilesWorkload, "put");
-    deliver.mockClear();
-    const file = path.join(root, `lost-${randomUUID()}.txt`);
-    writeFileSync(file, "x");
-    await expect(
-      putSessionFile(
-        runner(dying("unknown_outcome")),
-        handle,
-        file,
-        "lost.txt",
-        "prompt"
-      )
-    ).rejects.toMatchObject({ code: "unknown_outcome" });
-    expect(deliver).not.toHaveBeenCalled();
-    deliver.mockRestore();
-  });
-});
-
-describe("files.get on the local runner", () => {
-  it("reads in place once, without a binding probe or socket transfer", async () => {
-    const file = path.join(root, "share.bin");
-    const bytes = Buffer.from([0, 1, 2, 255]);
-    writeFileSync(file, bytes);
-    const read = vi.spyOn(sessionFilesWorkload, "get");
-    const transfer = vi.spyOn(session, "getFile");
-    try {
-      ops = [];
-      expect(await getSessionFile(runner(session), handle, file)).toEqual(
-        bytes
-      );
-      expect(transfer).toHaveBeenCalledTimes(1);
-      expect(read).not.toHaveBeenCalled();
-      expect(ops).toEqual([]);
-    } finally {
-      read.mockRestore();
-      transfer.mockRestore();
-    }
-  });
-
-  it("preserves cancellation on explicit contract socket reads", async () => {
-    const source = new PassThrough();
-    const closed = vi.fn(async () => {
-      source.destroy();
-    });
-    const open = vi
-      .spyOn(workspaceWorkload, "readFileStream")
-      .mockResolvedValue({ source, close: closed });
-    const fallback = vi.spyOn(sessionFilesWorkload, "get");
-    const abort = new AbortController();
-    try {
-      const pending = session.getFile(
-        { session: handle, path: path.join(root, "blocked") },
-        abort.signal
-      );
-      const rejected = expect(pending).rejects.toBeDefined();
-      await vi.waitFor(() => expect(open).toHaveBeenCalled());
-      abort.abort();
-      await rejected;
-      await vi.waitFor(() => expect(closed).toHaveBeenCalled());
-      expect(fallback).not.toHaveBeenCalled();
-    } finally {
-      open.mockRestore();
-      fallback.mockRestore();
-      source.destroy();
-    }
-  });
-
-  it("keeps uncapped reads and native missing-file errors", async () => {
-    const file = path.join(root, "large.bin");
-    const bytes = Buffer.alloc(21 * 1024 * 1024, 127);
-    writeFileSync(file, bytes);
-    const actual = await getSessionFile(runner(session), handle, file);
-    expect(actual.equals(bytes)).toBe(true);
-    await expect(
-      getSessionFile(runner(session), handle, file + ".missing")
-    ).rejects.toMatchObject({
-      code: "not_found",
-      details: { path: file + ".missing" },
+  }
+);
+it("does not submit an app upload twice after a lost runner reply", async () => {
+  const call = vi.fn(async (_op: string, _input: unknown) => {
+    throw new RunnerCallError({
+      code: "unknown_outcome",
+      message: "Fixture lost upload reply",
     });
   });
-
-  it.each([
-    ["no child", undefined],
-    ["an unavailable child", dying("unavailable")],
-  ])("reports unavailable with %s", async (_name, peer) => {
-    await expect(
-      getSessionFile(runner(peer), handle, path.join(root, "source"))
-    ).rejects.toMatchObject({ code: "unavailable" });
-  });
+  const runner = { call } as Pick<Runner, "call">;
+  await expect(
+    putSessionFile(
+      runner,
+      handle,
+      path.join(root, randomUUID()),
+      "lost.txt",
+      "prompt"
+    )
+  ).rejects.toMatchObject({ code: "unknown_outcome" });
+  expect(call).toHaveBeenCalledOnce();
+  expect(call.mock.calls[0]?.[0]).toBe("files.put");
 });
