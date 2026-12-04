@@ -344,6 +344,9 @@ export async function startLocalLane(): Promise<Lane> {
       },
     },
     workspace: {
+      async readRetained(root, file) {
+        return readFileSync(join(root, file), "utf8");
+      },
       runner: checked(runner),
       repository: repositoryUrl,
       selectionDirectory,

@@ -41,8 +41,9 @@ export type LaneFixture = {
     runner: Runner;
     repository: string;
     selectionDirectory?: string;
-    /** Remote's fixed-directory fixture disables repository resume; local enables it. */
+    /** The configured fixture's unknown-session resume result. */
     configuredResume?: "empty" | "unsupported";
+    readRetained(path: string, file: string): Promise<string>;
     interrupt(session: SessionHandle): Promise<void>;
     proveIsolation(session: SessionHandle, path: string): Promise<void>;
     proveRelease(
@@ -996,14 +997,22 @@ const workspacePreparation: Scenario[] = [
         copyIgnored: [],
         installDependencies: false,
       });
+      const owned = await runner.call("workspace.observe", {
+        session: owner,
+        policy: "ownership",
+      });
+      const borrowed = await runner.call("workspace.observe", {
+        session: borrower,
+        policy: "ownership",
+      });
       expect(
-        (
-          await runner.call("workspace.observe", {
-            session: owner,
-            policy: "ownership",
-          })
-        ).borrowers.includes(String(borrower)),
-        "Owner did not report its borrower."
+        owned.owner === String(owner) &&
+          owned.borrowers.includes(String(borrower)),
+        `Owner did not report public owner/borrower ids: ${JSON.stringify(owned)}`
+      );
+      expect(
+        borrowed.ownership === "borrowed" && borrowed.owner === String(owner),
+        "Borrower reported a storage key instead of its public owner."
       );
       await runner.call("session.retire", {
         session: owner,
@@ -1038,15 +1047,11 @@ const workspacePreparation: Scenario[] = [
         observed.ownership === "none",
         "Retired owner retained its binding."
       );
-      const file = await runner.call("checkout.read", {
-        target: { path: checkout.path },
-        path: "target-matrix/read.txt",
-        mode: "native",
-        encoding: "utf8",
-        maxBytes: null,
-      });
       expect(
-        file?.data === "target-kind sentinel ✓\n",
+        (await workspace.readRetained(
+          displayPath(checkout.path),
+          "target-matrix/read.txt"
+        )) === "target-kind sentinel ✓\n",
         "Host retirement removed or changed the retained checkout."
       );
     },

@@ -440,8 +440,12 @@ export async function startRemoteLane(): Promise<Lane> {
         },
       },
       workspace: {
+        async readRetained(root, file) {
+          return workload("cat", root + "/" + file);
+        },
         runner: checked(managed.runner),
         repository: REPOSITORY_URL,
+        configuredResume: "empty",
         selectionDirectory: "/workspace-selection",
         async interrupt(session) {
           const receipt = `${MANAGED_STATE}/bindings/workspace/${key(session)}/workspace-preparation`;

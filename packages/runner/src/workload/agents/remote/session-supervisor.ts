@@ -155,6 +155,10 @@ type SupervisorOptions = {
    * session's binding files, so it records them.
    */
   bindingWritten?: (agentId: string) => Promise<void>;
+  /** Public session ids from the protected binding store; storage keys stay private. */
+  checkoutOwnership?: (
+    agentId: string
+  ) => Promise<Pick<CheckoutObservation, "owner" | "borrowers"> | null>;
   /** False while the update fence holds process admission closed. */
   mayStartProcess?: () => boolean;
 };
@@ -717,6 +721,15 @@ export async function createSessionSupervisor(
   ): Promise<CheckoutObservation> {
     const binding = await readBinding(key);
     if (binding === null) {
+      // Retirement keeps the checkout, so its directory is not a live binding.
+      if ((await readOptional(retireFile(key))) !== null)
+        return {
+          ownership: "none",
+          owner: null,
+          borrowers: [],
+          checkout: null,
+        };
+
       if (
         (await lstat(path.join(sessions, key)).catch(missingPath)) ||
         (await readOptional(repositoryFile(key))) !== null
@@ -1200,7 +1213,9 @@ export async function createSessionSupervisor(
       return withLaunchLocks([key, owner], async () => {
         if ((checkoutOwner(await readBinding(key)) ?? key) !== owner)
           throw new Error("The checkout binding changed; retry the request.");
-        return observeRelease(key, policy);
+        const observation = await observeRelease(key, policy);
+        const identities = await config.checkoutOwnership?.(agentId);
+        return identities ? { ...observation, ...identities } : observation;
       });
     },
     async withCommandCheckout<T>(
