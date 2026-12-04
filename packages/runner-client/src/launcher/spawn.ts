@@ -331,6 +331,12 @@ export type SupervisorOptions = LaunchSpec & {
    * so a restart during an update fence or probation never serves writes.
    */
   frozen?: () => boolean;
+  health?: {
+    probe(signal: AbortSignal): Promise<unknown>;
+    intervalMs?: number;
+    timeoutMs?: number;
+    misses?: number;
+  };
   backoff?: { initialMs?: number; maxMs?: number; stableMs?: number };
   onState?: (state: SupervisorState) => void;
 };
@@ -355,6 +361,7 @@ export function superviseRunner(options: SupervisorOptions): RunnerSupervisor {
   let stopping = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let launching: Promise<unknown> | undefined;
+  let cancelHealth = () => {};
 
   const set = (next: SupervisorState) => {
     state = next;
@@ -382,9 +389,68 @@ export function superviseRunner(options: SupervisorOptions): RunnerSupervisor {
         if (stopping) return runner.close(2_000);
         const readyAt = Date.now();
         set({ state: "ready", runner });
+        let unhealthy = false;
+        let misses = 0;
+        let healthTimer: ReturnType<typeof setTimeout> | undefined;
+        let controller: AbortController | undefined;
+        cancelHealth = () => {
+          clearTimeout(healthTimer);
+          controller?.abort();
+        };
+        const probe = async () => {
+          const health = options.health;
+          if (
+            !health ||
+            stopping ||
+            state.state !== "ready" ||
+            state.runner !== runner
+          )
+            return;
+          controller = new AbortController();
+          const signal = controller.signal;
+          let deadline: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              health.probe(signal),
+              new Promise((_, reject) => {
+                signal.addEventListener(
+                  "abort",
+                  () => reject(new Error("Runner health deadline exceeded")),
+                  { once: true }
+                );
+                deadline = setTimeout(
+                  () => controller?.abort(),
+                  health.timeoutMs ?? 5000
+                );
+              }),
+            ]);
+            misses = 0;
+          } catch {
+            if (++misses >= (health.misses ?? 3) && !stopping) {
+              unhealthy = true;
+              // Close only the owned runner, leaving detached session hosts for replay.
+              void runner.close(0);
+              return;
+            }
+          } finally {
+            clearTimeout(deadline);
+          }
+          if (!stopping)
+            healthTimer = setTimeout(
+              () => void probe(),
+              health.intervalMs ?? 30_000
+            );
+        };
+        if (options.health)
+          healthTimer = setTimeout(
+            () => void probe(),
+            options.health.intervalMs ?? 30_000
+          );
         void runner.exited.then(({ code, signal }) => {
           if (stopping) return;
-          if (Date.now() - readyAt >= stableMs) delayMs = initialMs;
+          cancelHealth();
+          if (!unhealthy && Date.now() - readyAt >= stableMs)
+            delayMs = initialMs;
           retry(
             new Error(
               `Runner exited (${signal ?? `code ${code}`}) after it was ready`
@@ -403,6 +469,7 @@ export function superviseRunner(options: SupervisorOptions): RunnerSupervisor {
     },
     async stop(graceMs = 5_000) {
       stopping = true;
+      cancelHealth();
       if (timer) clearTimeout(timer);
       await launching?.catch(() => {});
       if (state.state === "ready") await state.runner.close(graceMs);

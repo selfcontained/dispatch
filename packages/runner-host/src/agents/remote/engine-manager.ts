@@ -1,3 +1,4 @@
+import { mutationOutcome } from "@dispatch/runner-protocol/contract";
 import type {
   AgentModelOption,
   RunnerUsage,
@@ -663,12 +664,45 @@ export class EngineManager {
           );
           this.track(scope, login as EngineLogin);
           break;
-        case "login_submit":
-          login = await engines.call("engine.login.submit", {
+        case "login_submit": {
+          const request = {
             loginId: operation.loginId,
             code: operation.code,
-          });
+            requestId: randomUUID(),
+          };
+          const outcome = await mutationOutcome(
+            engines.call("engine.login.submit", request),
+            (signal) => engines.call("engine.login.submit", request, { signal })
+          );
+          if (outcome.outcome === "confirmed") login = outcome.value;
+          else {
+            const uncertain = {
+              ok: false as const,
+              error:
+                "Code submission outcome is unknown. Refresh sign-in status before submitting another code or restart sign-in.",
+              failure: {
+                code: "unknown_outcome" as const,
+                message: "Code submission could not be confirmed.",
+                details: { loginId: operation.loginId },
+              },
+            };
+            try {
+              const observed = await engines.call("engine.login.status", {
+                loginId: operation.loginId,
+              });
+              if (
+                observed.status === "starting" ||
+                observed.status === "waiting"
+              )
+                return uncertain;
+              login = observed;
+            } catch {
+              return uncertain;
+            }
+            // Never resubmit a potentially consumed one-time code.
+          }
           break;
+        }
         case "login_status":
           login = await engines.call("engine.login.status", {
             loginId: operation.loginId,

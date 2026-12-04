@@ -310,6 +310,10 @@ export function startLocalRunnerProcess(options: {
       },
     },
     frozen: () => fence.wanted,
+    health: {
+      probe: (signal) =>
+        runner.call("runner.health", {}, { wait: false, signal }),
+    },
     onStderr: (line) => log.info({ localRunner: line }, "Local runner output"),
     onState(state) {
       fence.ready(state.state === "ready" ? state.runner : null);

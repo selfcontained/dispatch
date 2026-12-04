@@ -39,12 +39,18 @@ describe("operation table (E4)", () => {
     // An open operation has a channel and a call has none.
     expect(spec.kind === "open").toBe(spec.channel !== undefined);
     // Keyed and state retries name fields the request has.
-    const fields = Object.keys(
-      (spec.request.shape as { object?: object }).object ?? {}
-    );
-    if (spec.retry.kind === "key")
-      for (const field of spec.retry.key) expect(fields).toContain(field);
-    if (spec.retry.kind === "state") expect(fields).toContain(spec.retry.field);
+    const shape = spec.request.shape as {
+      object?: object;
+      union?: { object?: object }[];
+    };
+    const alternatives = shape.union ?? [shape];
+    for (const alternative of alternatives) {
+      const fields = Object.keys(alternative.object ?? {});
+      if (spec.retry.kind === "key")
+        for (const field of spec.retry.key) expect(fields).toContain(field);
+      if (spec.retry.kind === "state")
+        expect(fields).toContain(spec.retry.field);
+    }
   });
 
   it("carries the engine's full effort description without truncation", () => {

@@ -55,6 +55,7 @@ async function open() {
     "terminal.open",
     {
       target: { session: "agt_one" },
+      requestId: expect.any(String),
       cols: 80,
       rows: 24,
     },

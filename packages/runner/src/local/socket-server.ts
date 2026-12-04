@@ -1,3 +1,7 @@
+import {
+  retainMutationHandlers,
+  type RetainedRequests,
+} from "./request-results.js";
 import { isCheckoutReadName } from "@dispatch/runner-protocol";
 import { chmodSync, createReadStream, rmSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -90,14 +94,21 @@ export async function serveSocket(
   path: string,
   nonce: string,
   handlers: CallHandlers | Handlers,
-  fence?: WriteFence
+  fence?: WriteFence,
+  receipts?: RetainedRequests
 ): Promise<{ close(): void }> {
   rmSync(path, { force: true }); // Safe: the state lock is held.
   const connections = new Set<Socket>();
   const server: Server = createServer((socket) => {
     connections.add(socket);
     socket.on("close", () => connections.delete(socket));
-    serveOperationSocket(socket, { kind: "local", nonce }, handlers, fence);
+    serveOperationSocket(
+      socket,
+      { kind: "local", nonce },
+      handlers,
+      fence,
+      receipts
+    );
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -118,10 +129,14 @@ export function serveOperationSocket(
   socket: Duplex,
   endpoint: { kind: "local"; nonce: string } | { kind: "enrolled" },
   handlers: CallHandlers | Handlers,
-  fence?: Pick<WriteFence, "enter"> & { message?: string }
+  fence?: Pick<WriteFence, "enter"> & { message?: string },
+  receipts?: RetainedRequests
 ) {
-  const { calls, opens = {} } =
+  const families =
     "calls" in handlers ? (handlers as Handlers) : { calls: handlers };
+  const { calls, opens = {} } = receipts
+    ? retainMutationHandlers(receipts, families)
+    : families;
   socket.on("error", () => socket.destroy());
   let trusted = endpoint.kind === "enrolled";
   const send = frameWriter<

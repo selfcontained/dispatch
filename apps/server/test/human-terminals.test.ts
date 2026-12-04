@@ -410,6 +410,7 @@ describe("terminal browser security", () => {
         "terminal.open",
         {
           target: { session: sessionFromWire("agent") },
+          requestId: expect.any(String),
           cols: 80,
           rows: 24,
         },

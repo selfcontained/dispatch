@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+export { CommandOutput } from "./command-output.js";
 /*
  * The local socket: an app's connection to the runner child it started. One
  * JSON value per line.
@@ -44,6 +46,7 @@ import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
   operations,
+  retainsRequestId,
   empty,
   runnerError,
   RunnerCallError,
@@ -625,6 +628,11 @@ export class LocalSocketConnection {
     } = {}
   ): Promise<Res<K>> {
     const spec = operations[op] as OperationSpec;
+    if (retainsRequestId(spec))
+      input = {
+        ...input,
+        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
+      } as Req<K>;
     if (op === "checkout.exec") {
       return this.exec(
         input as Req<"checkout.exec">,
@@ -855,6 +863,11 @@ export class LocalSocketConnection {
     opts: { signal?: AbortSignal; timeoutMs?: number } = {}
   ): Promise<{ info: Res<K>; channel: Duplex }> {
     const spec = operations[op] as OperationSpec;
+    if (retainsRequestId(spec))
+      input = {
+        ...input,
+        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
+      } as Req<K>;
     const toRunner = new PassThrough();
     const fromRunner = new PassThrough();
     let ids: ReturnType<typeof channelStreams> | undefined;

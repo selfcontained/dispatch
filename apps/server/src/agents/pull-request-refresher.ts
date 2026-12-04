@@ -11,6 +11,10 @@ export type CommitPullRequestNotice = <T>(
 
 type Options = {
   pool: Pool;
+  observations?: {
+    get(runnerId: string): Record<string, AgentPullRequest> | undefined;
+    set(runnerId: string, values: Record<string, AgentPullRequest>): void;
+  };
   listAgents: () => Promise<{ id: string; runnerId: string | null }[]>;
   publish: PublishUiEvent;
   /** The tracking agent's runner reads the PR; `runnerId` is null for the local runner. */
@@ -132,7 +136,8 @@ export class PullRequestRefresher {
   }
   private readonly runnerRevision = new Map<string, number>();
   /** A changed connection or GitHub account cannot reuse the previous peer's observations. */
-  invalidateRunner(runnerId: string) {
+  invalidateRunner(runnerId: string, accountChanged = true) {
+    if (accountChanged) this.options.observations?.set(runnerId, {});
     const owners = [...this.placements].filter(([, id]) => id === runnerId);
     if (!owners.length) return;
     this.runnerRevision.set(
@@ -142,9 +147,18 @@ export class PullRequestRefresher {
     for (const [id] of owners) {
       const current = this.get(id);
       if (!current.length) continue;
-      const pending = current.map(({ url }) => {
-        this.urls.delete(this.trackingKey(id, url));
-        return { url, title: url, status: "Pending" as const };
+      const pending = current.map((pr) => {
+        const key = this.trackingKey(id, pr.url);
+        if (!accountChanged) {
+          const entry = this.urls.get(key);
+          if (entry) {
+            entry.due = 0;
+            entry.value = { ...entry.value, stale: true };
+          }
+          return { ...pr, stale: true };
+        }
+        this.urls.delete(key);
+        return { url: pr.url, title: pr.url, status: "Pending" as const };
       });
       this.snapshots.set(id, pending);
       this.options.publish({
@@ -352,6 +366,20 @@ export class PullRequestRefresher {
         agents.set(row.author_agent_id, own);
       }
     if (this.stopped) return;
+    for (const [key, link] of links) {
+      if (this.urls.has(key)) continue;
+      const saved = this.options.observations?.get(link.runnerId ?? "")?.[
+        link.url
+      ];
+      if (saved)
+        this.urls.set(key, {
+          value: { ...saved, stale: true },
+          lifecycle: saved,
+          checks: saved,
+          due: 0,
+          failures: 0,
+        });
+    }
     const publishSnapshots = () => {
       if (this.stopped) return;
       for (const id of new Set([...ids, ...this.snapshots.keys()])) {
@@ -508,24 +536,20 @@ export class PullRequestRefresher {
           // CI-only errors must not delay healthy lifecycle reads/notices.
           const unavailable = value.status === "Unavailable";
           if (unavailable && previous?.lifecycle) {
+            value = { ...previous.lifecycle, stale: true };
+          }
+          if (!unavailable && value.status !== "Pending") {
             value = {
-              ...previous.lifecycle,
-              mergeRisk: value.mergeRisk,
-              ci: {
-                checkedAt: new Date().toISOString(),
-                headSha: "",
-                availability: "unavailable",
-                summary: {
-                  status: "none",
-                  total: 0,
-                  passed: 0,
-                  failed: 0,
-                  pending: 0,
-                  skipped: 0,
-                },
-                checks: [],
-              },
+              ...value,
+              observedAt: new Date().toISOString(),
+              stale: false,
             };
+            const store = this.options.observations;
+            if (store)
+              store.set(runnerId ?? "", {
+                ...store.get(runnerId ?? ""),
+                [url]: value,
+              });
           }
           const failures = unavailable ? (previous?.failures ?? 0) + 1 : 0;
           const delay =

@@ -1,3 +1,4 @@
+import { RetainedRequests } from "./request-results.js";
 import { BUNDLED_ADAPTERS } from "../session-events/adapters.generated.js";
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { createHash } from "node:crypto";
@@ -319,7 +320,8 @@ export async function runLocalRunner(
         ...terminalOpens(store!, extra?.opens?.["terminal.open"]),
       },
     },
-    fence
+    fence,
+    new RetainedRequests(root, { write: () => fence!.enter("request.result") })
   );
 
   const shutdown = async () => {

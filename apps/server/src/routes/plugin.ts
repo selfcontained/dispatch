@@ -1,3 +1,7 @@
+import {
+  mutationOutcome,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 import type { Req, Res } from "@dispatch/runner-protocol/contract";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -90,7 +94,8 @@ export function runnerPluginChecker(
   engines: {
     call<K extends "engine.plugin.status" | "engine.plugin.apply">(
       op: K,
-      request: Req<K>
+      request: Req<K>,
+      opts?: { signal?: AbortSignal }
     ): Promise<Res<K>>;
   },
   plugin = PLUGIN_ID
@@ -116,12 +121,19 @@ export function runnerPluginChecker(
     engine: "claude" | "codex" | "antigravity",
     action: "install" | "update"
   ) => {
-    const result = await engines.call("engine.plugin.apply", {
-      engine,
-      plugin,
-      action,
-      requestId: randomUUID(),
-    });
+    const request = { engine, plugin, action, requestId: randomUUID() };
+    const outcome = await mutationOutcome(
+      engines.call("engine.plugin.apply", request),
+      (signal) => engines.call("engine.plugin.apply", request, { signal })
+    );
+    if (outcome.outcome === "unknown_outcome")
+      throw new RunnerCallError({
+        code: "unknown_outcome",
+        message:
+          "Plugin operation outcome is unknown. Its retained result could not be read back.",
+        details: { requestId: request.requestId },
+      });
+    const result = outcome.value;
     if (
       result.ranCommands === undefined ||
       result.error === undefined ||

@@ -14,7 +14,11 @@ import {
   type ReadTarget,
 } from "@dispatch/runner-protocol/contract";
 import { Duplex } from "node:stream";
-import type { CallHandlers, OpenHandlers } from "../handlers.js";
+import type {
+  CallHandlers,
+  OpenHandlers,
+  ConnectionContext,
+} from "../handlers.js";
 import type { BindingStore, StoredBinding } from "../local/bindings.js";
 import {
   EXEC_OPS,
@@ -235,8 +239,11 @@ export function checkoutHandlers(
     ...EXEC_OPS,
     ...WRITE_OPS,
   ]) {
-    const run = async (input: { target: Target | ReadTarget }) => {
-      const { target, ...request } = input;
+    const run = async (
+      input: { target: Target | ReadTarget; requestId?: string },
+      context: Pick<ConnectionContext, "signal"> = {}
+    ) => {
+      const { target, requestId: _requestId, ...request } = input;
       // A write lands only in a checkout this runner's own binding names.
       if (
         (WRITE_OPS as readonly string[]).includes(op) &&
@@ -272,7 +279,7 @@ export function checkoutHandlers(
                 request,
                 ...(repository === undefined ? {} : { repository }),
               }) as never,
-          {}
+          { signal: context.signal }
         );
       } catch (error) {
         if (error instanceof RunnerCallError) throw error;

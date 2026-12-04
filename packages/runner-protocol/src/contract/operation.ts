@@ -5,7 +5,8 @@ import type { Schema } from "./schema.js";
 export type Retry =
   /** Safe to repeat. */
   | { kind: "repeat-safe" }
-  /** A repeat with the same key returns the first result; a different request under it is `conflict`. */
+  /** A repeat with the same key returns the first result; a different request under it is `conflict`.
+   * requestId-only keys use dispatcher retention; other keys keep native durable recovery. */
   | { kind: "key"; key: readonly string[] }
   /** Safe to repeat; rejected with `stale` if the named field no longer matches. */
   | { kind: "state"; field: string }
@@ -45,5 +46,18 @@ export interface OperationSpec<Req = unknown, Res = unknown> {
 /** Keeps each entry's literal kind, schemas and optional parts in its type. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function op<const S extends OperationSpec<any, any>>(spec: S): S {
-  return spec;
+  // A keyed dispatcher may reject changed input or refuse a full retention store.
+  const errors: readonly DeclarableError[] = retainsRequestId(spec)
+    ? [...new Set<DeclarableError>([...spec.errors, "conflict", "busy"])]
+    : spec.errors;
+  return { ...spec, errors };
+}
+
+/** The request-ID cache boundary is declared by the contract, never an operation allowlist. */
+export function retainsRequestId(spec: OperationSpec | undefined): boolean {
+  return (
+    spec?.retry.kind === "key" &&
+    spec.retry.key.length === 1 &&
+    spec.retry.key[0] === "requestId"
+  );
 }

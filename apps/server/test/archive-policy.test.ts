@@ -79,6 +79,7 @@ function fixtureRunner(
     observeError?: string;
     releaseError?: string;
     retireError?: string;
+    retireHung?: boolean;
     ready?: boolean;
     coOwner?: boolean;
     stopped?: boolean;
@@ -109,6 +110,7 @@ function fixtureRunner(
       };
     }
     if (op === "session.retire") {
+      if (options.retireHung) return new Promise(() => {});
       if (options.retireError)
         throw new RunnerCallError({
           code: options.retireError as never,
@@ -292,6 +294,27 @@ describe.each(["local", "runner"] as const)(
         expect(f.calls.at(-1)?.input.checkoutPending).toBe(true);
       }
     );
+    it("bounds a hung host retirement and retains delivery state for retry", async () => {
+      const f = fixtureRunner(kind, { retireHung: true });
+      vi.useFakeTimers();
+      try {
+        let result: boolean | undefined;
+        const flight = f.run("force").then((value) => {
+          result = value;
+        });
+        await vi.waitFor(() =>
+          expect(f.calls.some((call) => call.op === "session.retire")).toBe(
+            true
+          )
+        );
+        await vi.advanceTimersByTimeAsync(60_001);
+        expect(result).toBe(true);
+        await flight;
+        expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
     it("retries host retirement even after checkout release has completed", async () => {
       const f = fixtureRunner(kind, { retireError: "unavailable" });
       expect(await f.run("force")).toBe(true);

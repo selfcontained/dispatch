@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lifecycleCarrier } from "./lifecycle.js";
 import { createHostSessionClient } from "./session-client.js";
 import { runnerIdentities } from "./identity.js";
@@ -21,6 +22,8 @@ import {
   parseRunnerHealth,
 } from "@dispatch/runner-protocol";
 import {
+  mutationOutcome,
+  RunnerCallError,
   runnerIdFromWire,
   placementOf,
   sessionFromWire,
@@ -325,7 +328,8 @@ export function runnerDirectory(
               ...entry,
               ...reported,
               status:
-                runner.connection.state === "ready"
+                runner.connection.state === "ready" &&
+                healthReportFresh(reported)
                   ? ("online" as const)
                   : ("offline" as const),
             };
@@ -370,7 +374,8 @@ export function runnerDirectory(
             ...entry,
             ...healthCache.get(entry.id),
             status:
-              runner.connection.state === "ready"
+              runner.connection.state === "ready" &&
+              healthReportFresh(healthCache.get(entry.id))
                 ? ("online" as const)
                 : ("offline" as const),
           };
@@ -473,15 +478,27 @@ export function terminalBackendFor(
   runners: CheckoutCommandRunners,
   agent: CheckoutSession
 ) {
-  return typedTerminal(() =>
-    runnerDirectory(runners, agent)
-      .for(agent.placement)
-      .open("terminal.open", {
-        target: { session: sessionFromWire(agent.id) },
-        cols: 80,
-        rows: 24,
-      })
-  );
+  return typedTerminal(async () => {
+    const runner = runnerDirectory(runners, agent).for(agent.placement);
+    const request = {
+      target: { session: sessionFromWire(agent.id) },
+      cols: 80,
+      rows: 24,
+      requestId: randomUUID(),
+    };
+    const outcome = await mutationOutcome(
+      runner.open("terminal.open", request),
+      (signal) => runner.open("terminal.open", request, { signal })
+    );
+    if (outcome.outcome === "unknown_outcome") {
+      throw new RunnerCallError({
+        code: "unavailable",
+        message:
+          "Terminal connection was lost while opening. Retry to open a new terminal.",
+      });
+    }
+    return outcome.value;
+  });
 }
 
 /** Default selection is directory policy; routes receive only an ordinary engine address. */
@@ -506,4 +523,12 @@ export function supportsDirectory(
     runnerDirectory(runners).for(placement).describe().capabilities.sources
       ?.directory === true
   );
+}
+
+/** A live socket alone does not establish runner liveness, on either carrier. */
+export function healthReportFresh(
+  report: RunnerHealthReport | undefined,
+  now = Date.now()
+): boolean {
+  return !!report && now - Date.parse(report.healthReceivedAt) < 90_000;
 }
