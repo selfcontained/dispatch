@@ -4,19 +4,16 @@ import {
   useNow,
 } from "@/components/runner-engines/provider-usage";
 export { UseResetButton } from "@/components/runner-engines/provider-usage";
-import { AgentRunnerLink } from "../agent-runner-link";
 import { useDefaultEngineScope } from "@/hooks/use-default-engine-scope";
 import type {
-  AgentConfigOption,
   AgentUsageResponse,
   ProviderPlan,
   EngineScope,
 } from "@dispatch/shared";
-import { ChevronDown, Gauge, Layers, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Gauge } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useDashboardContext } from "@/components/app/dashboard-context";
-import { EffortPicker } from "@/components/app/effort-picker";
 import { type Agent } from "@/components/app/types";
 import type { AgentType } from "@/lib/agent-types";
 import { Button } from "@/components/ui/button";
@@ -26,32 +23,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  agentModelLabel,
-  useAgentModelCatalogData,
-} from "@/hooks/use-agent-model-catalog";
-import {
-  useAgentConfig,
-  useAgentUsage,
-  useSetAgentConfig,
-} from "@/hooks/use-agent-usage";
+import { useAgentUsage } from "@/hooks/use-agent-usage";
+import { QUIET, RunnerStatus } from "./composer-agent-controls";
 import { useScopedProviderUsage } from "@/hooks/use-runner-engines";
 import { cn } from "@/lib/utils";
 
 import {
-  choiceName,
   contextRemainingPercent,
   hasExpiringResets,
-  pickableOptions,
 } from "./composer-meta-format";
 
 /**
@@ -90,7 +69,10 @@ export function ComposerMeta({
   liveUsage,
   turnKey,
   enabledAgentTypes,
+  modelControl,
 }: {
+  /** Model and effort as the row's left anchor, when they live here. */
+  modelControl?: ReactNode;
   agentId: string | null;
   agent: Agent | null;
   active: boolean;
@@ -123,205 +105,47 @@ export function ComposerMeta({
   return (
     <div
       className={cn(
-        "composer-meta min-w-0 items-center gap-3",
+        "composer-meta flex min-w-0 items-center gap-2",
         agentId && agent && "composer-meta-with-agent"
       )}
       data-testid="composer-meta"
     >
       {agentId && agent ? (
         <>
-          <ModelChip agentId={agentId} agent={agent} active={active} />
-          <span className="flex h-7 w-28 items-center justify-end">
-            <AgentRunnerLink agent={agent} chip />
-          </span>
-          <div className="flex shrink-0 items-center gap-1">
+          {modelControl ? (
+            <div className="flex min-w-0 shrink items-center">
+              {modelControl}
+            </div>
+          ) : null}
+          <div
+            className={cn(
+              "composer-usage-controls flex shrink-0 items-center gap-2",
+              // With the model on the left, status gathers on the right.
+              modelControl && "ml-auto"
+            )}
+          >
             <SessionUsageChip agent={agent} usage={usage} />
             <PlansChip
               visibleEngines={visibleEngines}
               requestedScope={agent.engineScope}
             />
           </div>
+          {/* Pinned to the far right, so it never moves; with one runner
+              there is nothing here and nothing else moves either. */}
+          <span
+            className={cn(
+              "composer-runner-slot flex min-w-6 items-center justify-end",
+              !modelControl && "ml-auto"
+            )}
+          >
+            <RunnerStatus agent={agent} />
+          </span>
         </>
       ) : (
-        <div className="col-start-2 flex shrink-0 items-center gap-1">
+        <div className="composer-usage-controls flex shrink-0 items-center gap-2">
           <PlansChip visibleEngines={visibleEngines} />
         </div>
       )}
-    </div>
-  );
-}
-
-function ModelChip({
-  agentId,
-  agent,
-  active,
-}: {
-  agentId: string;
-  agent: Agent;
-  active: boolean;
-}): JSX.Element {
-  const catalog = useAgentModelCatalogData();
-  const config = useAgentConfig(agentId, active);
-  const setConfig = useSetAgentConfig(agentId);
-  const setEffort = useSetAgentConfig(agentId);
-  const [open, setOpen] = useState(false);
-  const options = useMemo(
-    () => pickableOptions(config.data?.options ?? []),
-    [config.data]
-  );
-  const running = config.data?.running ?? false;
-  const [model, effort] = [
-    options.find((o) => o.category === "model" || o.id === "model"),
-    options.find((o) => o.category !== "model" && o.id !== "model"),
-  ];
-  const label =
-    choiceName(model) ??
-    (agent.model
-      ? agentModelLabel(catalog, agent.type, agent.model)
-      : "Default model");
-  const disabled = !running || !model;
-
-  return (
-    <div className="flex min-w-0 items-center gap-1">
-      <Popover
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setConfig.reset();
-        }}
-      >
-        <PopoverTrigger asChild>
-          <Hint
-            label={
-              running
-                ? "Change the model"
-                : "Start the agent to change its model"
-            }
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="min-w-0 max-w-full justify-self-start disabled:pointer-events-auto"
-              disabled={disabled}
-              data-testid="composer-model-chip"
-            >
-              <Sparkles aria-hidden="true" />
-              <span className="truncate">{label}</span>
-              {disabled ? null : <ChevronDown aria-hidden="true" />}
-            </Button>
-          </Hint>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          side="top"
-          className="w-72 space-y-3 p-3"
-          data-testid="composer-model-picker"
-        >
-          {(model ? [model] : []).map((option) => (
-            <ConfigSelect
-              key={option.id}
-              option={option}
-              disabled={setConfig.isPending}
-              onChange={(value) =>
-                setConfig.mutate({ configId: option.id, value })
-              }
-            />
-          ))}
-          <p className="text-label-sm text-muted-foreground">
-            {setConfig.isPending
-              ? "Applying…"
-              : "Applies from the next turn of this session."}
-          </p>
-          {setConfig.error ? (
-            <p role="alert" className="text-label-sm text-danger">
-              {setConfig.error.message}
-            </p>
-          ) : null}
-        </PopoverContent>
-      </Popover>
-      {effort ? (
-        <EffortPicker
-          id="composer-effort-chip"
-          onOpenChange={(open) => {
-            if (!open) setEffort.reset();
-          }}
-          compact
-          value={effort.currentValue}
-          choices={effort.choices}
-          allowDefault={effort.choices.some(
-            (choice) => choice.value === "default"
-          )}
-          disabled={!running}
-          pending={setEffort.isPending}
-          error={setEffort.error?.message}
-          description="Applies from the next turn of this session."
-          onChange={(value) =>
-            setEffort.mutateAsync({
-              configId: effort.id,
-              value: value ?? "default",
-            })
-          }
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ConfigSelect({
-  option,
-  disabled,
-  onChange,
-}: {
-  option: AgentConfigOption;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}): JSX.Element {
-  const groups = useMemo(() => {
-    const byGroup = new Map<string, AgentConfigOption["choices"]>();
-    for (const choice of option.choices) {
-      const key = choice.group ?? "";
-      byGroup.set(key, [...(byGroup.get(key) ?? []), choice]);
-    }
-    return [...byGroup.entries()];
-  }, [option.choices]);
-  const id = `composer-config-${option.id}`;
-  return (
-    <div className="space-y-1">
-      <label htmlFor={id} className="text-label-sm text-muted-foreground">
-        {option.name}
-      </label>
-      <Select
-        value={option.currentValue}
-        onValueChange={(value) => {
-          if (value !== option.currentValue) onChange(value);
-        }}
-        disabled={disabled}
-      >
-        <SelectTrigger
-          id={id}
-          className="h-8 text-body-sm pointer-coarse:min-h-11"
-          data-testid={`composer-config-${option.id}`}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {groups.map(([group, choices]) => (
-            <SelectGroup key={group || "_"}>
-              {group ? <SelectLabel>{group}</SelectLabel> : null}
-              {choices.map((choice) => (
-                <SelectItem
-                  key={choice.value}
-                  value={choice.value}
-                  className="text-body-sm pointer-coarse:min-h-11"
-                >
-                  {choice.name}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          ))}
-        </SelectContent>
-      </Select>
     </div>
   );
 }
@@ -343,8 +167,13 @@ function SessionUsageChip({
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const percent = contextRemainingPercent(usage);
+  // One shape in every state: before the engine reports its window the value
+  // is a placeholder; token counts are in the panel.
+  const value = percent === null ? "–%" : `${percent}%`;
   const usageLabel =
-    percent === null ? "Session usage" : `Context: ${percent}% left`;
+    percent === null
+      ? "Context: not reported yet"
+      : `Context: ${percent}% left`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -352,18 +181,13 @@ function SessionUsageChip({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="shrink-0 tabular-nums"
+            size="pill"
+            className={cn(QUIET, "shrink-0 tabular-nums")}
             aria-label={usageLabel}
             data-testid="composer-usage-chip"
           >
-            <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="composer-usage-full">
-              {percent === null ? "Session" : `${percent}% left · context`}
-            </span>
-            <span className="composer-usage-short hidden">
-              {percent === null ? "Session" : `${percent}% left`}
-            </span>
+            <ContextMeter percent={percent} />
+            <span className="min-w-[4ch] text-left">{value}</span>
           </Button>
         </Hint>
       </PopoverTrigger>
@@ -403,8 +227,8 @@ function PlansChip({
         plan.engine === "codex" && hasExpiringResets(plan.limitResets, now)
     );
   const chipLabel = expiring
-    ? "Plans · Codex reset credit expires within seven days"
-    : "Plan limits";
+    ? "Usage · Codex reset credit expires within seven days"
+    : "Usage";
   return (
     <Popover
       open={open}
@@ -419,13 +243,13 @@ function PlansChip({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="shrink-0 tabular-nums"
+            size="pill"
+            className={cn(QUIET, "shrink-0")}
             aria-label={chipLabel}
             data-testid="composer-plans-chip"
           >
             <span className="relative inline-flex shrink-0">
-              <Gauge className="h-3 w-3" aria-hidden="true" />
+              <Gauge className="size-icon-sm" aria-hidden="true" />
               {expiring ? (
                 <span
                   className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-primary ring-2 ring-background"
@@ -434,7 +258,7 @@ function PlansChip({
                 />
               ) : null}
             </span>
-            <span>Plans</span>
+            <span>Usage</span>
           </Button>
         </Hint>
       </PopoverTrigger>
@@ -448,6 +272,7 @@ function PlansChip({
         data-testid="composer-plans-panel"
       >
         <PlanLimits
+          title="Usage"
           enabled={open}
           plans={plans}
           now={now}
@@ -457,5 +282,44 @@ function PlansChip({
         />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * How much context is left, as a ring that is full when the window is empty.
+ * Unreported, the track shows alone.
+ */
+function ContextMeter({ percent }: { percent: number | null }): JSX.Element {
+  const left = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  const r = 5;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      className="size-3.5 shrink-0 -rotate-90"
+    >
+      <circle
+        cx="7"
+        cy="7"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.25"
+        strokeWidth="2"
+      />
+      {left > 0 ? (
+        <circle
+          cx="7"
+          cy="7"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={`${(left / 100) * c} ${c}`}
+        />
+      ) : null}
+    </svg>
   );
 }

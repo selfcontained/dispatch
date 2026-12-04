@@ -464,32 +464,22 @@ describe("ChatComposer @mentions", () => {
     });
   };
 
-  it("shows numbered recipient icons below the input, updating mentions and restoring defaults", () => {
+  it("announces the recipients, following mentions and restoring defaults", () => {
     const { input } = renderComposer({
       mentionables,
       // Defaults can come from the server without seat metadata.
       defaultRecipients: [{ id: "agt_1", name: "orchestrator" }],
     });
-    const recipientIds = () =>
-      screen
-        .getAllByTestId("chat-composer-recipient")
-        .map((badge) => badge.getAttribute("data-agent-id"));
-    expect(
-      input.compareDocumentPosition(
-        screen.getByTestId("chat-composer-routing")
-      ) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(recipientIds()).toEqual(["agt_1"]);
-    expect(screen.getByLabelText("orchestrator, agent 1")).toBeTruthy();
+    const routing = screen.getByTestId("chat-composer-routing");
+    // No visible To: row; a live region still says who the message goes to.
+    expect(routing.className).toContain("sr-only");
+    expect(routing.getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryByTestId("chat-composer-recipient")).toBeNull();
+    expect(routing.textContent).toBe("To: orchestrator");
     type(input, "@reviewer @builder @reviewer check this");
-    expect(recipientIds()).toEqual(["agt_2", "agt_3"]);
-    expect(screen.getByLabelText("reviewer, agent 2")).toBeTruthy();
-    expect(screen.getByLabelText("builder, agent 3")).toBeTruthy();
-    expect(
-      screen.getByTestId("chat-composer-routing").textContent
-    ).not.toContain("In:");
+    expect(routing.textContent).toBe("To: reviewer, builder");
     type(input, "plain message");
-    expect(recipientIds()).toEqual(["agt_1"]);
+    expect(routing.textContent).toBe("To: orchestrator");
   });
 
   it("opens the picker on @, filters as you type, and Enter inserts the name instead of sending", async () => {
@@ -564,70 +554,13 @@ describe("ChatComposer toolbar pickers", () => {
     expect(input.value).toBe("@rev");
   });
 
-  it("opens commands at the start and preserves an existing draft when selected", async () => {
-    const { input, onSend } = renderComposer({ slashCommands });
-    fireEvent.change(input, { target: { value: "check the composer" } });
-    fireEvent.click(screen.getByTestId("chat-composer-command-button"));
-    await waitFor(() => expect(input.selectionStart).toBe(1));
-    expect(input.value).toBe("/ check the composer");
-    expect(screen.getAllByTestId("slash-option")).toHaveLength(2);
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(input.value).toBe("/review check the composer"));
-    expect(onSend).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(input);
-  });
-
-  it("preserves the draft when a toolbar command is handled locally", async () => {
-    const onDispatchCommand = vi.fn(() => true);
-    const { input } = renderComposer({ slashCommands, onDispatchCommand });
-    fireEvent.change(input, { target: { value: "keep these notes" } });
-    fireEvent.click(screen.getByTestId("chat-composer-command-button"));
-    await waitFor(() => expect(input.selectionStart).toBe(1));
-    fireEvent.keyDown(input, { key: "ArrowDown" });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(onDispatchCommand).toHaveBeenCalledWith("model");
-    expect(input.value).toBe("keep these notes");
-    expect(screen.queryByTestId("slash-picker")).toBeNull();
-  });
-
-  it("keeps the slash toolbar disabled with attachments", () => {
-    renderComposer({ slashCommands });
-    fireEvent.change(screen.getByTestId("chat-composer-file-input"), {
-      target: {
-        files: [new File(["notes"], "notes.txt", { type: "text/plain" })],
-      },
-    });
-    const button = screen.getByTestId(
-      "chat-composer-command-button"
-    ) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("aria-description")).toContain(
-      "Remove attachments"
-    );
-  });
-
-  it("reopens a dismissed slash query without adding another prefix", async () => {
+  it("disables the mention picker when there are no agents, with no slash button", () => {
     const { input } = renderComposer({ slashCommands });
-    fireEvent.change(input, {
-      target: { value: "/rev notes", selectionStart: 4 },
-    });
-    fireEvent.keyDown(input, { key: "Escape" });
-    fireEvent.click(screen.getByTestId("chat-composer-command-button"));
-    await waitFor(() => expect(input.selectionStart).toBe(4));
-    expect(screen.getByTestId("slash-picker")).toBeTruthy();
-    expect(input.value).toBe("/rev notes");
-  });
-
-  it("disables pickers when there are no agents or commands", () => {
-    const { input } = renderComposer();
     expect(
       (screen.getByTestId("chat-composer-mention-button") as HTMLButtonElement)
         .disabled
     ).toBe(true);
-    expect(
-      (screen.getByTestId("chat-composer-command-button") as HTMLButtonElement)
-        .disabled
-    ).toBe(true);
+    expect(screen.queryByTestId("chat-composer-command-button")).toBeNull();
     expect(input.value).toBe("");
   });
 });
@@ -796,114 +729,27 @@ describe("ChatComposer slash commands", () => {
   });
 });
 
-describe("compact conversation timing", () => {
+describe("ChatComposer delivery", () => {
   const recipients = [
     { id: "a", name: "Builder" },
     { id: "b", name: "Reviewer" },
   ];
-  const conversation = { streamId: "root", threadId: null };
-  const agents = [
-    {
-      id: "a",
-      activity: "working",
-      currentTurn: { blockId: "turn-a", streamId: "root", threadId: null },
-      inputState: {
-        active: true,
-        interruptSupported: true,
-        steeringSupported: true,
-        conversation,
-      },
-    },
-    {
-      id: "b",
-      activity: "working",
-      currentTurn: { blockId: "turn-b", streamId: "root", threadId: "review" },
-      inputState: {
-        active: true,
-        interruptSupported: true,
-        steeringSupported: true,
-        conversation: { streamId: "root", threadId: "review" },
-      },
-    },
-  ] as NonNullable<Parameters<typeof ChatComposer>[0]["deliveryAgents"]>;
 
-  it("uses the latest Automatic selection when retrying a failed queued send with Enter", async () => {
-    const onSend = vi
-      .fn<Parameters<typeof ChatComposer>[0]["onSend"]>()
-      .mockRejectedValueOnce(new Error("Try later"))
-      .mockResolvedValue(undefined);
-    const { input } = renderComposer({
-      onSend,
-      canQueue: true,
-      conversation,
-      defaultRecipients: [recipients[0]!],
-      deliveryAgents: agents,
-    });
-    fireEvent.change(input, { target: { value: "follow-up" } });
-    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, shiftKey: true });
-    const error = await screen.findByTestId("chat-composer-error");
-    expect(error.textContent).toContain("press Enter to queue again");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Queued" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Automatic" }));
-    expect(
-      screen.getByRole("button", { name: "Message timing: Now" })
-    ).toBeTruthy();
-    expect(error.textContent).toContain("press Enter to try again");
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSend).toHaveBeenNthCalledWith(1, "follow-up", [], {
-      delivery: "queue",
-    });
-    expect(onSend).toHaveBeenNthCalledWith(2, "follow-up", []);
-    await waitFor(() => expect(input.value).toBe(""));
-  });
-
-  it("selects Interrupt without sending, sends on Enter, and resets on success", async () => {
+  it("sends Automatic delivery with no timing control, even while it can queue", async () => {
     const { input, onSend } = renderComposer({
       canQueue: true,
-      conversation,
       defaultRecipients: recipients,
-      deliveryAgents: agents,
+      mentionables: recipients,
     });
-    fireEvent.change(input, { target: { value: "change direction" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Interrupt current work" })
-    );
-    expect(onSend).not.toHaveBeenCalled();
-    expect(
-      screen
-        .getByRole("button", { name: "Interrupt current work" })
-        .getAttribute("aria-pressed")
-    ).toBe("true");
-    expect(
-      screen.getByRole("button", { name: "Message timing: Interrupt" })
-    ).toBeTruthy();
-    expect(
-      screen.getAllByText("Stop current turn, then respond here.")
-    ).toHaveLength(2);
+    expect(screen.queryByTestId("chat-composer-delivery")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Message timing/ })).toBeNull();
+    fireEvent.change(input, { target: { value: "follow-up" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("change direction", [], {
-      delivery: "interrupt",
-    });
+    expect(onSend).toHaveBeenCalledWith("follow-up", []);
     await waitFor(() => expect(input.value).toBe(""));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    );
-    expect(
-      screen
-        .getByRole("button", { name: "Automatic" })
-        .getAttribute("aria-pressed")
-    ).toBe("true");
-    expect(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    ).toBeTruthy();
   });
 
-  it("keeps Interrupt on failure and retries it with the send button", async () => {
+  it("retries a failed queued send as a queue from the send button too", async () => {
     const onSend = vi
       .fn<Parameters<typeof ChatComposer>[0]["onSend"]>()
       .mockRejectedValueOnce(new Error("Try later"))
@@ -911,196 +757,33 @@ describe("compact conversation timing", () => {
     const { input } = renderComposer({
       onSend,
       canQueue: true,
-      conversation,
       defaultRecipients: [recipients[0]!],
-      deliveryAgents: agents,
     });
-    fireEvent.change(input, { target: { value: "change direction" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Now" })
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Interrupt current work" })
-    );
+    fireEvent.change(input, { target: { value: "later" } });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true, shiftKey: true });
+    expect(
+      (await screen.findByTestId("chat-composer-error")).textContent
+    ).toContain("press Enter to queue again");
+    fireEvent.click(screen.getByTestId("chat-composer-send"));
+    expect(onSend).toHaveBeenNthCalledWith(2, "later", [], {
+      delivery: "queue",
+    });
+    await waitFor(() => expect(input.value).toBe(""));
+  });
+
+  it("words a failed Automatic send's retry as trying again", async () => {
+    const onSend = vi
+      .fn<Parameters<typeof ChatComposer>[0]["onSend"]>()
+      .mockRejectedValueOnce(new Error("Try later"))
+      .mockResolvedValue(undefined);
+    const { input } = renderComposer({ onSend, canQueue: true });
+    fireEvent.change(input, { target: { value: "now" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(
       (await screen.findByTestId("chat-composer-error")).textContent
-    ).toContain("interrupt and retry");
-    expect(input.value).toBe("change direction");
-    fireEvent.click(screen.getByTestId("chat-composer-send"));
-    expect(onSend).toHaveBeenNthCalledWith(2, "change direction", [], {
-      delivery: "interrupt",
-    });
-    await waitFor(() => expect(input.value).toBe(""));
-  });
-
-  it.each(["mentions", "capability", "conversation"] as const)(
-    "blocks selected Interrupt after %s changes, preserving a visible choice",
-    async (change) => {
-      const onSend = vi.fn(async () => undefined);
-      const props: Parameters<typeof ChatComposer>[0] = {
-        agentId: null,
-        onSend,
-        disabledReason: null,
-        canQueue: true,
-        conversation,
-        defaultRecipients: [recipients[0]!],
-        mentionables: recipients,
-        deliveryAgents: agents.map((agent) => ({
-          ...agent,
-          inputState: {
-            ...agent.inputState!,
-            interruptSupported: agent.id === "a",
-          },
-        })),
-      };
-      const { rerender } = render(<ChatComposer {...props} />);
-      const input = screen.getByTestId(
-        "chat-composer-input"
-      ) as HTMLTextAreaElement;
-      fireEvent.change(input, { target: { value: "follow-up" } });
-      fireEvent.click(
-        screen.getByRole("button", { name: "Message timing: Now" })
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Interrupt current work" })
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Message timing: Interrupt" })
-      );
-      if (change === "mentions") {
-        fireEvent.change(input, {
-          target: { value: "@Builder @Reviewer follow-up" },
-        });
-      } else if (change === "capability") {
-        rerender(
-          <ChatComposer
-            {...props}
-            deliveryAgents={agents.map((agent) => ({
-              ...agent,
-              inputState: { ...agent.inputState!, interruptSupported: false },
-            }))}
-          />
-        );
-      } else {
-        rerender(<ChatComposer {...props} conversation={undefined} />);
-      }
-      expect(
-        screen.getByTestId("chat-composer-delivery-blocked").textContent
-      ).toContain("Interrupt is unavailable");
-      expect(
-        screen.getByRole("button", { name: "Message timing: Unavailable" })
-      ).toBeTruthy();
-      const sendButton = screen.getByTestId(
-        "chat-composer-send"
-      ) as HTMLButtonElement;
-      expect(sendButton.disabled).toBe(true);
-      fireEvent.keyDown(input, { key: "Enter" });
-      fireEvent.click(sendButton);
-      expect(onSend).not.toHaveBeenCalled();
-      expect(input.value).toContain("follow-up");
-      fireEvent.click(
-        screen.getByRole("button", { name: "Message timing: Unavailable" })
-      );
-      expect(
-        screen
-          .getByRole("button", { name: "Interrupt current work" })
-          .getAttribute("aria-pressed")
-      ).toBe("true");
-      fireEvent.click(screen.getByRole("button", { name: "Automatic" }));
-      expect(screen.queryByTestId("chat-composer-delivery-blocked")).toBeNull();
-      expect(sendButton.disabled).toBe(false);
-      fireEvent.keyDown(input, { key: "Enter" });
-      expect(onSend).toHaveBeenCalledOnce();
-      await waitFor(() => expect(input.value).toBe(""));
-    }
-  );
-
-  it("disables Interrupt if any busy recipient has an older host", () => {
-    renderComposer({
-      canQueue: true,
-      conversation,
-      defaultRecipients: recipients,
-      deliveryAgents: agents.map((agent) => ({
-        ...agent,
-        inputState: {
-          ...agent.inputState!,
-          interruptSupported: agent.id === "a",
-        },
-      })),
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    );
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Interrupt current work",
-        }) as HTMLButtonElement
-      ).disabled
-    ).toBe(true);
-    expect(screen.getByText(/Interrupt is unavailable/)).toBeTruthy();
-  });
-
-  it("hides timing when recipients are idle", () => {
-    renderComposer({
-      canQueue: true,
-      conversation,
-      defaultRecipients: recipients,
-      deliveryAgents: [],
-    });
-    expect(screen.queryByTestId("chat-composer-delivery")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Send options" })).toBeNull();
-  });
-
-  it("shows Mixed beside recipients, with reasons only in the click popover", async () => {
-    const { input, onSend } = renderComposer({
-      canQueue: true,
-      conversation,
-      defaultRecipients: recipients,
-      deliveryAgents: agents,
-    });
-    expect(
-      screen
-        .getByTestId("chat-composer-routing")
-        .contains(screen.getByRole("button", { name: "Message timing: Mixed" }))
-    ).toBe(true);
-    expect(screen.queryByText(/Working in another conversation/)).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    );
-    expect(screen.getByText(/Working in another conversation/)).toBeTruthy();
-    expect(screen.getByText("Continues the active conversation.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Queue for next turn" })
-    );
-    expect(
-      screen.getByRole("button", { name: "Message timing: Queued" })
-    ).toBeTruthy();
-    fireEvent.change(input, { target: { value: "follow-up" } });
+    ).toContain("press Enter to try again");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("follow-up", [], { delivery: "queue" });
+    expect(onSend).toHaveBeenNthCalledWith(2, "now", []);
     await waitFor(() => expect(input.value).toBe(""));
-    expect(
-      screen.getByRole("button", { name: "Message timing: Mixed" })
-    ).toBeTruthy();
-  });
-
-  it("updates actual recipients when mentions replace the defaults", () => {
-    const { input } = renderComposer({
-      canQueue: true,
-      conversation,
-      defaultRecipients: [recipients[0]!],
-      mentionables: recipients,
-      deliveryAgents: agents,
-    });
-    expect(
-      screen.getByRole("button", { name: "Message timing: Now" })
-    ).toBeTruthy();
-    fireEvent.change(input, { target: { value: "@Reviewer hello" } });
-    expect(
-      screen.getByRole("button", { name: "Message timing: Queued" })
-    ).toBeTruthy();
   });
 });
