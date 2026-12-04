@@ -112,8 +112,12 @@ CREATE TABLE runner_selection (
 
 CREATE TABLE agents (
  id text PRIMARY KEY, name text, cwd text, status text,
- runner_id text, host_journal_id text, host_seq integer NOT NULL DEFAULT 0,
- host_pending_event jsonb
+ runner_id text DEFAULT 'runner-fixture-built-in', host_journal_id text, host_seq integer NOT NULL DEFAULT 0,
+ host_pending_event jsonb,
+ worktree_path text, worktree_branch text, base_branch text, workspace_path text,
+ launch_cwd text, git_context jsonb, deleted_at timestamptz,
+ runner_cleanup_pending boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(), archive_phase text, archive_cleanup_mode text
 );
 INSERT INTO runner_registrations(id,name,built_in) VALUES('runner-fixture-built-in','Local',true);
 INSERT INTO runner_selection(id,default_runner_id) VALUES(1,'runner-fixture-built-in');

@@ -1,5 +1,6 @@
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { placementForRunner } from "./helpers/runner-host-public.js";
+import { runnerIdToWire } from "@dispatch/runner-protocol/contract";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { placementForRunner } from "../../runner-host/src/runners/placement.js";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
@@ -17,31 +18,35 @@ import {
   it,
   vi,
 } from "vitest";
-import { exchangeCode } from "../../../packages/runner/src/workload/agents/remote/enrollment.js";
+import { exchangeCode } from "../../runner/src/workload/agents/remote/enrollment.js";
 import {
   type RunnerHealth,
   type EnrollmentRequest,
   type EnrollmentReply,
-} from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
-import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
+} from "../../runner/src/workload/agents/remote/protocol.js";
+import { wireFrames } from "../../runner-client/src/v1/node.js";
+import { RunnerRegistry } from "../../runner-host/src/runners/registrations.js";
 import {
   advertisedHost,
   RemoteRunnerService,
-} from "../../../packages/runner-host/src/runners/enrolled/service.js";
+} from "../../runner-host/src/runners/enrolled/service.js";
 import {
   RunnerRequestError,
   RunnerUnavailable,
   RunnerRevoked,
 } from "@dispatch/runner-host";
-import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
+import { generateRunnerKey } from "../../runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,
   issueClient,
   issueServer,
   runnerPublicKey,
-} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
+} from "../../runner-host/src/agents/remote/certificate-authority.js";
+import {
+  initializeHostSchema as runTestMigrations,
+  setupTestDb,
+  teardownTestDb,
+} from "../../runner-host/test/helpers/database.js";
 
 const HOST = "127.0.0.1";
 
@@ -303,13 +308,14 @@ describe("runner enrollment service", () => {
     expect(() =>
       service.fenceUpdate(currentId, attemptId, true, epoch + 1)
     ).toThrow(RunnerUnavailable);
+    const decision = {
+      type: "update_cancel",
+      attemptId,
+      reason: "policy_changed",
+    } as const;
     expect(() =>
       // @ts-expect-error A decision requires a connection epoch.
-      service.sendUpdate(currentId, {
-        type: "update_cancel",
-        attemptId,
-        reason: "policy_changed",
-      })
+      service.sendUpdate(currentId, decision)
     ).toThrow(/epoch is required/);
     expect(() =>
       service.sendUpdate(
@@ -650,7 +656,9 @@ describe("runner enrollment service", () => {
       "Build box"
     );
     expect(
-      service.runnerDescriptions().find((d) => d.runnerId.endsWith(created.id))
+      service
+        .runnerDescriptions()
+        .find((d) => runnerIdToWire(d.runnerId).endsWith(created.id))
         ?.displayName
     ).toBe("Build box");
     await service.revoke(created.id);
@@ -1091,7 +1099,7 @@ it("relays on an anonymous socket with a simulated Bun authorization flag", asyn
     (socket) => {
       // Bun reports an anonymous TLS resumption as authorized without a cert.
       socket.authorized = true;
-      service["accept"](socket, "legacy");
+      service["accept"](socket);
     }
   );
   listener.listen(0, HOST);
@@ -1194,7 +1202,7 @@ describe("runner listener request prefixes", () => {
       (socket) => {
         if (claimAuthorizedWithoutCertificate)
           Object.defineProperty(socket, "authorized", { value: true });
-        service["accept"](socket, "enrolled");
+        service["accept"](socket);
       }
     );
     listener.listen(0, HOST);
@@ -1223,7 +1231,7 @@ describe("runner listener request prefixes", () => {
     const socket = await dial();
     let response = "";
     socket.setEncoding("utf8");
-    socket.on("data", (chunk) => (response += chunk));
+    socket.on("data", (chunk: string | Buffer) => (response += chunk));
     const closed = once(socket, "close");
     try {
       for (const [index, chunk] of chunks.entries()) {
@@ -1251,10 +1259,13 @@ describe("runner listener request prefixes", () => {
       const socket = await dial(resume ? session : undefined);
       try {
         if (resume) expect(socket.isSessionReused()).toBe(true);
-        const attached = vi.spyOn(service as never, "gateFor" as never);
+        const attached = vi.spyOn(
+          service as unknown as { gateFor(...args: unknown[]): unknown },
+          "gateFor"
+        );
         let response = "";
         socket.setEncoding("utf8");
-        socket.on("data", (chunk) => (response += chunk));
+        socket.on("data", (chunk: string | Buffer) => (response += chunk));
         const done = once(socket, "close");
         socket.write(
           JSON.stringify({ id: 1, op: "runner.describe", input: {} }) + "\n"
@@ -1283,7 +1294,7 @@ describe("runner listener request prefixes", () => {
       expect(resumed.isSessionReused()).toBe(true);
       let response = "";
       resumed.setEncoding("utf8");
-      resumed.on("data", (chunk) => (response += chunk));
+      resumed.on("data", (chunk: string | Buffer) => (response += chunk));
       const closed = once(resumed, "close");
       resumed.write("GET /" + rest);
       await closed;
@@ -1345,7 +1356,7 @@ describe("runner listener request prefixes", () => {
       const closed = once(socket, "close");
       let response = "";
       socket.setEncoding("utf8");
-      socket.on("data", (chunk) => (response += chunk));
+      socket.on("data", (chunk: string | Buffer) => (response += chunk));
       socket.write("}");
       await closed;
       expect(response).toContain("HTTP/1.1 200 OK");

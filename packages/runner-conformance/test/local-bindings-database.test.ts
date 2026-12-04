@@ -24,15 +24,16 @@ import {
   superviseRunner,
   type LaunchedRunner,
   type RunnerSupervisor,
-} from "../../../../packages/runner-client/src/launcher/index.js";
-import { readLocalBindings } from "../../../../packages/runner-host/src/runners/local-bindings.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
+} from "../../runner-client/src/launcher/index.js";
+import { readLocalBindings } from "../../runner-host/src/runners/local-bindings.js";
+import {
+  initializeHostSchema as runTestMigrations,
+  setupTestDb,
+  teardownTestDb,
+} from "../../runner-host/test/helpers/database.js";
 
 const entry = fileURLToPath(
-  new URL(
-    "../../../../packages/runner/test/fixtures/runner-entry.ts",
-    import.meta.url
-  )
+  new URL("../../runner/test/fixtures/runner-entry.ts", import.meta.url)
 );
 const build = { version: "0.0.0-test" };
 

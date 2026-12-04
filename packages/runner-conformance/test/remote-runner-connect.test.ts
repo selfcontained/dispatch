@@ -1,4 +1,4 @@
-import { connectCliCommand } from "../../../packages/runner-host/src/agents/remote/enrollment-commands.js";
+import { connectCliCommand } from "../../runner-host/src/agents/remote/enrollment-commands.js";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
@@ -17,22 +17,26 @@ import {
   it,
   vi,
 } from "vitest";
-import { runRunnerConnect } from "../../../packages/runner/src/workload/agents/remote/enrollment.js";
-import { RunnerRegistry } from "../../../packages/runner-host/src/runners/registrations.js";
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
-import { generateRunnerKey } from "../../../packages/runner/src/workload/agents/remote/x509.js";
+import { runRunnerConnect } from "../../runner/src/workload/agents/remote/enrollment.js";
+import { RunnerRegistry } from "../../runner-host/src/runners/registrations.js";
+import { RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
+import { generateRunnerKey } from "../../runner/src/workload/agents/remote/x509.js";
 import {
   issueAuthority,
   issueServer,
   runnerPublicKey,
-} from "../../../packages/runner-host/src/agents/remote/certificate-authority.js";
+} from "../../runner-host/src/agents/remote/certificate-authority.js";
 import {
   type EnrollmentRequest,
   type EnrollmentReply,
-} from "../../../packages/runner/src/workload/agents/remote/protocol.js";
-import { wireFrames } from "../../../packages/runner-client/src/v1/node.js";
-import type { StreamFrame } from "../../../packages/runner-client/src/v1/node.js";
-import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
+} from "../../runner/src/workload/agents/remote/protocol.js";
+import { wireFrames } from "../../runner-client/src/v1/node.js";
+import type { StreamFrame } from "../../runner-client/src/v1/node.js";
+import {
+  initializeHostSchema as runTestMigrations,
+  setupTestDb,
+  teardownTestDb,
+} from "../../runner-host/test/helpers/database.js";
 
 const HOST = "127.0.0.1";
 

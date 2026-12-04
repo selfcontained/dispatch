@@ -34,7 +34,7 @@
     "conformance:remote": "pnpm --filter @dispatch/runner-conformance lane remote",
     "test:local-parity": "node --test scripts/runner-local-parity.test.mjs",
     "parity:local": "node scripts/runner-local-parity.mjs",
-    "test:runner-protocol": "pnpm --filter @dispatch/server exec vitest run test/runner-protocol-consumer.test.ts",
+    "test:runner-protocol": "pnpm --filter @dispatch/runner-client exec vitest run test/runner-protocol-consumer.test.ts",
     "test:watch": "pnpm --filter @dispatch/server test:watch",
     "test:e2e": "bash scripts/e2e-isolated.sh",
     "test:e2e:remote-runners": "bash scripts/e2e-remote-runners.sh",
