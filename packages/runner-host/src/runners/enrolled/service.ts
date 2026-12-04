@@ -202,6 +202,8 @@ function anyOrigin(value: string | undefined, label: string) {
 
 export function configuredRunner(input?: {
   pool: Pool;
+  /** Where the runner authority's private keys live (0600 files, never the DB). */
+  authorityKeyDirectory: string;
   host: string;
   apiPort: number;
   apiTls: boolean;
@@ -212,7 +214,7 @@ export function configuredRunner(input?: {
   const enrollment: EnrollmentOptions | undefined =
     input && process.env.DISPATCH_RUNNERS !== "0"
       ? {
-          registry: new RunnerRegistry(input.pool),
+          registry: new RunnerRegistry(input.pool, input.authorityKeyDirectory),
           // Runners are remote by definition: a loopback-only API (the
           // desktop default) must not make the runner listener loopback-only.
           // The listener only opens once a registration exists.
@@ -390,6 +392,9 @@ export class RemoteRunnerService {
 
   /** Start the enrolled listener when any registration exists. */
   async startEnrolled() {
+    // Keys a pre-0075 database still holds move to files first, and a
+    // database whose CA key file is missing fails here, loudly.
+    await this.enrollment?.registry.verifyAuthorityKeys();
     if (this.enrollment && (await this.enrollment.registry.hasActive()))
       await this.ensureListening();
   }
