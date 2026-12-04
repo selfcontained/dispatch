@@ -1,3 +1,8 @@
+import {
+  applied,
+  pathFromWire,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 /*
  * A local agent's checkout file listing (`listFiles`, owner reviews' and
  * personas' reads) answers as main's in-process `inspectCheckout` does, with
@@ -14,10 +19,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  pathFromWire,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inspectCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
 import { inspectAgentCheckout } from "./helpers/checkout-runner.js";
@@ -100,12 +102,14 @@ beforeAll(async () => {
     {},
     { wait: true, signal: AbortSignal.timeout(5000) }
   );
-  await child.session.call("workspace.prepare", {
-    session: sessionFromWire(agentId),
-    source: { directory: pathFromWire(repo) },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  applied(
+    await child.session.call("workspace.prepare", {
+      session: sessionFromWire(agentId),
+      source: { directory: pathFromWire(repo) },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
 }, 60_000);
 
 afterAll(async () => {

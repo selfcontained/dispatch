@@ -1,3 +1,15 @@
+import {
+  applied,
+  displayPath,
+  pathFromWire,
+  RunnerCallError,
+  sessionFromWire,
+  type CallOptions,
+  type Event,
+  type Req,
+  type Res,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
 /*
  * A local launch's workspace, prepared by the local runner: the request
  * Dispatch decides (source folder, worktree, copy list, dependencies) goes to
@@ -10,17 +22,7 @@
  * unavailable the call waits for it (the session's rule) with no deadline,
  * as main's preparation had none.
  */
-import {
-  displayPath,
-  pathFromWire,
-  RunnerCallError,
-  sessionFromWire,
-  type CallOptions,
-  type Event,
-  type Req,
-  type Res,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import path from "node:path";
 import { AgentError } from "./errors.js";
 import type { AgentGitContext } from "./types.js";
@@ -255,10 +257,12 @@ async function prepare(
   const steps = ordered(progress);
   let binding: Binding;
   try {
-    binding = await required(runner).call(
-      "workspace.prepare",
-      { ...request, session: sessionFromWire(session) },
-      withoutDeadline<"workspace.prepare">({ onEvent: steps.onEvent })
+    binding = applied(
+      await required(runner).call(
+        "workspace.prepare",
+        { ...request, session: sessionFromWire(session) },
+        withoutDeadline<"workspace.prepare">({ onEvent: steps.onEvent })
+      )
     );
   } catch (error) {
     await steps.settled().catch(() => {});
@@ -306,10 +310,12 @@ export async function resumeLocalWorkspace(
   const steps = ordered(progress);
   let binding: Res<"workspace.resume">;
   try {
-    binding = await required(runner).call(
-      "workspace.resume",
-      { session: sessionFromWire(session) },
-      withoutDeadline<"workspace.resume">({ onEvent: steps.onEvent })
+    binding = applied(
+      await required(runner).call(
+        "workspace.resume",
+        { session: sessionFromWire(session) },
+        withoutDeadline<"workspace.resume">({ onEvent: steps.onEvent })
+      )
     );
   } catch (error) {
     await steps.settled().catch(() => {});

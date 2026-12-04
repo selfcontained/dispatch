@@ -104,9 +104,11 @@ const execOptions = {
 /** A program and its leading arguments. */
 const program = object({ path: string, args: optional(array(string)) });
 const engineEvent = union(engineProgress, engineComplete);
-const loginOp = (
+const loginOp = <
+  const R extends typeof repeatSafe | typeof none | ReturnType<typeof key>,
+>(
   request: Parameters<typeof object>[0],
-  retry: typeof repeatSafe | typeof none | ReturnType<typeof key>
+  retry: R
 ) =>
   op({
     scope: "runner",

@@ -1,8 +1,6 @@
 import {
-  isCheckoutObservation,
-  projectRepositoryUrl,
-} from "@dispatch/runner-protocol";
-import {
+  type CallResult,
+  type OpenResult,
   RunnerCallError,
   sessionFromWire,
   pathFromWire,
@@ -12,10 +10,13 @@ import {
   type CallOptions,
   type OpenName,
   type Req,
-  type Res,
   type RunnerDescription,
-  type CallerChannel,
 } from "@dispatch/runner-protocol/contract";
+import {
+  isCheckoutObservation,
+  projectRepositoryUrl,
+} from "@dispatch/runner-protocol";
+
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { withSessionFiles, type SessionFileSource } from "./session-files.js";
@@ -32,13 +33,13 @@ export type EnrolledCheckoutTransport = {
     input: Req<K>,
     options?: CallOptions<K>,
     epoch?: number
-  ): Promise<Res<K>>;
+  ): Promise<CallResult<K>>;
   open<K extends OpenName>(
     id: string,
     op: K,
     input: Req<K>,
     signal?: AbortSignal
-  ): Promise<{ info: Res<K>; channel: CallerChannel<K> }>;
+  ): Promise<OpenResult<K>>;
   getFile(
     runnerId: string,
     session: string,
@@ -92,8 +93,8 @@ export function createEnrolledCheckoutRunner(
       op: K,
       input: Req<K>,
       options?: CallOptions<K>
-    ): Promise<Res<K>> {
-      if (op === "runner.describe") return describe() as Res<K>;
+    ): Promise<CallResult<K>> {
+      if (op === "runner.describe") return describe() as CallResult<K>;
       if (!service)
         throw new RunnerCallError({
           code: "unavailable",

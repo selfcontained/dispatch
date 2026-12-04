@@ -1,9 +1,15 @@
+import {
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
+
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 import {
   scopedEngineCalls,
   localEngineCalls,
 } from "../../../packages/runner-host/src/runners/local.js";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import { describe, expect, it, vi } from "vitest";
 import {
   createRunnerUsage,
@@ -225,8 +231,10 @@ describe("account-shared Codex reset orchestration", () => {
 describe("runner usage coordinator", () => {
   it("retains unknown reset outcomes without re-sending or losing fresh usage", async () => {
     const call = vi.fn(async (op: string) => {
-      if (op === "engine.usage") return report;
-      throw new Error("fixture lost acknowledgement");
+      return operationOutcome(op as OpName, async () => {
+        if (op === "engine.usage") return report;
+        throw new Error("fixture lost acknowledgement");
+      }) as never;
     });
     const usage = createRunnerUsage({ call } as never);
     const first = await usage.redeemCodexReset(key);
@@ -244,9 +252,11 @@ describe("runner usage coordinator", () => {
   });
   it("keeps caches and reset replay independent for each runner", async () => {
     const call = vi.fn(async (op: string) =>
-      op === "engine.usage"
-        ? report
-        : { ...ok, credit: { id: "credit", title: "Reset", expiresAt: null } }
+      operationOutcome(op as OpName, async () =>
+        op === "engine.usage"
+          ? report
+          : { ...ok, credit: { id: "credit", title: "Reset", expiresAt: null } }
+      )
     );
     const first = createRunnerUsage({ call } as never);
     const second = createRunnerUsage({ call } as never);
@@ -265,11 +275,13 @@ describe("runner usage coordinator", () => {
 
 it("a lost local-child reset acknowledgement never calls the in-process host", async () => {
   const call = vi.fn(async (op: string) => {
-    if (op === "engine.usage") return report;
-    throw new RunnerCallError({
-      code: "unknown_outcome",
-      message: "fixture lost reply",
-    });
+    return operationOutcome(op as OpName, async () => {
+      if (op === "engine.usage") return report;
+      throw new RunnerCallError({
+        code: "unknown_outcome",
+        message: "fixture lost reply",
+      });
+    }) as never;
   });
   const calls = localEngineCalls(
     () => ({ connection: { state: "ready" }, call }) as never
@@ -380,11 +392,13 @@ it("the host port retains snapshot details and full reset outcomes with fixture 
 
 it("the enrolled adapter sends an ambiguous reset only once", async () => {
   const callEngine = vi.fn(async (_runner: string, op: string) => {
-    if (op === "engine.usage") return report;
-    throw new RunnerCallError({
-      code: "unknown_outcome",
-      message: "fixture lost reply",
-    });
+    return operationOutcome(op as OpName, async () => {
+      if (op === "engine.usage") return report;
+      throw new RunnerCallError({
+        code: "unknown_outcome",
+        message: "fixture lost reply",
+      });
+    }) as never;
   });
   const local = { call: vi.fn(), settings: { runnerId: "local" } };
   const usage = createRunnerUsage(
@@ -462,7 +476,10 @@ it.each(["success", "failure", "auth", "ambiguous", "transport"])(
     const spendB = vi.fn(async () => ok);
     const runner = (spend: () => Promise<typeof ok>) =>
       createRunnerUsage({
-        call: async (op: string) => (op === "engine.usage" ? report : spend()),
+        call: async (op: string) =>
+          operationOutcome(op as OpName, async () =>
+            op === "engine.usage" ? report : spend()
+          ),
       } as never);
     const a = runner(spendA);
     const b = runner(spendB);

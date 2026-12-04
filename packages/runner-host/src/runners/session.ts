@@ -1,5 +1,8 @@
-import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import {
+  type CallResult,
+  mutationOutcome,
+  mapOperationOutcome,
+  SESSION_EVENTS_VERSION,
   RunnerCallError,
   sessionFromWire,
   type CallName,
@@ -9,6 +12,7 @@ import {
   type Runner,
   type RunnerDescription,
 } from "@dispatch/runner-protocol/contract";
+
 import {
   operationChannel,
   launchLocalSession,
@@ -42,7 +46,7 @@ export type SessionRunner = Omit<Runner, "call"> & {
     op: K,
     input: Req<K>,
     options?: SessionOptions<K>
-  ): Promise<Res<K>>;
+  ): Promise<CallResult<K>>;
   openStream: LocalSessionRunner["openStream"];
 };
 type SessionChild = LocalSessionRunner &
@@ -98,16 +102,19 @@ export function localSessionRunner(
       op: K,
       input: Req<K>,
       options?: SessionOptions<K>
-    ): Promise<Res<K>> {
+    ): Promise<CallResult<K>> {
       const current = child();
       if (op === "session.launch") {
-        const observation = await launchLocalSession(
-          current,
-          input as Req<"session.launch">,
-          { ...launchWatch, signal: options?.signal }
+        const outcome = await mutationOutcome(
+          launchLocalSession(current, input as Req<"session.launch">, {
+            ...launchWatch,
+            signal: options?.signal,
+          })
         );
-        options?.observeLaunch?.(observation);
-        return {} as Res<K>;
+        if (outcome.outcome === "unknown_outcome")
+          return outcome as CallResult<K>;
+        options?.observeLaunch?.(outcome.value);
+        return { outcome: "confirmed", value: {} } as CallResult<K>;
       }
       if (op === "session.stop") {
         if (options?.wait)
@@ -116,7 +123,7 @@ export function localSessionRunner(
             "session.stop",
             input as Req<"session.stop">,
             { signal: options?.signal, wait: true }
-          ) as Promise<Res<K>>;
+          ) as Promise<CallResult<K>>;
         try {
           return (await current.call(
             "session.stop",
@@ -126,7 +133,7 @@ export function localSessionRunner(
               timeoutMs: 30_000,
               ...(options?.signal && { signal: options.signal }),
             }
-          )) as Res<K>;
+          )) as CallResult<K>;
         } catch (error) {
           if (error instanceof RunnerCallError && error.code === "timeout")
             throw new RunnerAcknowledgementLost(error.message);
@@ -139,7 +146,7 @@ export function localSessionRunner(
           "session.discard",
           input as Req<"session.discard">,
           { signal: options?.signal }
-        ) as Promise<Res<K>>;
+        ) as Promise<CallResult<K>>;
       if (
         op === "session.alive" ||
         op === "session.logs" ||
@@ -148,7 +155,7 @@ export function localSessionRunner(
       )
         return readLocalSession(current, op, input as never, {
           signal: options?.signal,
-        }) as Promise<Res<K>>;
+        }) as Promise<CallResult<K>>;
       return current.call(op, input, options);
     },
     openStream: (op, input, options) =>
@@ -156,8 +163,11 @@ export function localSessionRunner(
         ? openLocalSession(child(), op, input, options)
         : child().openStream(op, input, options),
     async open(op, input, options) {
-      const { info, channel } = await runner.openStream(op, input, options);
-      return { info, channel: operationChannel(op, channel) };
+      const opened = await runner.openStream(op, input, options);
+      return mapOperationOutcome(op, opened, ({ info, channel }) => ({
+        info,
+        channel: operationChannel(op, channel),
+      }));
     },
   };
   return sessionTransport(runner);
@@ -178,7 +188,7 @@ function sessionTransport(runner: SessionRunner): SessionRunner {
       return response;
     } catch (error) {
       if (op === "session.logs" && options?.hostLog)
-        return { text: "" } as Res<typeof op>;
+        return { text: "" } as CallResult<typeof op>;
       return sessionFailure(error);
     }
   };
@@ -258,8 +268,11 @@ export function enrolledSessionRunner(
       }
     },
     async open(op, input, options) {
-      const { info, channel } = await runner.openStream(op, input, options);
-      return { info, channel: operationChannel(op, channel) };
+      const opened = await runner.openStream(op, input, options);
+      return mapOperationOutcome(op, opened, ({ info, channel }) => ({
+        info,
+        channel: operationChannel(op, channel),
+      }));
     },
   };
   return sessionTransport(runner);

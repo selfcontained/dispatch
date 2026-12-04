@@ -1,3 +1,10 @@
+import {
+  applied,
+  RunnerCallError,
+  pathFromWire,
+  sessionFromWire,
+  sessionToWire,
+} from "@dispatch/runner-protocol/contract";
 import { enrolledAdmission } from "../src/workload/agents/remote/operation-admission.js";
 import { enrolledChannels } from "../src/workload/agents/remote/channel-operations.js";
 import { SharedCheckoutWatches } from "../src/workload/agents/checkout-watch.js";
@@ -15,12 +22,7 @@ import { connect, createServer, type Socket } from "node:net";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
-import {
-  RunnerCallError,
-  pathFromWire,
-  sessionFromWire,
-  sessionToWire,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   serveOperationSocket,
   type Handlers,
@@ -92,23 +94,27 @@ it("carries calls, terminal bytes in both directions and credited blob bytes", a
   await expect(client.call("session.alive", { session })).resolves.toEqual({
     state: "live",
   });
-  const { channel } = await client.openChannel("terminal.open", {
-    target: { session },
-    cols: 80,
-    rows: 24,
-  });
+  const { channel } = applied(
+    await client.openChannel("terminal.open", {
+      target: { session },
+      cols: 80,
+      rows: 24,
+    })
+  );
   const received = once(channel, "data");
   channel.write("terminal fixture\n");
   expect(String((await received)[0])).toBe("terminal fixture\n");
   channel.destroy();
   const content = Buffer.alloc(800_000, 97);
-  const reply = client.call("files.put", {
-    session,
-    blob: "b",
-    size: content.length,
-    name: "fixture",
-    digest: "fixture",
-  });
+  const reply = client
+    .call("files.put", {
+      session,
+      blob: "b",
+      size: content.length,
+      name: "fixture",
+      digest: "fixture",
+    })
+    .then(applied);
   await client.sendBlob("b", Readable.from([content]));
   await expect(reply).resolves.toEqual({ path: "/fixture/file" });
   expect(Buffer.concat(bytes).equals(content)).toBe(true);
@@ -339,13 +345,15 @@ it("transfers an fs.ReadStream as bytes and closes the sink on a rejected downlo
   ).rejects.toMatchObject({ code: "not_found" });
   expect(rejectedSink.destroyed).toBe(true);
   await Promise.all([
-    client.call("files.put", {
-      session,
-      blob: "upload",
-      name: "fixture",
-      size: expected.length,
-      digest: "fixture",
-    }),
+    client
+      .call("files.put", {
+        session,
+        blob: "upload",
+        name: "fixture",
+        size: expected.length,
+        digest: "fixture",
+      })
+      .then(applied),
     client.sendBlob("upload", createReadStream(fixture)),
   ]);
   expect(Buffer.concat(received)).toEqual(expected);
@@ -399,13 +407,15 @@ it("runs bound file operations through the workload and reports byte count and d
   expect(got).toMatchObject({ name: "file.bin", size: content.length, digest });
   expect(Buffer.concat(chunks).equals(content)).toBe(true);
   await Promise.all([
-    client.call("files.put", {
-      session,
-      name: "file.bin",
-      size: content.length,
-      digest,
-      blob: "data",
-    }),
+    client
+      .call("files.put", {
+        session,
+        name: "file.bin",
+        size: content.length,
+        digest,
+        blob: "data",
+      })
+      .then(applied),
     client.sendBlob("data", Readable.from([content])),
   ]);
   await expect(
@@ -518,11 +528,13 @@ it("delivers terminal readiness, controls and the protected update close reason"
       ])
   );
   const { client } = await pair({ calls: {}, opens: hooks.opens });
-  const { info, channel } = await client.openChannel("terminal.open", {
-    target: { session },
-    cols: 80,
-    rows: 24,
-  });
+  const { info, channel } = applied(
+    await client.openChannel("terminal.open", {
+      target: { session },
+      cols: 80,
+      rows: 24,
+    })
+  );
   expect(info).toMatchObject({ cwd: "/fixture", user: "workload" });
   const echo = once(channel, "data");
   channel.write('{"type":"input","data":"fixture"}\n');
@@ -548,21 +560,23 @@ it("keeps the enrolled frame budget for large launch prompts", async () => {
     },
   });
   await expect(
-    client.call("session.launch", {
-      session,
-      launchId: "00000000-0000-4000-8000-000000000001",
-      engine: "codex",
-      model: null,
-      effort: null,
-      access: "default",
-      resume: null,
-      systemText,
-      firstText: null,
-      overflowNotice: null,
-      env: {},
-      mcp: [],
-      owner: null,
-    })
+    client
+      .call("session.launch", {
+        session,
+        launchId: "00000000-0000-4000-8000-000000000001",
+        engine: "codex",
+        model: null,
+        effort: null,
+        access: "default",
+        resume: null,
+        systemText,
+        firstText: null,
+        overflowNotice: null,
+        env: {},
+        mcp: [],
+        owner: null,
+      })
+      .then(applied)
   ).resolves.toEqual({});
 });
 
@@ -657,15 +671,17 @@ it("reassembles separately credited command outputs across frame boundaries", as
       },
     },
   });
-  const result = await client.call("checkout.exec", {
-    target: { session },
-    guard: { path: "dispatch.json", digest: "fixture" },
-    argv: ["fixture"],
-    env: {},
-    timeoutMs: null,
-    maxOutput: null,
-    shell: "direct",
-  });
+  const result = applied(
+    await client.call("checkout.exec", {
+      target: { session },
+      guard: { path: "dispatch.json", digest: "fixture" },
+      argv: ["fixture"],
+      env: {},
+      timeoutMs: null,
+      maxOutput: null,
+      shell: "direct",
+    })
+  );
   expect(result).toEqual({ exitCode: 3, stdout: text, stderr: "diagnostic" });
 });
 
@@ -694,19 +710,21 @@ it("cancels only the caller's outstanding checkout command", async () => {
     },
   });
   const command = (name: string, signal: AbortSignal) =>
-    client.call(
-      "checkout.exec",
-      {
-        target: { session },
-        guard: { path: "dispatch.json", digest: "fixture" },
-        argv: [name],
-        env: {},
-        timeoutMs: null,
-        maxOutput: null,
-        shell: "direct",
-      },
-      { signal }
-    );
+    client
+      .call(
+        "checkout.exec",
+        {
+          target: { session },
+          guard: { path: "dispatch.json", digest: "fixture" },
+          argv: [name],
+          env: {},
+          timeoutMs: null,
+          maxOutput: null,
+          shell: "direct",
+        },
+        { signal }
+      )
+      .then(applied);
   const a = new AbortController(),
     b = new AbortController();
   const first = expect(command("first", a.signal)).rejects.toMatchObject({
@@ -781,13 +799,15 @@ it("bounds unacknowledged payload across stalled blobs and resumes every transfe
   const content = Buffer.alloc(CONNECTION_WINDOW);
   const transfers = Array.from({ length: 8 }, (_, i) => {
     const blob = "blob-" + i;
-    const answer = client.call("files.put", {
-      session,
-      blob,
-      size: content.length,
-      name: blob,
-      digest: "fixture",
-    });
+    const answer = client
+      .call("files.put", {
+        session,
+        blob,
+        size: content.length,
+        name: blob,
+        digest: "fixture",
+      })
+      .then(applied);
     return Promise.all([
       answer,
       client.sendBlob(blob, Readable.from([content])),
@@ -881,12 +901,14 @@ it("resolves enrolled checkout operations from the session binding and workload 
     checkoutRoot: "/held",
   });
   await expect(
-    client.call("checkout.write", {
-      target,
-      path: "f",
-      data: "new",
-      expectedDigest: null,
-    })
+    client
+      .call("checkout.write", {
+        target,
+        path: "f",
+        data: "new",
+        expectedDigest: null,
+      })
+      .then(applied)
   ).resolves.toEqual({ digest: "written" });
   expect(run.mock.calls.map((args) => args.slice(0, 2))).toEqual([
     ["git.roots", "/held"],
@@ -981,19 +1003,25 @@ it("holds the command checkout while credited output is sent and aborts a timed-
     shell: "direct",
   } as const;
   const input = { ...run, argv: ["program"] };
-  await expect(client.call("checkout.exec", input)).resolves.toEqual({
+  await expect(
+    client.call("checkout.exec", input).then(applied)
+  ).resolves.toEqual({
     exitCode: 0,
     stdout: "program output",
     stderr: "",
   });
   await expect(
-    client.call("checkout.exec", {
-      ...input,
-      target: { session, checkout: "moved" },
-    })
+    client
+      .call("checkout.exec", {
+        ...input,
+        target: { session, checkout: "moved" },
+      })
+      .then(applied)
   ).rejects.toMatchObject({ code: "stale" });
   await expect(
-    client.call("checkout.exec", { ...input, argv: ["wait"], timeoutMs: 30 })
+    client
+      .call("checkout.exec", { ...input, argv: ["wait"], timeoutMs: 30 })
+      .then(applied)
   ).rejects.toMatchObject({ code: "timeout" });
   expect(execute).toHaveBeenCalledTimes(2);
 });
@@ -1118,11 +1146,13 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
         | { guard: { root: ReturnType<typeof pathFromWire>; identity: string } }
         | { guard: { path: string; digest: string } }
     ) =>
-      client.call("checkout.exec", {
-        ...baseCall,
-        argv: [...baseCall.argv],
-        ...boundGuard,
-      });
+      client
+        .call("checkout.exec", {
+          ...baseCall,
+          argv: [...baseCall.argv],
+          ...boundGuard,
+        })
+        .then(applied);
     const digest = { path: manifest, digest: guarded!.digest! };
     const root = { root: file!.root!, identity: file!.rootIdentity! };
     await expect(run({ guard: digest })).resolves.toMatchObject({
@@ -1157,16 +1187,18 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
       });
       const call = { ...baseCall, argv: [...baseCall.argv], target: selected };
       await expect(
-        client.call("checkout.exec", {
-          ...call,
-          guard: {
-            root: selectedFile!.root!,
-            identity: selectedFile!.rootIdentity!,
-          },
-        })
+        client
+          .call("checkout.exec", {
+            ...call,
+            guard: {
+              root: selectedFile!.root!,
+              identity: selectedFile!.rootIdentity!,
+            },
+          })
+          .then(applied)
       ).resolves.toMatchObject({ stdout: moved });
       await expect(
-        client.call("checkout.exec", { ...call, guard: root })
+        client.call("checkout.exec", { ...call, guard: root }).then(applied)
       ).rejects.toMatchObject({ code: "stale" });
     }
     const owned = await client.call("checkout.read", {
@@ -1267,15 +1299,17 @@ it("drains both command outputs and trims before applying their independent UTF-
     },
   });
   await expect(
-    client.call("checkout.exec", {
-      target: { session },
-      guard: { path: "dispatch.json", digest: "fixture" },
-      argv: ["fixture"],
-      env: {},
-      timeoutMs: null,
-      maxOutput: 4,
-      shell: "direct",
-    })
+    client
+      .call("checkout.exec", {
+        target: { session },
+        guard: { path: "dispatch.json", digest: "fixture" },
+        argv: ["fixture"],
+        env: {},
+        timeoutMs: null,
+        maxOutput: 4,
+        shell: "direct",
+      })
+      .then(applied)
   ).resolves.toEqual({
     exitCode: 0,
     stdout: "abc",
@@ -1347,11 +1381,11 @@ it("reports unknown outcome when the upload connection closes before its blob ac
     digest: "",
   };
   await expect(
-    client.putFile(input, () => Readable.from([Buffer.from("x")]))
+    client.putFile(input, () => Readable.from([Buffer.from("x")])).then(applied)
   ).rejects.toMatchObject({ code: "unknown_outcome" });
   expect(attempted).toHaveBeenCalledTimes(1);
   await expect(
-    client.putFile(input, () => Readable.from([Buffer.from("x")]))
+    client.putFile(input, () => Readable.from([Buffer.from("x")])).then(applied)
   ).rejects.toMatchObject({ code: "unavailable" });
 });
 
@@ -1379,10 +1413,12 @@ it("preserves a definitive upload source failure on a live connection", async ()
       })()
     );
   await expect(
-    client.putFile(
-      { session, blob: "source", name: "fixture", size: 2, digest: "" },
-      source
-    )
+    client
+      .putFile(
+        { session, blob: "source", name: "fixture", size: 2, digest: "" },
+        source
+      )
+      .then(applied)
   ).rejects.toMatchObject({ code: "failed" });
   expect(client.connected).toBe(true);
 });

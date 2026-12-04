@@ -1,4 +1,9 @@
 import {
+  applied,
+  sessionFromWire,
+  displayPath,
+} from "@dispatch/runner-protocol/contract";
+import {
   createRepositorySource,
   publishRepository,
 } from "./helpers/real-repository.js";
@@ -16,10 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Pool } from "pg";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  sessionFromWire,
-  displayPath,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   beginArchive,
   executeArchive,
@@ -90,21 +92,23 @@ else {
   const session = sessionFromWire("agt_archive_repository");
   const branch = options.existingBranch ? "main" : "feature/archive";
   const abort = new AbortController();
-  const preparation = child.session.call(
-    "workspace.prepare",
-    {
-      session,
-      source: {
-        repository,
-        checkout: options.existingBranch
-          ? { kind: "branch", branch }
-          : { kind: "new", branch },
+  const preparation = child.session
+    .call(
+      "workspace.prepare",
+      {
+        session,
+        source: {
+          repository,
+          checkout: options.existingBranch
+            ? { kind: "branch", branch }
+            : { kind: "new", branch },
+        },
+        copyIgnored: [],
+        installDependencies: Boolean(options.interrupt),
       },
-      copyIgnored: [],
-      installDependencies: Boolean(options.interrupt),
-    },
-    { signal: abort.signal }
-  );
+      { signal: abort.signal }
+    )
+    .then(applied);
   let checkout: string;
   if (options.interrupt) {
     const result = preparation.catch((error: unknown) => error);
@@ -286,9 +290,11 @@ it.each([false, true])(
 it("resumes the same incomplete repository worktree and reruns dependency preparation", async () => {
   const f = await fixture({ interrupt: true });
   await writeFile(f.allowInstall, "");
-  const resumed = await f.child.session.call("workspace.resume", {
-    session: f.session,
-  });
+  const resumed = applied(
+    await f.child.session.call("workspace.resume", {
+      session: f.session,
+    })
+  );
   expect(resumed && displayPath(resumed.path)).toBe(f.checkout);
   expect(resumed?.worktree?.branch).toBe(f.branch);
   expect(await readFile(path.join(f.checkout, "installed"), "utf8")).toBe(

@@ -1,6 +1,13 @@
+import {
+  operationOutcome,
+  applied,
+  type MutationOutcome,
+  type OpName,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 import { vi } from "vitest";
 import type { Pool } from "pg";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import type { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import { placementForRunner } from "../../../../packages/runner-host/src/runners/placement.js";
 
@@ -39,57 +46,59 @@ export function managerEnrolledRunner(
         [key: string]: unknown;
       }
     ) => {
-      const refusal = refuseNext.get(op);
-      if (refusal) {
-        refuseNext.delete(op);
-        await refusal();
-        throw new RunnerCallError({
-          code: "fenced",
-          message: "The runner is updating.",
-        });
-      }
-      const directory = options.checkout?.();
-      if (
-        directory &&
-        (op === "checkout.list" || op === "checkout.read") &&
-        input.mode !== "command-manifest"
-      ) {
-        const { target, ...request } = input;
-        const { checkoutWorkload } = await import("./checkout-workload.js");
-        return checkoutWorkload.run(op, { directory, request } as never, {});
-      }
-      switch (op) {
-        case "workspace.prepare":
-        case "workspace.resume":
-        case "workspace.describe":
-          return {
-            path: directory ?? "/runner/sessions/" + input.session,
-            worktree: null,
-            branch: null,
-            moved: false,
-            origin: null,
-            git: null,
-          };
-        case "git.defaultBranch":
-          return { branch: "main", currentBranch: null };
-        case "git.context":
-          return null;
-        case "checkout.read":
-          return null;
-        case "workspace.observe":
-          return {
-            ownership: "none",
-            owner: null,
-            borrowers: [],
-            checkout: null,
-          };
-        case "workspace.release":
-          return { removed: true };
-        case "files.put":
-          return { path: "/runner/files/x" };
-        default:
-          throw new Error("Unexpected runner operation " + op);
-      }
+      return operationOutcome(op as OpName, async () => {
+        const refusal = refuseNext.get(op);
+        if (refusal) {
+          refuseNext.delete(op);
+          await refusal();
+          throw new RunnerCallError({
+            code: "fenced",
+            message: "The runner is updating.",
+          });
+        }
+        const directory = options.checkout?.();
+        if (
+          directory &&
+          (op === "checkout.list" || op === "checkout.read") &&
+          input.mode !== "command-manifest"
+        ) {
+          const { target, ...request } = input;
+          const { checkoutWorkload } = await import("./checkout-workload.js");
+          return checkoutWorkload.run(op, { directory, request } as never, {});
+        }
+        switch (op) {
+          case "workspace.prepare":
+          case "workspace.resume":
+          case "workspace.describe":
+            return {
+              path: directory ?? "/runner/sessions/" + input.session,
+              worktree: null,
+              branch: null,
+              moved: false,
+              origin: null,
+              git: null,
+            };
+          case "git.defaultBranch":
+            return { branch: "main", currentBranch: null };
+          case "git.context":
+            return null;
+          case "checkout.read":
+            return null;
+          case "workspace.observe":
+            return {
+              ownership: "none",
+              owner: null,
+              borrowers: [],
+              checkout: null,
+            };
+          case "workspace.release":
+            return { removed: true };
+          case "files.put":
+            return { path: "/runner/files/x" };
+          default:
+            throw new Error("Unexpected runner operation " + op);
+        }
+      }) as never;
     }
   );
   const remote = {
@@ -100,8 +109,12 @@ export function managerEnrolledRunner(
     originFor: () => "https://example.test",
     call,
     putFile: async (runner: string, session: string, name: string) =>
-      ((await call(runner, "files.put", { session, name })) as { path: string })
-        .path,
+      applied(
+        (await call(runner, "files.put", {
+          session,
+          name,
+        })) as MutationOutcome<{ path: string }>
+      ).path,
   } as unknown as RemoteRunnerService;
   return { remote, call, refuseNext };
 }

@@ -1,7 +1,11 @@
+import {
+  applied,
+  type Runner,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 import { engineRunner } from "./helpers/engine-runner.js";
 import { describe, expect, it, vi } from "vitest";
-import type { Runner } from "@dispatch/runner-protocol/contract";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import { EngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 import { localEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
 import { runnerPluginChecker } from "../src/routes/plugin.js";
@@ -136,7 +140,9 @@ describe("plugin operations through the engine port", () => {
               action: "install" as const,
               requestId: "fixture",
             };
-      await expect(calls.call(op, input as never)).rejects.toBe(error);
+      await expect(calls.call(op, input as never).then(applied)).rejects.toBe(
+        error
+      );
       expect(call).toHaveBeenCalledExactlyOnceWith(op, input, { wait: false });
       expect(release).not.toHaveBeenCalled();
       expect(plugins.install).not.toHaveBeenCalled();

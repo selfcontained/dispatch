@@ -1,4 +1,9 @@
-import { mutationOutcome } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  mutationOutcome,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
+
 import type {
   AgentModelOption,
   RunnerUsage,
@@ -15,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import type { RunnerEngine } from "@dispatch/runner-protocol";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import {
   LOGIN_ENGINES,
   type EngineAuthStatus,
@@ -272,13 +277,21 @@ export class EngineManager {
         capability: { type: "codex_reset", ...result.outcome! },
       };
     }
-    if (operation.type === "contract")
-      return {
-        ok: true,
-        result: await this.deps.engineActions
-          .calls(scope)
-          .call(operation.call.op, operation.call.request as never),
-      };
+    if (operation.type === "contract") {
+      const result = await this.deps.engineActions
+        .calls(scope)
+        .call(operation.call.op, operation.call.request as never);
+      if ("outcome" in result) {
+        if (result.outcome === "unknown_outcome")
+          return {
+            ok: false,
+            error: result.error.message,
+            failure: { code: result.error.code, message: result.error.message },
+          };
+        return { ok: true, result: result.value };
+      }
+      return { ok: true, result };
+    }
     if (operation.type === "install" || operation.type === "update") {
       this.invalidateInventory(scope);
       try {
@@ -650,20 +663,25 @@ export class EngineManager {
     try {
       let login: unknown;
       switch (operation.type) {
-        case "login_start":
-          login = await engines.call(
-            "engine.login.start",
-            {
-              engine: operation.engine,
-              restart: operation.restart ?? false,
-              requestId: randomUUID(),
-            },
-            // Known by ID from the moment it exists, so a page asking for
-            // the current login sees it while its link is on the way.
-            { onEvent: (event) => this.track(scope, event.login) }
+        case "login_start": {
+          const request = {
+            engine: operation.engine,
+            restart: operation.restart ?? false,
+            requestId: randomUUID(),
+          };
+          const onEvent = (
+            event: import("@dispatch/runner-protocol/contract").Event<"engine.login.start">
+          ) => this.track(scope, event.login);
+          login = applied(
+            await mutationOutcome(
+              engines.call("engine.login.start", request, { onEvent }),
+              (signal) =>
+                engines.call("engine.login.start", request, { signal, onEvent })
+            )
           );
           this.track(scope, login as EngineLogin);
           break;
+        }
         case "login_submit": {
           const request = {
             loginId: operation.loginId,

@@ -1,3 +1,29 @@
+import {
+  operationOutcome,
+  type CallResult,
+  type OpenResult,
+  operations,
+  retainsRequestId,
+  empty,
+  runnerError,
+  RunnerCallError,
+  json,
+  boolean,
+  integer,
+  literal,
+  object,
+  optional,
+  string,
+  union,
+  type CallName,
+  type ErrorCode,
+  type Infer,
+  type OpenName,
+  type OperationSpec,
+  type Req,
+  type Res,
+  type RunnerError,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 export { CommandOutput } from "./command-output.js";
 /*
@@ -44,30 +70,7 @@ import { CommandOutput } from "./command-output.js";
 import { connect } from "node:net";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import {
-  operations,
-  retainsRequestId,
-  empty,
-  runnerError,
-  RunnerCallError,
-  json,
-  boolean,
-  integer,
-  literal,
-  object,
-  optional,
-  string,
-  union,
-  type CallName,
-  type ErrorCode,
-  type Infer,
-  type OpenName,
-  type OpName,
-  type OperationSpec,
-  type Req,
-  type Res,
-  type RunnerError,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   parseUpdateStatus,
   type UpdateStatusFrame,
@@ -626,30 +629,33 @@ export class LocalSocketConnection {
       timeoutMs?: number | null;
       onEvent?: (event: unknown) => void;
     } = {}
-  ): Promise<Res<K>> {
-    const spec = operations[op] as OperationSpec;
-    if (retainsRequestId(spec))
-      input = {
-        ...input,
-        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
-      } as Req<K>;
-    if (op === "checkout.exec") {
-      return this.exec(
-        input as Req<"checkout.exec">,
+  ): Promise<CallResult<K>> {
+    return operationOutcome(op, async () => {
+      const spec = operations[op] as OperationSpec;
+      if (retainsRequestId(spec))
+        input = {
+          ...input,
+          requestId:
+            (input as { requestId?: string }).requestId ?? randomUUID(),
+        } as Req<K>;
+      if (op === "checkout.exec") {
+        return this.exec(
+          input as Req<"checkout.exec">,
+          opts.signal,
+          opts.timeoutMs
+        ) as Promise<Res<K>>;
+      }
+      return this.request(
+        op,
+        input,
         opts.signal,
-        opts.timeoutMs
-      ) as Promise<Res<K>>;
-    }
-    return this.request(
-      op,
-      input,
-      opts.signal,
-      opts.timeoutMs === undefined
-        ? localDeadlineMs(spec, input)
-        : opts.timeoutMs,
-      undefined,
-      opts.onEvent
-    ).reply as Promise<Res<K>>;
+        opts.timeoutMs === undefined
+          ? localDeadlineMs(spec, input)
+          : opts.timeoutMs,
+        undefined,
+        opts.onEvent
+      ).reply as Promise<Res<K>>;
+    });
   }
 
   private async exec(
@@ -861,43 +867,46 @@ export class LocalSocketConnection {
     op: K,
     input: Req<K>,
     opts: { signal?: AbortSignal; timeoutMs?: number } = {}
-  ): Promise<{ info: Res<K>; channel: Duplex }> {
-    const spec = operations[op] as OperationSpec;
-    if (retainsRequestId(spec))
-      input = {
-        ...input,
-        requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
-      } as Req<K>;
-    const toRunner = new PassThrough();
-    const fromRunner = new PassThrough();
-    let ids: ReturnType<typeof channelStreams> | undefined;
-    const { reply } = this.request(
-      op,
-      input,
-      opts.signal,
-      opts.timeoutMs ?? localDeadlineMs(spec),
-      (id) => {
-        // The runner may start sending as soon as it replies.
-        ids = channelStreams(id);
-        void this.streams
-          .receive(ids.out, fromRunner, undefined, { stall: false })
-          .catch(() => {});
+  ): Promise<OpenResult<K, Duplex>> {
+    return operationOutcome(op, async () => {
+      const spec = operations[op] as OperationSpec;
+      if (retainsRequestId(spec))
+        input = {
+          ...input,
+          requestId:
+            (input as { requestId?: string }).requestId ?? randomUUID(),
+        } as Req<K>;
+      const toRunner = new PassThrough();
+      const fromRunner = new PassThrough();
+      let ids: ReturnType<typeof channelStreams> | undefined;
+      const { reply } = this.request(
+        op,
+        input,
+        opts.signal,
+        opts.timeoutMs ?? localDeadlineMs(spec),
+        (id) => {
+          // The runner may start sending as soon as it replies.
+          ids = channelStreams(id);
+          void this.streams
+            .receive(ids.out, fromRunner, undefined, { stall: false })
+            .catch(() => {});
+        }
+      );
+      let info: unknown;
+      try {
+        info = await reply;
+      } catch (error) {
+        fromRunner.destroy();
+        throw error;
       }
-    );
-    let info: unknown;
-    try {
-      info = await reply;
-    } catch (error) {
-      fromRunner.destroy();
-      throw error;
-    }
-    void this.streams
-      .send(ids!.in, toRunner, undefined, { stall: false })
-      .catch(() => {});
-    return {
-      info: info as Res<K>,
-      channel: channelDuplex(toRunner, fromRunner),
-    };
+      void this.streams
+        .send(ids!.in, toRunner, undefined, { stall: false })
+        .catch(() => {});
+      return {
+        info: info as Res<K>,
+        channel: channelDuplex(toRunner, fromRunner),
+      };
+    });
   }
 
   /**
@@ -953,7 +962,7 @@ export async function callLocalSocket<K extends CallName>(
   op: K,
   input: Req<K>,
   timeoutMs = 5_000
-): Promise<Res<K>> {
+): Promise<CallResult<K>> {
   const connection = await LocalSocketConnection.connect(
     { socket: socketPath, nonce },
     timeoutMs

@@ -1,3 +1,9 @@
+import {
+  applied,
+  pathFromWire,
+  sessionFromWire,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The local adapter's mutations honour the app's update fence. The app's own
  * local runner process (supervisor and fence, `startLocalRunnerProcess`)
@@ -18,11 +24,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  pathFromWire,
-  sessionFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import {
@@ -73,42 +75,50 @@ const outcome = (run: () => Promise<unknown>) =>
 /** Each mutation the adapter serves, and what it would have changed. */
 const mutations = (digest: string, identity: string) => ({
   "checkout.write": () =>
-    adapter().call("checkout.write", {
-      target: { session, checkout: "current" },
-      path: "fenced.txt",
-      data: "x",
-      expectedDigest: null,
-    }),
+    adapter()
+      .call("checkout.write", {
+        target: { session, checkout: "current" },
+        path: "fenced.txt",
+        data: "x",
+        expectedDigest: null,
+      })
+      .then(applied),
   "checkout.exec (file digest)": () =>
-    adapter().call("checkout.exec", {
-      target: { session },
-      guard: { path: "a.txt", digest },
-      argv: ["touch", "exec-ran.txt"],
-      env: {},
-      timeoutMs: 5000,
-      maxOutput: null,
-      shell: "direct",
-    }),
+    adapter()
+      .call("checkout.exec", {
+        target: { session },
+        guard: { path: "a.txt", digest },
+        argv: ["touch", "exec-ran.txt"],
+        env: {},
+        timeoutMs: 5000,
+        maxOutput: null,
+        shell: "direct",
+      })
+      .then(applied),
   "checkout.exec (resolved root)": () =>
-    adapter().call("checkout.exec", {
-      target: { session, checkout: "launch" },
-      guard: { root: pathFromWire(repo), identity },
-      argv: ["touch", "exec-ran.txt"],
-      env: {},
-      timeoutMs: 5000,
-      maxOutput: null,
-      shell: "direct",
-    }),
+    adapter()
+      .call("checkout.exec", {
+        target: { session, checkout: "launch" },
+        guard: { root: pathFromWire(repo), identity },
+        argv: ["touch", "exec-ran.txt"],
+        env: {},
+        timeoutMs: 5000,
+        maxOutput: null,
+        shell: "direct",
+      })
+      .then(applied),
   // Admission also precedes wire validation for a malformed request.
   "checkout.exec (malformed)": () =>
-    adapter().call("checkout.exec", {
-      target: { session, checkout: "current" },
-      command: ["touch", "exec-ran.txt"],
-      stdin: null,
-      timeoutMs: 5_000,
-      env: {},
-      maxOutputBytes: 1_000,
-    } as unknown as Req<"checkout.exec">),
+    adapter()
+      .call("checkout.exec", {
+        target: { session, checkout: "current" },
+        command: ["touch", "exec-ran.txt"],
+        stdin: null,
+        timeoutMs: 5_000,
+        env: {},
+        maxOutputBytes: 1_000,
+      } as unknown as Req<"checkout.exec">)
+      .then(applied),
   "workspace.select": () =>
     adapter().call("workspace.select", {
       session,
@@ -158,12 +168,14 @@ beforeAll(async () => {
     });
   });
   await ready;
-  await local.runner.call("workspace.prepare", {
-    session,
-    source: { directory: pathFromWire(repo) },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  applied(
+    await local.runner.call("workspace.prepare", {
+      session,
+      source: { directory: pathFromWire(repo) },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
 }, 60_000);
 
 afterAll(async () => {

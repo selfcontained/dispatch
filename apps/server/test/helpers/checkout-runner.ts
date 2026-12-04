@@ -1,8 +1,11 @@
-import { shouldSkipAutomaticMacPathProbe } from "../../src/shared/mac-path-privacy.js";
 import {
+  operationOutcome,
+  type OpName,
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
+import { shouldSkipAutomaticMacPathProbe } from "../../src/shared/mac-path-privacy.js";
+
 import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
 import { operationChannel } from "../../../../packages/runner-client/src/session/local-runner.js";
 import {
@@ -81,22 +84,25 @@ export function testCheckoutRunners(
       };
     },
     call: (async (op, input, options) => {
-      if (op === "workspace.select") return select(input as never, {} as never);
-      if (op === "path.resolve") {
-        const { path, ...rest } = input as { path: string };
-        return "automatic" in rest && rest.automatic
-          ? probes.inspect(path)
-          : workspaceWorkload.resolvePath(path, rest);
-      }
-      if (op === "path.complete") return probes.complete(input as never);
-      if (op === "git.remoteHeads") return probes.remoteHeads(input as never);
-      const handler = handlers[op];
-      if (!handler)
-        throw new RunnerCallError({ code: "unsupported", message: op });
-      return handler(
-        input as never,
-        { signal: options?.signal, emit: () => {} } as never
-      );
+      return operationOutcome(op as OpName, async () => {
+        if (op === "workspace.select")
+          return select(input as never, {} as never);
+        if (op === "path.resolve") {
+          const { path, ...rest } = input as { path: string };
+          return "automatic" in rest && rest.automatic
+            ? probes.inspect(path)
+            : workspaceWorkload.resolvePath(path, rest);
+        }
+        if (op === "path.complete") return probes.complete(input as never);
+        if (op === "git.remoteHeads") return probes.remoteHeads(input as never);
+        const handler = handlers[op];
+        if (!handler)
+          throw new RunnerCallError({ code: "unsupported", message: op });
+        return handler(
+          input as never,
+          { signal: options?.signal, emit: () => {} } as never
+        );
+      }) as never;
     }) as Runner["call"],
   } as unknown as Runner;
   return { child: () => peer };

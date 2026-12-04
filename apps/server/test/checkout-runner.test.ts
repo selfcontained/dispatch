@@ -1,3 +1,13 @@
+import {
+  operationOutcome,
+  type OpName,
+  applied,
+  pathFromWire,
+  sessionFromWire,
+  type Req,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
@@ -6,12 +16,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  pathFromWire,
-  sessionFromWire,
-  type Req,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import { checkoutRunners } from "../../../packages/runner-host/src/runners/directory.js";
 import {
@@ -70,13 +75,15 @@ describe("checkout.exec", () => {
         placement: placementForRunner("enrolled"),
       };
       const call = vi.fn(async (_id, op, input) => {
-        expect(op).toBe("checkout.read");
-        expect(input).toMatchObject({
-          mode: "command-manifest",
-          encoding: "utf8",
-          maxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
-        });
-        return { data: text, digest: state };
+        return operationOutcome(op as OpName, async () => {
+          expect(op).toBe("checkout.read");
+          expect(input).toMatchObject({
+            mode: "command-manifest",
+            encoding: "utf8",
+            maxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
+          });
+          return { data: text, digest: state };
+        }) as never;
       });
       const remote = { call } as unknown as RemoteRunnerService;
       expect(await requestCheckoutCommand({ remote }, enrolled, read)).toEqual({
@@ -112,17 +119,19 @@ describe("checkout.exec", () => {
           Extract<Req<"checkout.exec">, { guard: { digest: string } }>
         >
       ) =>
-        runner.call("checkout.exec", {
-          ...req,
-          guard: { path, digest: file!.digest! },
-          argv: [
-            "sh",
-            "-c",
-            'printf %70000s "" | tr " " x; printf "$DISPATCH_AGENT_ID" >&2',
-          ],
-          env: { DISPATCH_AGENT_ID: agent.id },
-          ...patch,
-        });
+        runner
+          .call("checkout.exec", {
+            ...req,
+            guard: { path, digest: file!.digest! },
+            argv: [
+              "sh",
+              "-c",
+              'printf %70000s "" | tr " " x; printf "$DISPATCH_AGENT_ID" >&2',
+            ],
+            env: { DISPATCH_AGENT_ID: agent.id },
+            ...patch,
+          })
+          .then(applied);
       // No output limit unless the request names one, as main ran repo tools.
       const result = await call({});
       expect(result.stdout).toHaveLength(70_000);
@@ -161,15 +170,17 @@ describe("checkout.exec", () => {
         bindRoot: true,
       });
       await expect(
-        runner.call("checkout.exec", {
-          ...req,
-          target,
-          guard: {
-            root: pathFromWire(directory),
-            identity: file!.rootIdentity!,
-          },
-          argv: ["sh", "-c", "touch invoked"],
-        })
+        runner
+          .call("checkout.exec", {
+            ...req,
+            target,
+            guard: {
+              root: pathFromWire(directory),
+              identity: file!.rootIdentity!,
+            },
+            argv: ["sh", "-c", "touch invoked"],
+          })
+          .then(applied)
       ).rejects.toMatchObject({ code: "stale" });
       await expect(stat(join(checkout, "invoked"))).rejects.toMatchObject({
         code: "ENOENT",
@@ -183,15 +194,17 @@ describe("checkout.exec", () => {
     const child = {
       connection: { state: "ready", epoch: 1, onChange: () => () => {} },
       call: vi.fn(async (op: string) => {
-        if (op === "workspace.describe")
-          return {
-            path: pathFromWire("/moved"),
-            moved: true,
-            origin: null,
-            checkoutRoot: pathFromWire("/checkout"),
-            worktree: null,
-          };
-        return { exitCode: 0, stdout: "child", stderr: "" };
+        return operationOutcome(op as OpName, async () => {
+          if (op === "workspace.describe")
+            return {
+              path: pathFromWire("/moved"),
+              moved: true,
+              origin: null,
+              checkoutRoot: pathFromWire("/checkout"),
+              worktree: null,
+            };
+          return { exitCode: 0, stdout: "child", stderr: "" };
+        }) as never;
       }),
     } as unknown as Runner;
     const moved = { ...agent, workspacePath: "/moved" };
@@ -202,10 +215,12 @@ describe("checkout.exec", () => {
     const runner = directory.for(placement);
     for (const checkout of ["current", "launch", "moved"] as const)
       await expect(
-        runner.call("checkout.exec", {
-          ...req,
-          target: { session: req.target.session, checkout } as never,
-        })
+        runner
+          .call("checkout.exec", {
+            ...req,
+            target: { session: req.target.session, checkout } as never,
+          })
+          .then(applied)
       ).resolves.toMatchObject({ stdout: "child" });
     expect(
       child.call.mock.calls
@@ -224,7 +239,10 @@ describe("checkout.exec", () => {
       { ...agent, cwd: "/other" }
     );
     await expect(
-      elsewhere.directory.for(elsewhere.placement).call("checkout.exec", req)
+      elsewhere.directory
+        .for(elsewhere.placement)
+        .call("checkout.exec", req)
+        .then(applied)
     ).resolves.toMatchObject({ stdout: "child" });
     expect(
       child.call.mock.calls.filter(([op]) => op === "checkout.exec")
@@ -258,15 +276,17 @@ describe("enrolled checkout reads", () => {
         await writeFile(join(directory, "text"), data);
       }
       const streamCheckoutRead = vi.fn(async (_location, op, request) => {
-        const { target, ...parameters } = request;
-        return checkoutWorkload.run(
-          op,
-          {
-            directory: target.checkout === "launch" ? owned : moved,
-            request: parameters,
-          },
-          {}
-        );
+        return operationOutcome(op as OpName, async () => {
+          const { target, ...parameters } = request;
+          return checkoutWorkload.run(
+            op,
+            {
+              directory: target.checkout === "launch" ? owned : moved,
+              request: parameters,
+            },
+            {}
+          );
+        }) as never;
       });
       const { directory, placement: selected } = checkoutRunners(
         { remote: { call: streamCheckoutRead } as never },

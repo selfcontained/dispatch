@@ -1,3 +1,13 @@
+import {
+  type CallResult,
+  type CallOptions,
+  RunnerCallError,
+  runnerIdToWire,
+  type Req,
+  type Res,
+  type Runner,
+  type RunnerDescription,
+} from "@dispatch/runner-protocol/contract";
 import { runnerIdentities } from "./identity.js";
 import {
   localRunnerSettings,
@@ -7,14 +17,7 @@ import type {
   EngineScope,
   EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
-import {
-  RunnerCallError,
-  runnerIdToWire,
-  type Req,
-  type Res,
-  type Runner,
-  type RunnerDescription,
-} from "@dispatch/runner-protocol/contract";
+
 import { RUNNER_WIRE_VERSION } from "@dispatch/runner-protocol";
 import {
   selfCommand,
@@ -389,8 +392,9 @@ export function scopedEngineCalls(
         callEngine<K extends EngineHostCallName>(
           runnerId: string,
           op: K,
-          request: Req<K>
-        ): Promise<Res<K>>;
+          request: Req<K>,
+          options?: CallOptions<K>
+        ): Promise<CallResult<K>>;
         engineInventorySnapshot?(
           runnerId: string
         ): Res<"engine.list">["entries"] | undefined;
@@ -406,7 +410,7 @@ export function scopedEngineCalls(
   const runnerId = scope.runnerId;
   return {
     settings: enrolledRunnerSettings(runnerId),
-    call: async (op, request) => {
+    call: async (op, request, options) => {
       if (!remote)
         throw new RunnerCallError({
           code: "unavailable",
@@ -414,10 +418,12 @@ export function scopedEngineCalls(
         });
       if (op === "engine.list" && !(request as Req<"engine.list">).refresh) {
         const cached = remote.engineInventorySnapshot?.(runnerId);
-        if (cached) return { entries: cached } as Res<typeof op>;
+        if (cached) return { entries: cached } as CallResult<typeof op>;
       }
       try {
-        return await remote.callEngine(runnerId, op, request);
+        return await (options
+          ? remote.callEngine(runnerId, op, request, options)
+          : remote.callEngine(runnerId, op, request));
       } catch (error) {
         if (
           liveInventory ||
@@ -430,7 +436,7 @@ export function scopedEngineCalls(
         return {
           entries: last?.map((entry) => ({ ...entry, actions: [] })) ?? [],
           available: last !== undefined,
-        } as Res<typeof op>;
+        } as CallResult<typeof op>;
       }
     },
   };

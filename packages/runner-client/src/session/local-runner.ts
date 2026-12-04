@@ -1,21 +1,7 @@
-import { randomUUID } from "node:crypto";
-/*
- * The caller's side of a local runner: one connection at a time to the
- * endpoint its supervisor reports, and the reconnect rules.
- *
- * - Unavailable is not dead. Calls and opens fail fast while the runner is
- *   down. Startup and supervision may explicitly wait for it with `wait: true`
- *   and a bounded AbortSignal; application operations never wait by default.
- * - A never-sent call and a lost repeat-safe reply both report `unavailable`.
- *   This means retry is safe, not that nothing ran. Other lost replies report
- *   `unknown_outcome`. With `wait: true`, only the contract's repeat-safe,
- *   keyed or state-guarded operations may repeat; default calls fail fast.
- * - The endpoint is never probed: the session dials only when it has calls
- *   to make or channels to open, or to come back after a loss, and holds at
- *   most one connection.
- */
-import type { Duplex } from "node:stream";
 import {
+  type CallResult,
+  type OpenResult,
+  mapOperationOutcome,
   operations,
   retainsRequestId,
   RunnerCallError,
@@ -33,6 +19,24 @@ import {
   type RunnerError,
   type Schema,
 } from "@dispatch/runner-protocol/contract";
+import { randomUUID } from "node:crypto";
+/*
+ * The caller's side of a local runner: one connection at a time to the
+ * endpoint its supervisor reports, and the reconnect rules.
+ *
+ * - Unavailable is not dead. Calls and opens fail fast while the runner is
+ *   down. Startup and supervision may explicitly wait for it with `wait: true`
+ *   and a bounded AbortSignal; application operations never wait by default.
+ * - A never-sent call and a lost repeat-safe reply both report `unavailable`.
+ *   This means retry is safe, not that nothing ran. Other lost replies report
+ *   `unknown_outcome`. With `wait: true`, only the contract's repeat-safe,
+ *   keyed or state-guarded operations may repeat; default calls fail fast.
+ * - The endpoint is never probed: the session dials only when it has calls
+ *   to make or channels to open, or to come back after a loss, and holds at
+ *   most one connection.
+ */
+import type { Duplex } from "node:stream";
+
 import {
   jsonLines,
   LocalSocketConnection,
@@ -240,7 +244,7 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<Res<K>> {
+  ): Promise<CallResult<K>> {
     const spec = operations[op] as OperationSpec;
     if (retainsRequestId(spec))
       req = {
@@ -251,11 +255,26 @@ export class LocalRunnerSession implements Runner {
     for (;;) {
       const connection = await this.connected(opts.wait === true, opts.signal);
       try {
-        return await connection.call(op, req, {
+        const result = await connection.call(op, req, {
           signal: opts.signal,
           timeoutMs: opts.timeoutMs,
           onEvent: opts.onEvent as ((event: unknown) => void) | undefined,
         });
+        if (spec.retry.kind !== "repeat-safe") {
+          const outcome =
+            result as import("@dispatch/runner-protocol/contract").MutationOutcome<
+              Res<K>
+            >;
+          if (
+            outcome.outcome === "unknown_outcome" &&
+            repeatable &&
+            !connection.connected &&
+            opts.wait === true &&
+            !opts.signal?.aborted
+          )
+            throw outcome.error;
+        }
+        return result;
       } catch (error) {
         if (!(error instanceof RunnerCallError)) throw error;
         const again =
@@ -273,7 +292,7 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<{ info: Res<K>; channel: Duplex }> {
+  ): Promise<OpenResult<K, Duplex>> {
     const connection = await this.connected(opts.wait === true, opts.signal);
     return connection.openChannel(op, req, { signal: opts.signal });
   }
@@ -282,9 +301,12 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<{ info: Res<K>; channel: CallerChannel<K> }> {
-    const { info, channel } = await this.openStream(op, req, opts);
-    return { info, channel: operationChannel(op, channel) };
+  ): Promise<OpenResult<K>> {
+    const result = await this.openStream(op, req, opts);
+    return mapOperationOutcome(op, result, ({ info, channel }) => ({
+      info,
+      channel: operationChannel(op, channel),
+    }));
   }
 
   /** Uncapped Local download, read once on the live connection. */

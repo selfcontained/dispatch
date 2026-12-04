@@ -1,4 +1,5 @@
 import {
+  applied,
   displayPath,
   RunnerCallError,
   pathFromWire,
@@ -7,6 +8,7 @@ import {
   type Target,
   type OpName,
 } from "@dispatch/runner-protocol/contract";
+
 import type { Scenario, LaneFixture } from "./scenarios.js";
 
 export const MATRIX_TEXT = "target-kind sentinel ✓\n";
@@ -238,15 +240,17 @@ async function binding(fixture: LaneFixture) {
   if (!fixture.workspace) throw new Error("Missing offline repository fixture");
   const session = sessionFromWire("conformance-target-matrix");
   const runner = fixture.workspace.runner;
-  const prepared = await runner.call("workspace.prepare", {
-    session,
-    source: {
-      repository: fixture.workspace.repository,
-      checkout: { kind: "new", branch: "target-matrix" },
-    },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  const prepared = applied(
+    await runner.call("workspace.prepare", {
+      session,
+      source: {
+        repository: fixture.workspace.repository,
+        checkout: { kind: "new", branch: "target-matrix" },
+      },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
   return {
     runner,
     session,

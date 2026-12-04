@@ -1,6 +1,11 @@
+import {
+  applied,
+  mutationOutcome,
+  type Runners,
+} from "@dispatch/runner-protocol/contract";
 import type { FastifyInstance } from "fastify";
 import type { GitHubStatus } from "@dispatch/runner-protocol";
-import type { Runners } from "@dispatch/runner-protocol/contract";
+
 import { placementForRunner } from "../runners/host.js";
 import type { RunnerSnapshots } from "../runners/host.js";
 
@@ -97,20 +102,23 @@ export function registerRunnerGitHub(
           return stored;
         if (operation !== "status") accounts.act(id);
         const runner = runners.for(placementForRunner(id));
-        const result = await (
-          operation === "status"
-            ? runner.call("github.account", {})
-            : operation === "logout"
-              ? runner.call("github.logout", {})
-              : runner.call(
-                  operation === "login"
-                    ? "github.login.start"
-                    : "github.login.cancel",
-                  { requestId: crypto.randomUUID() }
-                )
-        ).catch(() => ({
+        const request = { requestId: crypto.randomUUID() };
+        const read = async () => {
+          if (operation === "status") return runner.call("github.account", {});
+          if (operation === "logout") return runner.call("github.logout", {});
+          if (operation === "cancel")
+            return runner.call("github.login.cancel", request);
+          return applied(
+            await mutationOutcome(
+              runner.call("github.login.start", request),
+              (signal) => runner.call("github.login.start", request, { signal })
+            )
+          );
+        };
+        const result = await read().catch(() => ({
           status: "unavailable" as const,
-          message: "The runner could not report its GitHub account.",
+          message:
+            "The runner could not report its GitHub account. Retry to refresh its status.",
         }));
         // Background reads begun while this action ran are stale too.
         if (operation !== "status") accounts.act(id);

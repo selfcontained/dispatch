@@ -1,9 +1,7 @@
-/*
- * Every response, event and failure a scenario sees is checked against the
- * contract: responses and events against the operation's schemas, failures
- * against the error shape and the codes the operation may return.
- */
 import {
+  type CallResult,
+  type MutationOutcome,
+  mapOperationOutcome,
   COMMON_ERRORS,
   RunnerCallError,
   operations,
@@ -17,6 +15,11 @@ import {
   type Res,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
+/*
+ * Every response, event and failure a scenario sees is checked against the
+ * contract: responses and events against the operation's schemas, failures
+ * against the error shape and the codes the operation may return.
+ */
 
 export class ContractViolation extends Error {
   override name = "ContractViolation";
@@ -65,9 +68,9 @@ export function checked(runner: Runner): Runner {
       op: K,
       req: Req<K>,
       opts?: CallOptions<K>
-    ): Promise<Res<K>> {
+    ): Promise<CallResult<K>> {
       const events: unknown[] = [];
-      let response: Res<K>;
+      let response: CallResult<K>;
       try {
         response = await runner.call(op, req, {
           ...opts,
@@ -80,19 +83,30 @@ export function checked(runner: Runner): Runner {
         return rethrow(op, error);
       }
       for (const event of events) checkEvent(op, event);
-      if (!operations[op].response.check(response))
-        throw new ContractViolation(
-          `${op} returned a response outside its schema: ${JSON.stringify(response)}`
-        );
+      mapOperationOutcome(op, response, (value: Res<K>) => {
+        if (!operations[op].response.check(value))
+          throw new ContractViolation(
+            `${op} returned a response outside its schema: ${JSON.stringify(value)}`
+          );
+        return value;
+      });
+      if (operations[op].retry.kind !== "repeat-safe") {
+        const outcome = response as MutationOutcome<Res<K>>;
+        if (outcome.outcome === "unknown_outcome")
+          contractError(op, outcome.error);
+      }
       return response;
     },
     async open<K extends OpenName>(op: K, req: Req<K>, opts?: CallOptions<K>) {
       try {
         const opened = await runner.open(op, req, opts);
-        if (!operations[op].response.check(opened.info))
-          throw new ContractViolation(
-            `${op} returned info outside its schema.`
-          );
+        mapOperationOutcome(op, opened, (value: { info: Res<K> }) => {
+          if (!operations[op].response.check(value.info))
+            throw new ContractViolation(
+              `${op} returned info outside its schema.`
+            );
+          return value;
+        });
         return opened;
       } catch (error) {
         return rethrow(op, error);

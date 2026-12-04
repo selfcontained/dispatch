@@ -1,4 +1,10 @@
-import { RunnerCallError, type Res } from "@dispatch/runner-protocol/contract";
+import {
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+  type Res,
+} from "@dispatch/runner-protocol/contract";
+
 import { attachedHost } from "../runner-update-hold-fixtures.js";
 import {
   enrolledTarget,
@@ -393,78 +399,83 @@ export async function forceWorld(pool: Pool) {
         op: string,
         input: { session: string; launchId?: string; resume?: string | null }
       ) {
-        if (!available())
-          throw new RunnerCallError({
-            code: "unavailable",
-            message: "offline",
-          });
-        if (
-          op === "workspace.prepare" ||
-          op === "workspace.describe" ||
-          op === "workspace.resume"
-        )
-          return {
-            path: "/runner/sessions/" + input.session,
-            moved: false,
-            worktree: null,
-            origin: null,
-            git: null,
-          };
-        if (op === "workspace.observe")
-          return {
-            ownership: "owned",
-            owner: input.session,
-            borrowers: [],
-            checkout: null,
-          } satisfies Res<"workspace.observe">;
-        if (op === "workspace.release")
-          return { removed: true } satisfies Res<"workspace.release">;
-        if (op === "checkout.read" || op === "git.context") return null;
-        if (op === "session.list") {
-          runner.inventories++;
-          return {
-            sessions: [...hosts.values()]
-              .filter((h) => h.alive)
-              .map((h) => ({
-                session: h.id,
-                state: "live",
-                ...(!h.legacy && { instanceId: h.instanceId, build: h.build }),
-                launchId: h.launches.at(-1)?.launchId,
-              })),
-          };
-        }
-        const h = host(input.session);
-        switch (op) {
-          case "session.launch": {
-            h.launches.push({
-              launchId: input.launchId!,
-              resume: input.resume ?? null,
+        return operationOutcome(op as OpName, async () => {
+          if (!available())
+            throw new RunnerCallError({
+              code: "unavailable",
+              message: "offline",
             });
-            effects.push(`launch:${h.id}`);
-            if (!h.alive) {
-              h.instanceId = randomUUID();
-              h.build = {
-                version: installed.version,
-                revision: installed.revision,
-              };
-            }
-            h.alive = true;
-            return {};
+          if (
+            op === "workspace.prepare" ||
+            op === "workspace.describe" ||
+            op === "workspace.resume"
+          )
+            return {
+              path: "/runner/sessions/" + input.session,
+              moved: false,
+              worktree: null,
+              origin: null,
+              git: null,
+            };
+          if (op === "workspace.observe")
+            return {
+              ownership: "owned",
+              owner: input.session,
+              borrowers: [],
+              checkout: null,
+            } satisfies Res<"workspace.observe">;
+          if (op === "workspace.release")
+            return { removed: true } satisfies Res<"workspace.release">;
+          if (op === "checkout.read" || op === "git.context") return null;
+          if (op === "session.list") {
+            runner.inventories++;
+            return {
+              sessions: [...hosts.values()]
+                .filter((h) => h.alive)
+                .map((h) => ({
+                  session: h.id,
+                  state: "live",
+                  ...(!h.legacy && {
+                    instanceId: h.instanceId,
+                    build: h.build,
+                  }),
+                  launchId: h.launches.at(-1)?.launchId,
+                })),
+            };
           }
-          case "session.alive":
-            h.asked++;
-            return { state: h.alive ? "live" : "gone" };
-          case "session.stop":
-            h.stops++;
-            if (h.stopFails) throw new RunnerUnavailable("stop failed");
-            effects.push(`stop:${h.id}`);
-            exit(h);
-            return {};
-          case "session.logs":
-            return { text: "" };
-          default:
-            return {};
-        }
+          const h = host(input.session);
+          switch (op) {
+            case "session.launch": {
+              h.launches.push({
+                launchId: input.launchId!,
+                resume: input.resume ?? null,
+              });
+              effects.push(`launch:${h.id}`);
+              if (!h.alive) {
+                h.instanceId = randomUUID();
+                h.build = {
+                  version: installed.version,
+                  revision: installed.revision,
+                };
+              }
+              h.alive = true;
+              return {};
+            }
+            case "session.alive":
+              h.asked++;
+              return { state: h.alive ? "live" : "gone" };
+            case "session.stop":
+              h.stops++;
+              if (h.stopFails) throw new RunnerUnavailable("stop failed");
+              effects.push(`stop:${h.id}`);
+              exit(h);
+              return {};
+            case "session.logs":
+              return { text: "" };
+            default:
+              return {};
+          }
+        }) as never;
       },
     } as unknown as RemoteRunnerService;
 

@@ -1,3 +1,9 @@
+import {
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { runnerIdForPlacement } from "../../../../packages/runner-host/src/runners/placement.js";
 import { defaultRunnerId } from "../../../../packages/runner-host/src/runners/placement.js";
 import {
@@ -8,10 +14,7 @@ import {
   RunnerAcknowledgementLost,
   RunnerUnavailable,
 } from "../../../../packages/runner-host/src/agents/remote/errors.js";
-import {
-  RunnerCallError,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
 import { createMcpHandlers } from "../../src/server/mcp-handlers.js";
 import { sessionFilesWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
@@ -302,14 +305,16 @@ function enrolledFixture(
 ) {
   const base = managerEnrolledRunner({ online });
   const call = vi.fn(async (runner: string, op: string, input: any) => {
-    if (!online())
-      throw new RunnerCallError({
-        code: "unavailable",
-        message: "Runner is offline.",
-      });
-    return handlers[op]
-      ? await handlers[op](input)
-      : base.call(runner, op, input);
+    return operationOutcome(op as OpName, async () => {
+      if (!online())
+        throw new RunnerCallError({
+          code: "unavailable",
+          message: "Runner is offline.",
+        });
+      return handlers[op]
+        ? await handlers[op](input)
+        : base.call(runner, op, input);
+    }) as never;
   });
   return {
     remote: { ...base.remote, call } as unknown as RemoteRunnerService,

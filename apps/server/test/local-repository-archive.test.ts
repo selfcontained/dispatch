@@ -1,4 +1,9 @@
 import {
+  applied,
+  sessionFromWire,
+  displayPath,
+} from "@dispatch/runner-protocol/contract";
+import {
   createRepositorySource,
   publishRepository,
 } from "./helpers/real-repository.js";
@@ -26,10 +31,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  sessionFromWire,
-  displayPath,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   beginArchive,
   executeArchive,
@@ -147,19 +149,21 @@ async function fixture(
   const session = sessionFromWire("agt_archive_repository");
   const controller = new AbortController();
   const steps: Array<{ phase: string; status?: string; detail?: string }> = [];
-  const preparation = child.session.call(
-    "workspace.prepare",
-    {
-      session,
-      source: {
-        repository,
-        checkout: { kind: "new", branch: "feature/archive" },
+  const preparation = child.session
+    .call(
+      "workspace.prepare",
+      {
+        session,
+        source: {
+          repository,
+          checkout: { kind: "new", branch: "feature/archive" },
+        },
+        copyIgnored: [],
+        installDependencies: Boolean(options.install),
       },
-      copyIgnored: [],
-      installDependencies: Boolean(options.install),
-    },
-    { signal: controller.signal, onEvent: (event) => steps.push(event) }
-  );
+      { signal: controller.signal, onEvent: (event) => steps.push(event) }
+    )
+    .then(applied);
   let checkout: string;
   if (options.interrupt) {
     const ignored = preparation.catch(() => null);
@@ -381,15 +385,17 @@ it("discards a real Local repository checkout while retaining its unpublished br
   await f.child.session.call("session.discard", { session: f.session });
   expect(existsSync(f.checkout)).toBe(false);
   expect(await git(f.clone, "rev-parse", "feature/archive")).toBe(head);
-  const reused = await f.child.session.call("workspace.prepare", {
-    session: sessionFromWire("agt_reuse_branch"),
-    source: {
-      repository: "https://github.com/fixture/archive",
-      checkout: { kind: "branch", branch: "feature/archive" },
-    },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  const reused = applied(
+    await f.child.session.call("workspace.prepare", {
+      session: sessionFromWire("agt_reuse_branch"),
+      source: {
+        repository: "https://github.com/fixture/archive",
+        checkout: { kind: "branch", branch: "feature/archive" },
+      },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
   expect(await git(displayPath(reused.path), "rev-parse", "HEAD")).toBe(head);
   expect(
     await readFile(

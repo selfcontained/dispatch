@@ -1,3 +1,7 @@
+import {
+  operationOutcome,
+  type OpName,
+} from "@dispatch/runner-protocol/contract";
 import { hostFixtureUpdates } from "../../../packages/runner/test/helpers/host-fixture-updates.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { attachedHost } from "./runner-update-hold-fixtures.js";
@@ -1789,7 +1793,9 @@ mock.module("node:fs/promises", () => ({
       remote: {
         available: () => true,
         call: async (_runner, op) =>
-          op === "session.alive" ? { state: "live" } : {},
+          operationOutcome(op as OpName, async () =>
+            op === "session.alive" ? { state: "live" } : {}
+          ),
         async openStream(_runner, op) {
           expect(op).toBe("session.attach");
           if (tap.offline) throw new RunnerUnavailable("swapping");

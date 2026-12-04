@@ -1,4 +1,5 @@
 import {
+  applied,
   displayPath,
   pathFromWire,
   RunnerCallError,
@@ -8,7 +9,10 @@ import {
   type Req,
   type Res,
   type Placement,
+  type SessionSetting,
+  type SessionCommand,
 } from "@dispatch/runner-protocol/contract";
+
 import {
   checkoutRunners,
   runnerDirectory,
@@ -128,8 +132,7 @@ import {
   runnerWorktree,
 } from "./workspace-launch.js";
 import { createAgentMcpToken, createJobMcpToken } from "../auth.js";
-import type { SessionSetting } from "@dispatch/runner-protocol/contract";
-import type { SessionCommand } from "@dispatch/runner-protocol/contract";
+
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import { recordEngineModels, recordEngineEffort } from "./engine-models.js";
 import { syncTurnUsage } from "./usage-recorder.js";
@@ -3595,15 +3598,17 @@ export class AgentManager {
     const runner = directory.for(placement);
     const session = sessionFromWire(agent.id);
     const existing = resume
-      ? await runner.call("workspace.resume", { session })
+      ? applied(await runner.call("workspace.resume", { session }))
       : null;
     const prepared =
       existing ??
-      (await runner.call(
-        "workspace.prepare",
-        { ...preparation, session },
-        { onEvent }
-      ));
+      applied(
+        await runner.call(
+          "workspace.prepare",
+          { ...preparation, session },
+          { onEvent }
+        )
+      );
     const cwd = displayPath(prepared.path);
     const worktree = prepared.worktree;
     const recorded = await this.pool.query(

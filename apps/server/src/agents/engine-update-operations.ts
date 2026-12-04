@@ -1,3 +1,12 @@
+import {
+  applied,
+  mutationOutcome,
+  type CallResult,
+  RunnerCallError,
+  type Req,
+  type Res,
+} from "@dispatch/runner-protocol/contract";
+
 import { clearEngineVersionCache } from "@dispatch/runner-protocol/engine-version-cache";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -6,17 +15,17 @@ import {
   namespaced,
   type RunnerSettings,
 } from "../runners/host.js";
-import {
-  RunnerCallError,
-  type Req,
-  type Res,
-} from "@dispatch/runner-protocol/contract";
+
 import type { AcpEngineId } from "@dispatch/runner-protocol/host";
 import type { EngineHostCallName } from "@dispatch/runner-protocol/engine-management";
 import { compareVersions } from "@dispatch/runner-protocol/engine-options";
 
 type EngineCalls = {
-  call<K extends EngineHostCallName>(op: K, input: Req<K>): Promise<Res<K>>;
+  call<K extends EngineHostCallName>(
+    op: K,
+    input: Req<K>,
+    options?: { signal?: AbortSignal }
+  ): Promise<CallResult<K>>;
 };
 type Command = {
   executable: string;
@@ -476,11 +485,17 @@ export function engineUpdatePort(engines: EngineCalls) {
               (entry): entry is [string, string] => typeof entry[1] === "string"
             )
           );
-        const operation = await engines.call("engine.update.spawn", {
+        const request = {
           requestId: randomUUID(),
           command: { executable, args, ...(env && { env }) },
           timeoutMs: options?.timeoutMs ?? 120_000,
-        });
+        };
+        const operation = applied(
+          await mutationOutcome(
+            engines.call("engine.update.spawn", request),
+            (signal) => engines.call("engine.update.spawn", request, { signal })
+          )
+        );
         try {
           // The host is still blocked on stdin until this durable PID write commits.
           await observer.spawned?.(operation.pid);
@@ -490,12 +505,14 @@ export function engineUpdatePort(engines: EngineCalls) {
               operationId: operation.operationId,
               abort: true,
             })
+            .then(applied)
             .catch(() => {});
           throw error;
         }
         let releaseError: unknown;
         const released = engines
           .call("engine.update.release", { operationId: operation.operationId })
+          .then(applied)
           .catch((error: unknown) => {
             releaseError = error;
           });
