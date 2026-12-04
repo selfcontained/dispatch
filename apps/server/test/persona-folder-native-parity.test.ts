@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
 import { loadPersonas as loadThroughRunner } from "../src/personas/loader.js";
 import { loadCheckoutPersonas } from "../src/personas/loader.js";
 
@@ -121,7 +121,7 @@ async function runnerLoad(root: string) {
   const warnings: string[] = [];
   const personas = await loadCheckoutPersonas(
     async (dir) => {
-      const reply = await checkoutWorkload.run(
+      const reply = await checkoutOperations.run(
         "checkout.list",
         { directory: root, request: { path: dir, mode: "native" } },
         {}
@@ -129,7 +129,7 @@ async function runnerLoad(root: string) {
       return reply.names!;
     },
     async (file) => {
-      const reply = await checkoutWorkload.run(
+      const reply = await checkoutOperations.run(
         "checkout.read",
         {
           directory: root,
@@ -158,7 +158,7 @@ it.each(["../escape", "/absolute", "x/../../escape"])(
     const root = await fixture();
     for (const op of ["checkout.list", "checkout.read"] as const)
       await expect(
-        checkoutWorkload.run(
+        checkoutOperations.run(
           op,
           {
             directory: root,

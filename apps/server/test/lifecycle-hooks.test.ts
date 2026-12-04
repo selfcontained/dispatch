@@ -5,7 +5,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { writeFifo } from "./helpers/fifo.js";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import type { Pool } from "pg";
 import {
   executeArchive,
@@ -87,6 +87,7 @@ describe("runLifecycleHook", () => {
   let root: string;
 
   beforeEach(async () => {
+    vi.mocked(readFile).mockClear();
     hookAgents.clear();
     root = await mkdtemp(path.join(os.tmpdir(), "dispatch-hooks-test-"));
   });
@@ -117,21 +118,26 @@ describe("runLifecycleHook", () => {
         kind: "read",
       });
       const state = read!.state;
-      const timer = vi.spyOn(globalThis, "setTimeout");
+      const peer = runners.child!()!;
+      const sent = vi.spyOn(peer, "call");
+      const observed = { child: () => ({ ...peer, call: sent }) };
       try {
-        const result = await requestCheckoutCommand(runners, agent, {
+        const result = await requestCheckoutCommand(observed, agent, {
           ...target,
           kind: "run",
           state,
           argv: ["true"],
         });
         expect(result).toMatchObject({ exitCode: 0 });
-        const delays = timer.mock.calls.map(([, delay]) => delay);
-        if (selection === "effective")
-          expect(delays.filter((delay) => (delay ?? 0) >= 1_000)).toEqual([]);
-        else expect(delays).toContain(15_000);
+        expect(sent).toHaveBeenCalledWith(
+          "checkout.exec",
+          expect.objectContaining({
+            timeoutMs: selection === "effective" ? null : 15000,
+          }),
+          expect.anything()
+        );
       } finally {
-        timer.mockRestore();
+        sent.mockRestore();
       }
     }
   );
@@ -265,10 +271,30 @@ describe("runLifecycleHook", () => {
   // These unit tests exercise native hook I/O and identity guards in external
   // folders. Ownership decisions are supplied at the Runner boundary; real
   // imported/prepared ownership is covered by the real-child archive suites.
+  let fixtureReadError: Error | undefined;
+  let movedOffline = false;
+  let execObserver: ((input: unknown) => void) | undefined;
   const ownershipFixture = {
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
     async call(op: string, request: unknown, options: unknown) {
       return operationOutcome(op as OpName, async () => {
+        if (op === "checkout.read" && fixtureReadError)
+          throw new RunnerCallError({
+            code: "failed",
+            message: fixtureReadError.message,
+            details: { source: "bound-file-read" },
+          });
+        if (
+          op === "checkout.read" &&
+          movedOffline &&
+          (request as { target: { checkout?: string } }).target.checkout ===
+            "moved"
+        )
+          throw new RunnerCallError({
+            code: "unavailable",
+            message: "offline",
+          });
+        if (op === "checkout.exec") execObserver?.(request);
         if (op === "workspace.observe")
           return {
             ownership: "external",
@@ -276,8 +302,10 @@ describe("runLifecycleHook", () => {
             borrowers: [],
             checkout: null,
           };
-        return testCheckoutRunners(
-          (id) => hookAgents.get(id) ?? { ...localArchiveAgent(), id }
+        return testCheckoutRunners((id) =>
+          id
+            ? (hookAgents.get(id) ?? { ...localArchiveAgent(), id })
+            : undefined
         ).child!()!.call(op as never, request as never, options as never);
       }) as never;
     },
@@ -425,7 +453,7 @@ describe("runLifecycleHook", () => {
       });
   });
 
-  it("passes the validated directory to spawn even if the selected alias resolves elsewhere at launch", async () => {
+  it("forwards the observed root identity when an alias changes before execution", async () => {
     const selected = path.join(root, "selected");
     const original = path.join(root, "original");
     await mkdir(path.join(original, ".dispatch"), { recursive: true });
@@ -434,41 +462,44 @@ describe("runLifecycleHook", () => {
       archiveManifest
     );
     await symlink(original, selected);
-    const expected = await realpath(original);
     const replacement = path.join(root, "replacement");
     const next = path.join(root, "next");
     await mkdir(replacement);
     await symlink(replacement, next);
-    // Inspect the actual cwd argument at the spawn boundary without starting a child.
     let launchDirectory: string | undefined;
     const observed = new Error("Observed spawn");
-    vi.mocked(spawn).mockImplementationOnce((_command, _args, options) => {
+    execObserver = (input) => {
+      const guard = (input as { guard: { root: string } }).guard;
       renameSync(next, selected);
-      if (typeof options.cwd === "string")
-        launchDirectory = realpathSync(options.cwd);
+      launchDirectory = guard.root;
       throw observed;
-    });
-    await expect(
-      runLifecycleHook(
-        "archive",
-        { ...localArchiveAgent(), cwd: selected },
-        logger,
-        nativeRunners
-      )
-    ).rejects.toThrow(observed.message);
-    expect(launchDirectory).toBe(expected);
+    };
+    try {
+      await expect(
+        runLifecycleHook(
+          "archive",
+          { ...localArchiveAgent(), cwd: selected },
+          logger,
+          nativeRunners
+        )
+      ).rejects.toThrow(observed.message);
+      expect(launchDirectory).toBe(selected);
+    } finally {
+      execObserver = undefined;
+    }
   });
 
   it("treats a manifest read failure without syscall metadata as absent", async () => {
     const failure = Object.assign(new RangeError("File is too large"), {
       code: "ERR_FS_FILE_TOO_LARGE",
     });
-    vi.mocked(readFile).mockRejectedValueOnce(failure);
+    fixtureReadError = failure;
     expect((await previewLocalArchive()).cleanupDescriptions).toEqual([]);
-    vi.mocked(readFile).mockRejectedValueOnce(failure);
+    fixtureReadError = failure;
     await expect(
       runLifecycleHook("archive", localArchiveAgent(), logger, nativeRunners)
     ).resolves.toBeUndefined();
+    fixtureReadError = undefined;
   });
 
   it("propagates transport failures carrying syscall metadata", async () => {
@@ -572,6 +603,23 @@ describe("runLifecycleHook", () => {
       return operationOutcome(op as OpName, async () => {
         if (op === "checkout.read" && input.mode === "command-manifest")
           return null;
+        if (op === "checkout.read" && fixtureReadError)
+          throw new RunnerCallError({
+            code: "failed",
+            message: fixtureReadError.message,
+            details: { source: "bound-file-read" },
+          });
+        if (
+          op === "checkout.read" &&
+          movedOffline &&
+          (request as { target: { checkout?: string } }).target.checkout ===
+            "moved"
+        )
+          throw new RunnerCallError({
+            code: "unavailable",
+            message: "offline",
+          });
+        if (op === "checkout.exec") execObserver?.(request);
         if (op === "workspace.observe")
           return {
             ownership: "owned",
@@ -666,18 +714,7 @@ describe("runLifecycleHook", () => {
       path.join(agent.workspacePath, ".dispatch/tools.json"),
       archiveManifest
     );
-    const movedManifest = await realpath(
-      path.join(agent.workspacePath, ".dispatch/tools.json")
-    );
-    const original = vi.mocked(readFile).getMockImplementation()!;
-    let offline = true;
-    vi.mocked(readFile).mockImplementation((...args) => {
-      if (offline && args[0] === movedManifest)
-        return Promise.reject(
-          new RunnerCallError({ code: "unavailable", message: "offline" })
-        );
-      return original(...args);
-    });
+    movedOffline = true;
     try {
       const runners = {
         ...nativeRunners,
@@ -689,7 +726,7 @@ describe("runLifecycleHook", () => {
         runLifecycleHook("archive", agent, logger, runners)
       ).rejects.toMatchObject({ code: "unavailable" });
       expect(agent.archivePhase).toBe("archive-launch-complete");
-      offline = false;
+      movedOffline = false;
       await runLifecycleHook("archive", agent, logger, runners);
       expect(await readFile(path.join(root, "invoked"), "utf8")).toBe(
         "agt_hook\n"
@@ -703,7 +740,7 @@ describe("runLifecycleHook", () => {
         runLifecycleHook("archive", agent, logger, runners)
       ).rejects.toMatchObject({ code: "unknown_outcome" });
     } finally {
-      vi.mocked(readFile).mockImplementation(original);
+      movedOffline = false;
     }
   });
 
@@ -745,6 +782,7 @@ describe("runLifecycleHook", () => {
         } as AgentRecord,
       ],
     ]);
+    for (const [id, row] of agents) hookAgents.set(id, row);
     const getRequiredAgent = vi.fn(async (id: string) => agents.get(id)!);
     const pool = {
       query: vi.fn(async (_sql: string, [id]: [string]) => ({
@@ -866,8 +904,7 @@ it("reports a runner hook failure and still runs the moved checkout on each tear
 });
 
 it("runs a retained launch folder's archive hook only through the real child and rejects a replaced folder", async () => {
-  const { recoveryChild, readyRecoveryChild } =
-    await import("./helpers/child-recovery.js");
+  const { startPublicRunner } = await import("./helpers/public-runner.js");
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "archive-launch-child-"))
   );
@@ -881,7 +918,6 @@ it("runs a retained launch folder's archive hook only through the real child and
       hooks: { archive: { command: ["sh", "-c", "printf x >> invoked"] } },
     })
   );
-  const child = await recoveryChild(root, "child");
   const agent = {
     id: "legacy_archive",
     cwd: worktree,
@@ -890,20 +926,17 @@ it("runs a retained launch folder's archive hook only through the real child and
     workspacePath: null,
     placement: controllerPlacement(),
   } as AgentRecord;
+  const child = await startPublicRunner({
+    env: { HOME: root, PATH: process.env.PATH! },
+    agents: [agent],
+  });
   try {
-    await readyRecoveryChild(child);
-    await child.current()!.importBindings(
-      [
-        {
-          session: agent.id,
-          path: worktree,
-          currentPath: null,
-          worktree: null,
-        },
-      ],
-      5000
+    await vi.waitFor(() =>
+      child.lifecycle
+        .connection()!
+        .call("workspace.describe", { session: agent.id as never })
     );
-    const runners = { child: () => child.session };
+    const runners = { child: () => child.lifecycle.connection()! };
     await runHook("archive", agent, logger, runners);
     expect(await readFile(path.join(launch, "invoked"), "utf8")).toBe("x");
     const parked = path.join(root, "parked");

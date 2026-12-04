@@ -1,4 +1,5 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
@@ -17,7 +18,6 @@ import {
   placementForRunner,
 } from "./helpers/runner-host-public.js";
 import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   ownedCheckoutFixture,
   ownerEvidence,
@@ -28,7 +28,7 @@ import path from "node:path";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
 let child: Awaited<ReturnType<typeof startPublicRunner>>;
 beforeAll(async () => {
-  fixture = await ownedCheckoutFixture(checkoutWorkload);
+  fixture = await ownedCheckoutFixture();
   const home = path.join(fixture.root, "assessor-home");
   await mkdir(home);
   child = await startPublicRunner({
@@ -191,7 +191,7 @@ it("keeps main's consuming FIFO map instead of the old enrolled empty assessment
   const fifo = path.join(home, OWNERS_PATH);
   execFileSync("mkfifo", [fifo]);
   const old = assessor(async () => {
-    const reply = await checkoutWorkload.run(
+    const reply = await checkoutOperations.run(
       "checkout.read",
       {
         directory: home,
@@ -256,7 +256,7 @@ it("pins old/new enrolled output for deletion between successful access and read
   const selected = assessor(async () =>
     loadCodeownersFromFiles({
       access: (file) =>
-        checkoutWorkload.run(
+        checkoutOperations.run(
           "checkout.access",
           { directory: home, request: { path: file } },
           {}
@@ -265,7 +265,7 @@ it("pins old/new enrolled output for deletion between successful access and read
         await unlink(path.join(home, file));
         return (
           (
-            await checkoutWorkload.run(
+            await checkoutOperations.run(
               "checkout.read",
               {
                 directory: home,
@@ -288,7 +288,7 @@ it("pins old/new enrolled output for deletion between successful access and read
   ).toEqual({});
   const old = assessor(async () => {
     for (const file of [OWNERS_PATH, LEGACY_OWNERS_PATH]) {
-      const reply = await checkoutWorkload.run(
+      const reply = await checkoutOperations.run(
         "checkout.read",
         {
           directory: home,

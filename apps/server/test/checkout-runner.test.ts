@@ -11,7 +11,7 @@ import {
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { checkoutOperations } from "./helpers/public-checkout-operations.js";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -278,7 +278,7 @@ describe("enrolled checkout reads", () => {
       const streamCheckoutRead = vi.fn(async (_location, op, request) => {
         return operationOutcome(op as OpName, async () => {
           const { target, ...parameters } = request;
-          return checkoutWorkload.run(
+          return checkoutOperations.run(
             op,
             {
               directory: target.checkout === "launch" ? owned : moved,

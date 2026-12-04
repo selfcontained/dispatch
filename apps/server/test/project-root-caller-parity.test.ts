@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { execFile, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,7 +39,7 @@ async function fixture() {
   return root;
 }
 it.each(["missing", "relative-missing", "file", "git-error"] as const)(
-  "pins project HTTP status/body and exact helper error for %s",
+  "pins project HTTP status/body and preserves the runner project-root failure for %s",
   async (kind) => {
     const root = await fixture();
     const input =
@@ -65,7 +65,22 @@ it.each(["missing", "relative-missing", "file", "git-error"] as const)(
             ).catch((error: Error) => error)
           : await realpath(input).catch((error: Error) => error);
     expect(failure).toBeInstanceOf(Error);
-    const routedFailure = await resolveProjectRoot(input).catch(
+    const runners = {
+      child: () =>
+        ({
+          call: async () => ({
+            exists: false,
+            isDirectory: false,
+            isGitRepo: false,
+            privacyRestricted: false,
+            resolvedPath: input,
+            canonicalPath: null,
+            projectRoot: null,
+            projectRootError: (failure as Error).message,
+          }),
+        }) as never,
+    };
+    const routedFailure = await routedProjectRoot(input, runners).catch(
       (error: Error) => error
     );
     expect((routedFailure as Error).message).toBe((failure as Error).message);
@@ -74,7 +89,7 @@ it.each(["missing", "relative-missing", "file", "git-error"] as const)(
     const app = Fastify();
     try {
       await registerProjectRoutes(app, {
-        agents: { checkoutReadRunners: () => testCheckoutRunners() } as never,
+        agents: { checkoutReadRunners: () => runners } as never,
         pool: { query } as unknown as Pool,
         publishUiEvent,
         taskService: {
