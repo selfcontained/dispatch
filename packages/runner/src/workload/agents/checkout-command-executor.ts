@@ -154,7 +154,7 @@ export async function executeStreamedCheckoutCommand(
 const STATUS_TRAILER_BYTES = 8192;
 
 export function reportCheckoutWorkerStatus(
-  status: { exitCode: number } | { error: string; code?: "stale" }
+  status: { exitCode: number } | { error: string; code?: "stale" | "too_large" }
 ) {
   const trailer = Buffer.alloc(STATUS_TRAILER_BYTES);
   trailer.write(JSON.stringify(status));

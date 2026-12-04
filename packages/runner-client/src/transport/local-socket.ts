@@ -735,10 +735,7 @@ export class LocalSocketConnection {
         }),
       };
     } catch (error) {
-      if (
-        overflow ||
-        (error instanceof RunnerCallError && error.code === "too_large")
-      )
+      if (overflow)
         throw fail("too_large", "Command output exceeds its byte limit");
       throw error;
     } finally {

@@ -798,6 +798,39 @@ const checkoutReads: Scenario[] = [
       }
     },
   },
+  {
+    op: "checkout.read",
+    id: "checkout.read/command-manifest-ceiling",
+    async run({ runner, session, seed }) {
+      const path = "conformance/manifest-limit.txt";
+      const content = "x".repeat(256 * 1024);
+      const request = {
+        target: { session },
+        path,
+        mode: "command-manifest",
+        encoding: "utf8",
+        maxBytes: null,
+      } as const;
+      await seed(path, content);
+      expect(
+        (await runner.call("checkout.read", request))?.data === content,
+        "A 256 KiB manifest did not fit."
+      );
+      await seed(path, content + "x");
+      try {
+        await runner.call("checkout.read", request);
+        throw new ScenarioFailure("An oversized manifest was accepted.");
+      } catch (error) {
+        if (!(error instanceof RunnerCallError)) throw error;
+        expect(
+          error.code === "too_large" &&
+            error.message.includes(path) &&
+            error.message.includes("256 KiB"),
+          "Manifest size error omitted its code, path or limit."
+        );
+      }
+    },
+  },
 ];
 
 const interactiveTerminal: Scenario = {
