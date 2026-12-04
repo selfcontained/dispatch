@@ -1,4 +1,14 @@
-import { testCheckoutRunners } from "../helpers/checkout-runner.js";
+import {
+  createRunnerDirectory,
+  type RunnerLifecycle,
+} from "@dispatch/runner-host";
+import {
+  hostPrivateState,
+  hostEnginePorts,
+} from "../helpers/runner-host-ports.js";
+import { fixtureAssets } from "../fixtures/public-runner-config.js";
+import { fileURLToPath } from "node:url";
+import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
 /**
  * A local launch that asked for its own worktree, interrupted by an app
  * restart before the worktree existed, then started again: Start finishes
@@ -9,7 +19,7 @@ import { testCheckoutRunners } from "../helpers/checkout-runner.js";
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -22,20 +32,13 @@ import {
   vi,
 } from "vitest";
 import type { Pool } from "pg";
-import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../../packages/runner-client/src/session/local-runner.js";
+
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
-import { serveSocket } from "../../../../packages/runner/src/local/socket-server.js";
-import { BindingStore } from "../../../../packages/runner/src/local/bindings.js";
-import { WriteFence } from "../../../../packages/runner/src/local/fence.js";
-import { checkoutHandlers } from "../../../../packages/runner/src/core/checkout.js";
-import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
+
 import { createInertRuntime } from "../../src/agents/runtime.js";
 import type { AgentRuntime } from "../../src/agents/runtime.js";
 
 const { AgentManager } = await import("../helpers/agent-manager.js");
-const { checkoutWorkload, workspaceWorkload } =
-  await import("../helpers/checkout-workload.js");
 
 const noopLogger = {
   info: () => {},
@@ -67,11 +70,7 @@ let pool: Pool;
 let root: string;
 let repo: string;
 let state: string;
-let socketDir: string;
-let socketPath: string;
-let nonce: string;
-let socket: { close(): void };
-const sessions: LocalRunnerSession[] = [];
+let lifecycle: RunnerLifecycle;
 
 function config() {
   return {
@@ -101,37 +100,13 @@ function runtime(): AgentRuntime {
 }
 
 /** A session to the child; `connected: false` is a child that never comes up. */
-function child(connected: boolean) {
-  const session = new LocalRunnerSession({
-    description: {
-      runnerId: runnerIdFromWire("local"),
-      displayName: "Local",
-      build: { version: "test" },
-      protocol: 1,
-      engines: [],
-      capabilities: {},
-    },
-  });
-  if (connected) session.setEndpoint({ socket: socketPath, nonce });
-  sessions.push(session);
-  return session;
-}
-
 /** An app instance on the shared database, state root and child. */
 async function app(connected: boolean) {
   const manager = new AgentManager(pool, noopLogger, config(), {
     runtime: runtime(),
   });
-  const session = child(connected);
   if (connected) {
-    await session
-      .call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      )
-      .catch(() => {});
-    manager.attachLocalRunner(() => session);
+    manager.attachLocalRunner(() => lifecycle.connection());
   } else {
     const reads = testCheckoutRunners().child!()!;
     manager.attachLocalRunner(
@@ -157,32 +132,51 @@ beforeAll(async () => {
   state = path.join(root, "state");
   await mkdir(state);
   await mkdir(path.join(root, "files"));
-  const store = new BindingStore(state);
-  socketDir = await mkdtemp(path.join("/tmp", "wt-restart-"));
-  socketPath = path.join(socketDir, "s");
-  nonce = randomUUID();
-  socket = await serveSocket(
-    socketPath,
-    nonce,
-    {
-      calls: {
-        ...checkoutHandlers(store, {
-          workload: checkoutWorkload,
-          workspace: workspaceWorkload,
-        }),
-        ...workspaceHandlers(state, store, workspaceWorkload),
+  const home = path.join(root, "home");
+  await mkdir(home);
+  const configuration = path.join(root, "runner.json");
+  await writeFile(
+    configuration,
+    JSON.stringify({
+      env: {
+        HOME: home,
+        PATH: process.env.PATH,
+        CODEX_HOME: path.join(home, ".codex"),
       },
+    })
+  );
+  lifecycle = createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    lifecycle: {
+      pool,
+      stateRoot: state,
+      filesRoot: path.join(root, "files"),
+      build: fixtureAssets.build,
+      log: noopLogger,
+      databaseReady: async () => {},
     },
-    new WriteFence(false)
+  }).lifecycle!;
+  await new Promise<void>((resolve) =>
+    lifecycle.start({
+      command: [
+        process.env.BUN_BINARY ?? "bun",
+        fileURLToPath(
+          new URL("../fixtures/public-runner-entry.ts", import.meta.url)
+        ),
+        configuration,
+        "local-runner",
+      ],
+      frozen: false,
+      onReady: resolve,
+    })
   );
 });
 
 afterAll(async () => {
-  for (const session of sessions) session.close();
-  socket?.close();
+  await lifecycle?.stop();
   await teardownTestDb();
   await rm(root, { recursive: true, force: true });
-  await rm(socketDir, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
@@ -191,10 +185,6 @@ beforeEach(async () => {
   await mkdir(repo);
   git(repo, "init", "-q", "-b", "main");
   git(repo, "commit", "-q", "--allow-empty", "-m", "init");
-});
-
-afterEach(() => {
-  for (const session of sessions.splice(0)) session.close();
 });
 
 /** The row as Start left it. */

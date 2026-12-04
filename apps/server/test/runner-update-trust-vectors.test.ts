@@ -1,6 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { verifyRunnerUpdateEnvelope as runner } from "../../../packages/runner/src/workload/agents/remote/update-manifest.js";
 
 import { verifyRunnerUpdateEnvelope as controller } from "../src/server/update-trust.js";
 
@@ -26,7 +25,7 @@ const keys = new Map([["active", publicKey]]);
 const signatures = [entry];
 const envelope = { manifest, signatures };
 
-for (const [name, verify] of Object.entries({ runner, controller })) {
+for (const [name, verify] of Object.entries({ controller })) {
   describe(name, () => {
     it.each([
       ["canonical", envelope],

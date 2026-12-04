@@ -56,7 +56,27 @@ import {
 } from "../src/shared/agent-models.js";
 import { agentTaskProject, taskScopeInput } from "./helpers/task-scope.js";
 import { chatUrlSchema } from "../src/chat/validation.js";
-import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
+const resolveRepoRoot = async (cwd: string) => {
+  const { inspectAgentCheckout } = await import("./helpers/checkout-runner.js");
+  const { testCheckoutRunners } = await import("./helpers/checkout-runner.js");
+  const { defaultRunnerPlacement } =
+    await import("./helpers/runner-host-public.js");
+  const agent = {
+    id: "repository-key",
+    cwd,
+    worktreePath: null,
+    workspacePath: null,
+    placement: defaultRunnerPlacement(),
+  };
+  const result = await inspectAgentCheckout(
+    agent,
+    { kind: "roots" },
+    testCheckoutRunners(agent)
+  );
+  if (result.kind !== "roots" || !result.repositoryRoot)
+    throw new Error("Not a repository");
+  return result.repositoryRoot;
+};
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 let pool: Pool;

@@ -1,26 +1,32 @@
-import { WORKTREE_LOCAL_CONFIG_FILES } from "../src/agents/worktree-local-config-files.js";
+const WORKTREE_LOCAL_CONFIG_FILES = [
+  ".env",
+  ".env.local",
+  ".env.development.local",
+  ".env.production.local",
+  ".env.test.local",
+  ".dev.vars",
+  "local.settings.json",
+  "terraform.tfvars",
+  "terraform.tfvars.json",
+];
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock(
-  "../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => ({
-    runCommand: vi.fn(),
-  })
-);
+vi.mock("../src/workload/shared/lib/run-command.js", () => ({
+  runCommand: vi.fn(),
+}));
 
 const {
   setupAgentWorkspace: setupWorkloadWorkspace,
   installWorkspaceDependencies,
-} =
-  await import("../../../packages/runner/src/workload/agents/workspace-prep.js");
+} = await import("../src/workload/agents/workspace-prep.js");
 const { withToolSearchPath } =
-  await import("../src/shared/lib/tool-environment.js");
+  await import("../src/workload/shared/lib/tool-environment.js");
 const { runCommand } =
-  await import("../../../packages/runner/src/workload/shared/lib/run-command.js");
+  await import("../src/workload/shared/lib/run-command.js");
 
 const noopLogger = (() => {
   const logger = {

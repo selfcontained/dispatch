@@ -22,11 +22,20 @@ import {
 
 import { RECONNECT_WARNING } from "../../src/agents/reconciler.js";
 import { fileRunnerUpdateStore } from "../helpers/runner-host-public.js";
-import { UPDATE_TIMING } from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
-import {
-  continuationId,
-  UPDATE_CONTINUATION_MESSAGE,
-} from "../../../../packages/runner-host/src/agents/remote/force-sessions.js";
+// Recorded update policy inputs; app assertions stay independent of host constants.
+const UPDATE_TIMING = {
+  automaticSettleMs: 15_000,
+  automaticSpacingMs: 5_000,
+  drainProbeMs: 10_000,
+  interruptMs: 30_000,
+  interruptingMs: 180_000,
+  resumeRetryMs: 300_000,
+  resumingMs: 1_500_000,
+};
+const UPDATE_CONTINUATION_MESSAGE =
+  "Dispatch interrupted this turn to update the runner; the user did not interrupt it. Continue from where you left off.";
+const continuationId = (attempt: string, agent: string) =>
+  `runner-update:${attempt}:${agent}`;
 import {
   forceWorld,
   RUNNER,
@@ -35,10 +44,6 @@ import {
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 import { stopLocalRunners } from "../helpers/local-runner-child.js";
 
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../../src/shared/lib/run-command.js")
-);
 vi.mock("../../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));

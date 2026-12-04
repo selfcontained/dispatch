@@ -1,4 +1,14 @@
-import { WORKTREE_LOCAL_CONFIG_FILES } from "../src/agents/worktree-local-config-files.js";
+const WORKTREE_LOCAL_CONFIG_FILES = [
+  ".env",
+  ".env.local",
+  ".env.development.local",
+  ".env.production.local",
+  ".env.test.local",
+  ".dev.vars",
+  "local.settings.json",
+  "terraform.tfvars",
+  "terraform.tfvars.json",
+];
 import {
   mkdtemp,
   mkdir,
@@ -11,9 +21,9 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import { expect, it, vi } from "vitest";
-import { setupAgentWorkspace as setupWorkloadWorkspace } from "../../../packages/runner/src/workload/agents/workspace-prep.js";
-import { runCommand } from "../src/shared/lib/run-command.js";
-import { withToolSearchPath } from "../src/shared/lib/tool-environment.js";
+import { setupAgentWorkspace as setupWorkloadWorkspace } from "../src/workload/agents/workspace-prep.js";
+import { runCommand } from "../src/workload/shared/lib/run-command.js";
+import { withToolSearchPath } from "../src/workload/shared/lib/tool-environment.js";
 
 it("installs real pnpm dependencies with service PATH, no CI, and ignored stdin", async () => {
   const pnpmPath = (await runCommand("which", ["pnpm"])).stdout;

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -25,13 +25,11 @@ it("starts the child after identity migration without awaiting its readiness", a
   vi.stubEnv("DISPATCH_FILES_ROOT", join(root, "files"));
   vi.stubEnv("DISPATCH_PORT", "0");
   vi.stubEnv("DISPATCH_HOST", "127.0.0.1");
-  const local =
-    await import("../../../../packages/runner-host/src/runners/local.js");
+  const marker = join(root, "started");
   const migration = await import("../../src/db/migrate.js");
-  const spawn = vi.spyOn(local, "startLocalRunnerProcess");
   const migrate = migration.runMigrations;
   vi.spyOn(migration, "runMigrations").mockImplementation(async (...args) => {
-    expect(spawn).not.toHaveBeenCalled();
+    expect(existsSync(marker)).toBe(false);
     await migrate(...args);
   });
   const server = await import("../../src/server.js");
@@ -39,7 +37,14 @@ it("starts the child after identity migration without awaiting its readiness", a
   await server.initializeApp({
     reconcileState: false,
     // A living child that never sends ready: startup must still finish.
-    superviseRunners: { command: ["bun", "-e", "setInterval(() => {}, 1000)"] },
+    superviseRunners: {
+      command: [
+        "bun",
+        "-e",
+        `require("fs").appendFileSync(${JSON.stringify(marker)}, ${JSON.stringify("started\n")}); setInterval(() => {}, 1000)`,
+      ],
+    },
   });
-  expect(spawn).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+  expect(readFileSync(marker, "utf8")).toBe("started\n");
 });

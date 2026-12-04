@@ -30,8 +30,7 @@ import {
 } from "./helpers/archive.js";
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
+import { defaultRunnerPlacement } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
@@ -131,7 +130,7 @@ else {
     id: String(session),
     type: "codex",
     status: "stopped",
-    placement: controllerPlacement(),
+    placement: defaultRunnerPlacement(),
     cwd: options.interrupt ? "" : checkout,
     worktreePath: options.interrupt ? null : checkout,
     worktreeBranch: options.interrupt ? null : branch,

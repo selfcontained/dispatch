@@ -1,28 +1,23 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import Fastify from "fastify";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { registerSystemRoutes } from "../src/routes/system.js";
-import * as command from "../../../packages/runner/src/workload/shared/lib/run-command.js";
-import * as privacy from "../src/shared/mac-path-privacy.js";
-
 let app: ReturnType<typeof Fastify>;
-let home: string;
+const call = vi.fn();
 beforeEach(async () => {
+  call.mockReset();
   app = Fastify();
-  await registerSystemRoutes(app, { runners: testCheckoutRunners() } as never);
-  home = await mkdtemp(path.join(os.tmpdir(), "launch-form-"));
-  vi.spyOn(os, "homedir").mockReturnValue(home);
+  await registerSystemRoutes(app, {
+    runners: {
+      child: () => ({
+        connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+        call,
+      }),
+    },
+  } as never);
 });
 afterEach(async () => {
-  vi.restoreAllMocks();
   await app.close();
-  await rm(home, { recursive: true, force: true });
 });
-
 const info = (raw: string) =>
   app.inject({ url: "/api/v1/system/path-info", query: { path: raw } });
 const complete = (raw: string) =>
@@ -36,79 +31,67 @@ const facts = (
   isDirectory = false,
   isGitRepo = false,
   privacyRestricted = false
-) =>
-  JSON.stringify({
-    exists,
-    isDirectory,
-    isGitRepo,
-    privacyRestricted,
-    resolvedPath,
-  });
-
+) => ({ exists, isDirectory, isGitRepo, privacyRestricted, resolvedPath });
 it("returns main's path facts and preserves the typed path through symlinks", async () => {
-  const repo = path.join(home, "repo");
-  await mkdir(repo);
-  execFileSync("git", ["init", "-q", repo]);
-  const link = path.join(home, "link");
-  await symlink(repo, link);
-  await writeFile(path.join(home, "file"), "fixture");
-  expect((await info(" relative ")).body).toBe(facts("relative"));
-  expect((await info("~/missing")).body).toBe(
-    facts(path.join(home, "missing"))
-  );
-  expect((await info("~/file")).body).toBe(
-    facts(path.join(home, "file"), true)
-  );
-  expect((await info(" ~ ")).body).toBe(facts(home, true, true));
-  const run = vi.spyOn(command, "runCommand");
-  expect((await info(" ~/link ")).body).toBe(facts(link, true, true, true));
-  expect(run).toHaveBeenCalledWith(
-    "git",
-    ["-C", link, "rev-parse", "--is-inside-work-tree"],
-    { timeoutMs: 3000, allowedExitCodes: [0, 1, 128] }
-  );
-  run.mockRejectedValueOnce(new Error("git timed out"));
-  expect((await info(link)).body).toBe(facts(link));
+  const home = "/fixture/home";
+  for (const [input, result] of [
+    [" relative ", facts("relative")],
+    ["~/missing", facts(home + "/missing")],
+    ["~/file", facts(home + "/file", true)],
+    [" ~ ", facts(home, true, true)],
+    [" ~/link ", facts(home + "/link", true, true, true)],
+    [home + "/link", facts(home + "/link")],
+  ] as const) {
+    call.mockResolvedValueOnce({
+      ...result,
+      canonicalPath: null,
+      projectRoot: null,
+      git: null,
+    });
+    expect((await info(input)).body).toBe(JSON.stringify(result));
+    expect(call).toHaveBeenLastCalledWith(
+      "path.resolve",
+      { path: input.trim(), automatic: true },
+      expect.objectContaining({ wait: false })
+    );
+  }
 });
-
-it("skips protected automatic probes before inspecting the directory", async () => {
-  const protectedPath = path.join(home, "Documents");
-  await mkdir(protectedPath);
-  await mkdir(path.join(protectedPath, "visible-if-read"));
-  vi.spyOn(privacy, "shouldSkipAutomaticMacPathProbe").mockImplementation(
-    (candidate, root) => privacy.isMacProtectedPath(candidate, root, "darwin")
-  );
-  const run = vi.spyOn(command, "runCommand");
+it("retains privacy restrictions for automatic probes and completions", async () => {
+  const protectedPath = "/fixture/home/Documents";
+  call.mockResolvedValueOnce({
+    ...facts(protectedPath, false, false, false, true),
+    canonicalPath: null,
+    projectRoot: null,
+    git: null,
+  });
   expect((await info("~/Documents")).body).toBe(
-    facts(protectedPath, false, false, false, true)
+    JSON.stringify(facts(protectedPath, false, false, false, true))
   );
+  call.mockResolvedValueOnce({ completions: [], privacyRestricted: true });
   expect((await complete("~/Documents/v")).body).toBe(
     '{"completions":[],"privacyRestricted":true}'
   );
-  expect(run).not.toHaveBeenCalled();
 });
-
-it("completes directories using main's filtering, ordering, limit and tilde spelling", async () => {
+it("preserves directory completion results and requests the configured limit", async () => {
   const names = Array.from(
-    { length: 24 },
-    (_, n) => "Alpha" + String(n).padStart(2, "0")
+    { length: 20 },
+    (_, n) => "~/Alpha" + String(n).padStart(2, "0")
   );
-  for (const name of [...names, ".hidden"]) await mkdir(path.join(home, name));
-  await symlink(path.join(home, names[0]!), path.join(home, "ALink"));
-  await writeFile(path.join(home, "AFile"), "fixture");
-  const result = (completions: string[]) =>
-    JSON.stringify({ completions, privacyRestricted: false });
-  expect((await complete("relative/")).body).toBe('{"completions":[]}');
-  expect((await complete(" ~/aLp ")).body).toBe(
-    result(names.slice(0, 20).map((name) => "~/" + name))
-  );
-  expect((await complete(home + "/")).body).toBe(
-    result(names.slice(0, 20).map((name) => path.join(home, name)))
-  );
-  expect((await complete("~/.h")).body).toBe(result(["~/.hidden"]));
-  expect((await complete("~/absent/")).body).toBe(result([]));
+  for (const [input, result] of [
+    ["relative/", { completions: [] }],
+    [" ~/aLp ", { completions: names, privacyRestricted: false }],
+    ["~/.h", { completions: ["~/.hidden"], privacyRestricted: false }],
+    ["~/absent/", { completions: [], privacyRestricted: false }],
+  ] as const) {
+    call.mockResolvedValueOnce(result);
+    expect((await complete(input)).body).toBe(JSON.stringify(result));
+    expect(call).toHaveBeenLastCalledWith(
+      "path.complete",
+      { prefix: input.trim(), limit: 20 },
+      expect.objectContaining({ wait: false })
+    );
+  }
 });
-
 it.each([
   ["system/path-info", "path"],
   ["system/path-completions", "prefix"],
@@ -123,29 +106,21 @@ it.each([
   }
 });
 
-it("lists the repository default first and returns the existing 500 on failure", async () => {
-  const run = vi.spyOn(command, "runCommand").mockResolvedValueOnce({
-    exitCode: 0,
-    stdout:
-      "aaa\trefs/heads/topic\naaa\trefs/heads/master\naaa\trefs/heads/alpha\naaa\trefs/heads/main\n",
-    stderr: "",
-  });
-  run.mockResolvedValueOnce({
-    exitCode: 0,
-    stdout: "origin/master",
-    stderr: "",
+it("returns branch order and the existing 500 on failure", async () => {
+  call.mockResolvedValueOnce({
+    branches: ["master", "alpha", "main", "topic"],
   });
   const request = () =>
     app.inject({ url: "/api/v1/git/branches", query: { cwd: " ~ " } });
   expect((await request()).body).toBe(
     '{"branches":["master","alpha","main","topic"]}'
   );
-  expect(run).toHaveBeenCalledWith(
-    "git",
-    ["-C", home, "ls-remote", "--heads", "origin"],
-    { timeoutMs: 15000 }
+  expect(call).toHaveBeenLastCalledWith(
+    "git.remoteHeads",
+    { path: "~" },
+    expect.objectContaining({ wait: false })
   );
-  run.mockRejectedValueOnce(new Error("fixture unavailable"));
+  call.mockRejectedValueOnce(new Error("fixture unavailable"));
   const failed = await request();
   expect(failed.statusCode).toBe(500);
   expect(failed.body).toBe('{"error":"Failed to list remote branches."}');

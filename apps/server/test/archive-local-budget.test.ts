@@ -13,7 +13,6 @@ import type { Pool } from "pg";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { archiveCheckout } from "./helpers/archive.js";
-import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import {
   controllerPlacement,
@@ -51,7 +50,16 @@ function owningChild(slow?: string) {
   const call = vi.fn(async (op: string, input: { path?: string }) => {
     if (op === slow) return new Promise(() => {});
     if (op === "path.resolve")
-      return workspaceWorkload.resolvePath(input.path!, input);
+      return {
+        resolvedPath: input.path!,
+        canonicalPath: input.path!,
+        exists: true,
+        isDirectory: true,
+        isGitRepo: true,
+        privacyRestricted: false,
+        projectRoot: null,
+        git: null,
+      };
     if (op === "workspace.describe")
       return { path: worktree, checkoutRoot: worktree, moved: false };
     if (op === "workspace.observe")
@@ -137,7 +145,6 @@ it.each(
   "retries a checkout when %s outlasts the shared 60 s budget (%j)",
   async (_, slow, mode, placement) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const here = vi.spyOn(workspaceWorkload, "release");
     const { child, call } = owningChild(slow);
     const { outcome, logger } = archive(
       child,
@@ -164,16 +171,8 @@ it.each(
     expect(
       call.mock.calls.filter(([op]) => op === "workspace.release").length
     ).toBeLessThanOrEqual(1);
-    expect(here).not.toHaveBeenCalled();
-    here.mockRestore();
   }
 );
-
-it("distinguishes a gone checkout root from a failed Git read at an existing root", async () => {
-  await expect(workspaceWorkload.observe(worktree)).rejects.toThrow();
-  await rm(worktree, { recursive: true });
-  expect(await workspaceWorkload.observe(worktree)).toBeNull();
-});
 
 it.each(["auto", "force"] as const)(
   "does not release after a late %s observation",

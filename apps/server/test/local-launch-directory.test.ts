@@ -1,4 +1,8 @@
-import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+import { startPublicRunner } from "./helpers/public-runner.js";
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/runner-host-public.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 /*
  * Where a local launch starts (`resolveLaunchDirectory`), pinned before it
@@ -18,7 +22,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { resolveLaunchDirectory as resolveWorkloadDirectory } from "../../../packages/runner/src/workload/agents/workspace.js";
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), "launch-dir-")));
 const repo = path.join(root, "repo");
@@ -41,7 +44,11 @@ git(
   "-m",
   "init"
 );
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+let running: ReturnType<typeof startPublicRunner> | undefined;
+afterAll(async () => {
+  await (await running)?.stop();
+  rmSync(root, { recursive: true, force: true });
+});
 
 describe("local launch directory", () => {
   it("keeps a repository root and probes its Git context", async () => {
@@ -127,6 +134,12 @@ describe("local launch directory", () => {
   });
 });
 
-function resolveLaunchDirectory(raw: string) {
-  return resolveWorkloadDirectory(raw, launchDirectory, inferRepositoryUrl);
+async function resolveLaunchDirectory(raw: string) {
+  running ??= startPublicRunner({
+    env: { HOME: plain, PATH: process.env.PATH! },
+  });
+  return (await running).runners
+    .for(controllerPlacement())
+    .call("path.resolve", { path: raw })
+    .then(launchDirectory);
 }

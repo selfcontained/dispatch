@@ -8,9 +8,8 @@ it("gives API tools the selected origin without IPv4 loopback", () => {
     { port: 7000, tls: null, listenHosts: ["::1"] } as unknown as AppConfig,
     "agt_test"
   );
-  expect(new URL(url).origin).toBe("http://[::1]:7000");
-  const env = agentEnvironment({ url });
-  expect(env).toEqual({
+  expect(url).toBe("http://[::1]:7000/api/mcp/agt_test");
+  expect(agentEnvironment({ url })).toEqual({
     DISPATCH_AGENT_ID: { from: "session.id" },
     DISPATCH_FILES_DIR: { from: "session.filesDir" },
     DISPATCH_API_URL: { from: "mcp.origin" },

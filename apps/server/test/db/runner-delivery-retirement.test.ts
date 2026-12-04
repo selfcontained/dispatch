@@ -1,13 +1,23 @@
 import { mkdtemp, mkdir, writeFile, access, rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { RunnerRegistry } from "../../../../packages/runner-host/src/runners/registrations.js";
+import { createRunnerDirectory } from "@dispatch/runner-host";
+import {
+  hostPrivateState,
+  hostEnginePorts,
+} from "../helpers/runner-host-ports.js";
 import { createAcpRuntime } from "../../src/agents/acp/runtime.js";
 import { runnerDirectory } from "../helpers/runner-host-public.js";
 import { managerFixture } from "../helpers/agent-manager.js";
 import { setupTestDb, runTestMigrations, teardownTestDb } from "./setup.js";
+let administration: NonNullable<
+  ReturnType<typeof createRunnerDirectory>["management"]
+>["management"];
 const roots: string[] = [];
 afterEach(async () => {
+  await administration?.close();
+  administration = undefined;
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
   await teardownTestDb();
   await Promise.all(
@@ -20,8 +30,29 @@ it.each([false, true])(
   async (interrupted) => {
     const pool = await setupTestDb();
     await runTestMigrations();
-    const registry = new RunnerRegistry(pool);
-    const peer = await registry.create("Retirement peer", "host");
+    const root = await mkdtemp("/tmp/dispatch-delivery-retire-");
+    roots.push(root);
+    vi.stubEnv("DISPATCH_RUNNER_HOST", "127.0.0.1");
+    vi.stubEnv("DISPATCH_RUNNER_PORT", "0");
+    administration = createRunnerDirectory({
+      privateState: hostPrivateState,
+      engines: hostEnginePorts,
+      management: {
+        enrollment: {
+          pool,
+          authorityKeyDirectory: path.join(root, "keys"),
+          host: "127.0.0.1",
+          apiPort: 1,
+          apiTls: false,
+        },
+        directory: {},
+      },
+    }).management!.management!;
+    const registry = administration;
+    const peer = await registry.createRegistration(
+      "Retirement peer",
+      "127.0.0.1"
+    );
     const preparation = {
       source: { repository: { url: "https://example.invalid/repo" } },
       ...(interrupted && { pending: true }),
@@ -48,8 +79,6 @@ it.each([false, true])(
       ).rows,
     });
     const before = await evidence();
-    const root = await mkdtemp("/tmp/dispatch-delivery-retire-");
-    roots.push(root);
     const delivery = path.join(root, "agt_retire");
     const seed = async () => {
       await mkdir(delivery, { recursive: true });
@@ -64,7 +93,7 @@ it.each([false, true])(
     const managementList = vi.fn(async (includeCleared: boolean) =>
       (await registry.list(includeCleared)).map((row) => ({
         id: row.id,
-        status: row.revoked ? "revoked" : "offline",
+        status: row.status === "revoked" ? "revoked" : "offline",
       }))
     );
     const call = vi.fn();

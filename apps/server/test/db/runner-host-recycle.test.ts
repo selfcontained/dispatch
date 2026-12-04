@@ -31,7 +31,7 @@ import {
 import {
   encodeMessage,
   ndjsonDecoder,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "../runner-update-hold-fixtures.js";
 import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 

@@ -1,5 +1,6 @@
-import { embeddedBuild } from "../src/agents/build-identity.js";
-import { gitSha, packageVersion } from "../src/generated/runtime-assets.js";
+const embeddedBuild = { version: "1.8.2", revision: "fixture" };
+const gitSha = "fixture",
+  packageVersion = "1.8.2";
 /*
  * The Linux runner's path.resolve (a launch folder an agent on this runner
  * names, D7): resolved by a worker the supervisor starts under the
@@ -20,10 +21,10 @@ import {
   spawnWorker,
   bound,
   passwdShell,
-} from "./helpers/enrolled-runner-mocks.js";
+} from "./fixtures/slice-b-enrolled-runner-mocks.js";
 
-import { createSessionCore } from "../../../packages/runner/src/cli.js";
-import { runRemoteRunner } from "../../../packages/runner/src/workload/agents/remote/runner.js";
+import { createSessionCore } from "../src/cli.js";
+import { runRemoteRunner } from "../src/workload/agents/remote/runner.js";
 
 const resolved = {
   resolvedPath: "/fixture/src/app",

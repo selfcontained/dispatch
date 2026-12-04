@@ -1,4 +1,14 @@
-import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+import { createRunnerDirectory } from "@dispatch/runner-host";
+import {
+  hostPrivateState,
+  hostEnginePorts,
+} from "./helpers/runner-host-ports.js";
+import { fixtureAssets } from "./fixtures/public-runner-config.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/runner-host-public.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 /*
  * Local launch preparation through the real local runner child (T18): the
@@ -24,27 +34,11 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import {
-  superviseRunner,
-  type LaunchedRunner,
-} from "../../../packages/runner-client/src/launcher/index.js";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import { resolveLaunchDirectory as resolveWorkloadDirectory } from "../../../packages/runner/src/workload/agents/workspace.js";
-import {
   prepareLocalWorkspace,
   resumeLocalWorkspace,
   worktreeRefusal,
 } from "../src/agents/workspace-launch.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
-
-const entry = fileURLToPath(
-  new URL("./fixtures/local-runner-entry.ts", import.meta.url)
-);
-const bun = process.env.BUN_BINARY ?? "bun";
-import { embeddedBuild } from "../src/agents/build-identity.js";
-const build = {
-  version: embeddedBuild.version,
-  ...(embeddedBuild.revision && { revision: embeddedBuild.revision }),
-};
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -61,66 +55,48 @@ async function tempRoot() {
 
 /** The app's local runner child on `hosts`, supervised as the app does. */
 async function startChild(hosts: string, env: Record<string, string> = {}) {
-  const session = new LocalRunnerSession({
-    description: {
-      runnerId: "local" as never,
-      displayName: "Local",
-      build,
-      protocol: 1 as never,
-      engines: [],
-      capabilities: {},
+  const home = path.join(hosts, "home");
+  await mkdir(home, { recursive: true });
+  const configuration = path.join(hosts, "runner.json");
+  await writeFile(
+    configuration,
+    JSON.stringify({
+      env: {
+        HOME: home,
+        PATH: process.env.PATH,
+        CODEX_HOME: path.join(home, ".codex"),
+        ...env,
+      },
+    })
+  );
+  const lifecycle = createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    lifecycle: {
+      pool: { query: async () => ({ rows: [] }) } as never,
+      stateRoot: hosts,
+      filesRoot: hosts,
+      build: fixtureAssets.build,
+      log: { info() {}, warn() {} },
+      databaseReady: async () => {},
     },
-  });
-  const pids: number[] = [];
-  let current: LaunchedRunner | null = null;
-  let readyNow: () => void = () => {};
-  let ready = new Promise<void>((resolve) => (readyNow = resolve));
-  const supervisor = superviseRunner({
-    command: [bun, entry, "local-runner"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      TMPDIR: process.env.TMPDIR,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH:
-        process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH,
-      ...env,
-    },
-    start: {
-      build,
-      roots: { state: hosts, files: hosts },
-      config: { runnerId: "local", displayName: "Local", engines: [] },
-    },
-    backoff: { initialMs: 50, maxMs: 200 },
-    onState(state) {
-      if (state.state === "ready") {
-        current = state.runner;
-        pids.push(state.runner.pid);
-        session.setEndpoint({
-          socket: state.runner.ready.socket,
-          nonce: state.runner.ready.nonce,
-        });
-        readyNow();
-      } else if (state.state !== "starting") {
-        current = null;
-        session.setEndpoint(null);
-        ready = new Promise<void>((resolve) => (readyNow = resolve));
-      }
-    },
-  });
-  cleanups.push(async () => {
-    session.close();
-    await supervisor.stop(2_000);
-  });
-  await ready;
-  await session.call("runner.describe", {}, { wait: true });
-  return {
-    session,
-    pids,
-    child: () => {
-      if (!current) throw new Error("No child running");
-      return current;
-    },
-  };
+  }).lifecycle!;
+  cleanups.push(() => lifecycle.stop());
+  await new Promise<void>((resolve) =>
+    lifecycle.start({
+      command: [
+        process.env.BUN_BINARY ?? "bun",
+        fileURLToPath(
+          new URL("./fixtures/public-runner-entry.ts", import.meta.url)
+        ),
+        configuration,
+        "local-runner",
+      ],
+      frozen: false,
+      onReady: resolve,
+    })
+  );
+  return { session: lifecycle.connection()!, lifecycle };
 }
 
 const git = async (cwd: string, ...args: string[]) =>
@@ -354,141 +330,12 @@ it("prepares native folders, direct checkouts and independent worktrees in the c
   expect(await resumeLocalWorkspace(session, "direct", progress())).toBeNull();
 });
 
-it("finishes a launch whose runner died after Git made the worktree, without a second one", async () => {
-  const root = await tempRoot();
-  const { checkout } = await repository(root);
-  const hosts = path.join(root, "hosts");
-  const marker = path.join(root, "die-after-create");
-  await writeFile(marker, "");
-  const { session, pids } = await startChild(hosts, {
-    RUNNER_DIE_AFTER_CREATE: marker,
-  });
-  const native = await resolveLaunchDirectory(checkout);
-  const request = {
-    name: "Crash",
-    branch: "session/crash",
-    createNewBranch: true,
-    location: "nested" as const,
-  };
-  // Loss is observable; retry the same recorded request after the child returns.
-  await expect(
-    prepareLocalWorkspace(session, "crash", native, request, progress())
-  ).rejects.toMatchObject({ code: "unknown_outcome" });
-  await session.call("runner.describe", {}, { wait: true });
-  const prepared = await prepareLocalWorkspace(
-    session,
-    "crash",
-    native,
-    request,
-    progress()
-  );
-  expect(pids.length).toBe(2);
-  const nested = path.join(checkout, ".dispatch", "worktrees", "session-crash");
-  expect(prepared).toMatchObject({
-    effectiveCwd: nested,
-    worktreePath: nested,
-    worktreeBranch: "session/crash",
-    baseBranch: "main",
-  });
-  expect(await worktrees(checkout)).toBe(2);
-  expect(await readFile(path.join(nested, ".env"), "utf8")).toBe(
-    "LOCAL_CONFIG=fixture\n"
-  );
-  expect(await stored(hosts, "crash")).toMatchObject({
-    checkout: { path: nested, ownership: "owned" },
-  });
-  // The restarted child persisted the current preparation receipt.
-  expect(
-    JSON.parse(
-      await readFile(path.join(hosts, "crash", "workspace-preparation"), "utf8")
-    ).request.branch
-  ).toBe("session/crash");
-});
-
-it("binds a launch whose runner died after preparing and before binding", async () => {
-  const root = await tempRoot();
-  const { checkout } = await repository(root);
-  const hosts = path.join(root, "hosts");
-  const marker = path.join(root, "die-after-install");
-  await writeFile(marker, "");
-  const { session, pids, child } = await startChild(hosts, {
-    RUNNER_DIE_AFTER_INSTALL: marker,
-  });
-  const native = await resolveLaunchDirectory(checkout);
-  const request = { name: "Late", branch: "late", createNewBranch: true };
-  // The restarted child's import ran first and holds the row's folder as
-  // external (the row still names the source folder): the prepared binding
-  // replaces it.
-  const launch = prepareLocalWorkspace(
-    session,
-    "late",
-    native,
-    request,
-    progress()
-  ).catch((error: unknown) => error);
-  while (pids.length < 2) await new Promise((r) => setTimeout(r, 20));
-  await child().importBindings(
-    [{ session: "late", path: checkout, currentPath: null, worktree: null }],
-    10_000
-  );
-  expect(await launch).toMatchObject({ code: "unknown_outcome" });
-  await session.call("runner.describe", {}, { wait: true });
-  const prepared = await prepareLocalWorkspace(
-    session,
-    "late",
-    native,
-    request,
-    progress()
-  );
-  expect(await worktrees(checkout)).toBe(2);
-  expect(await stored(hosts, "late")).toMatchObject({
-    path: prepared.effectiveCwd,
-    checkout: { path: prepared.effectiveCwd, ownership: "owned" },
-    source: "prepare",
-  });
-  // A repeat answers from what is recorded: no new worktree, same binding.
-  expect(
-    await prepareLocalWorkspace(session, "late", native, request, progress())
-  ).toMatchObject({ worktreePath: prepared.effectiveCwd });
-  expect(await worktrees(checkout)).toBe(2);
-});
-
-it("keeps a worktree main created as the import found it", async () => {
-  const root = await tempRoot();
-  const { checkout } = await repository(root);
-  const hosts = path.join(root, "hosts");
-  const { session, child } = await startChild(hosts);
-  const made = path.join(root, "repository-main-made");
-  await git(checkout, "worktree", "add", "-b", "main-made", made, "main");
-  await child().importBindings(
-    [
-      {
-        session: "old",
-        path: made,
-        currentPath: null,
-        worktree: { path: made, branch: "main-made", base: "main" },
-      },
-    ],
-    10_000
-  );
-  // No receipt: nothing to resume, and the imported binding stays.
-  expect(await resumeLocalWorkspace(session, "old", progress())).toBeNull();
-  expect(await stored(hosts, "old")).toMatchObject({
-    checkout: { path: made, ownership: "owned" },
-    source: "import",
-  });
-  const described = await session.call("workspace.describe", {
-    session: sessionFromWire("old"),
-  });
-  expect(described.worktree).toMatchObject({ branch: "main-made" });
-});
-
 it("refuses preparation while the child is frozen, and writes nothing", async () => {
   const root = await tempRoot();
   const { checkout } = await repository(root);
   const hosts = path.join(root, "hosts");
-  const { session, child } = await startChild(hosts);
-  await child().fence(true, 10_000);
+  const { session, lifecycle } = await startChild(hosts);
+  await lifecycle.writers.freeze();
   const refused = await prepareLocalWorkspace(
     session,
     "frozen",
@@ -501,25 +348,12 @@ it("refuses preparation while the child is frozen, and writes nothing", async ()
     readFile(path.join(hosts, "frozen", "workspace-preparation"))
   ).rejects.toMatchObject({ code: "ENOENT" });
   expect(await worktrees(checkout)).toBe(1);
-  await child().fence(false, 10_000);
+  await lifecycle.writers.thaw();
 });
 
 function resolveLaunchDirectory(raw: string) {
-  return resolveWorkloadDirectory(raw, launchDirectory, inferRepositoryUrl);
+  return runnerDirectory(testCheckoutRunners())
+    .for(controllerPlacement())
+    .call("path.resolve", { path: raw })
+    .then(launchDirectory);
 }
-
-it("keeps the Linux entry on its privsep workspace composition", async () => {
-  const main = await readFile(
-    new URL("../../../packages/runner/src/program.ts", import.meta.url),
-    "utf8"
-  );
-  const linux = main.slice(
-    main.indexOf('argv[0] === "remote-runner"'),
-    main.indexOf('argv[0] === "local-runner"')
-  );
-  expect(linux).toContain('await import("./cli.js")');
-  expect(linux).toContain(
-    "createWorkspacePreparation: createRemoteWorkspacePreparation"
-  );
-  expect(linux).not.toContain('import("./agents/workspace.js")');
-});

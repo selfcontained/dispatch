@@ -35,46 +35,19 @@ import type { AgentRuntime, RuntimeLaunch } from "../../src/agents/runtime.js";
 import { trackHoldWork } from "../helpers/hold-work.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./setup.js";
 
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../../src/shared/lib/run-command.js")
-);
 vi.mock("../../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
-// Local agents create a worktree; keep git off the host.
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/worktree.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/worktree.js")
-    >("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    return {
-      ...actual,
-      createGitWorktree: vi.fn(async () => ({
-        worktreePath: "/tmp",
-        branchName: "main",
-      })),
-    };
-  }
-);
-vi.mock(
-  "../../../../packages/runner/src/workload/agents/workspace-prep.js",
-  () => ({
-    installWorkspaceDependencies: vi.fn(async () => {}),
-  })
-);
-
 const { AgentManager: HostAgentManager } =
   await import("../helpers/agent-manager.js");
 const AgentManager = withTestWorkspaceRunner(HostAgentManager);
 type Manager = InstanceType<typeof AgentManager>;
 const { deleteAgentDirect } = await import("../helpers/archive.js");
 const { createInertRuntime } = await import("../../src/agents/runtime.js");
-const { RunnerUpdateFenced } =
-  await import("../../../../packages/runner-host/src/runners/enrolled/service.js");
-const { RunnerUpdateHolds, fileRunnerHoldStore } =
-  await import("../../../../packages/runner-host/src/agents/remote/update-hold.js");
+const { RunnerUpdateFenced } = await import("@dispatch/runner-host");
+const { createTestRunnerHolds, fileRunnerHoldStore } =
+  await import("../helpers/runner-host-public.js");
+import type { RunnerUpdateHoldsService } from "@dispatch/runner-host";
 
 const noopLogger = {
   info: () => {},
@@ -111,9 +84,9 @@ const OTHER = enrolledTarget("r2");
 let pool: Pool;
 let dir: string;
 let holdsFile: string;
-let opened: InstanceType<typeof RunnerUpdateHolds>[] = [];
+let opened: RunnerUpdateHoldsService[] = [];
 let work = new Map<
-  InstanceType<typeof RunnerUpdateHolds>,
+  RunnerUpdateHoldsService,
   ReturnType<typeof trackHoldWork>
 >();
 
@@ -144,7 +117,7 @@ type Spy = ReturnType<typeof spyRuntime>;
 const { remote, call, refuseNext } = managerEnrolledRunner();
 
 async function openHolds(boundMs?: number) {
-  const holds = new RunnerUpdateHolds({
+  const holds = createTestRunnerHolds({
     store: fileRunnerHoldStore(holdsFile, undefined, hostPrivateState),
     logger: noopLogger,
     ...(boundMs ? { boundMs } : {}),
@@ -156,10 +129,7 @@ async function openHolds(boundMs?: number) {
   return holds;
 }
 
-function managerOn(
-  holds: InstanceType<typeof RunnerUpdateHolds>,
-  runtime: Spy
-) {
+function managerOn(holds: RunnerUpdateHoldsService, runtime: Spy) {
   return new AgentManager(pool, noopLogger, testConfig(dir), {
     runtime,
     remote,
@@ -220,6 +190,7 @@ describe("launches on a runner held for an update", () => {
     });
     const local = await manager.createAgent({
       cwd: "/tmp",
+      useWorktree: false,
       initialPrompt: "local work",
     });
 
@@ -981,7 +952,7 @@ describe("launches on a runner held for an update", () => {
     const manager = managerOn(holds, runtime);
     const held = await manager.createAgent({ ...HELD });
     const other = await manager.createAgent({ ...OTHER });
-    const local = await manager.createAgent({ cwd: "/tmp" });
+    const local = await manager.createAgent({ cwd: dir, useWorktree: false });
     // A recorded path need not encode the runner.
     await pool.query("UPDATE agents SET cwd = '/checkout' WHERE id = $1", [
       held.id,

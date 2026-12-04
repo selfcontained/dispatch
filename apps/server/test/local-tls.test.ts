@@ -59,7 +59,6 @@ describe("Mac local certificate trust", () => {
       vi.useRealTimers();
     }
   });
-
   it("keeps the CA and profile stable across address changes and leaf renewal", () => {
     const root = directory();
     const first = ensureLocalTls(root, ["127.0.0.1"]);

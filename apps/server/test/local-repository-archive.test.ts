@@ -41,7 +41,6 @@ import {
 import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
@@ -323,8 +322,18 @@ it.each(["clean", "dirty", "committed", "force", "cascade", "retry"])(
       await rm(path.join(f.hosts, ".bindings", name));
       f.agent.status = "error";
       f.agent.lastError = "No checkout is bound to this session";
-      const binding = bindingFromRow(f.agent);
-      expect(binding).not.toBeNull();
+      const binding = {
+        session: f.agent.id,
+        path: f.agent.cwd!,
+        iconRoot: f.agent.cwd!,
+        currentPath: f.agent.workspacePath ?? null,
+        worktree: {
+          path: f.agent.worktreePath!,
+          branch: f.agent.worktreeBranch,
+          base: f.agent.baseBranch,
+        },
+      };
+      expect(f.agent.cwd).toBeTruthy();
       expect(
         (await f.child.current()!.importBindings([binding!], 5000)).invalid
       ).toBe(0);

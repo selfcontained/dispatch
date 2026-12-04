@@ -15,7 +15,10 @@ import { projectRepositoryUrl } from "./helpers/runner-host-public.js";
 import { repositoryUrl } from "@dispatch/runner-protocol";
 import { iconCacheKey } from "../src/agents/checkout-icon.js";
 import { JobService } from "../src/jobs/service.js";
-import { resolveProjectRoot } from "../../../packages/runner/src/workload/projects/resolve-root.js";
+import { resolveProjectRoot as publicProjectRoot } from "../src/routes/projects.js";
+import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+const resolveProjectRoot = (input: string) =>
+  publicProjectRoot(input, testCheckoutRunners());
 import {
   controllerPlacement,
   placementForRunner,
@@ -26,7 +29,27 @@ import {
   repositoryKey,
   SESSION_REPOSITORY_SQL,
 } from "./helpers/runner-host-public.js";
-import { resolveRepoRoot } from "../../../packages/runner/src/workload/shared/git/git-context.js";
+const resolveRepoRoot = async (cwd: string) => {
+  const { inspectAgentCheckout } = await import("./helpers/checkout-runner.js");
+  const { testCheckoutRunners } = await import("./helpers/checkout-runner.js");
+  const { defaultRunnerPlacement } =
+    await import("./helpers/runner-host-public.js");
+  const agent = {
+    id: "repository-key",
+    cwd,
+    worktreePath: null,
+    workspacePath: null,
+    placement: defaultRunnerPlacement(),
+  };
+  const result = await inspectAgentCheckout(
+    agent,
+    { kind: "roots" },
+    testCheckoutRunners(agent)
+  );
+  if (result.kind !== "roots" || !result.repositoryRoot)
+    throw new Error("Not a repository");
+  return result.repositoryRoot;
+};
 
 const runner = placementForRunner("rnr_identity");
 

@@ -19,31 +19,33 @@ import {
   PNG_BYTES,
 } from "./helpers/file-bytes.js";
 import * as controllerErrors from "../src/shared/lib/error-message.js";
-import * as runnerErrors from "../../../packages/runner/src/workload/shared/lib/error-message.js";
+import * as runnerErrors from "@dispatch/runner-utils/shared/lib/error-message";
 import * as controllerVersions from "../src/shared/lib/compare-semver.js";
-import * as runnerVersions from "../../../packages/runner/src/workload/shared/lib/compare-semver.js";
+import { compareLooseVersions as runnerCompare } from "@dispatch/runner-protocol/version-order";
+const runnerVersions = { compareSemver: runnerCompare };
 import * as controllerPaths from "../src/shared/lib/resolve-tilde.js";
-import * as runnerPaths from "../../../packages/runner/src/workload/shared/lib/resolve-tilde.js";
+import * as runnerPaths from "@dispatch/runner-utils/shared/lib/resolve-tilde";
 import * as controllerCommands from "../src/shared/lib/run-command.js";
-import * as runnerCommands from "../../../packages/runner/src/workload/shared/lib/run-command.js";
+import { createCommandRunner } from "@dispatch/runner-utils/shared/lib/run-command";
+const runnerCommands = { runCommand: createCommandRunner(true) };
 import * as controllerTools from "../src/shared/lib/tool-environment.js";
-import * as runnerTools from "../../../packages/runner/src/workload/shared/lib/tool-environment.js";
+import * as runnerTools from "@dispatch/runner-utils/shared/lib/tool-environment";
 import * as controllerEnv from "../src/shared/process/child-environment.js";
-import * as runnerEnv from "../../../packages/runner/src/workload/shared/process/child-environment.js";
+import * as runnerEnv from "@dispatch/runner-utils/shared/process/child-environment";
 import * as controllerOwned from "../src/shared/process/owned-processes.js";
-import * as runnerOwned from "../../../packages/runner/src/workload/shared/process/owned-processes.js";
+import * as runnerOwned from "@dispatch/runner-utils/shared/process/owned-processes";
 import * as controllerIcons from "../src/shared/icon-scan.js";
-import * as runnerIcons from "../../../packages/runner/src/workload/shared/icon-scan.js";
+import * as runnerIcons from "@dispatch/runner-utils/shared/icon-scan";
 import * as controllerDimensions from "../src/files/image-dimensions.js";
-import * as runnerDimensions from "../../../packages/runner/src/workload/files/image-dimensions.js";
+import * as runnerDimensions from "@dispatch/runner-utils/files/image-dimensions";
 import * as controllerTypes from "../src/files/file-type.js";
-import * as runnerTypes from "../../../packages/runner/src/workload/files/file-type.js";
+import * as runnerTypes from "@dispatch/runner-utils/files/file-type";
 import * as controllerExtensions from "../src/shared/file-types.js";
-import * as runnerExtensions from "../../../packages/runner/src/workload/shared/file-types.js";
+import * as runnerExtensions from "@dispatch/runner-utils/shared/file-types";
 import * as controllerMedia from "../../../packages/shared/src/chat-types.js";
-import * as runnerMedia from "../../../packages/runner/src/workload/shared/file-media.js";
+import * as runnerMedia from "@dispatch/runner-utils/shared/file-media";
 import * as controllerFiles from "../src/files/open-workspace-file.js";
-import * as runnerFiles from "../../../packages/runner/src/workload/files/open-workspace-file.js";
+import * as runnerFiles from "@dispatch/runner-utils/files/open-workspace-file";
 
 let root: string;
 beforeAll(async () => {

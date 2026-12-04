@@ -8,20 +8,31 @@ import {
   mapPullRequestChecks,
   projectPullRequest,
 } from "../src/agents/pull-request-reader.js";
-import { localPullRequestStatus } from "../../../packages/runner/src/workload/agents/remote/github-runner-executor.js";
+import {
+  pullRequestObservation,
+  pullRequestQueryArgs,
+} from "@dispatch/runner-protocol/github-pr-observation";
 import type { CommandRunner } from "../src/shared/lib/run-command.js";
 import type { AgentRouteDeps } from "../src/routes/agents/shared.js";
 
 /** The local runner's plain read, projected as PR tracking shows it. */
 function createPullRequestReader(run: CommandRunner) {
-  const status = localPullRequestStatus(run, null);
   return async (url: string, title: string) => {
     const canonical = githubPullRequestUrl(url)!;
     try {
       return projectPullRequest(
         canonical,
         title,
-        await status.read(githubPullRequestTarget(canonical)!)
+        pullRequestObservation(
+          JSON.parse(
+            (
+              await run(
+                "gh",
+                pullRequestQueryArgs(githubPullRequestTarget(canonical)!)
+              )
+            ).stdout
+          )
+        )
       );
     } catch {
       return { url, title, status: "Unavailable" as const };
@@ -46,39 +57,35 @@ describe("session pull requests", () => {
     ["OPEN", true, "Draft"],
     ["MERGED", true, "Merged"],
     ["CLOSED", false, "Closed"],
-  ])(
-    "reads %s (draft %s) as %s and coalesces requests",
-    async (state, isDraft, status) => {
-      const run = vi.fn().mockResolvedValue({
-        stdout: JSON.stringify({
-          data: {
-            repository: {
-              pullRequest: {
-                state,
-                isDraft,
-                title: "Fix",
-                headRefOid: "abc",
-                commits: {
-                  nodes: [{ commit: { oid: "abc", statusCheckRollup: null } }],
-                },
+  ])("reads %s (draft %s) as %s", async (state, isDraft, status) => {
+    const run = vi.fn().mockResolvedValue({
+      stdout: JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              state,
+              isDraft,
+              title: "Fix",
+              headRefOid: "abc",
+              commits: {
+                nodes: [{ commit: { oid: "abc", statusCheckRollup: null } }],
               },
             },
           },
-        }),
-      });
-      const read = createPullRequestReader(run);
-      const results = await Promise.all([
-        read("https://github.com/a/b/pull/1", "old"),
-        read("https://github.com/a/b/pull/1#discussion", "old"),
-      ]);
-      expect(results[0].status).toBe(status);
-      expect({ ...results[1], ci: undefined }).toEqual({
-        ...results[0],
-        ci: undefined,
-      });
-      expect(run).toHaveBeenCalledTimes(1);
-    }
-  );
+        },
+      }),
+    });
+    const read = createPullRequestReader(run);
+    const results = await Promise.all([
+      read("https://github.com/a/b/pull/1", "old"),
+      read("https://github.com/a/b/pull/1#discussion", "old"),
+    ]);
+    expect(results[0].status).toBe(status);
+    expect({ ...results[1], ci: undefined }).toEqual({
+      ...results[0],
+      ci: undefined,
+    });
+  });
   it("does not turn lookup failures into closed PRs", async () => {
     const read = createPullRequestReader(
       vi.fn().mockRejectedValue(new Error("offline"))

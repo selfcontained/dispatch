@@ -1,11 +1,6 @@
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  createPluginStatusChecker,
-  type PluginStatusLogger,
-} from "../../../packages/runner/src/workload/shared/plugin-status.js";
-import { findEngineBin } from "../../../packages/runner/src/workload/agents/engine-availability.js";
 import { registerPluginRoutes } from "../src/routes/plugin.js";
 
 const mocks = vi.hoisted(() => ({
@@ -20,43 +15,27 @@ const mocks = vi.hoisted(() => ({
     ) => string | Promise<string>;
   },
 }));
-vi.mock(
-  "../../../packages/runner/src/workload/agents/engine-availability.js",
-  () => ({
-    findEngineBin: mocks.findEngineBin,
-  })
-);
 vi.mock("../src/agent-type-settings.js", () => ({
   getEnabledAgentTypes: mocks.enabled,
 }));
-vi.mock(
-  "../../../packages/runner/src/workload/shared/plugin-status.js",
-  async (original) => ({
-    ...(await original<
-      typeof import("../../../packages/runner/src/workload/shared/plugin-status.js")
-    >()),
-    createPluginStatusChecker: (deps: typeof mocks.checkerDeps) => {
-      mocks.checkerDeps = deps;
-      return {
-        install: mocks.install,
-        update: mocks.update,
-        getStatus: mocks.getStatus,
-      };
-    },
-  })
-);
 afterEach(() => vi.resetAllMocks());
 // The route pins depend on the checker interface, not the removed local side channel.
 function pluginsForTest(options: {
   bins?: { claude: string; codex: string; antigravity?: string };
-  logger?: PluginStatusLogger;
+  logger?: unknown;
 }) {
   const bins = options.bins ?? { claude: "claude", codex: "codex" };
-  return createPluginStatusChecker({
+  mocks.checkerDeps = {
     binFor: async (engine) =>
-      (await findEngineBin(bins[engine] ?? "agy")) ?? bins[engine] ?? "agy",
-    logger: options.logger,
-  });
+      (await mocks.findEngineBin(bins[engine] ?? "agy")) ??
+      bins[engine] ??
+      "agy",
+  };
+  return {
+    install: mocks.install,
+    update: mocks.update,
+    getStatus: mocks.getStatus,
+  };
 }
 async function request(body: unknown) {
   const app = Fastify();

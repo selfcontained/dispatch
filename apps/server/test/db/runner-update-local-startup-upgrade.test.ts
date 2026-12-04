@@ -43,12 +43,9 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   await expect(
     pool.query("SELECT runner_id FROM agents")
   ).rejects.toMatchObject({ code: "42703" });
-  const local =
-    await import("../../../../packages/runner-host/src/runners/local.js");
-  const bindings =
-    await import("../../../../packages/runner-host/src/runners/local-bindings.js");
+  const publicHost = await import("@dispatch/runner-host");
   let migrated = false;
-  const readTimes: boolean[] = [];
+  const databaseReadyTimes: boolean[] = [];
   const stopTimes: boolean[] = [];
   const { AgentManager } = await import("../helpers/agent-manager.js");
   vi.spyOn(AgentManager.prototype, "retryStopsOnReconnect").mockImplementation(
@@ -56,30 +53,37 @@ it("imports main-era live rows only after the opaque runner identity has migrate
       stopTimes.push(migrated);
     }
   );
-  const read = bindings.readLocalBindings;
-  vi.spyOn(bindings, "readLocalBindings").mockImplementation((...args) => {
-    readTimes.push(migrated);
-    return read(...args);
-  });
   const requested = Promise.withResolvers<void>();
   const healthy = Promise.withResolvers<void>();
-  const spawn = local.startLocalRunnerProcess;
-  vi.spyOn(local, "startLocalRunnerProcess").mockImplementation((options) =>
-    spawn({
-      ...options,
-      bindings: () => {
-        requested.resolve();
-        return options.bindings!();
+  const compose = publicHost.createRunnerDirectory;
+  vi.spyOn(publicHost, "createRunnerDirectory").mockImplementation((ports) => {
+    if (!ports.lifecycle) return compose(ports);
+    const databaseReady = ports.lifecycle.databaseReady;
+    const directory = compose({
+      ...ports,
+      lifecycle: {
+        ...ports.lifecycle,
+        databaseReady: async () => {
+          requested.resolve();
+          await databaseReady();
+          databaseReadyTimes.push(migrated);
+        },
       },
-      onReady: () => {
-        options.onReady?.();
-        healthy.resolve();
-      },
-    })
-  );
+    });
+    const start = directory.lifecycle!.start.bind(directory.lifecycle!);
+    directory.lifecycle!.start = (input) =>
+      start({
+        ...input,
+        onReady: () => {
+          input.onReady();
+          healthy.resolve();
+        },
+      });
+    return directory;
+  });
   const migrate = migration.runMigrations;
   vi.spyOn(migration, "runMigrations").mockImplementation(async (...args) => {
-    expect(readTimes).toEqual([]);
+    expect(databaseReadyTimes).toEqual([]);
     expect(stopTimes).toEqual([]);
     await migrate(...args);
     migrated = true;
@@ -108,6 +112,6 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   // Binding import and the describe/health self-check are independent. The
   // file proves import completed, not that the reconnect callback ran yet.
   await healthy.promise;
-  expect(readTimes).toEqual([true]);
+  expect(databaseReadyTimes).toEqual([true, true]);
   expect(stopTimes).toEqual([true]);
 });

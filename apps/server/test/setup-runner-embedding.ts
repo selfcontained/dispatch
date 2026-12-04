@@ -1,9 +1,7 @@
-/**
- * The server suite runs runner code in process the way Dispatch's runner
- * processes run it: with the distribution's embedding, which every real
- * entry passes to runRunnerMode. The runner itself defaults to neutral.
- */
+/** Configure the same embedding as app startup through the public CLI facade.
+ * An empty argv initializes composition without selecting a runner mode. */
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
-import { useRunnerEmbedding } from "../../../packages/runner/src/use-embedding.js";
+import { runRunnerMode } from "@dispatch/runner-host/cli";
+import { fixtureAssets } from "./fixtures/public-runner-config.js";
 
-useRunnerEmbedding(EMBEDDING);
+await runRunnerMode([], fixtureAssets, () => false, EMBEDDING);
