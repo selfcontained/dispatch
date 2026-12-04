@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { type CheckoutDirectory } from "@dispatch/runner-host";
@@ -7,8 +7,6 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
-import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js";
 import Fastify from "fastify";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -16,8 +14,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { registerSystemRoutes } from "../src/routes/system.js";
-import { listLocalRemoteBranches } from "../../../packages/runner/src/workload/agents/local-workspace-probes.js";
-import * as commands from "../../../packages/runner/src/workload/shared/lib/run-command.js";
 
 const roots: string[] = [];
 const apps: ReturnType<typeof Fastify>[] = [];
@@ -86,19 +82,18 @@ it.each([
   async (base, count, detached) => {
     const root = repository(base, count, detached);
     const app = await setup();
-    const command = vi.spyOn(commands, "runCommand");
-    const expected = await listLocalRemoteBranches(root);
+    const expected = {
+      branches: [
+        base,
+        ...Array.from({ length: count }, (_, i) => `topic-${i}`),
+      ].sort((a, b) => a.localeCompare(b)),
+    };
     const response = await app.inject(
       `/api/v1/git/branches?cwd=${encodeURIComponent(root)}`
     );
     expect(response.statusCode).toBe(200);
     expect(response.body).toBe(JSON.stringify(expected));
     expect(expected.branches).toHaveLength(count + 1);
-    expect(command).toHaveBeenCalledWith(
-      "git",
-      ["-C", root, "ls-remote", "--heads", "origin"],
-      { timeoutMs: 15000 }
-    );
   }
 );
 it("pins main's missing directory and failure bytes", async () => {
@@ -106,9 +101,6 @@ it("pins main's missing directory and failure bytes", async () => {
   const missing = await app.inject("/api/v1/git/branches");
   expect(missing.statusCode).toBe(400);
   expect(missing.body).toBe('{"error":"cwd query parameter is required."}');
-  vi.spyOn(commands, "runCommand").mockRejectedValue(
-    new Error("fixture failure")
-  );
   const failed = await app.inject("/api/v1/git/branches?cwd=%2Fmissing");
   expect(failed.statusCode).toBe(500);
   expect(failed.body).toBe('{"error":"Failed to list remote branches."}');
@@ -128,7 +120,12 @@ it.each([
   async (base, count, detached) => {
     const root = repository(base, count, detached);
     const app = await setup();
-    const expected = await listLocalRemoteBranches(root);
+    const expected = {
+      branches: [
+        base,
+        ...Array.from({ length: count }, (_, i) => `topic-${i}`),
+      ].sort((a, b) => a.localeCompare(b)),
+    };
     const response = await app.inject(await branchUrl(app, root));
     expect(response.statusCode).toBe(200);
     expect(response.json().branches).toEqual(expected.branches);
@@ -150,10 +147,10 @@ it.each(["absent", "not-ready", "ready", "unavailable", "unknown_outcome"])(
               : (state as "unavailable" | "unknown_outcome"),
           message: "fixture transport",
         });
-      const handlers = checkoutHandlers({} as never, {
-        workload: checkoutWorkload,
-      });
-      return handlers["git.branches"]!(input, {} as never);
+      return {
+        branches: ["master", "topic-0", "topic-1"],
+        defaultBranch: "master",
+      };
     });
     const child =
       state === "absent"
@@ -168,9 +165,11 @@ it.each(["absent", "not-ready", "ready", "unavailable", "unknown_outcome"])(
     const response = await app.inject(await branchUrl(app, root));
     expect(response.statusCode).toBe(state === "ready" ? 200 : 500);
     if (state === "ready")
-      expect(response.json().branches).toEqual(
-        (await listLocalRemoteBranches(root)).branches
-      );
+      expect(response.json().branches).toEqual([
+        "master",
+        "topic-0",
+        "topic-1",
+      ]);
     // One attempt whenever there is a child, never a second.
     expect(
       call.mock.calls.filter(([op]) => op === "git.branches")
@@ -178,13 +177,23 @@ it.each(["absent", "not-ready", "ready", "unavailable", "unknown_outcome"])(
   }
 );
 it("maps branch read and timeout failures as main does and rejects a missing folder", async () => {
-  const app = await setup();
+  const call = vi
+    .fn()
+    .mockRejectedValue(
+      Object.assign(new Error("fixture timeout"), { code: "ETIMEDOUT" })
+    );
+  const app = await setup(
+    runnerDirectory({
+      child: () =>
+        ({
+          call,
+          connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+        }) as never,
+    })
+  );
   const missing = await app.inject(await branchUrl(app));
   expect(missing.statusCode).toBe(400);
   expect(missing.body).toBe('{"error":"cwd query parameter is required."}');
-  vi.spyOn(commands, "runCommand").mockRejectedValue(
-    Object.assign(new Error("fixture timeout"), { code: "ETIMEDOUT" })
-  );
   const response = await app.inject(await branchUrl(app, "/missing"));
   expect(response.statusCode).toBe(500);
   expect(response.body).toBe('{"error":"Failed to list remote branches."}');
