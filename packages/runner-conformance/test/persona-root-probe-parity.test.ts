@@ -10,9 +10,9 @@ import { expect, it } from "vitest";
 import {
   resolveWorktreeRoot,
   resolveRepoRoot,
-} from "../../../packages/runner/src/workload/shared/git/git-context.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+} from "../../runner/src/workload/shared/git/git-context.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 
 it("pins the independent worktree probe when common-directory probing fails", async () => {
@@ -54,7 +54,9 @@ it("pins the independent worktree probe when common-directory probing fails", as
       executable,
       [
         "--no-env-file",
-        fileURLToPath(new URL("../src/main.ts", import.meta.url)),
+        fileURLToPath(
+          new URL("./fixtures/public-runner-entry.ts", import.meta.url)
+        ),
         "runner-worker",
         "git.roots",
         repo,

@@ -4,7 +4,7 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-// Runner conformance fixtures exercise ordinary scratch paths; app privacy policy is separate.
+// Ordinary scratch paths exercise runner behavior; the app privacy policy is separate.
 const shouldSkipAutomaticMacPathProbe = (..._args: unknown[]) => false;
 
 import { workspaceHandlers } from "../../../runner/src/core/workspace.js";
