@@ -66,7 +66,9 @@ it("application modules cannot select runner implementations or legacy identity 
             ts.isConditionalExpression(parent) &&
             ts.isStringLiteralLike(parent.whenTrue) &&
             ts.isStringLiteralLike(parent.whenFalse) &&
-            ts.isJsxExpression(parent.parent)
+            (ts.isJsxExpression(parent.parent) ||
+              // ...or sit in a list of label strings.
+              ts.isArrayLiteralExpression(parent.parent))
           )
             display = true;
           parent = parent.parent;
