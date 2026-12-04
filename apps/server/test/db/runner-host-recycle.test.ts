@@ -21,9 +21,9 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { AgentManager } from "../helpers/agent-manager.js";
 import {
-  localRunnerFor,
-  stopLocalRunners,
-} from "../helpers/local-runner-child.js";
+  publicSessionRunnerFor as localRunnerFor,
+  stopPublicSessionRunners as stopLocalRunners,
+} from "../helpers/public-session-runner.js";
 import {
   type ClientMessage,
   type HostMessage,
@@ -320,7 +320,7 @@ async function fixture({ periodicRescan = false } = {}) {
   await localRunnerFor(state, localLaunchSettings(config)).session.call(
     "runner.describe",
     {},
-    { wait: true, signal: AbortSignal.timeout(5000) }
+    { signal: AbortSignal.timeout(5000) }
   );
 
   if (!periodicRescan) {
