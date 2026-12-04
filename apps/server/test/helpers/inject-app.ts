@@ -13,7 +13,7 @@
  *     sessionCookie = await ctx.sessionCookie();
  *   });
  */
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,7 +88,6 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
   // (which prepares local launches, as in the app) holds a lock nobody else
   // takes; set before the server module reads its config.
   let agentStateRoot: string | undefined;
-  let runnerConfigurationRoot: string | undefined;
 
   const ctx = {} as InjectAppContext;
   /** Wait until the asynchronous launch leaves its creation phase. */
@@ -188,18 +187,6 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
         { wait: true, signal: AbortSignal.timeout(10_000) }
       );
     };
-    runnerConfigurationRoot = mkdtempSync("/tmp/app-inject-runner-");
-    const runnerConfiguration = path.join(
-      runnerConfigurationRoot,
-      "fixture.json"
-    );
-    const { embeddedBuild } =
-      await import("../../src/agents/build-identity.js");
-    writeFileSync(
-      runnerConfiguration,
-      JSON.stringify({ env: {}, build: embeddedBuild }),
-      { mode: 0o600 }
-    );
     const app = await serverModule.initializeApp({
       runMigrations: false,
       reconcileState: false,
@@ -207,9 +194,8 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
         command: [
           process.versions.bun ? process.execPath : "bun",
           fileURLToPath(
-            new URL("../fixtures/public-runner-entry.ts", import.meta.url)
+            new URL("../fixtures/local-runner-entry.ts", import.meta.url)
           ),
-          runnerConfiguration,
           "local-runner",
         ],
       },
@@ -250,8 +236,6 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     const serverModule = await import("../../src/server.js");
     await closeRunner?.();
     await serverModule.closeApp();
-    if (runnerConfigurationRoot)
-      rmSync(runnerConfigurationRoot, { recursive: true, force: true });
     delete process.env.DISPATCH_AGENT_RUNTIME;
     delete process.env.DATABASE_URL;
     delete process.env.DISPATCH_PORT;
