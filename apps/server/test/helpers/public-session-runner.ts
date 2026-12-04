@@ -13,6 +13,7 @@ export function startPublicSessionRunner(
     settings?: ReturnType<typeof localLaunchSettings>;
   } = {}
 ) {
+  let current: Connection | undefined;
   const pending = (async () => {
     const home = await mkdtemp("/tmp/app-session-home-");
     try {
@@ -22,6 +23,8 @@ export function startPublicSessionRunner(
         env: { HOME: home, PATH: process.env.PATH!, ...options.env },
         launchEnvironment: options.settings && JSON.stringify(options.settings),
       });
+      current = fixture.lifecycle.connection();
+      if (!current) throw new Error("Public session runner has no connection");
       return { fixture, home };
     } catch (error) {
       await rm(home, { recursive: true, force: true });
@@ -35,11 +38,41 @@ export function startPublicSessionRunner(
     return peer;
   };
   const session = {
+    describe: () => {
+      if (!current) throw new Error("Public session runner is not ready");
+      return current.describe();
+    },
+    connection: {
+      get state() {
+        return current?.connection.state ?? "unavailable";
+      },
+      get epoch() {
+        return current?.connection.epoch ?? 0;
+      },
+      onChange(listener: Parameters<Connection["connection"]["onChange"]>[0]) {
+        let disposed = false;
+        let unsubscribe: (() => void) | undefined;
+        void pending.then(
+          () => {
+            if (disposed) return;
+            unsubscribe = current!.connection.onChange(listener);
+            listener(current!.connection.state);
+          },
+          () => {}
+        );
+        return () => {
+          disposed = true;
+          unsubscribe?.();
+        };
+      },
+    },
+    open: async (...args: Parameters<Connection["open"]>) =>
+      (await connection()).open(...args),
     call: async (...args: Parameters<Connection["call"]>) =>
       (await connection()).call(...args),
     openStream: async (...args: Parameters<Connection["openStream"]>) =>
       (await connection()).openStream(...args),
-  } as Pick<Connection, "call" | "openStream">;
+  } as Connection;
   return {
     session,
     async ready() {

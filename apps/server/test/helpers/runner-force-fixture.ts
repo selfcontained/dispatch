@@ -35,23 +35,26 @@ import {
 import {
   encodeMessage,
   ndjsonDecoder,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "../runner-update-hold-fixtures.js";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
-import { type RunnerUpdateEvent } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+import type { TestRunnerUpdateEvent as RunnerUpdateEvent } from "./runner-host-public.js";
 import { type EnrolledFixture as RemoteRunnerService } from "./runner-host-public.js";
 import {
-  RunnerUpdateCoordinator,
-  type RunnerUpdateRecord,
-} from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+  createTestRunnerUpdates,
+  type TestRunnerUpdateRecord as RunnerUpdateRecord,
+} from "./runner-host-public.js";
 import {
   type RunnerUpdateHolds,
   type RunnerHoldState,
 } from "./runner-host-public.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
-import { localRunnerFor, stopLocalRunners } from "./local-runner-child.js";
+import {
+  publicSessionRunnerFor as localRunnerFor,
+  stopPublicSessionRunners as stopLocalRunners,
+} from "./public-session-runner.js";
 
 export const RUNNER = "r1";
 
@@ -616,7 +619,7 @@ export async function forceWorld(pool: Pool) {
         return frame({ type: "cancel", attemptId });
       },
     };
-    const coordinator = new RunnerUpdateCoordinator({
+    const coordinator = createTestRunnerUpdates({
       service: service as never,
       holds,
       agents: manager,
