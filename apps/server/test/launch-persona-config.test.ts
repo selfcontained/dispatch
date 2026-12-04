@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { personaCatalog } from "../src/personas/catalog.js";
 import { randomUUID } from "node:crypto";
 import type { AgentManager } from "./helpers/agent-manager.js";

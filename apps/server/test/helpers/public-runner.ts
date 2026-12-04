@@ -3,14 +3,20 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRunnerDirectory } from "@dispatch/runner-host";
+import {
+  createRunnerDirectory,
+  type CheckoutSession,
+} from "@dispatch/runner-host";
 import { hostPrivateState, hostEnginePorts } from "./runner-host-ports.js";
 import {
   fixtureAssets,
   type PublicRunnerConfiguration,
 } from "../fixtures/public-runner-config.js";
 export async function startPublicRunner(
-  options: PublicRunnerConfiguration & { launchEnvironment?: string }
+  options: PublicRunnerConfiguration & {
+    launchEnvironment?: string;
+    agents?: Array<Partial<CheckoutSession>>;
+  }
 ) {
   if (!options.env.HOME)
     throw new Error("Public runner fixture requires an isolated HOME");
@@ -32,7 +38,16 @@ export async function startPublicRunner(
     privateState: hostPrivateState,
     engines: hostEnginePorts,
     lifecycle: {
-      pool: { query: async () => ({ rows: [] }) } as never,
+      pool: {
+        query: async (sql: string) => ({
+          rows: sql.includes("FROM agents")
+            ? (options.agents ?? []).map((row) => ({
+                ...row,
+                repositoryRoot: row.gitContext?.repoRoot ?? null,
+              }))
+            : [],
+        }),
+      } as never,
       stateRoot: root,
       filesRoot: root,
       build: fixtureAssets.build,

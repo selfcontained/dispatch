@@ -12,7 +12,7 @@ import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { resolveArchiveHooks } from "../src/agents/lifecycle-hooks.js";
 import { discoverRepoTools } from "../src/server/mcp-checkout.js";
 import { defaultRunnerPlacement } from "../src/runners/host.js";
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 
 it("reports an oversized manifest to repo-tool discovery and archive-hook resolution", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "manifest-limit-"));

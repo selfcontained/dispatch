@@ -8,7 +8,7 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
