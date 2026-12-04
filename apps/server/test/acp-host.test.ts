@@ -816,8 +816,11 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       } finally {
         rmSync(broken, { force: true });
       }
-      // The runner may shut down this binding before residual enumeration fails.
-      expect(await runtime.isAlive(target)).toBe(false);
+      // The host exits before residual enumeration fails, but its socket-close event
+      // can still be queued on the controller when the rejected stop reply arrives.
+      await expect
+        .poll(() => runtime.isAlive(target), { timeout: 5_000 })
+        .toBe(false);
       expect(await runtime.isAlive(peer)).toBe(true);
       await expectEcho(
         runtime,
