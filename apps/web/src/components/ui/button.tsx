@@ -55,10 +55,11 @@ const buttonVariants = cva(
           iconSize,
           "size-8 [&>svg]:size-icon-lg pointer-coarse:size-11"
         ),
-        // Sidebar navigation grows below the app's 768px mobile breakpoint.
+        // Sidebar navigation: larger than toolbar icons on desktop, and
+        // larger again below the app's 768px mobile breakpoint.
         "icon-nav": cn(
           iconSize,
-          "size-8 [&>svg]:size-icon-lg pointer-coarse:size-11 max-md:size-11 max-md:[&>svg]:size-6"
+          "size-10 [&>svg]:size-5 pointer-coarse:size-11 max-md:size-11 max-md:[&>svg]:size-6"
         ),
         // Runs with the text around it and takes that text's size.
         // Its hit area grows 4px up and down, no further: 44px would take
