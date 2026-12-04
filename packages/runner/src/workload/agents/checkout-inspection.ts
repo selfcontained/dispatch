@@ -633,7 +633,7 @@ export async function inspectCheckout(
       ...validateFilePath(validated.path)
     );
     try {
-      // Persona directories and files may be symlinks: list through them.
+      // Listed directories and files may be symlinks: list through them.
       const directory = await opendir(directoryPath);
       const names: string[] = [];
       try {
