@@ -21,7 +21,7 @@ const { runnerAssets } = await import("./generate-runner-runtime-assets.mjs");
 const defines = {};
 if (process.env.DISPATCH_RUNNER_UPDATE_DEV_BUILD === "1") {
   const { loadRunnerDevKey } = await import("./runner-dev-key.mjs");
-  defines.DISPATCH_COMPILED_RUNNER_DEV_KEY = loadRunnerDevKey().publicKey;
+  defines.RUNNER_COMPILED_DEV_KEY = loadRunnerDevKey().publicKey;
 }
 const outfile = path.resolve(
   output ??

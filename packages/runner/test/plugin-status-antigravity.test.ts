@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { DISPATCH_PLUGIN } from "@dispatch/runner-protocol/distribution";
 import {
   chmod,
   cp,
@@ -110,7 +111,11 @@ describe("antigravity plugin status", () => {
 
   beforeEach(async () => {
     tmp = await mkdtemp(path.join(os.tmpdir(), "agy-plugin-status-"));
-    source = { dir: path.join(tmp, "source"), git: "git" };
+    source = {
+      plugin: DISPATCH_PLUGIN,
+      dir: path.join(tmp, "source"),
+      git: "git",
+    };
   });
   afterEach(async () => {
     await rm(tmp, { recursive: true, force: true });
@@ -321,7 +326,11 @@ describe("antigravity plugin install and update", () => {
 
   beforeEach(async () => {
     tmp = await mkdtemp(path.join(os.tmpdir(), "agy-plugin-apply-"));
-    source = { dir: path.join(tmp, "source"), git: "git" };
+    source = {
+      plugin: DISPATCH_PLUGIN,
+      dir: path.join(tmp, "source"),
+      git: "git",
+    };
   });
   afterEach(async () => {
     await rm(tmp, { recursive: true, force: true });
@@ -654,6 +663,7 @@ describe.each([
       const checker = createPluginStatusChecker({
         binFor: () => bin,
         pluginSource: {
+          plugin: DISPATCH_PLUGIN,
           dir: path.join(tmp, "state", "plugin-source"),
           git: "git",
           repo: `file://${repo}`,

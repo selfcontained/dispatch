@@ -1,9 +1,7 @@
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { localRunnerSettings } from "./helpers/runner-host-public.js";
-import {
-  PLUGIN_ENGINES,
-  PLUGIN_ID,
-} from "@dispatch/runner-protocol/plugin-engines";
+import { PLUGIN_ENGINES } from "@dispatch/runner-protocol/plugin-engines";
+import { PLUGIN_ID } from "@dispatch/runner-protocol/distribution";
 import { afterEach, expect, it, vi } from "vitest";
 import { ACP_ENGINE_IDS } from "@dispatch/runner-protocol/host";
 import {

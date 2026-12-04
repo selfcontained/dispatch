@@ -213,10 +213,7 @@ for (const target of targets) {
     "--no-compile-autoload-dotenv",
     `--target=${target}`,
     ...(devPublicKey
-      ? [
-          "--define",
-          `DISPATCH_COMPILED_RUNNER_DEV_KEY=${JSON.stringify(devPublicKey)}`,
-        ]
+      ? ["--define", `RUNNER_COMPILED_DEV_KEY=${JSON.stringify(devPublicKey)}`]
       : []),
     entrypoint,
     "--outfile",

@@ -26,7 +26,7 @@ function previousReader(raw: string) {
     typeof start !== "string" ||
     !/^\d+$/.test(start) ||
     typeof marker !== "string" ||
-    !/^DISPATCH_OWNED_[a-f0-9]{32}=1$/.test(marker)
+    !/^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker)
   )
     throw new Error("Invalid runner host identity");
   return { scope, pid, start, marker };
@@ -37,7 +37,7 @@ it("preserves the N−1 reader's binding key and process identity", () => {
     scope: "boot:namespace",
     pid: 100,
     start: "500",
-    marker: "DISPATCH_OWNED_00000000000000000000000000000000=1",
+    marker: "RUNNER_OWNED_00000000000000000000000000000000=1",
   };
   const trial = {
     ...binding,

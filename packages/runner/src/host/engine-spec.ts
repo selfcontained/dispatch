@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { runnerEmbedding } from "../embedding.js";
 import { selfCommand } from "./host-command.js";
 
 import type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
@@ -12,7 +13,7 @@ export const ANTIGRAVITY_PROCESS_ENV = {
 
 /**
  * Claude and Codex adapters are modes of this binary (see main.ts), so each is
- * spawned by re-execing Dispatch rather than by finding a globally
+ * spawned by re-execing the runner binary rather than by finding a globally
  * installed `claude-agent-acp` / `codex-acp` on PATH. Nothing to install,
  * and the adapter is always the version this build was tested against.
  * OpenCode instead ships ACP in its own CLI (`opencode acp`).
@@ -96,7 +97,7 @@ function engineBin(engine: AcpEngineId, bins: EngineBins): string {
   if (!bin || !path.isAbsolute(bin)) {
     const name = engine;
     throw new Error(
-      `Could not find the ${name} CLI${bin ? ` (got "${bin}")` : ""}. Install it, or set DISPATCH_${name.toUpperCase()}_BIN to its absolute path.`
+      `Could not find the ${name} CLI${bin ? ` (got "${bin}")` : ""}. Install it, or set ${runnerEmbedding().engineBinSetting(name)} to its absolute path.`
     );
   }
   return bin;

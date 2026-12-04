@@ -183,7 +183,7 @@ export async function readRecordedBase(root: string): Promise<string | null> {
 
   const { stdout: baseBranch } = await run(
     "git",
-    ["config", "--local", "--get", `branch.${branch}.dispatchReviewBase`],
+    ["config", "--local", "--get", `branch.${branch}.runnerReviewBase`],
     { cwd: root, allowedExitCodes: [0, 1], trimOutput: false }
   );
   const query = { kind: "changes", baseBranch: baseBranch.replace(/\n$/, "") };
@@ -633,7 +633,7 @@ export async function inspectCheckout(
       ...validateFilePath(validated.path)
     );
     try {
-      // Persona directories and files may be symlinks: list through them.
+      // Listed directories and files may be symlinks: list through them.
       const directory = await opendir(directoryPath);
       const names: string[] = [];
       try {

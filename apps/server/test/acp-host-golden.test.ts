@@ -138,7 +138,7 @@ describe("agent host goldens", () => {
   let root: string;
   let cwd: string;
   let ca: string;
-  const previousCommand = process.env.DISPATCH_AGENT_HOST_COMMAND;
+  const previousCommand = process.env.RUNNER_HOST_COMMAND;
 
   beforeAll(async () => {
     // Keep the socket path within macOS's Unix socket path limit.
@@ -147,7 +147,7 @@ describe("agent host goldens", () => {
     mkdirSync(cwd);
     ca = path.join(root, "local-ca.pem");
     writeFileSync(ca, rootCertificates[0]!);
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       process.execPath.includes("bun") ? process.execPath : "bun",
       mainTs,
       "agent-host",
@@ -156,9 +156,8 @@ describe("agent host goldens", () => {
 
   afterAll(async () => {
     await stopLocalRunners();
-    if (previousCommand === undefined)
-      delete process.env.DISPATCH_AGENT_HOST_COMMAND;
-    else process.env.DISPATCH_AGENT_HOST_COMMAND = previousCommand;
+    if (previousCommand === undefined) delete process.env.RUNNER_HOST_COMMAND;
+    else process.env.RUNNER_HOST_COMMAND = previousCommand;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -174,10 +173,10 @@ describe("agent host goldens", () => {
       ),
       override: {
         json: hostCommand({
-          DISPATCH_AGENT_HOST_COMMAND: '["bun","main.ts","agent-host"]',
+          RUNNER_HOST_COMMAND: '["bun","main.ts","agent-host"]',
         }),
         words: hostCommand({
-          DISPATCH_AGENT_HOST_COMMAND: "bun  main.ts agent-host",
+          RUNNER_HOST_COMMAND: "bun  main.ts agent-host",
         }),
       },
       shells: Object.fromEntries(
@@ -202,7 +201,15 @@ describe("agent host goldens", () => {
       mkdirSync(stateRoot);
       mkdirSync(record);
       const events: DriverEvent[] = [];
-      await localRunnerFor(stateRoot).ready();
+      // The installation's local trust, as `localLaunchSettings` gives it.
+      const settings = {
+        filesRoot: path.join(record, "files"),
+        helperBin: "",
+        env: {},
+        trustCaFile: ca,
+        bins: {},
+      } as unknown as Parameters<typeof localRunnerFor>[1];
+      await localRunnerFor(stateRoot, settings).ready();
       const runtime = createAcpRuntime({
         config: {
           agentStateRoot: stateRoot,
@@ -213,7 +220,7 @@ describe("agent host goldens", () => {
         logger,
         hostSeq: async () => ({ seq: 0, journalId: null }),
         syncJournal: async () => {},
-        localRunner: () => localRunnerFor(stateRoot).session,
+        localRunner: () => localRunnerFor(stateRoot, settings).session,
       });
       runtime.onEvent((_id, event) => {
         events.push(event);
@@ -229,11 +236,14 @@ describe("agent host goldens", () => {
           opencodeBin: "/opt/golden/opencode",
         },
         systemPrompt: testCase.systemPrompt,
-        personaContext: testCase.personaContext,
-        mcp: { url: "http://127.0.0.1:1/api/mcp/agt_golden", token: "tok" },
+        firstText: testCase.personaContext,
+        mcp: {
+          name: "dispatch",
+          url: "http://127.0.0.1:1/api/mcp/agt_golden",
+          token: "tok",
+        },
         env: {
           RECORD_DIR: record,
-          DISPATCH_LOCAL_CA_CERTIFICATE: ca,
           DISPATCH_GOLDEN_LAUNCH_VALUE: "kept",
           // The fake agent otherwise guesses its engine from the user's shell.
           FAKE_ACP_ENGINE: testCase.engine,
@@ -310,7 +320,7 @@ describe("agent host goldens", () => {
       const contents: Record<string, unknown> = {};
       for (const name of [
         HOST_FILES.launch,
-        HOST_FILES.personaContext,
+        HOST_FILES.firstText,
         HOST_FILES.instructions,
       ]) {
         const file = path.join(dir, name);

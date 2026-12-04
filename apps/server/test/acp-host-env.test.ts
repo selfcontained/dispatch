@@ -10,7 +10,11 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchListenerEnv } from "../src/agents/acp/launch-env.js";
+import {
+  agentEnvironment,
+  launchTrust,
+  localLaunchSettings,
+} from "../src/agents/acp/launch-env.js";
 import {
   buildHostEnv,
   buildLaunchEnv,
@@ -48,7 +52,7 @@ it("preserves the local ACP launch command and its argument boundaries", () => {
       args: [
         "-lc",
         '[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; exec "$@"',
-        "dispatch-agent-host",
+        "runner-agent-host",
         "/local/dispatch",
         "agent-host",
         "--state",
@@ -83,22 +87,25 @@ it("merges shell-provided trust after ~/.dispatch/env and isolates agents and co
   roots.push(root);
   const local = path.join(root, "local.pem");
   writeFileSync(local, "local installation root");
-  const launch = buildLaunchEnv({
-    agentId: "test",
-    filesDir: root,
-    helperBin: "",
-    env: launchListenerEnv(
-      {
-        port: 7000,
-        tls: { cert: Buffer.from(""), key: Buffer.from("") },
-      },
-      {
-        TLS_CA: local,
-        DISPATCH_LOCAL_TLS: "1",
-        CODEX_CA_CERTIFICATE: "/server-only.pem",
-      }
-    ),
-  });
+  const trust = launchTrust(
+    { tls: { cert: Buffer.from(""), key: Buffer.from("") } },
+    {
+      TLS_CA: local,
+      DISPATCH_LOCAL_TLS: "1",
+      CODEX_CA_CERTIFICATE: "/server-only.pem",
+    }
+  );
+  expect(trust.trustCaFile).toBe(local);
+  const launch = {
+    ...buildLaunchEnv({
+      agentId: "test",
+      engine: "codex",
+      filesDir: root,
+      helperBin: "",
+      env: trust.env,
+    }),
+    trustCaFile: trust.trustCaFile,
+  };
   expect(launch.env.CODEX_CA_CERTIFICATE).toBeUndefined();
   const results: NodeJS.ProcessEnv[] = [];
   for (const agent of ["one", "two"]) {
@@ -199,7 +206,7 @@ describe("ACP host environment", () => {
       childProcessEnv({
         PATH: "/usr/bin",
         DISPATCH_ACP_ADAPTER_COMMAND: '["/tmp/fake-acp-agent"]',
-        DISPATCH_AGENT_HOST_COMMAND: '["/tmp/host"]',
+        RUNNER_HOST_COMMAND: '["/tmp/host"]',
         DISPATCH_FILES_ROOT: "/tmp/dispatch-files",
         DATABASE_URL: "postgres://secret",
         ANTHROPIC_API_KEY: "secret",
@@ -347,12 +354,15 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
       CUSTOM_SHELL_SETTING: "kept",
     };
     vi.stubEnv("HOME", shellEnv.HOME);
+    const mcp = { url: "http://127.0.0.1:6767/api/mcp/agt_golden" };
     vi.stubEnv(
-      "DISPATCH_LOCAL_RUNNER_LAUNCH",
+      "RUNNER_LOCAL_LAUNCH",
       JSON.stringify({
-        filesRoot: path.join(root, "files"),
-        helperBin: "/dispatch/bin",
-        env: launchListenerEnv({ port: 6767, tls: null }),
+        ...localLaunchSettings({
+          filesRoot: path.join(root, "files"),
+          dispatchBinDir: "/dispatch/bin",
+          tls: null,
+        } as Parameters<typeof localLaunchSettings>[0]),
         bins,
       })
     );
@@ -369,8 +379,8 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
         systemText: null,
         firstText: null,
         overflowNotice: null,
-        env: {},
-        mcp: [],
+        env: agentEnvironment(mcp),
+        mcp: [{ name: "dispatch", ...mcp, token: "token" }],
         owner: null,
       });
       const launch: HostLaunch = JSON.parse(

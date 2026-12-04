@@ -82,7 +82,7 @@ it("filters inherited configuration and orders tool search directories identical
     HOME: root,
     PATH: [root, "/usr/local/bin", root].join(path.delimiter),
     DISPATCH_AGENT_ID: "old",
-    DISPATCH_OWNED_0123456789abcdef0123456789abcdef: "1",
+    RUNNER_OWNED_0123456789abcdef0123456789abcdef: "1",
     DATABASE_URL: "sample",
     PGPORT: "sample",
     TLS_TEST: "sample",
@@ -103,8 +103,8 @@ it("filters inherited configuration and orders tool search directories identical
     expect(runnerTools.withToolSearchPath(fixture)).toEqual(
       controllerTools.withToolSearchPath(fixture)
     );
-    expect(runnerTools.repoCommandEnvironment("owner", fixture)).toEqual(
-      controllerTools.repoCommandEnvironment("owner", fixture)
+    expect(runnerTools.repoCommandEnvironment(fixture)).toEqual(
+      controllerTools.repoCommandEnvironment(fixture)
     );
   }
 });
@@ -146,7 +146,7 @@ it("returns matching process output, exit failures and timeout errors", async ()
 it("recognizes and cleans up only the fixture's uniquely marked process", async () => {
   async function exercise(impl: typeof controllerOwned) {
     const { env, marker } = impl.ownedEnvironment({ KEEP: "yes" });
-    expect(marker).toMatch(/^DISPATCH_OWNED_[a-f0-9]{32}=1$/);
+    expect(marker).toMatch(/^RUNNER_OWNED_[a-f0-9]{32}=1$/);
     const [key] = marker.split("=");
     expect(env).toEqual({ KEEP: "yes", [key]: "1" });
     const invalid = await outcome(() => impl.killOwnedProcesses("invalid"));

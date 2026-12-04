@@ -43,7 +43,7 @@ export type SessionFileBlob = {
   source(digest?: string): Promise<SessionFileSource>;
 };
 
-const PREFIX = "dispatch-session-file:";
+const PREFIX = "session-file:";
 const blobs = new Map<string, SessionFileBlob>();
 
 /** Name `file` as a `files.put` blob for the duration of `run`. */
@@ -71,7 +71,7 @@ export function sessionFileBlob(blob: string): SessionFileBlob {
   return file;
 }
 
-const BYTES_PREFIX = "dispatch-session-file-bytes:";
+const BYTES_PREFIX = "session-file-bytes:";
 const read = new Map<string, Buffer>();
 
 /**

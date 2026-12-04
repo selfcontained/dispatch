@@ -48,7 +48,7 @@ import {
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import { preparePromptContext } from "../../../packages/runner/src/host/host-env.js";
+import { prepareFirstText } from "../../../packages/runner/src/host/host-env.js";
 import {
   HostClient,
   type HostClientDeps,
@@ -144,7 +144,11 @@ function launchFor(agentId: string, cwd: string): RuntimeLaunch {
       codexBin: null,
     },
     systemPrompt: "Be brief.",
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     env: {},
     pathPrefix: [],
     resumeSessionId: null,
@@ -265,7 +269,7 @@ describe("agent host", () => {
     cwd = mkdtempSync(path.join(os.tmpdir(), "unrelated-user-repo-"));
     execFileSync("git", ["init", "-q", cwd]);
     writeFileSync(path.join(cwd, "user-notes.txt"), "preserve user work\n");
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       process.execPath.includes("bun") ? process.execPath : "bun",
       mainTs,
       "agent-host",
@@ -278,7 +282,7 @@ describe("agent host", () => {
     const { runtime } = runtimeWith(stateRoot, () => 0);
     for (const id of await runtime.listHosted()) await runtime.stop(id, true);
     await stopLocalRunners();
-    delete process.env.DISPATCH_AGENT_HOST_COMMAND;
+    delete process.env.RUNNER_HOST_COMMAND;
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   });
@@ -550,6 +554,14 @@ describe("agent host", () => {
       });
       expect(next.sessionId).toBe(session.sessionId);
       expect(next.resumed).toBe(true);
+      // The resumed host keeps the session journal, and this runtime starts
+      // from cursor 0, so it replays the stopped host's exit. Prompt only
+      // once that replay is applied: a replayed exit fails waiting input.
+      await until(() =>
+        probation.seen.some(
+          ({ agentId, event }) => agentId === id && event.type === "exit"
+        )
+      );
       await expectEcho(probation.runtime, probation.seen, id, "after update");
     } finally {
       await probation.runtime.stop(id, true);
@@ -961,18 +973,18 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         const session = await runtime.launch({
           ...launchFor(id, cwd),
           engine,
-          personaContext: context,
+          firstText: context,
           resumeSessionId,
         });
         resumeSessionId = session.sessionId;
         try {
-          const file = path.join(stateRoot, id, "persona-context.md");
+          const file = path.join(stateRoot, id, "first-text.md");
           expect(readFileSync(file, "utf8")).toBe(context);
           const launch = JSON.parse(
             readFileSync(path.join(stateRoot, id, "launch.json"), "utf8")
           );
           expect(launch.systemPrompt).toBe("Be brief.");
-          expect(launch.personaContext).toContain(JSON.stringify(file));
+          expect(launch.firstText).toContain(JSON.stringify(file));
           await runtime.prompt(id, "Begin the review.").settled;
           await until(() =>
             seen.some(
@@ -1440,11 +1452,9 @@ mock.module("node:fs/promises", () => ({
           ...hostLaunchFor(`agt_files_${engine}`, cwd),
           engine,
           reportTurnActivity: true,
-          env: { DISPATCH_LOCAL_CA_CERTIFICATE: ca },
-          personaContext: await preparePromptContext(
-            dir,
-            "Persona rule\n".repeat(6000)
-          ),
+          env: {},
+          trustCaFile: ca,
+          firstText: await prepareFirstText(dir, "Persona rule\n".repeat(6000)),
         })
       );
       const host = spawn("bun", [mainTs, "agent-host", "--state", dir], {
@@ -2293,7 +2303,11 @@ mock.module("node:fs/promises", () => ({
     });
     const launch = launchFor(id, cwd);
     const token = "reauthentication-is-not-required-on-attach";
-    launch.mcp = { url: "https://127.0.0.1:1/service", token };
+    launch.mcp = {
+      name: "dispatch",
+      url: "https://127.0.0.1:1/service",
+      token,
+    };
     await runtime.launch(launch);
     const dir = path.join(stateRoot, id);
     async function attach() {

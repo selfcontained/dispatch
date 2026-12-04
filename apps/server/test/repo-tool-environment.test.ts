@@ -168,9 +168,7 @@ describe("repo command environment", () => {
     const result = await tool.run({ agentId: "agt_path", repoRoot: root });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("node-ok");
-    const entries = repoCommandEnvironment("agt_path").PATH!.split(
-      path.delimiter
-    );
+    const entries = repoCommandEnvironment().PATH!.split(path.delimiter);
     expect(entries.indexOf(bin)).toBeLessThan(entries.indexOf(oldBin));
     expect(entries.indexOf(oldBin)).toBeLessThan(entries.indexOf(ancientBin));
 
@@ -238,7 +236,7 @@ describe("repo command environment", () => {
       KEEP: "value",
       DISPATCH_AGENT_ID: "old",
     };
-    const env = repoCommandEnvironment("agt_new", inherited);
+    const env = repoCommandEnvironment(inherited);
     expect(env.PATH?.split(path.delimiter).slice(0, 3)).toEqual([
       "/custom/bin",
       bin,
@@ -248,7 +246,8 @@ describe("repo command environment", () => {
       env.PATH?.split(path.delimiter).filter((dir) => dir === bin)
     ).toHaveLength(1);
     expect(env.KEEP).toBe("value");
-    expect(env.DISPATCH_AGENT_ID).toBe("agt_new");
+    // The caller names the agent; an inherited id never leaks through.
+    expect(env.DISPATCH_AGENT_ID).toBeUndefined();
     expect(inherited.DISPATCH_AGENT_ID).toBe("old");
   });
 });

@@ -256,7 +256,7 @@ export async function runLocalRunner(
       revoke: false,
       rename: false,
       ideOpen: true,
-      updateMode: "with-dispatch",
+      updateMode: "with-controller",
     },
   };
   const extra = options.handlers?.(message, fence!);

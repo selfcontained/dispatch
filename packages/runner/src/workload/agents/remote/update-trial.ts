@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { execFile } from "node:child_process";
 import {
   copyFile,
@@ -44,8 +45,8 @@ import {
 // attachment while leaving eleven minutes of the controller's 15-minute hold.
 export const RUNNER_TRIAL_MS = 4 * 60_000;
 const POLL_MS = 500;
-const SUPERVISOR = "dispatch-runner.service";
-export const TRIAL_UNIT = "dispatch-runner-trial.service";
+const SUPERVISOR = LINUX.service;
+export const TRIAL_UNIT = LINUX.trialService;
 export const TRIAL_HELPER = "update/activate-helper";
 const JOURNAL = "trial.json";
 
@@ -264,7 +265,7 @@ export async function trialHelperAvailable(layout: RunnerUpdateLayout) {
       false
     );
     if (!(helper.mode & 0o100)) return false;
-    for (const file of [TRIAL_UNIT, `${SUPERVISOR}.d/50-dispatch-trial.conf`])
+    for (const file of [TRIAL_UNIT, `${SUPERVISOR}.d/${LINUX.trialDropIn}`])
       await trusted(path.join("/etc/systemd/system", file), "file", 0, false);
     const [loaded, execStart, pre] = await Promise.all([
       systemctl("show", "-p", "LoadState", "--value", TRIAL_UNIT),

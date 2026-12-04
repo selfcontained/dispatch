@@ -32,7 +32,6 @@ import {
   type EngineBins,
 } from "@dispatch/runner-protocol/host";
 import {
-  agentLaunchBindings,
   prepareHostLaunch,
   writeHostLaunch,
 } from "@dispatch/runner/host/host-env";
@@ -57,9 +56,6 @@ export function localHostEntry(settings = configuredLaunchEnvironment()) {
     },
   };
 }
-
-/** The MCP server name a host uses when its launch names none. */
-const DEFAULT_MCP_NAME = "dispatch";
 
 /**
  * The launch's programs as the host's engine bins: a program sent as null
@@ -90,13 +86,15 @@ type LocalLaunchEnvironment = {
   filesRoot: string;
   helperBin: string;
   env: Record<string, string>;
+  /** A CA every agent trusts, as `HostLaunch.trustCaFile`. */
+  trustCaFile?: string;
   bins: EngineBins;
 };
 
 export function configuredLaunchEnvironment():
   | LocalLaunchEnvironment
   | undefined {
-  const value = process.env.DISPATCH_LOCAL_RUNNER_LAUNCH;
+  const value = process.env.RUNNER_LOCAL_LAUNCH;
   return value ? (JSON.parse(value) as LocalLaunchEnvironment) : undefined;
 }
 
@@ -158,29 +156,23 @@ export async function writeLocalHostLaunch(
       effort: request.effort,
       fullAccess: request.access === "full",
       systemPrompt: request.systemText,
-      personaContext: request.firstText,
-      mcp: mcp && {
-        url: mcp.url,
-        token: mcp.token,
-        ...(mcp.name !== DEFAULT_MCP_NAME && { name: mcp.name }),
-      },
+      firstText: request.firstText,
+      overflowNotice: request.overflowNotice,
+      mcp: mcp && { name: mcp.name, url: mcp.url, token: mcp.token },
       resumeSessionId: request.resume,
+      ...(local?.trustCaFile && { trustCaFile: local.trustCaFile }),
     },
     {
       filesDir,
       helperBin: local?.helperBin ?? "",
       home: local && process.env.HOME,
       mcpOrigin: mcp && new URL(mcp.url).origin,
-      mcpCaFile: local?.env.DISPATCH_LOCAL_CA_CERTIFICATE,
-      env: {
-        ...(local && agentLaunchBindings(engine)),
-        ...local?.env,
-        ...request.env,
-      },
+      mcpCaFile: local?.trustCaFile,
+      env: { ...local?.env, ...request.env },
     }
   );
   if (request.pathPrefix)
     launch.pathPrefix = request.pathPrefix.map(displayPath);
-  if (local) await mkdir(launch.env.DISPATCH_FILES_DIR!, { recursive: true });
+  if (local) await mkdir(filesDir, { recursive: true });
   await writeHostLaunch(dir, launch, "w");
 }

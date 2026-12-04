@@ -113,7 +113,7 @@ function localDescription(): RunnerDescription {
       revoke: false,
       rename: false,
       ideOpen: true,
-      updateMode: "with-dispatch",
+      updateMode: "with-controller",
     },
   };
 }
@@ -313,7 +313,7 @@ export function runnerDirectory(
                 advertised.repositoryPicker ?? raw.repositoryPicker ?? false,
             },
             updateMode:
-              advertised.updateMode === "with-dispatch"
+              advertised.updateMode === "with-controller"
                 ? ("with-dispatch" as const)
                 : ("self" as const),
           };

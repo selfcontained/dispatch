@@ -12,9 +12,9 @@ import type {
 } from "../../ports.js";
 import {
   PLUGIN_ENGINES,
-  PLUGIN_ID,
   type PluginEngine,
 } from "@dispatch/runner-protocol/plugin-engines";
+import { PLUGIN_ID } from "@dispatch/runner-protocol/distribution";
 
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";

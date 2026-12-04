@@ -159,6 +159,7 @@ export const operations = {
       resume: nullable(string),
       systemText: nullable(string),
       firstText: nullable(string),
+      /** Read in place of a first text over the inline budget; `{path}` names its file. */
       overflowNotice: nullable(string),
       env: record(envValue),
       mcp: array(mcpServer),

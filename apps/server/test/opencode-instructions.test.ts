@@ -23,7 +23,7 @@ describe("OpenCode instructions", () => {
       expect(config.model).toBe("ollama/qwen");
       expect(config.instructions).toEqual([
         "user.md",
-        path.join(dir, "dispatch-instructions.md"),
+        path.join(dir, "engine-instructions.md"),
       ]);
       expect(initial.OPENCODE_CONFIG).toBe(env.OPENCODE_CONFIG);
       const resumed = await openCodeInstructionsEnv(

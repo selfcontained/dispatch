@@ -1,11 +1,12 @@
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
+import { profileFilesLabel } from "../embedding.js";
 import { sessionCommandId } from "@dispatch/runner-protocol";
 import { applyLaunchEffort } from "./launch-effort.js";
 import { firstPromptContext } from "./first-prompt.js";
 import type { HostSearchPath } from "./types.js";
 /**
- * `dispatch agent-host --state <dir>`: the process that owns one agent's
+ * `<binary> agent-host --state <dir>`: the process that owns one agent's
  * ACP session. It spawns the engine adapter, holds its stdio for its whole
  * life, journals every event, and serves its client over a Unix socket.
  * It is deliberately dumb: one session, one prompt at a time, no queue and
@@ -97,7 +98,7 @@ function parseArgs(argv: string[]): { stateDir: string } {
   const index = argv.indexOf("--state");
   const stateDir = index >= 0 ? argv[index + 1] : undefined;
   if (!stateDir) {
-    throw new Error("usage: dispatch agent-host --state <dir>");
+    throw new Error("usage: agent-host --state <dir>");
   }
   return { stateDir: path.resolve(stateDir) };
 }
@@ -238,13 +239,13 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   }
 
   // The engine child's environment: the host's own (a login shell's), the
-  // launch's additions, and Dispatch's bin directories ahead on PATH.
+  // launch's additions, and the embedding's bin directories ahead on PATH.
   const { searchPath } = options;
   const childEnv = buildHostEnv(launch, stateDir, searchPath);
   // Record only executable lookup context, never the full environment (tokens).
   logger.info(
     { agentId, engine: launch.engine, path: childEnv.PATH },
-    "Agent executable search PATH; configure additional runtimes in ~/.dispatch/env"
+    `Agent executable search PATH; configure additional runtimes in ${profileFilesLabel()}`
   );
 
   let lease: { socket: net.Socket; id: string } | null = null;
@@ -738,7 +739,7 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
       firstPromptAppend: firstPromptContext(
         spec.guidanceDelivery,
         launch.systemPrompt,
-        launch.personaContext
+        launch.firstText
       ),
       mcp: launch.mcp,
       sessionId: resume,

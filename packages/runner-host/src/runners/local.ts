@@ -296,7 +296,7 @@ export function startLocalRunnerProcess(options: {
     // Main's child-environment scrub: no database URL, tokens or API keys.
     env: {
       ...childProcessEnv(),
-      DISPATCH_LOCAL_RUNNER_LAUNCH: options.launchEnvironment,
+      RUNNER_LOCAL_LAUNCH: options.launchEnvironment,
     },
     start: {
       build: {
@@ -446,7 +446,7 @@ export { engineScopeForRunner } from "./placement.js";
 
 /** Bootstrap metadata: the child must know which server executable mode starts hosts. */
 function serverHostCommand(): string[] {
-  const override = process.env.DISPATCH_AGENT_HOST_COMMAND;
+  const override = process.env.RUNNER_HOST_COMMAND;
   if (override) {
     try {
       const value = JSON.parse(override);

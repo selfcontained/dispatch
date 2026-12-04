@@ -89,7 +89,7 @@ export function captureTerminalSession(pid: number): () => void {
     .trim()
     .split(/\s+/);
   // Bun's PTY spawn must be its own session leader on a real terminal. Fail
-  // closed rather than ever enumerate/signal the Dispatch server's session.
+  // closed rather than ever enumerate/signal the controller's session.
   if (
     sessionId !== pid ||
     serverSessionId <= 0 ||

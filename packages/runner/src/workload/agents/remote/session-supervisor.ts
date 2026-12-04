@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import type { CheckoutCommand } from "@dispatch/runner-protocol";
 import { randomUUID } from "node:crypto";
 import { closeSync, readFileSync, constants, type Stats } from "node:fs";
@@ -20,7 +21,6 @@ import {
 import path from "node:path";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import {
-  agentLaunchBindings,
   prepareHostLaunch,
   writeHostLaunch,
 } from "@dispatch/runner/host/host-env";
@@ -224,7 +224,7 @@ export async function createSessionSupervisor(
   await ownedDirectory(config.state, checkoutAncestorMode, config.gid);
   const storage = await realpath(config.state);
   const installRoot = path.dirname(storage);
-  if (process.getuid?.() === 0 && installRoot === "/var/lib/dispatch-runner") {
+  if (process.getuid?.() === 0 && installRoot === LINUX.stateDir) {
     // Upgrading with an older installer still repairs the shared Linux root
     // when the new supervisor starts.
     await ownedDirectory(installRoot, 0o755);
@@ -256,7 +256,9 @@ export async function createSessionSupervisor(
     const retiredHelperDir = path.join(storage, "bin");
     try {
       await ownedDirectory(retiredHelperDir, 0o755);
-      await rm(path.join(retiredHelperDir, "dispatch-stream"), { force: true });
+      await rm(path.join(retiredHelperDir, LINUX.retiredHelper), {
+        force: true,
+      });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -921,13 +923,15 @@ export async function createSessionSupervisor(
       dir,
       {
         ...launchOptions,
-        personaContext: firstText,
+        firstText,
         agentId,
         cwd,
         bins: config.resolveBins
           ? await config.resolveBins(launchOptions.engine)
           : config.bins,
         hostInstanceId: hostIdentity.hostInstanceId,
+        // Agents reach the service MCP with the enrollment CA.
+        ...(mcpUrl && { trustCaFile: mcpCaPath }),
       },
       {
         filesDir: files,
@@ -937,25 +941,14 @@ export async function createSessionSupervisor(
         mcpCaFile: mcpCaPath,
         env: {
           ...callerEnv,
-          ...agentLaunchBindings(launchOptions.engine),
-          ...(mcpUrl
-            ? {
-                DISPATCH_API_URL: { from: "mcp.origin" },
-                DISPATCH_API_BASE: { from: "mcp.origin" },
-                DISPATCH_PORT: mcpUrl.port || "443",
-                DISPATCH_SCHEME: "https",
-                DISPATCH_LOCAL_CA_CERTIFICATE: { from: "mcp.caFile" },
-              }
-            : { NODE_EXTRA_CA_CERTS: config.ca }),
+          ...(!mcpUrl && { NODE_EXTRA_CA_CERTS: config.ca }),
         },
       }
     );
-    if (firstText && launch.personaContext !== firstText)
-      await chown(
-        hostFile(dir, "personaContext"),
-        config.uid,
-        config.gid
-      ).catch(missingPath);
+    if (firstText && launch.firstText !== firstText)
+      await chown(hostFile(dir, "firstText"), config.uid, config.gid).catch(
+        missingPath
+      );
     if (mcpCa) {
       await writeFile(mcpCaPath, mcpCa, { mode: 0o600, flag: "wx" });
       await chown(mcpCaPath, config.uid, config.gid);
@@ -1146,6 +1139,7 @@ export async function createSessionSupervisor(
         resumeSessionId: request.resume,
         systemPrompt: request.systemText,
         firstText: request.firstText,
+        overflowNotice: request.overflowNotice,
         ...(mcp && {
           mcp: { name: mcp.name, url: mcp.url, token: mcp.token },
         }),

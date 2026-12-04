@@ -617,7 +617,7 @@ esac
     expect(readFileSync(path.join(real, "auth.json"), "utf8")).toBe(
       "new sign-in\n"
     );
-    expect(existsSync(path.join(real, ".auth.json.dispatch"))).toBe(false);
+    expect(existsSync(path.join(real, ".auth.json.runner"))).toBe(false);
   });
 
   it("leaves the existing sign-in alone when the login fails", () => {

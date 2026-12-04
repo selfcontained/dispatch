@@ -6,7 +6,8 @@ import {
   extractPersonaContext,
   PERSONA_CONTEXT_ARG,
 } from "../src/agents/acp/persona-context.js";
-import { preparePromptContext } from "../../../packages/runner/src/host/host-env.js";
+import { prepareFirstText } from "../../../packages/runner/src/host/host-env.js";
+import { FIRST_TEXT_OVERFLOW_NOTICE } from "../src/agents/acp/runtime.js";
 import { firstPromptContext } from "../../../packages/runner/src/host/first-prompt.js";
 import { MAX_PERSONA_PROMPT_BYTES } from "../src/personas/loader.js";
 
@@ -28,15 +29,19 @@ describe("persona context delivery", () => {
   });
   it("keeps exactly 64KiB inline, including multibyte text", async () => {
     const context = "é".repeat(MAX_PERSONA_PROMPT_BYTES / 2);
-    expect(await preparePromptContext("unused", context)).toBe(context);
+    expect(await prepareFirstText("unused", context)).toBe(context);
   });
   it("preserves all oversized content in a private file and recreates it on restart", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "persona-context-"));
     roots.push(root);
     const context = "🙂".repeat(MAX_PERSONA_PROMPT_BYTES / 4) + "FINAL RULE";
-    const file = path.join(root, "persona-context.md");
+    const file = path.join(root, "first-text.md");
     for (let attempt = 0; attempt < 2; attempt++) {
-      const prompt = await preparePromptContext(root, context);
+      const prompt = await prepareFirstText(
+        root,
+        context,
+        FIRST_TEXT_OVERFLOW_NOTICE
+      );
       expect(prompt).toContain(JSON.stringify(file));
       expect(prompt).toContain("read the entire");
       expect(prompt).toContain("If you cannot read it");

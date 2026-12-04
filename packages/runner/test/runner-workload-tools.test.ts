@@ -129,7 +129,7 @@ it("falls back to the system path when the lookup finds nothing", async () => {
   let lookups = 0;
   const tools = new WorkloadTools(async () => {
     lookups++;
-    return "Welcome to the host\ndispatch-tool:git=/home/u/.local/bin/git\n";
+    return "Welcome to the host\nrunner-tool:git=/home/u/.local/bin/git\n";
   });
   expect(await tools.resolve("gh")).toBe("/usr/bin/gh");
   expect(await tools.resolve("git")).toBe("/home/u/.local/bin/git");
@@ -143,7 +143,7 @@ it("does not cache a failed lookup", async () => {
   let lookups = 0;
   const tools = new WorkloadTools(async () => {
     if (++lookups === 1) throw new Error("login shell failed");
-    return "dispatch-tool:gh=/home/u/.local/bin/gh\n";
+    return "runner-tool:gh=/home/u/.local/bin/gh\n";
   });
   expect(await tools.resolve("gh")).toBe("/usr/bin/gh");
   expect(await tools.resolve("gh")).toBe("/home/u/.local/bin/gh");
@@ -156,7 +156,7 @@ it("runs GitHub calls with the resolved gh and looks again when it disappears", 
   let lookups = 0;
   const tools = new WorkloadTools(async () => {
     lookups++;
-    return `dispatch-tool:gh=${own}\n`;
+    return `runner-tool:gh=${own}\n`;
   });
   const bins: string[] = [];
   const executor = new GitHubRunnerExecutor(

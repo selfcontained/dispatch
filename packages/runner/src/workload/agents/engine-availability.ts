@@ -20,8 +20,8 @@ import { ANTIGRAVITY_PROCESS_ENV } from "../../host/engine-spec.js";
 import { isPackageBinDir } from "../../host/package-bin-dir.js";
 
 /**
- * An engine Dispatch can drive, and whether this machine has it. The ACP
- * adapters ship inside the Dispatch binary, so the only thing that can be
+ * An engine the runner can drive, and whether this machine has it. The ACP
+ * adapters ship inside the runner binary, so the only thing that can be
  * missing is the engine's own CLI, which the person installs and logs into
  * themselves. Reported so the UI can say "Claude Code isn't installed"
  * before someone launches an agent, rather than failing at spawn time.

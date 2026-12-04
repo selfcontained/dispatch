@@ -1,3 +1,4 @@
+import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { randomBytes } from "node:crypto";
 import { lstat, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +16,7 @@ import {
 } from "./update-verify.js";
 
 /**
- * Exit status of `dispatch runner-update-stage`. The systemd unit maps
+ * Exit status of `<executable> runner-update-stage`. The systemd unit maps
  * single-flight contention to 75 through flock before this runs.
  */
 export const STAGE_EXIT = { ok: 0, refused: 65, failed: 70 } as const;
@@ -29,11 +30,9 @@ function layoutAndHost(): {
   host: { os: string; arch: string };
   trustedUid: number;
 } {
-  const root = process.env.DISPATCH_RUNNER_UPDATE_TEST_ROOT;
+  const root = process.env.RUNNER_UPDATE_TEST_ROOT;
   if (compiledRunnerDevKey() && root && path.isAbsolute(root)) {
-    const [os, arch] = (
-      process.env.DISPATCH_RUNNER_UPDATE_TEST_HOST ?? ""
-    ).split("/");
+    const [os, arch] = (process.env.RUNNER_UPDATE_TEST_HOST ?? "").split("/");
     return {
       layout: {
         config: path.join(root, RUNNER_UPDATE_LAYOUT.config),
@@ -76,7 +75,7 @@ async function recordResult(state: string, uid: number, result: object) {
   }
 }
 
-/** `dispatch runner-update-stage <version>_linux_<arch>_<sha256>` */
+/** `<executable> runner-update-stage <version>_linux_<arch>_<sha256>` */
 export async function runRunnerUpdateStage(
   argv: string[],
   inputs: { packageVersion: string }
@@ -84,7 +83,7 @@ export async function runRunnerUpdateStage(
   const { layout, host, trustedUid } = layoutAndHost();
   if (argv.length !== 1) {
     console.error(
-      "Usage: dispatch runner-update-stage VERSION_linux_ARCH_SHA256"
+      `Usage: ${LINUX.executable} runner-update-stage VERSION_linux_ARCH_SHA256`
     );
     process.exitCode = STAGE_EXIT.refused;
     return;

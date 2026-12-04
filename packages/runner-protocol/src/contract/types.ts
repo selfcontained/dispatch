@@ -233,7 +233,7 @@ export const engineComplete = object({
   success: boolean,
   message: string,
 });
-/** Host execution beneath Dispatch's durable update coordinator. */
+/** Host execution beneath the controller's durable update coordinator. */
 export const engineUpdateCommand = object({
   executable: string,
   args: array(string),

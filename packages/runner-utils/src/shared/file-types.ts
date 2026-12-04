@@ -9,7 +9,7 @@
  */
 
 /**
- * The image formats Dispatch renders, and what to serve them as. One table so
+ * The image formats the controller renders, and what to serve them as. One table so
  * a format cannot be accepted by one surface and refused by another: both the
  * upload accept-list and the Changes pane's image previews derive from it.
  */

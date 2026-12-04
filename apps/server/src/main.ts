@@ -42,16 +42,18 @@ if (process.argv[2]?.startsWith("recovery-")) {
 } else if (!process.argv[2]) {
   await serve();
 } else {
-  const { dispatchRunnerMode } = await loadRunnerComposition();
+  const { runRunnerMode } = await loadRunnerComposition();
   const assets = await import("./generated/runtime-assets.js");
   const { embeddedBuild } = await import("./agents/build-identity.js");
   const { shouldSkipAutomaticMacPathProbe } =
     await import("./shared/mac-path-privacy.js");
+  const { EMBEDDING } = await import("@dispatch/runner-protocol/distribution");
   if (
-    !(await dispatchRunnerMode(
+    !(await runRunnerMode(
       process.argv.slice(2),
       { ...assets, build: embeddedBuild },
-      shouldSkipAutomaticMacPathProbe
+      shouldSkipAutomaticMacPathProbe,
+      EMBEDDING
     ))
   )
     await serve();

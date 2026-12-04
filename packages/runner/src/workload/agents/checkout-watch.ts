@@ -1,4 +1,5 @@
 import { watch } from "node:fs";
+import { runnerEmbedding } from "../../embedding.js";
 import { lstat, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -45,8 +46,13 @@ export class SharedCheckoutWatches {
 }
 
 const ignored = (name: string) =>
-  /(^|\/)(node_modules|\.dispatch)(\/|$)/.test(name) ||
-  /(^|\/)\.git\/(objects(\/|$)|logs(\/|$)|.*\.lock$)/.test(name);
+  name
+    .split("/")
+    .some(
+      (part) =>
+        part === "node_modules" ||
+        runnerEmbedding().excludedDirectories.includes(part)
+    ) || /(^|\/)\.git\/(objects(\/|$)|logs(\/|$)|.*\.lock$)/.test(name);
 
 /** Metadata-only fallback scan, also used by performance validation. */
 export async function checkoutWatchMetadata(root: string, recursive: boolean) {

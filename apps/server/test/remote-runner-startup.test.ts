@@ -219,10 +219,7 @@ describe("remote runner startup", () => {
     "launches ACP through the workload login shell for %s",
     async (shell, expected) => {
       passwdShell.value = shell;
-      vi.stubEnv(
-        "DISPATCH_AGENT_HOST_COMMAND",
-        '["/fixture/dispatch","agent-host"]'
-      );
+      vi.stubEnv("RUNNER_HOST_COMMAND", '["/fixture/dispatch","agent-host"]');
       reportIdentity.mockImplementation((_command, _args, _options, callback) =>
         callback(null, unprivilegedStatus, "")
       );
@@ -251,7 +248,7 @@ describe("remote runner startup", () => {
         expected,
         "-lc",
         '[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$1"; shift; exec "$@"',
-        "dispatch-agent-host",
+        "runner-agent-host",
         expect.stringMatching(/^\/usr\/bin:\/bin:/),
         "/fixture/dispatch",
         "agent-host",

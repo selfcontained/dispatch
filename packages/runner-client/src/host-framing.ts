@@ -28,8 +28,8 @@ export const HOST_FILES = {
   nodeCa: "node-ca.pem",
   codexCa: "codex-ca.pem",
   curlCa: "curl-ca.pem",
-  instructions: "dispatch-instructions.md",
-  personaContext: "persona-context.md",
+  instructions: "engine-instructions.md",
+  firstText: "first-text.md",
 } as const;
 
 export function hostFile(

@@ -3752,6 +3752,22 @@ export class AgentManager {
             );
         }
       }
+      // A session created under an older files root keeps its recorded
+      // folder, on a runner that takes the controller's folder paths; every
+      // other session uses its runner's own folder.
+      const recordedFilesDir =
+        agent.filesDir == null
+          ? null
+          : resolveFilesDir(agent.id, agent.filesDir, this.config.filesRoot);
+      const legacyFilesDir =
+        recordedFilesDir !== null &&
+        recordedFilesDir !==
+          resolveFilesDir(agent.id, null, this.config.filesRoot) &&
+        this.directory.for(agent.placement).describe().capabilities.sources
+          ?.directory === true
+          ? recordedFilesDir
+          : null;
+      if (legacyFilesDir) await ensureDeliveryDirectory(legacyFilesDir);
       return await this.runtime.launch({
         agentId: agent.id,
         cwd: agent.cwd,
@@ -3766,9 +3782,10 @@ export class AgentManager {
             ? agent.requestedEffort
             : agent.effort) ?? null,
         systemPrompt,
-        personaContext: extractPersonaContext(agent.agentArgs ?? []),
+        firstText: extractPersonaContext(agent.agentArgs ?? []),
         mcp: mcpUrl
           ? {
+              name: "dispatch",
               url: mcpUrl,
               token: opts.jobRunId
                 ? createJobMcpToken(
@@ -3779,16 +3796,7 @@ export class AgentManager {
                 : createAgentMcpToken(this.config.authToken, agent.id),
             }
           : undefined,
-        // Retain the recorded directory for sessions created under older files roots.
-        ...(agent.filesDir != null && {
-          env: {
-            DISPATCH_FILES_DIR: resolveFilesDir(
-              agent.id,
-              agent.filesDir,
-              this.config.filesRoot
-            ),
-          },
-        }),
+        ...(legacyFilesDir && { env: { DISPATCH_FILES_DIR: legacyFilesDir } }),
         resumeSessionId: opts.resumeSessionId,
         ...(opts.launchId && {
           launchId: opts.launchId,

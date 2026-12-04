@@ -14,10 +14,10 @@ import type { Pool } from "pg";
 import { getEnabledAgentTypes } from "../agent-type-settings.js";
 import {
   isPluginEngine as isPluginAgentType,
-  PLUGIN_ID,
   PLUGIN_ENGINES as PLUGIN_AGENT_TYPES,
   type PluginStatusChecker,
 } from "@dispatch/runner-protocol/plugin-engines";
+import { PLUGIN_ID } from "@dispatch/runner-protocol/distribution";
 
 type PluginRouteDeps = {
   pool: Pool;

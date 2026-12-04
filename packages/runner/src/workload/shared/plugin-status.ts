@@ -1,5 +1,5 @@
 /**
- * Detects whether the Dispatch plugin is installed in Claude Code / Codex and
+ * Detects whether the embedding's plugin is installed in Claude Code / Codex and
  * whether a newer version is available, then installs or updates on request.
  *
  * Deliberately shells out to the real CLIs for everything, including
@@ -31,9 +31,9 @@
  *
  * Antigravity (`agy`) has no marketplace registry or `plugin update`
  * command: `agy plugin install <path>` stages a plugin directory into its
- * own config, and installing again replaces it. So Dispatch keeps its own
- * snapshot of the plugin source — a shallow, sparse git checkout of
- * `plugins/dispatch` — and treats refreshing that checkout the way the other
+ * own config, and installing again replaces it. So the runner keeps its own
+ * snapshot of the plugin source — a shallow, sparse git checkout of the
+ * plugin's directory — and treats refreshing that checkout the way the other
  * CLIs treat a marketplace refresh: it must succeed before an install or
  * update, and the latest version is read from its manifest. Because agy
  * reports each plugin's skills, an install or update is only reported as
@@ -46,8 +46,9 @@ import { ANTIGRAVITY_PROCESS_ENV } from "../../host/engine-spec.js";
 import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 
 import { withEngineBinDir } from "@dispatch/runner/host/engine-bin-dir";
+import type { PluginDescriptor } from "../../embedding.js";
+import { runnerEmbedding } from "../../embedding.js";
 import {
-  PLUGIN_ID,
   type PluginStatus,
   type PluginUpdateResult,
   type PluginStatusChecker,
@@ -59,32 +60,33 @@ import { compareSemver } from "./lib/compare-semver.js";
 import { errorMessage } from "./lib/error-message.js";
 import { runCommand, type CommandRunner } from "./lib/run-command.js";
 
-export { PLUGIN_ID, isPluginAgentType, PLUGIN_AGENT_TYPES };
+export { isPluginAgentType, PLUGIN_AGENT_TYPES };
 export type { PluginStatus, PluginUpdateResult, PluginStatusChecker };
 export type { PluginAgentType };
 
-/** Where Dispatch keeps its checkout of the plugin source for CLIs without a marketplace (Antigravity). */
+/** The plugin, and the runner's checkout of its source for CLIs without a marketplace (Antigravity). */
 export type PluginSource = {
-  /** Checkout root; the plugin lives at `<dir>/plugins/dispatch`. */
+  plugin: PluginDescriptor;
+  /** Checkout root; the plugin lives at `<dir>/<plugin.source.directory>`. */
   dir: string;
   /** git binary used to clone and refresh it. */
   git: string;
-  /** Repository to clone; defaults to Dispatch on GitHub. Tests point it at a local repo. */
+  /** Repository to clone; defaults to the plugin's. Tests point it at a local repo. */
   repo?: string;
 };
 
-export function defaultPluginSource(): PluginSource {
-  return {
-    dir: path.join(
-      os.homedir(),
-      ".local",
-      "state",
-      "dispatch",
-      "plugin-sources",
-      "dispatch"
-    ),
-    git: "git",
-  };
+/**
+ * The embedding's plugin and its checkout. An embedding that manages no
+ * plugin has none: callers then pass a source of their own.
+ */
+export function defaultPluginSource(
+  plugin: PluginDescriptor | undefined = runnerEmbedding().plugins[0]
+): PluginSource {
+  if (!plugin)
+    throw new Error(
+      "This runner's embedding manages no plugin; pass a plugin source."
+    );
+  return { plugin, dir: path.join(os.homedir(), plugin.checkout), git: "git" };
 }
 
 /** Minimal pino-shaped logger — matches `app.log.warn(obj, msg)` without importing Fastify's type into shared/. */
@@ -94,7 +96,6 @@ export type PluginStatusLogger = {
 
 const noopLogger: PluginStatusLogger = { warn: () => {} };
 
-const MARKETPLACE_NAME = "dispatch";
 // `plugin list` is the first CLI call of a check, often the first in a
 // while, and a cold `codex` start can take well over 10s before it answers
 // (16s seen on a Mac after idle) — so it gets 30s. Once it has answered the
@@ -112,11 +113,6 @@ const MARKETPLACE_REFRESH_TIMEOUT_MS = 15_000;
 // install into a timeout.
 const INSTALL_TIMEOUT_MS = 30_000;
 
-// Antigravity's plugin source: this repository, narrowed to the plugin tree.
-const PLUGIN_SOURCE_REPO = "https://github.com/selfcontained/dispatch.git";
-const PLUGIN_SOURCE_BRANCH = "main";
-const PLUGIN_SUBDIR = path.join("plugins", "dispatch");
-const ANTIGRAVITY_PLUGIN_NAME = "dispatch";
 // git's message when a killed fetch or reset left its lock file behind. Every
 // later refresh of that checkout fails the same way, so the status probe
 // reclones even a readable snapshot when it sees this, rather than pinning a
@@ -206,6 +202,7 @@ async function runStep(
  * caching a confident "no update" for an hour off an unreadable file.
  */
 async function readManifestVersion(
+  plugin: PluginDescriptor,
   marketplaceRoot: string,
   manifestSubdir: ".claude-plugin" | ".codex-plugin",
   logger: PluginStatusLogger
@@ -214,8 +211,7 @@ async function readManifestVersion(
     const raw = await readFile(
       path.join(
         marketplaceRoot,
-        "plugins",
-        "dispatch",
+        plugin.source.directory,
         manifestSubdir,
         "plugin.json"
       ),
@@ -269,6 +265,7 @@ function updateAvailable(
  * off a probe that never really completed.
  */
 async function readLatestVersion(
+  plugin: PluginDescriptor,
   run: CommandRunner,
   bin: string,
   agentType: PluginAgentType,
@@ -283,8 +280,14 @@ async function readLatestVersion(
       run,
       bin,
       agentType === "claude"
-        ? ["plugin", "marketplace", "update", MARKETPLACE_NAME]
-        : ["plugin", "marketplace", "upgrade", MARKETPLACE_NAME, "--json"],
+        ? ["plugin", "marketplace", "update", plugin.marketplace.name]
+        : [
+            "plugin",
+            "marketplace",
+            "upgrade",
+            plugin.marketplace.name,
+            "--json",
+          ],
       MARKETPLACE_REFRESH_TIMEOUT_MS
     );
     if (stepFailed(refresh)) {
@@ -315,7 +318,7 @@ async function readLatestVersion(
         name?: unknown;
         installLocation?: unknown;
       }>;
-      const mkt = marketplaces.find((m) => m.name === MARKETPLACE_NAME);
+      const mkt = marketplaces.find((m) => m.name === plugin.marketplace.name);
       // The plugin is already confirmed installed at this point (the caller
       // only reaches here after `plugin list` found it), so its marketplace
       // not showing up here is an inconsistent/unexpected state, not a
@@ -329,6 +332,7 @@ async function readLatestVersion(
         return { version: null, failed: true };
       }
       return await readManifestVersion(
+        plugin,
         mkt.installLocation,
         ".claude-plugin",
         logger
@@ -337,7 +341,9 @@ async function readLatestVersion(
     const parsed = JSON.parse(listResult.stdout) as {
       marketplaces?: Array<{ name?: unknown; root?: unknown }>;
     };
-    const mkt = parsed.marketplaces?.find((m) => m.name === MARKETPLACE_NAME);
+    const mkt = parsed.marketplaces?.find(
+      (m) => m.name === plugin.marketplace.name
+    );
     if (!mkt || typeof mkt.root !== "string") {
       logger.warn(
         { agentType },
@@ -345,7 +351,7 @@ async function readLatestVersion(
       );
       return { version: null, failed: true };
     }
-    return await readManifestVersion(mkt.root, ".codex-plugin", logger);
+    return await readManifestVersion(plugin, mkt.root, ".codex-plugin", logger);
   } catch (err) {
     logger.warn(
       { err, agentType },
@@ -356,6 +362,7 @@ async function readLatestVersion(
 }
 
 async function checkClaude(
+  plugin: PluginDescriptor,
   bin: string,
   run: CommandRunner,
   refreshMarketplace: boolean,
@@ -390,13 +397,14 @@ async function checkClaude(
     return { status: unknownStatus("claude"), probeFailed: true };
   }
 
-  const entry = installed.find((p) => p.id === PLUGIN_ID);
+  const entry = installed.find((p) => p.id === plugin.id);
   if (!entry) return { status: notInstalled("claude"), probeFailed: false };
 
   const currentVersion =
     typeof entry.version === "string" ? entry.version : null;
   const enabled = entry.enabled === true;
   const latest = await readLatestVersion(
+    plugin,
     run,
     bin,
     "claude",
@@ -424,6 +432,7 @@ async function checkClaude(
 }
 
 async function checkCodex(
+  plugin: PluginDescriptor,
   bin: string,
   run: CommandRunner,
   refreshMarketplace: boolean,
@@ -459,7 +468,7 @@ async function checkCodex(
     };
     if (!Array.isArray(parsed.installed))
       throw new Error("Invalid plugin list");
-    entry = parsed.installed.find((p) => p.pluginId === PLUGIN_ID);
+    entry = parsed.installed.find((p) => p.pluginId === plugin.id);
   } catch (err) {
     logger.warn(
       { err },
@@ -473,6 +482,7 @@ async function checkCodex(
     typeof entry.version === "string" ? entry.version : null;
   const enabled = entry.enabled === true;
   const latest = await readLatestVersion(
+    plugin,
     run,
     bin,
     "codex",
@@ -504,7 +514,7 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 /**
- * Brings Dispatch's checkout of the plugin source up to date. An existing
+ * Brings the runner's checkout of the plugin source up to date. An existing
  * checkout is fast-forwarded in place; a missing or unusable one is cloned
  * fresh into a staging sibling and swapped in only once complete, so a
  * failed clone never destroys the last good snapshot. Returns command
@@ -524,7 +534,7 @@ async function refreshPluginSource(
 ): Promise<{ ranCommands: string[]; error: string | null }> {
   const ranCommands: string[] = [];
   if (await pathExists(path.join(source.dir, ".git"))) {
-    ranCommands.push(`git fetch origin ${PLUGIN_SOURCE_BRANCH}`);
+    ranCommands.push(`git fetch origin ${source.plugin.source.branch}`);
     const fetched = await runStep(
       run,
       source.git,
@@ -535,7 +545,7 @@ async function refreshPluginSource(
         "--depth",
         "1",
         "origin",
-        PLUGIN_SOURCE_BRANCH,
+        source.plugin.source.branch,
       ],
       MARKETPLACE_REFRESH_TIMEOUT_MS,
       GIT_ENV
@@ -565,7 +575,7 @@ async function refreshPluginSource(
   const staging = `${source.dir}.staging-${process.pid}-${Date.now()}`;
   try {
     await mkdir(path.dirname(source.dir), { recursive: true });
-    ranCommands.push("git clone --sparse selfcontained/dispatch");
+    ranCommands.push(`git clone --sparse ${source.plugin.marketplace.source}`);
     const cloned = await runStep(
       run,
       source.git,
@@ -576,20 +586,22 @@ async function refreshPluginSource(
         "--filter=blob:none",
         "--sparse",
         "--branch",
-        PLUGIN_SOURCE_BRANCH,
-        source.repo ?? PLUGIN_SOURCE_REPO,
+        source.plugin.source.branch,
+        source.repo ?? source.plugin.source.repo,
         staging,
       ],
       INSTALL_TIMEOUT_MS,
       GIT_ENV
     );
     if (stepFailed(cloned)) throw new Error(cloned.error);
-    ranCommands.push(`git sparse-checkout set ${PLUGIN_SUBDIR}`);
+    ranCommands.push(
+      `git sparse-checkout set ${source.plugin.source.directory}`
+    );
     // The clone fetched no blobs; this is what downloads the plugin's files.
     const sparse = await runStep(
       run,
       source.git,
-      ["-C", staging, "sparse-checkout", "set", PLUGIN_SUBDIR],
+      ["-C", staging, "sparse-checkout", "set", source.plugin.source.directory],
       INSTALL_TIMEOUT_MS,
       GIT_ENV
     );
@@ -605,7 +617,12 @@ async function refreshPluginSource(
 }
 
 function sourceManifestPath(source: PluginSource): string {
-  return path.join(source.dir, PLUGIN_SUBDIR, ".claude-plugin", "plugin.json");
+  return path.join(
+    source.dir,
+    source.plugin.source.directory,
+    ".claude-plugin",
+    "plugin.json"
+  );
 }
 
 /** The snapshot's plugin version and skill names; null when it can't be read. */
@@ -614,6 +631,7 @@ async function readPluginSource(
   logger: PluginStatusLogger
 ): Promise<{ version: string; skills: string[] } | null> {
   const manifest = await readManifestVersion(
+    source.plugin,
     source.dir,
     ".claude-plugin",
     logger
@@ -621,7 +639,7 @@ async function readPluginSource(
   if (manifest.failed || manifest.version === null) return null;
   try {
     const entries = await readdir(
-      path.join(source.dir, PLUGIN_SUBDIR, "skills"),
+      path.join(source.dir, source.plugin.source.directory, "skills"),
       { withFileTypes: true }
     );
     const skills = entries
@@ -672,7 +690,7 @@ async function checkAntigravity(
     const parsed = JSON.parse(listResult.stdout) as unknown;
     if (!Array.isArray(parsed)) throw new Error("Invalid plugin list");
     entry = (parsed as AntigravityEntry[]).find(
-      (p) => p?.name === ANTIGRAVITY_PLUGIN_NAME
+      (p) => p?.name === source.plugin.name
     );
   } catch (err) {
     logger.warn(
@@ -705,6 +723,7 @@ async function checkAntigravity(
     }
   }
   const latest = await readManifestVersion(
+    source.plugin,
     source.dir,
     ".claude-plugin",
     logger
@@ -760,7 +779,7 @@ async function applyAntigravityPlugin(
   if (refreshed.error) {
     return await recheck(
       refreshed.ranCommands,
-      "Failed to download the Dispatch plugin.",
+      `Failed to download the ${source.plugin.label} plugin.`,
       false
     );
   }
@@ -769,17 +788,21 @@ async function applyAntigravityPlugin(
   if (!expected) {
     return await recheck(
       ranCommands,
-      "The downloaded Dispatch plugin is unreadable. Please retry.",
+      `The downloaded ${source.plugin.label} plugin is unreadable. Please retry.`,
       false
     );
   }
 
   // The client sees ranCommands, so name the source rather than its path.
-  ranCommands.push("plugin install <dispatch plugin source>");
+  ranCommands.push(`plugin install <${source.plugin.name} plugin source>`);
   const installed = await runStep(
     run,
     bin,
-    ["plugin", "install", path.join(source.dir, PLUGIN_SUBDIR)],
+    [
+      "plugin",
+      "install",
+      path.join(source.dir, source.plugin.source.directory),
+    ],
     INSTALL_TIMEOUT_MS,
     ANTIGRAVITY_PROCESS_ENV
   );
@@ -837,13 +860,20 @@ async function checkPluginStatusInternal(
     switch (agentType) {
       case "claude":
         return await checkClaude(
+          source.plugin,
           bin,
           commandRunner,
           refreshMarketplace,
           logger
         );
       case "codex":
-        return await checkCodex(bin, commandRunner, refreshMarketplace, logger);
+        return await checkCodex(
+          source.plugin,
+          bin,
+          commandRunner,
+          refreshMarketplace,
+          logger
+        );
       case "antigravity":
         return await checkAntigravity(
           bin,
@@ -907,6 +937,7 @@ export async function applyPluginUpdate(
       source
     );
   }
+  const { plugin } = source;
   const steps: Array<{
     friendlyError: string;
     args: string[];
@@ -915,27 +946,27 @@ export async function applyPluginUpdate(
     agentType === "claude"
       ? [
           {
-            friendlyError: "Failed to refresh the dispatch marketplace.",
-            args: ["plugin", "marketplace", "update", MARKETPLACE_NAME],
+            friendlyError: `Failed to refresh the ${plugin.marketplace.name} marketplace.`,
+            args: ["plugin", "marketplace", "update", plugin.marketplace.name],
             timeoutMs: MARKETPLACE_REFRESH_TIMEOUT_MS,
           },
           {
             friendlyError: "Failed to update the plugin.",
             args:
               action === "install"
-                ? ["plugin", "install", PLUGIN_ID]
-                : ["plugin", "update", PLUGIN_ID, "-y"],
+                ? ["plugin", "install", plugin.id]
+                : ["plugin", "update", plugin.id, "-y"],
             timeoutMs: INSTALL_TIMEOUT_MS,
           },
         ]
       : [
           {
-            friendlyError: "Failed to refresh the dispatch marketplace.",
+            friendlyError: `Failed to refresh the ${plugin.marketplace.name} marketplace.`,
             args: [
               "plugin",
               "marketplace",
               "upgrade",
-              MARKETPLACE_NAME,
+              plugin.marketplace.name,
               "--json",
             ],
             timeoutMs: MARKETPLACE_REFRESH_TIMEOUT_MS,
@@ -947,7 +978,7 @@ export async function applyPluginUpdate(
             // ordered array with no shared "run just this step" helper is
             // what keeps that structurally true here.
             friendlyError: "Failed to update the plugin.",
-            args: ["plugin", "add", PLUGIN_ID],
+            args: ["plugin", "add", plugin.id],
             timeoutMs: INSTALL_TIMEOUT_MS,
           },
         ];
@@ -969,7 +1000,7 @@ export async function applyPluginUpdate(
       if (!Array.isArray(marketplaces))
         throw new Error("Invalid marketplace list");
       registered = marketplaces.some(
-        (entry) => entry.name === MARKETPLACE_NAME
+        (entry) => entry.name === plugin.marketplace.name
       );
     } catch {
       const outcome = await checkPluginStatusInternal(
@@ -989,8 +1020,8 @@ export async function applyPluginUpdate(
     }
     if (!registered) {
       steps.unshift({
-        friendlyError: "Failed to register the Dispatch marketplace.",
-        args: ["plugin", "marketplace", "add", "selfcontained/dispatch"],
+        friendlyError: `Failed to register the ${plugin.label} marketplace.`,
+        args: ["plugin", "marketplace", "add", plugin.marketplace.source],
         timeoutMs: INSTALL_TIMEOUT_MS,
       });
     }
@@ -1074,10 +1105,11 @@ export function createPluginStatusChecker(deps: {
   commandRunner?: CommandRunner;
   logger?: PluginStatusLogger;
   now?: () => number;
+  plugin?: PluginDescriptor;
   pluginSource?: PluginSource;
 }): PluginStatusChecker {
   const run = deps.commandRunner ?? runCommand;
-  const source = deps.pluginSource ?? defaultPluginSource();
+  const source = deps.pluginSource ?? defaultPluginSource(deps.plugin);
   const logger = deps.logger ?? noopLogger;
   const now = deps.now ?? Date.now;
   const cache = new Map<

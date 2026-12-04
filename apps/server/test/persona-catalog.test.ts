@@ -297,38 +297,6 @@ describe("shared remote persona catalog", () => {
     await new PersonaCatalogCache(runner, () => now).get(checkout, true);
     expect(fetches).toBe(3);
   });
-  it("reuses a pinned snapshot from the legacy cache while offline", async () => {
-    await publish("retained from legacy cache");
-    const initial = new PersonaCatalogCache(runner, () => now);
-    await initial.get(checkout, true);
-    const base = path.join(checkout, ".git/dispatch");
-    const snapshotDir = path.join(base, "default-branch");
-    const legacyDir = path.join(base, "persona-catalog");
-    const [file] = await readdir(snapshotDir);
-    const metadata = JSON.parse(
-      await readFile(path.join(snapshotDir, file), "utf8")
-    );
-    await mkdir(legacyDir);
-    await writeFile(
-      path.join(legacyDir, file),
-      JSON.stringify({
-        ...metadata,
-        personas: [],
-        warnings: [],
-      })
-    );
-    await rm(snapshotDir, { recursive: true });
-    rejectFetch = true;
-    now += PERSONA_REFRESH_MS + 1;
-    const restarted = await new PersonaCatalogCache(runner, () => now).get(
-      worktree,
-      true
-    );
-    expect(restarted.personas[0].body).toBe("retained from legacy cache");
-    expect(restarted.warnings.join()).toContain("Could not refresh");
-    expect(fetches).toBe(2);
-  });
-
   it("drops deleted definitions after a successful refresh and retains other valid files", async () => {
     await publish("one");
     const cache = new PersonaCatalogCache(runner, () => now);

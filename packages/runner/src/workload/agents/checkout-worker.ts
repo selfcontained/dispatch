@@ -1668,9 +1668,9 @@ async function readRawBytes(
  *
  * Nothing here runs with more privilege than the workload: on the Linux
  * runner it is a worker the supervisor starts under the workload's own
- * uid/gid, and locally it is the user's own runner. The refusals below are
- * main's persona-authoring refusals (a symlinked directory or file, a
- * directory outside the checkout), not a confinement of an escalation.
+ * uid/gid, and locally it is the user's own runner. The refusals below keep
+ * a write inside the checkout (no symlinked directory or file, no
+ * directory outside it); they are not a confinement of an escalation.
  *
  * Where `/proc/self/fd` exists, every step is bound to an open directory:
  * each segment is opened with `O_NOFOLLOW` through its parent's descriptor,
@@ -1678,10 +1678,8 @@ async function readRawBytes(
  * Elsewhere (macOS) it is main's lstat/realpath walk.
  */
 /**
- * A transport bound, not a persona limit: persona_upsert's own input caps
- * (instructions 20,000 characters, name 200, description 500) keep a
- * rendered persona under about 81 KiB, so nothing main can write reaches
- * it. A later caller of `checkout.write` owns revisiting it.
+ * A transport bound, not a content limit: callers write small text files
+ * (well under 100 KiB today). A caller that needs more owns revisiting it.
  */
 export const MAX_CHECKOUT_WRITE_BYTES = 1024 * 1024;
 

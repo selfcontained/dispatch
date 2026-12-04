@@ -24,7 +24,7 @@ try {
   );
   assert.equal(spawnSync("git", ["init", "-q", dir]).status, 0);
   const fixtures = [
-    [["agent-host"], "", /usage: dispatch agent-host --state/],
+    [["agent-host"], "", /usage: agent-host --state/],
     [["claude-acp", "--version"], "", /0\.108\.0/],
     [["codex-acp", "--version"], "", /2\.7\.0/],
     [

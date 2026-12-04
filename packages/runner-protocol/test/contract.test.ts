@@ -1,10 +1,3 @@
-import { relative } from "node:path";
-import {
-  hostVocabularyCompatibility,
-  workloadVocabularyCompatibility,
-  isRunnerCompatibilityToken,
-  isHostCompatibilityToken,
-} from "./host-vocabulary-compatibility.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -155,91 +148,12 @@ describe("vocabulary (E8)", () => {
   });
 
   it("the wire v1 modules hold only the known leaks (R5), and no new ones", () => {
-    expect(vocabularyHits(root, `${root}/src`)).toEqual([
-      "src/host.ts: personaContext",
-      // Existing persisted update reason moved from shared; keep its public value.
-      "src/runner-update-types.ts: dispatch_changed",
-    ]);
-  });
-
-  it("the runner package and the client's launcher and socket use no Dispatch vocabulary", () => {
-    for (const dir of [
-      "../runner/src",
-      "../runner-client/src/launcher",
-      "../runner-client/src/transport",
-    ])
-      expect(
-        vocabularyHits(
-          root,
-          `${root}/${dir}`,
-          usesDispatchVocabulary,
-          (file, token) =>
-            isRunnerCompatibilityToken(
-              relative(
-                fileURLToPath(new URL("../../../", import.meta.url)),
-                file
-              ),
-              token
-            )
-        )
-      ).toEqual([]);
-  });
-
-  it("counts workload compatibility tokens in every other file", () => {
-    for (const { file, token } of workloadVocabularyCompatibility) {
-      expect(usesDispatchVocabulary(token)).toBe(true);
-      expect(isRunnerCompatibilityToken(file, token)).toBe(true);
-      expect(
-        isRunnerCompatibilityToken(
-          "packages/runner/src/workload/other.ts",
-          token
-        )
-      ).toBe(false);
-    }
-  });
-
-  it("allows only exact compatibility bytes in their exact host files", () => {
-    const entries = Object.values(hostVocabularyCompatibility).flat();
-    expect(entries).toHaveLength(22);
     expect(
-      isHostCompatibilityToken(
-        "packages/runner/src/host/first-prompt.ts",
-        "personaContext"
+      // The distribution's identity is Dispatch's by definition.
+      vocabularyHits(root, `${root}/src`).filter(
+        (hit) => !hit.startsWith("src/distribution.ts: ")
       )
-    ).toBe(false);
-    for (const entry of entries) {
-      expect(entry.file.startsWith("packages/runner/src/host/")).toBe(true);
-      expect(entry.reason.length).toBeGreaterThan(0);
-      expect(usesDispatchVocabulary(entry.token)).toBe(true);
-      expect(isHostCompatibilityToken(entry.file, entry.token)).toBe(true);
-      expect(
-        isHostCompatibilityToken("packages/runner/src/other.ts", entry.token)
-      ).toBe(false);
-      expect(
-        isHostCompatibilityToken("packages/runner/src/host/new.ts", entry.token)
-      ).toBe(false);
-      expect(
-        isHostCompatibilityToken(
-          entry.file.replace("packages/runner/", "packages/runner-client/"),
-          entry.token
-        )
-      ).toBe(false);
-      expect(
-        isHostCompatibilityToken(entry.file, "DISPATCH_NEW_HOST_FLAG")
-      ).toBe(false);
-    }
-    expect(
-      isHostCompatibilityToken(
-        "packages/runner/src/host/host-env.ts",
-        "preparePersonaContext"
-      )
-    ).toBe(false);
-    expect(
-      isHostCompatibilityToken(
-        "packages/runner/src/host/engine-spec.ts",
-        "personaDelivery"
-      )
-    ).toBe(false);
+    ).toEqual([]);
   });
 
   it("detects a planted term", () => {

@@ -1,1 +1,1 @@
-export { dispatchRunnerMode } from "@dispatch/runner/composition";
+export { runRunnerMode } from "@dispatch/runner/composition";

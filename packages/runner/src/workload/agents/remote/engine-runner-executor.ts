@@ -1,4 +1,5 @@
 import { probeAntigravityStatusLine } from "../antigravity-statusline.js";
+import { runnerEmbedding } from "../../../embedding.js";
 import { engineCompatibilityError } from "../../../host/engine-compatibility.js";
 import { ANTIGRAVITY_PROCESS_ENV } from "../../../host/engine-spec.js";
 import type { EngineBins } from "@dispatch/runner-protocol/host";
@@ -17,7 +18,6 @@ import {
 import { EngineUpdateHost, installationOnWire } from "../engine-updates.js";
 import {
   createPluginStatusChecker,
-  PLUGIN_ID,
   isPluginAgentType,
   type PluginStatusChecker,
 } from "../../shared/plugin-status.js";
@@ -362,7 +362,7 @@ export class EngineWorkload {
  * This machine's engines as the agents run them (the `posix-user`
  * platform): found as main finds them, updated by main's detected update,
  * installed on request, and signed in through the person's login
- * shell. `bins` are the configured CLIs (`DISPATCH_CLAUDE_BIN` and so on).
+ * shell. `bins` are the configured CLIs.
  */
 export function localEngineWorkload(
   bins: Partial<Record<AcpEngineId, string>> & {
@@ -437,18 +437,19 @@ export function localEngineWorkload(
         });
       return installationOnWire(installation);
     },
-    plugins: new Map([
-      [
-        PLUGIN_ID,
+    plugins: new Map(
+      runnerEmbedding().plugins.map((plugin) => [
+        plugin.id,
         createPluginStatusChecker({
+          plugin,
           binFor: async (engine) => {
             const configured =
               bins[engine] ?? (engine === "antigravity" ? "agy" : engine);
             return (await findEngineBin(configured)) ?? configured;
           },
         }),
-      ],
-    ]),
+      ])
+    ),
     async installations(parts) {
       const found = await statuses();
       const versioned =
@@ -613,7 +614,7 @@ export class EngineRunnerExecutor {
             command: (bin, args) => this.wrap(bin, args),
             createStageDir: async () => {
               const dir = await mkdtemp(
-                path.join(os.tmpdir(), "dispatch-agy-status-")
+                path.join(os.tmpdir(), "runner-agy-status-")
               );
               await chown(dir, config.uid, config.gid);
               return dir;
@@ -633,7 +634,7 @@ export class EngineRunnerExecutor {
         // this chowns it to the workload before the CLI ever touches it.
         createStageDir: async () => {
           const dir = await mkdtemp(
-            path.join(os.tmpdir(), "dispatch-engine-login-")
+            path.join(os.tmpdir(), "runner-engine-login-")
           );
           await chown(dir, config.uid, config.gid);
           return dir;

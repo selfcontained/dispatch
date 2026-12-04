@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stream-stress workload for a live dev stack (repo_dev_up live, with
-// DISPATCH_AGENT_HOST_COMMAND=scripts/stream-stress/stress-host.sh so every
+// RUNNER_HOST_COMMAND=scripts/stream-stress/stress-host.sh so every
 // agent runs the stress engine). Builds one root stream shaped like the
 // dogfood review-flow session (root agent, child builders, reviewer children,
 // reviews with findings, finding discussions, long turns), scaled up, then
@@ -134,7 +134,7 @@ function assertStressHost() {
     .split("\n")[0];
   const env = pid ? execSync(`ps eww -p ${pid} -o command=`).toString() : "";
   if (
-    !/DISPATCH_AGENT_HOST_COMMAND=\S*stress-host\.sh/.test(env) ||
+    !/RUNNER_HOST_COMMAND=\S*stress-host\.sh/.test(env) ||
     !/DISPATCH_ACP_ADAPTER_COMMAND=\["[^"]*\/stress-acp-agent\.mjs"\]/.test(
       env
     ) ||

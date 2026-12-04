@@ -1,7 +1,7 @@
 /*
  * The host's own names for what it reports, taken from the session
  * contract rather than from any one caller's model. A caller with its own
- * types (Dispatch's `@dispatch/shared`) receives the same shapes.
+ * types (the controller's shared package) receives the same shapes.
  */
 import type { PromptImage as WirePromptImage } from "./session.js";
 import type {
@@ -139,9 +139,7 @@ export const STRICT_HOST_SESSION_POLICY: Readonly<HostSessionPolicy> = {
   validateFrames: true,
 };
 
-export type HostLaunch = Omit<RemoteLaunch, "firstText"> & {
-  /** Persisted main-era launch.json field. */
-  personaContext?: string | null;
+export type HostLaunch = Omit<RemoteLaunch, "overflowNotice"> & {
   cwd: string;
   hostInstanceId?: string;
   bins: EngineBins;
@@ -149,6 +147,8 @@ export type HostLaunch = Omit<RemoteLaunch, "firstText"> & {
   env: Record<string, string>;
   /** Directories prepended to the engine child's PATH. */
   pathPrefix: string[];
+  /** A CA the engine child and its tools trust, added to each one's bundle. */
+  trustCaFile?: string;
 };
 
 /** One journal line: an event with its position in the host's stream. */

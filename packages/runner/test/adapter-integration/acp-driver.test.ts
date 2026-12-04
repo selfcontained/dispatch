@@ -58,7 +58,11 @@ function launch(
     cwd: "/tmp/w",
     engine: engineSpecFor(engine, bins),
     systemPromptAppend: engine === "claude" ? "Be brief." : null,
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     sessionId: null,
     env: { PATH: "/usr/bin", HOME: "/home/u" },
     ...overrides,
@@ -458,9 +462,7 @@ describe("AcpDriver", () => {
           type: "turn",
           state: "settled",
           errorKind: "authentication_required",
-          error: expect.stringContaining(
-            "same OS account as the Dispatch server"
-          ),
+          error: expect.stringContaining("same OS account as the runner"),
         });
       } finally {
         await driver.stop("agt_1");
@@ -989,7 +991,7 @@ describe("AcpDriver", () => {
         })
       )
     ).rejects.toThrow(
-      /definitely-not-a-real-binary-xyz was not found on PATH \([^)]+\); configure PATH in ~\/\.dispatch\/env/
+      /definitely-not-a-real-binary-xyz was not found on PATH \([^)]+\); configure PATH in the login shell profile/
     );
   });
 
@@ -1778,14 +1780,11 @@ describe("Antigravity steering by prompt", () => {
 });
 
 describe("unstableSessionCapabilities", () => {
-  it("advertises notices and compaction unless switched off", () => {
-    expect(unstableSessionCapabilities({})).toEqual({
+  it("advertises notices and compaction", () => {
+    expect(unstableSessionCapabilities()).toEqual({
       notices: {},
       compaction: {},
     });
-    expect(
-      unstableSessionCapabilities({ DISPATCH_ACP_SESSION_NOTICES: "0" })
-    ).toBeUndefined();
   });
 });
 

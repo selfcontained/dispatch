@@ -1907,9 +1907,8 @@ describe("AgentManager", () => {
         },
         resumeSessionId: null,
       });
-      expect(launch.env).toEqual({
-        DISPATCH_FILES_DIR: path.join(testConfig.filesRoot, agent.id),
-      });
+      // The default files folder is the runner's binding, not a literal.
+      expect(launch.env).toBeUndefined();
       expect(launch.systemPrompt).toContain(agent.id);
     });
 
@@ -2829,13 +2828,13 @@ describe("AgentManager", () => {
         expect(lastLaunch().systemPrompt).toContain(
           "Name the session. Once the topic of work is clear"
         );
-        expect(lastLaunch().personaContext).toBe(
+        expect(lastLaunch().firstText).toBe(
           "Implement the requested feature and verify it."
         );
         expect(lastLaunch().systemPrompt).not.toContain("Feedback Guidelines");
         await manager.stopAgent(agent.id);
         await manager.startAgent(agent.id);
-        expect(lastLaunch().personaContext).toBe(
+        expect(lastLaunch().firstText).toBe(
           "Implement the requested feature and verify it."
         );
         await expect(
@@ -2888,7 +2887,7 @@ describe("AgentManager", () => {
           persona: "builder",
           useWorktree: false,
         });
-        expect(lastLaunch().personaContext).toBe("Catalog body");
+        expect(lastLaunch().firstText).toBe("Catalog body");
         await manager.stopAgent(remote.id);
         await manager.createAgent({
           cwd,
@@ -2896,7 +2895,7 @@ describe("AgentManager", () => {
           personaSource: "workspace",
           useWorktree: false,
         });
-        expect(lastLaunch().personaContext).toBe("Workspace body");
+        expect(lastLaunch().firstText).toBe("Workspace body");
         const before = await pool.query("SELECT count(*) FROM agents");
         await expect(
           manager.createAgent({ cwd, persona: "missing", useWorktree: false })
@@ -3089,10 +3088,10 @@ describe("AgentManager", () => {
             );
             expect(runtime.launch).not.toHaveBeenCalled();
           } else {
-            expect(lastLaunch().personaContext).toBe("Deferred body");
+            expect(lastLaunch().firstText).toBe("Deferred body");
             await manager.stopAgent(agent.id);
             await manager.startAgent(agent.id);
-            expect(lastLaunch().personaContext).toBe("Deferred body");
+            expect(lastLaunch().firstText).toBe("Deferred body");
           }
         } finally {
           release();
@@ -3144,14 +3143,14 @@ describe("AgentManager", () => {
             context,
           ],
         });
-        expect(lastLaunch().personaContext).toBe(context);
+        expect(lastLaunch().firstText).toBe(context);
         expect(lastLaunch().systemPrompt).toContain(
           "Protected review instructions"
         );
         expect(lastLaunch().systemPrompt).not.toContain("FINAL BRIEFING");
         await manager.stopAgent(agent.id);
         await manager.startAgent(agent.id);
-        expect(lastLaunch().personaContext).toBe(context);
+        expect(lastLaunch().firstText).toBe(context);
       });
 
       it("folds an appended system prompt in, ahead of the active personality", async () => {
@@ -4735,6 +4734,46 @@ describe("AgentManager", () => {
         await rm(fakeHome, { recursive: true, force: true });
       }
     });
+
+    it("keeps the runner's own files folder when it takes no controller paths", async () => {
+      const agent = await createStoppedAgent();
+      await pool.query(`UPDATE agents SET files_dir = $2 WHERE id = $1`, [
+        agent.id,
+        `/controller/old-files/${agent.id}`,
+      ]);
+      const directory = (
+        manager as unknown as {
+          directory: { for(placement: unknown): { describe(): object } };
+        }
+      ).directory;
+      const real = directory.for.bind(directory);
+      const spy = vi.spyOn(directory, "for").mockImplementation((placement) => {
+        const runner = real(placement);
+        return Object.assign(Object.create(runner), {
+          describe: () => {
+            const description = runner.describe() as {
+              capabilities: { sources?: object };
+            };
+            return {
+              ...description,
+              capabilities: {
+                ...description.capabilities,
+                sources: {
+                  ...description.capabilities.sources,
+                  directory: false,
+                },
+              },
+            };
+          },
+        });
+      });
+      try {
+        await manager.startAgent(agent.id);
+        expect(lastLaunch().env?.DISPATCH_FILES_DIR).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe("restoreRunningAgents", () => {
@@ -5104,9 +5143,9 @@ describe("AgentManager", () => {
 
   it("quiesces and resumes a real idle ACP host from an unchanged recovery receipt", async () => {
     const root = await mkdtemp("/tmp/dispatch-ru-host-");
-    const previousHost = process.env.DISPATCH_AGENT_HOST_COMMAND;
+    const previousHost = process.env.RUNNER_HOST_COMMAND;
     const repo = path.resolve(import.meta.dirname, "../../../..");
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       "bun",
       path.join(repo, "apps/server/src/main.ts"),
       "agent-host",
@@ -5178,9 +5217,8 @@ describe("AgentManager", () => {
       if (id) await restarted.stopAgent(id).catch(() => null);
       await first.stopIdleHostsForRecovery(20_000).catch(() => null);
       await restarted.stopIdleHostsForRecovery(20_000).catch(() => null);
-      if (previousHost === undefined)
-        delete process.env.DISPATCH_AGENT_HOST_COMMAND;
-      else process.env.DISPATCH_AGENT_HOST_COMMAND = previousHost;
+      if (previousHost === undefined) delete process.env.RUNNER_HOST_COMMAND;
+      else process.env.RUNNER_HOST_COMMAND = previousHost;
       await rm(root, { recursive: true, force: true });
     }
   }, 60_000);

@@ -1,4 +1,4 @@
-/** The engines Dispatch can sign in from the browser. */
+/** The engines the controller can sign in from the browser. */
 export type EngineLoginEngine = "claude" | "codex" | "antigravity";
 
 export const LOGIN_ENGINES = [

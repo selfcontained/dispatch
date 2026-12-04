@@ -40,13 +40,9 @@ export function capture(stream: Readable, limit: number | null) {
   };
 }
 
-/**
- * The workload's base environment for a command: main's repo command
- * environment without its agent identity, which the caller adds.
- */
+/** The workload's base environment for a command; the caller adds its own. */
 export function commandBaseEnvironment(): NodeJS.ProcessEnv {
-  const { DISPATCH_AGENT_ID: _agent, ...base } = repoCommandEnvironment("");
-  return base;
+  return repoCommandEnvironment();
 }
 
 export async function checkoutCommandGuard(
@@ -113,7 +109,7 @@ export async function executeStreamedCheckoutCommand(
     ? { ...process.env, PATH: loginPath }
     : process.env;
   const env = {
-    ...repoCommandEnvironment(session, inherited),
+    ...repoCommandEnvironment(inherited),
     ...execution.env,
   };
   const [command, ...args] = argv;

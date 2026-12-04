@@ -39,7 +39,7 @@ export type { WorkloadCommand } from "./location.js";
 export { PrivsepBindings } from "./bindings.js";
 
 export type PrivsepOptions = {
-  /** The runner state directory, canonical (today's `/var/lib/dispatch-runner/<state>`). */
+  /** The runner state directory, canonical (today's `<LINUX.stateDir>/<state>`). */
   state: string;
   ids: Ids;
   asWorkload: WorkloadCommand;

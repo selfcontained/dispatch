@@ -1,3 +1,4 @@
+import { RUNNER_BINARY } from "./distribution.js";
 import { isOpaqueId } from "./placement.js";
 import { isHttpUrl, isRecord } from "./validation.js";
 
@@ -108,7 +109,7 @@ export function formatPairingCommand(input: {
     .replace(/:/g, "")
     .toLowerCase();
   return [
-    "dispatch-runner remote-runner-pair",
+    `${RUNNER_BINARY} remote-runner-pair`,
     `--endpoint https://${input.host}:${input.port}`,
     `--ca-sha256 ${pin}`,
     `--code ${input.code}`,
@@ -120,7 +121,7 @@ export function formatPairingCommand(input: {
  * own one-time code at connect time, so the same invocation can be copied
  * onto any number of clean runners. The target is always this listener's
  * own pinned CA and port — reachable and verifiable even when the ordinary
- * Dispatch API is loopback-only or plain HTTP, since nothing about it
+ * controller API is loopback-only or plain HTTP, since nothing about it
  * depends on the main API's own binding or certificate.
  */
 export function formatConnectCommand(
@@ -135,5 +136,5 @@ export function formatConnectCommand(
   const service = new URL(`https://${input.host}:${input.port}`);
   // The fragment conveys trust from Settings and is never sent over HTTP.
   service.hash = `sha256=${encodePin(pin)}`;
-  return `sudo dispatch-runner connect '${service.href}'`;
+  return `sudo ${RUNNER_BINARY} connect '${service.href}'`;
 }

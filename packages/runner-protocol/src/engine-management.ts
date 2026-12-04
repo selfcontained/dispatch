@@ -100,7 +100,7 @@ export type EngineInventoryEntry = {
   actions: EngineSupportedAction[];
 };
 
-/** Mirrors `@dispatch/shared`'s `EngineLogin`, generalized over `RunnerEngine`. */
+/** Mirrors the controller's `EngineLogin`, generalized over `RunnerEngine`. */
 export type EngineLoginView = {
   id: string;
   engine: RunnerEngine;

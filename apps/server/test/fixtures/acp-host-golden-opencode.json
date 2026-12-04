@@ -7,7 +7,7 @@
       "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
       "FAKE_ACP_ENGINE": "opencode",
       "RECORD_DIR": "<record>",
-      "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\",\"<state>/dispatch-instructions.md\"]}"
+      "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\",\"<state>/engine-instructions.md\"]}"
     },
     "ca": {
       "NODE_EXTRA_CA_CERTS": {
@@ -135,7 +135,7 @@
   ],
   "files": [
     "curl-ca.pem",
-    "dispatch-instructions.md",
+    "engine-instructions.md",
     "host.log",
     "journal.id",
     "journal.jsonl",
@@ -162,21 +162,28 @@
       "effort": null,
       "fullAccess": true,
       "systemPrompt": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed.",
-      "personaContext": "Persona: review only the parent's diff.",
+      "firstText": "Persona: review only the parent's diff.",
       "mcp": {
+        "name": "dispatch",
         "url": "http://127.0.0.1:1/api/mcp/agt_golden",
         "token": "tok"
       },
+      "resumeSessionId": null,
+      "trustCaFile": "<ca>",
       "env": {
+        "DISPATCH_AGENT_ID": "agt_golden_opencode",
+        "DISPATCH_FILES_DIR": "<record>/files/agt_golden_opencode",
+        "DISPATCH_API_URL": "http://127.0.0.1:1",
+        "DISPATCH_API_BASE": "http://127.0.0.1:1",
+        "DISPATCH_PORT": "1",
+        "DISPATCH_SCHEME": "http",
         "RECORD_DIR": "<record>",
-        "DISPATCH_LOCAL_CA_CERTIFICATE": "<ca>",
         "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
         "FAKE_ACP_ENGINE": "opencode",
         "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\"]}"
       },
-      "pathPrefix": ["/opt/golden/prefix-bin"],
-      "resumeSessionId": null
+      "pathPrefix": ["/opt/golden/prefix-bin"]
     },
-    "dispatch-instructions.md": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed."
+    "engine-instructions.md": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed."
   }
 }

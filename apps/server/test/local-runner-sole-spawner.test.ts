@@ -98,7 +98,7 @@ const mark = (proof: string, step: string, since: number) => {
 let root: string;
 let cwd: string;
 const cleanups: Array<() => void | Promise<void>> = [];
-const previousCommand = process.env.DISPATCH_AGENT_HOST_COMMAND;
+const previousCommand = process.env.RUNNER_HOST_COMMAND;
 
 /**
  * A host that waits before it starts: its pid is written `delay` seconds
@@ -133,9 +133,8 @@ afterAll(() => {
     .filter((line) => line.includes(`agent-host --state ${root}/`))
     .map((line) => Number(line.trim().split(/\s+/)[0]));
   for (const pid of leftovers) process.kill(pid, "SIGKILL");
-  if (previousCommand === undefined)
-    delete process.env.DISPATCH_AGENT_HOST_COMMAND;
-  else process.env.DISPATCH_AGENT_HOST_COMMAND = previousCommand;
+  if (previousCommand === undefined) delete process.env.RUNNER_HOST_COMMAND;
+  else process.env.RUNNER_HOST_COMMAND = previousCommand;
   rmSync(root, { recursive: true, force: true });
   rmSync(cwd, { recursive: true, force: true });
   console.log(`sole-spawner timings (ms): ${JSON.stringify(timings)}`);
@@ -150,7 +149,11 @@ function launchFor(agentId: string): RuntimeLaunch {
     model: null,
     bins: { claudeBin: "claude", codexBin: null },
     systemPrompt: "Be brief.",
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     env: {},
     pathPrefix: [],
     resumeSessionId: null,
@@ -186,7 +189,7 @@ function requestFor(agentId: string, launchId: string): Req<"session.launch"> {
 /** A fresh state root and its child, stopped (hosts too) after the test. */
 function childFor(name: string, hostCommand?: string[]) {
   const stateRoot = path.join(root, name);
-  process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify(
+  process.env.RUNNER_HOST_COMMAND = JSON.stringify(
     hostCommand ?? [bun, mainTs, "agent-host"]
   );
   const runner = startTestLocalRunner(stateRoot, { backoffMs: 50 });

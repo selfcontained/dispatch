@@ -2,17 +2,25 @@
 import * as workers from "./composition.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import type { PathProbePolicy } from "./workload/agents/local-workspace-probes.js";
+import { useRunnerEmbedding } from "./use-embedding.js";
+import type { RunnerEmbedding } from "./embedding.js";
 
 export type RunnerAssets = {
   build: BuildIdentity;
   packageVersion: string;
   gitSha: string | null;
 };
-export async function dispatchRunnerMode(
+/**
+ * Run one mode of the runner binary. The embedding product passes its
+ * embedding here, once per process, before any mode starts.
+ */
+export async function runRunnerMode(
   argv: string[],
   assets: RunnerAssets,
-  skipPathProbe: PathProbePolicy
+  skipPathProbe: PathProbePolicy,
+  embedding: RunnerEmbedding
 ): Promise<boolean> {
+  useRunnerEmbedding(embedding);
   if (argv[0] === "remote-runner-pair") {
     const { runRunnerPairing } = await workers.loadEnrollment();
     await runRunnerPairing(argv.slice(1));
@@ -135,7 +143,7 @@ export async function dispatchRunnerMode(
       handlers: () => localTerminalHandlers(),
     });
   } else if (argv[0] === "agent-host") {
-    // The host is generic; Dispatch names the build it runs and its search path.
+    // The host is generic; the embedding names the build it runs and its search path.
     const { runAgentHost } = await import("./cli.js");
     const embeddedBuild = assets.build;
     const { hostSearchPath } = await workers.loadHostSearchPath();

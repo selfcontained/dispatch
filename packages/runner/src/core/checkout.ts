@@ -166,8 +166,8 @@ export function checkoutHandlers(
       return selected(binding, target.checkout);
     }
     if ("path" in target) return displayPath(target.path);
-    // A repository's default-branch files, from its cached clone: what main's
-    // persona catalog reads from the origin's default branch.
+    // A repository's default-branch files, from its cached clone: files the
+    // caller reads from the origin's default branch.
     if (op === "checkout.defaultFiles" || op === "git.roots")
       return repositoryReadDirectory(target.repository, repositoryClone);
     throw new RunnerCallError({
