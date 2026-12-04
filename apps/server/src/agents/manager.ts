@@ -3747,6 +3747,21 @@ export class AgentManager {
             );
         }
       }
+      // A session created under an older files root keeps its recorded
+      // folder. Only the controller's own runner shares that filesystem;
+      // every other session uses its runner's folder.
+      const recordedFilesDir =
+        agent.filesDir == null
+          ? null
+          : resolveFilesDir(agent.id, agent.filesDir, this.config.filesRoot);
+      const legacyFilesDir =
+        recordedFilesDir !== null &&
+        recordedFilesDir !==
+          resolveFilesDir(agent.id, null, this.config.filesRoot) &&
+        this.directory.for(agent.placement).describe().builtIn === true
+          ? recordedFilesDir
+          : null;
+      if (legacyFilesDir) await ensureDeliveryDirectory(legacyFilesDir);
       return await this.runtime.launch({
         agentId: agent.id,
         cwd: agent.cwd,
@@ -3775,19 +3790,7 @@ export class AgentManager {
                 : createAgentMcpToken(this.config.authToken, agent.id),
             }
           : undefined,
-        // Retain the recorded directory for sessions created under older
-        // files roots; every other session uses the runner's own folder.
-        ...(agent.filesDir != null &&
-          resolveFilesDir(agent.id, agent.filesDir, this.config.filesRoot) !==
-            resolveFilesDir(agent.id, null, this.config.filesRoot) && {
-            env: {
-              DISPATCH_FILES_DIR: resolveFilesDir(
-                agent.id,
-                agent.filesDir,
-                this.config.filesRoot
-              ),
-            },
-          }),
+        ...(legacyFilesDir && { env: { DISPATCH_FILES_DIR: legacyFilesDir } }),
         resumeSessionId: opts.resumeSessionId,
         ...(opts.launchId && {
           launchId: opts.launchId,

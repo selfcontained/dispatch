@@ -1,4 +1,5 @@
-import { LOGO_DIRECTORY } from "@dispatch/runner-protocol/distribution";
+// Relative, not the package: runner-utils has no package dependencies.
+import { LOGO_DIRECTORY } from "../../../runner-protocol/src/distribution-base.js";
 import path from "node:path";
 
 const ICON_EXTENSIONS = new Set([".svg", ".png", ".ico"]);

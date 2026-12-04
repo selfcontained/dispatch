@@ -6,6 +6,9 @@
  * these exact bytes, so they are constants, not settings.
  */
 import type { PluginDescriptor, RunnerEmbedding } from "./embedding.js";
+import { DISTRIBUTION_SCRUB_ENV } from "./distribution-base.js";
+
+export { LOGO_DIRECTORY } from "./distribution-base.js";
 
 /** The Dispatch plugin for Claude Code, Codex and Antigravity. */
 export const DISPATCH_PLUGIN: PluginDescriptor = {
@@ -28,23 +31,7 @@ export const EMBEDDING: RunnerEmbedding = {
   // The documented place for agent-session overrides; read after the
   // profile so it wins.
   profileFiles: ["$HOME/.dispatch/env"],
-  // The controller's own configuration and secrets: its database, TLS
-  // material, settings and the provider keys agents never receive.
-  scrubEnv: {
-    prefixes: ["DISPATCH_", "PG", "TLS_"],
-    keys: [
-      "DATABASE_URL",
-      "TEST_DATABASE_URL",
-      "ANTHROPIC_API_KEY",
-      "ANTHROPIC_AUTH_TOKEN",
-      "OPENAI_API_KEY",
-      "CODEX_API_KEY",
-      "GEMINI_API_KEY",
-      "GOOGLE_API_KEY",
-      "OPENROUTER_API_KEY",
-      "AZURE_OPENAI_API_KEY",
-    ],
-  },
+  scrubEnv: DISTRIBUTION_SCRUB_ENV,
   // The controller's adapter override (tests, stress scripts) is never an
   // engine's, even when the profile exports it.
   engineEnvExcludes: ["DISPATCH_ACP_ADAPTER_COMMAND"],
@@ -82,9 +69,6 @@ export const LINUX = {
  * They live in `update-format.ts`, which the release signer runs on its own.
  */
 export { RUNNER_ARTIFACTS as ARTIFACTS } from "./update-format.js";
-
-/** A repository's own logo lives here (`logo.svg`, `.png` or `.ico`). */
-export const LOGO_DIRECTORY = ".dispatch";
 
 /** Persisted update reason: the controller changed builds mid-update. */
 export const CONTROLLER_CHANGED_REASON = "dispatch_changed";

@@ -4729,6 +4729,32 @@ describe("AgentManager", () => {
         await rm(fakeHome, { recursive: true, force: true });
       }
     });
+
+    it("keeps an enrolled runner's own files folder over a recorded controller path", async () => {
+      const agent = await createStoppedAgent();
+      await pool.query(`UPDATE agents SET files_dir = $2 WHERE id = $1`, [
+        agent.id,
+        `/controller/old-files/${agent.id}`,
+      ]);
+      const directory = (
+        manager as unknown as {
+          directory: { for(placement: unknown): { describe(): object } };
+        }
+      ).directory;
+      const real = directory.for.bind(directory);
+      const spy = vi.spyOn(directory, "for").mockImplementation((placement) => {
+        const runner = real(placement);
+        return Object.assign(Object.create(runner), {
+          describe: () => ({ ...runner.describe(), builtIn: false }),
+        });
+      });
+      try {
+        await manager.startAgent(agent.id);
+        expect(lastLaunch().env?.DISPATCH_FILES_DIR).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe("restoreRunningAgents", () => {

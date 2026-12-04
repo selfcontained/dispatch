@@ -492,11 +492,7 @@ importers:
         specifier: ^4.1.2
         version: 4.1.2(@types/node@24.12.0)(happy-dom@18.0.1)(jsdom@29.1.1)(vite@7.3.6(@types/node@24.12.0)(jiti@1.21.7)(terser@5.46.1)(tsx@4.21.0)(yaml@2.8.3))
 
-  packages/runner-utils:
-    dependencies:
-      '@dispatch/runner-protocol':
-        specifier: workspace:*
-        version: link:../runner-protocol
+  packages/runner-utils: {}
 
   packages/shared:
     dependencies:

@@ -1,4 +1,5 @@
-import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+// Relative, not the package: plain-Node scripts load this before any install.
+import { DISTRIBUTION_SCRUB_ENV } from "../../../../runner-protocol/src/distribution-base.js";
 
 /** A process-ownership marker variable, which children must inherit. */
 export const OWNED_MARKER_KEY = /^RUNNER_OWNED_[a-f0-9]{32}$/;
@@ -12,7 +13,7 @@ const RUNNER_KEYS = new Set([
 ]);
 
 /** @type {{ prefixes: string[]; keys: string[] }} */
-let scrub = EMBEDDING.scrubEnv;
+let scrub = DISTRIBUTION_SCRUB_ENV;
 
 /**
  * Replace the embedding's scrub list for this process. The runner's entry
