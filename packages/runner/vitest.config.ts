@@ -10,6 +10,7 @@ process.on("exit", () => rmSync(codexHome, { recursive: true, force: true }));
 export default defineConfig({
   test: {
     env: { CODEX_HOME: codexHome },
+    setupFiles: ["./test/setup-isolated-state.ts"],
     // Adapter/host integration coverage retains the server suite's time budget.
     testTimeout: 30_000,
     hookTimeout: 30_000,

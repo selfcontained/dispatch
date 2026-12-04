@@ -28,6 +28,7 @@ export default defineConfig({
   test: {
     globals: true,
     setupFiles: [
+      "./test/setup-isolated-state.ts",
       "./test/setup-runner-identity.ts",
       "./test/setup-runner-embedding.ts",
     ],
