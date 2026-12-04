@@ -83,7 +83,9 @@ it("names what moving onto v2 changes before installing it", async () => {
     state: { ...IDLE, version: "1.8.2", availableVersion: "2.0.0-beta.1" },
   });
   fireEvent.click(await screen.findByTestId("mac-app-install-button"));
-  const dialog = await screen.findByRole("alertdialog");
+  const dialog = await screen.findByRole("alertdialog", {
+    description: /Projects sharing a repository are merged/,
+  });
   expect(dialog.textContent).toContain(
     "Projects sharing a repository are merged"
   );

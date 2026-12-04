@@ -153,16 +153,16 @@ export function MacAppUpdatesCard(): JSX.Element {
           </>
         }
         description={
-          crossing
-            ? undefined
-            : "The Mac app downloads the update, stops this server, installs it and starts it again. Dispatch is unavailable for about a minute."
+          crossing ? (
+            <V2UpdateFacts />
+          ) : (
+            "The Mac app downloads the update, stops this server, installs it and starts it again. Dispatch is unavailable for about a minute."
+          )
         }
         confirmLabel="Install and restart"
         errorTitle="Couldn’t start the update."
         onConfirm={() => action.mutateAsync("install")}
-      >
-        {crossing ? <V2UpdateFacts /> : null}
-      </ConfirmDialog>
+      />
     </Card>
   );
 }

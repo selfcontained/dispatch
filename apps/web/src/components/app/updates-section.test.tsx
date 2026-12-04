@@ -197,6 +197,7 @@ describe("installing an available update", () => {
 
     fireEvent.click(screen.getByTestId("update-button"));
     expect(handlers.handleUpdate).not.toHaveBeenCalled();
+    screen.getByRole("alertdialog", { description: /Database is migrated/ });
     const dialog = screen.getByTestId("v2-update-confirm");
     expect(dialog.textContent).toContain("Database is migrated");
     expect(dialog.textContent).toContain("kept 30 days");

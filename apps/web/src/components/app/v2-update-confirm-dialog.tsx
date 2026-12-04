@@ -46,6 +46,7 @@ export function V2UpdateConfirmDialog({
         if (!open) onClose();
       }}
       title={`Update to ${tag}?`}
+      description={<V2UpdateFacts />}
       confirmLabel={`Update to ${tag}`}
       tone="primary"
       errorTitle="Couldn’t start the update."
@@ -53,8 +54,6 @@ export function V2UpdateConfirmDialog({
       data-testid="v2-update-confirm"
       confirmTestId="v2-update-confirm-button"
       cancelTestId="v2-update-cancel-button"
-    >
-      <V2UpdateFacts />
-    </ConfirmDialog>
+    />
   );
 }
