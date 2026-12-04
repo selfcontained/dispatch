@@ -5,18 +5,18 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+import { BindingStore } from "../../runner/src/local/bindings.js";
+import { bindingFromRow } from "../../runner-host/src/runners/local-bindings.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 import {
   ownedCheckoutFixture,
-  ownerEvidence,
-  ownerReply,
+  fixtureOwnerMarker,
+  decodeFixtureOwners,
 } from "./helpers/owned-checkout-fixture.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>,
@@ -66,7 +66,7 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
       agent
     ).for(controllerPlacement());
     const read = async (checkout: "current" | "launch") =>
-      ownerEvidence(
+      fixtureOwnerMarker(
         await runner
           .call("checkout.read", {
             target: { session: sessionFromWire(row.id), checkout },
@@ -74,11 +74,23 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
             encoding: "utf8",
             maxBytes: null,
           })
-          .then(ownerReply)
+          .then(decodeFixtureOwners)
           .catch(() => null)
       );
 
-    expect(await fixture.main(row)).toEqual(row.expected);
+    const disk = await readFile(
+      path.join(row.home, ".agents/owners.json"),
+      "utf8"
+    ).catch(() => null);
+    expect(
+      fixtureOwnerMarker(
+        disk
+          ? JSON.parse(disk).rules.flatMap(
+              (rule: { personas: string[] }) => rule.personas
+            )
+          : []
+      )
+    ).toEqual(row.expected);
     const current = row.workspacePath ? { "moved-owner": 1 } : row.expected;
     expect(await read("current")).toEqual(current);
     expect(await read("launch")).toEqual(row.expected);
@@ -213,14 +225,14 @@ it.each(names)(
         encoding: "utf8",
         maxBytes: null,
       })
-      .then(ownerReply)
+      .then(decodeFixtureOwners)
       .catch(() => null);
-    expect(ownerEvidence(reply)).toEqual(row.expected);
+    expect(fixtureOwnerMarker(reply)).toEqual(row.expected);
     expect(
-      ownerEvidence(
+      fixtureOwnerMarker(
         await fixture
           .direct(row)
-          .then(ownerReply)
+          .then(decodeFixtureOwners)
           .catch(() => null)
       )
     ).toEqual(row.expected);
@@ -249,9 +261,9 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
           encoding: "utf8",
           maxBytes: null,
         })
-        .then(ownerReply)
+        .then(decodeFixtureOwners)
         .catch(() => null);
-      expect(ownerEvidence(result)).toEqual(row.expected);
+      expect(fixtureOwnerMarker(result)).toEqual(row.expected);
       expect(
         calls.mock.calls
           .filter(([op]) => op === "checkout.read")
@@ -317,7 +329,9 @@ it("keeps the child binding authoritative when the controller records a differen
         encoding: "utf8",
         maxBytes: null,
       });
-    expect(ownerEvidence(ownerReply(result))).toEqual({ "stale-owner": 1 });
+    expect(fixtureOwnerMarker(decodeFixtureOwners(result))).toEqual({
+      "stale-owner": 1,
+    });
     expect(
       calls.mock.calls.filter(([op]) => op === "checkout.read")
     ).toHaveLength(1);

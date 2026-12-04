@@ -3,8 +3,8 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
-import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
-import { createEnrolledCheckoutRunner } from "../../../packages/runner-client/src/checkout.js";
+import { type RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
+import { createEnrolledCheckoutRunner } from "../../runner-client/src/checkout.js";
 import type { CheckoutSession } from "@dispatch/runner-host";
 
 const placement = { runner: "runner-a", workspace: "@managed" };
@@ -26,7 +26,15 @@ function service(options: { epochs?: number[] } = {}) {
   let index = 0;
   return {
     connectionEpoch: () => epochs[Math.min(index, epochs.length - 1)],
-    call: vi.fn(
+    call: vi.fn<
+      (
+        id: string,
+        op: string,
+        req: unknown,
+        options: unknown,
+        epoch: number
+      ) => Promise<unknown>
+    >(
       async (
         _id: string,
         op: string,

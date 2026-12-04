@@ -12,7 +12,7 @@ import {
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
+import { BindingStore } from "../../runner/src/local/bindings.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
 it("adopts a repository borrow after the Local child restarts without turning the borrower into an owner", async () => {

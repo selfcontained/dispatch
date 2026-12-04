@@ -1,6 +1,6 @@
-import { inferRepositoryUrl } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
+import { inferRepositoryUrl } from "../../runner/src/workload/agents/checkout-worker.js";
 import { spawn } from "node:child_process";
-import { runnerGitArgs } from "../../../packages/runner/src/workload/agents/remote/runner.js";
+import { runnerGitArgs } from "../../runner/src/workload/agents/remote/runner.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -17,13 +17,13 @@ import { expect, it } from "vitest";
 import {
   RunnerRepositories,
   prepareScratchSession,
-} from "../../../packages/runner/src/workload/agents/remote/session-storage.js";
-import { type RepositoryCheckout } from "../../../packages/runner/src/workload/agents/remote/protocol.js";
+} from "../../runner/src/workload/agents/remote/session-storage.js";
+import { type RepositoryCheckout } from "../../runner/src/workload/agents/remote/protocol.js";
 
 import {
   parseRepository,
   repositoryUrl,
-} from "../../../packages/runner-host/src/agents/remote/repository.js";
+} from "../../runner-host/src/agents/remote/repository.js";
 
 const execute = promisify(execFile);
 

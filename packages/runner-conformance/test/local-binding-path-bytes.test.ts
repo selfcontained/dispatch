@@ -15,16 +15,16 @@ import {
   pathFromWire,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { checkoutHandlers } from "../../../packages/runner/src/core/checkout.js";
-import { workspaceHandlers } from "../../../packages/runner/src/core/workspace.js";
-import { localSessionHandlers } from "../../../packages/runner/src/local/sessions.js";
-import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
-import { resolvePath } from "../../../packages/runner/src/workload/agents/workspace.js";
+import { BindingStore } from "../../runner/src/local/bindings.js";
+import { checkoutHandlers } from "../../runner/src/core/checkout.js";
+import { workspaceHandlers } from "../../runner/src/core/workspace.js";
+import { localSessionHandlers } from "../../runner/src/local/sessions.js";
+import { bindingFromRow } from "../../runner-host/src/runners/local-bindings.js";
+import { resolvePath } from "../../runner/src/workload/agents/workspace.js";
 import {
   createGitWorktree,
   cleanupGitWorktree,
-} from "../../../packages/runner/src/workload/shared/git/worktree.js";
+} from "../../runner/src/workload/shared/git/worktree.js";
 import {
   checkoutWorkload,
   workspaceWorkload,
@@ -193,21 +193,24 @@ it.each([false, true])(
         },
       });
       await expect(
-        sessions.calls!["session.launch"]!({
-          session: sessionFromWire(id),
-          launchId: "pin",
-          engine: "fixture",
-          model: null,
-          effort: null,
-          access: "default",
-          resume: null,
-          systemText: null,
-          firstText: null,
-          overflowNotice: null,
-          env: {},
-          mcp: [],
-          owner: null,
-        })
+        sessions.calls!["session.launch"]!(
+          {
+            session: sessionFromWire(id),
+            launchId: "pin",
+            engine: "fixture",
+            model: null,
+            effort: null,
+            access: "default",
+            resume: null,
+            systemText: null,
+            firstText: null,
+            overflowNotice: null,
+            env: {},
+            mcp: [],
+            owner: null,
+          },
+          {} as never
+        )
       ).rejects.toBe(stop);
       expect(launched).toBe(raw);
       const commands: string[] = [];
@@ -238,7 +241,7 @@ it.each([false, true])(
           target,
           path: ".agents/personas/pin.md",
           data: "written",
-          expectedDigest: read!.digest,
+          expectedDigest: read!.digest!,
         },
         context
       );

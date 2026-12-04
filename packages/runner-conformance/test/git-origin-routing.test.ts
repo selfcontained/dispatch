@@ -3,10 +3,10 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { createEnrolledCheckoutRunner } from "../../../packages/runner-client/src/checkout.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
+import { createEnrolledCheckoutRunner } from "../../runner-client/src/checkout.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
+import { type RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
 
 it("asks a ready local child for the verbatim origin path", async () => {
   const call = vi.fn(async () => ({ url: "https://example.com/repo" }));
@@ -25,7 +25,7 @@ it("asks a ready local child for the verbatim origin path", async () => {
 });
 it("does not substitute a local answer for a child's operation error", async () => {
   const error = new RunnerCallError({ code: "forbidden", message: "denied" });
-  const call = vi.fn(async () => {
+  const call = vi.fn(async (..._args: unknown[]) => {
     throw error;
   });
   const child = { call, connection: { state: "ready" } } as unknown as Runner;
@@ -76,7 +76,7 @@ it.each(["starting", "unavailable"] as const)(
   async (state) => {
     // A child that is not connected answers a single attempt with
     // `unavailable` at once, as the local session does.
-    const call = vi.fn(async () => {
+    const call = vi.fn(async (..._args: unknown[]) => {
       throw new RunnerCallError({
         code: "unavailable",
         message: "fixture transport",
@@ -99,7 +99,7 @@ it.each(["starting", "unavailable"] as const)(
 it.each(["unavailable", "unknown_outcome"] as const)(
   "preserves the child error %s without replay",
   async (code) => {
-    const call = vi.fn(async () => {
+    const call = vi.fn(async (..._args: unknown[]) => {
       throw new RunnerCallError({ code, message: "lost child" });
     });
     const child = { call, connection: { state: "ready" } } as unknown as Runner;

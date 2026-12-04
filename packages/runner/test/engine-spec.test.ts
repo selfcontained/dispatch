@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { NEUTRAL_EMBEDDING } from "@dispatch/runner-protocol/embedding";
+import { useRunnerEmbedding } from "../src/use-embedding.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { engineSpecFor } from "../../../packages/runner/src/host/engine-spec.js";
+import { engineSpecFor } from "../src/host/engine-spec.js";
+
+// These existing advice assertions deliberately exercise the explicit product embedding.
+beforeEach(() => useRunnerEmbedding(EMBEDDING));
+afterEach(() => useRunnerEmbedding(NEUTRAL_EMBEDDING));
 
 describe("engineSpecFor", () => {
   it.each([true, false])(
