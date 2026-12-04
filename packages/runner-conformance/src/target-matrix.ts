@@ -1,5 +1,5 @@
-import { applied } from "@dispatch/runner-protocol/contract";
 import {
+  applied,
   displayPath,
   RunnerCallError,
   pathFromWire,
@@ -8,6 +8,7 @@ import {
   type Target,
   type OpName,
 } from "@dispatch/runner-protocol/contract";
+
 import type { Scenario, LaneFixture } from "./scenarios.js";
 
 export const MATRIX_TEXT = "target-kind sentinel ✓\n";

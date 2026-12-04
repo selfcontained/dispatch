@@ -1,5 +1,9 @@
-import { applied } from "@dispatch/runner-protocol/contract";
-import { mutationOutcome } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  mutationOutcome,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
+
 import type {
   AgentModelOption,
   RunnerUsage,
@@ -16,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import type { RunnerEngine } from "@dispatch/runner-protocol";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import {
   LOGIN_ENGINES,
   type EngineAuthStatus,

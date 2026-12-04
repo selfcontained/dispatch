@@ -1,3 +1,8 @@
+import {
+  applied,
+  pathFromWire,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,10 +11,7 @@ import { once } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, expect, it } from "vitest";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
-import {
-  pathFromWire,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { serveOperationSocket } from "../src/local/socket-server.js";
 import { RetainedRequests } from "../src/local/request-results.js";
 const cleanups: (() => Promise<void>)[] = [];
@@ -96,9 +98,11 @@ it.each([
       shell: "direct" as const,
     };
     await expect(
-      (await dial()).call("checkout.exec", command)
+      (await dial()).call("checkout.exec", command).then(applied)
     ).rejects.toMatchObject({ code: "unknown_outcome" });
-    expect(await (await dial()).call("checkout.exec", command)).toMatchObject({
+    expect(
+      applied(await (await dial()).call("checkout.exec", command))
+    ).toMatchObject({
       stdout,
       stderr,
     });
@@ -110,9 +114,11 @@ it.each([
       rows: 24,
     };
     await expect(
-      (await dial()).openChannel("terminal.open", terminal)
+      (await dial()).openChannel("terminal.open", terminal).then(applied)
     ).rejects.toMatchObject({ code: "unknown_outcome" });
-    const replay = await (await dial()).openChannel("terminal.open", terminal);
+    const replay = applied(
+      await (await dial()).openChannel("terminal.open", terminal)
+    );
     expect(replay.info).toMatchObject({ cwd: "/tmp" });
     for await (const _chunk of replay.channel) {
       /* A creation receipt never spawns or attaches a replacement PTY. */
@@ -162,18 +168,20 @@ it("keeps a generated request ID across a waiting client's reconnect", async () 
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  const result = await session.call(
-    "checkout.exec",
-    {
-      target: { path: pathFromWire("/tmp") },
-      guard: { path: "tools", digest: "digest" },
-      argv: ["noop"],
-      env: {},
-      timeoutMs: 1000,
-      maxOutput: null,
-      shell: "direct",
-    },
-    { wait: true, signal: AbortSignal.timeout(3000) }
+  const result = applied(
+    await session.call(
+      "checkout.exec",
+      {
+        target: { path: pathFromWire("/tmp") },
+        guard: { path: "tools", digest: "digest" },
+        argv: ["noop"],
+        env: {},
+        timeoutMs: 1000,
+        maxOutput: null,
+        shell: "direct",
+      },
+      { wait: true, signal: AbortSignal.timeout(3000) }
+    )
   );
   expect(result.stdout).toBe("once");
   expect(executions).toBe(1);
@@ -231,11 +239,13 @@ it("keeps native uploads usable while a request-ID effect is still running", asy
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
-  const spawn = client.call("engine.update.spawn", {
-    requestId: "slow",
-    command: { executable: "fake", args: [] },
-    timeoutMs: 1000,
-  });
+  const spawn = client
+    .call("engine.update.spawn", {
+      requestId: "slow",
+      command: { executable: "fake", args: [] },
+      timeoutMs: 1000,
+    })
+    .then(applied);
   void spawn.catch(() => {});
   const file = {
     session: sessionFromWire("session"),
@@ -245,13 +255,17 @@ it("keeps native uploads usable while a request-ID effect is still running", asy
     blob: "upload:one",
   };
   expect(
-    await client.putFile(file, () => Readable.from([Buffer.from("body")]))
+    applied(
+      await client.putFile(file, () => Readable.from([Buffer.from("body")]))
+    )
   ).toEqual({
     path: "/tmp/file",
   });
   expect(
-    await client.putFile({ ...file, blob: "upload:two" }, () =>
-      Readable.from([Buffer.from("body")])
+    applied(
+      await client.putFile({ ...file, blob: "upload:two" }, () =>
+        Readable.from([Buffer.from("body")])
+      )
     )
   ).toEqual({ path: "/tmp/file" });
   expect(files).toBe(2);

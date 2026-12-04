@@ -44,9 +44,9 @@ export function operationOutcome<K extends OpName, T>(
   run: () => Promise<T>
 ): Promise<OperationOutcome<Operations[K], T>> {
   return (
-    operations[op].retry.kind === "repeat-safe"
+    !operations[op] || operations[op].retry.kind === "repeat-safe"
       ? run()
-      : mutationOutcome(Promise.resolve().then(run))
+      : mutationOutcome(run())
   ) as Promise<OperationOutcome<Operations[K], T>>;
 }
 

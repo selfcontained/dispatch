@@ -1,10 +1,13 @@
-import { type CallResult } from "@dispatch/runner-protocol/contract";
 import {
+  type CallResult,
   mutationOutcome,
   RunnerCallError,
+  type Req,
+  type Res,
 } from "@dispatch/runner-protocol/contract";
+
 import { randomUUID } from "node:crypto";
-import type { Req, Res } from "@dispatch/runner-protocol/contract";
+
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Pool } from "pg";
 

@@ -2,13 +2,6 @@ import {
   type CallResult,
   type MutationOutcome,
   mapOperationOutcome,
-} from "@dispatch/runner-protocol/contract";
-/*
- * Every response, event and failure a scenario sees is checked against the
- * contract: responses and events against the operation's schemas, failures
- * against the error shape and the codes the operation may return.
- */
-import {
   COMMON_ERRORS,
   RunnerCallError,
   operations,
@@ -22,6 +15,11 @@ import {
   type Res,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
+/*
+ * Every response, event and failure a scenario sees is checked against the
+ * contract: responses and events against the operation's schemas, failures
+ * against the error shape and the codes the operation may return.
+ */
 
 export class ContractViolation extends Error {
   override name = "ContractViolation";

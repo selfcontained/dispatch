@@ -1,3 +1,9 @@
+import {
+  applied,
+  pathFromWire,
+  sessionFromWire,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 import { LocalSocketConnection } from "../../../packages/runner-client/src/transport/local-socket.js";
 /*
  * The local runner child as the only spawner and stopper of local hosts,
@@ -28,11 +34,7 @@ import {
   it,
   vi,
 } from "vitest";
-import {
-  pathFromWire,
-  sessionFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import { requestLocalSession } from "../../../packages/runner-host/src/runners/local.js";
@@ -222,10 +224,12 @@ describe("the local runner child is the only spawner", () => {
       runner.session,
       "session.launch",
       requestFor(agentId, "launch-1")
-    ).then((value) => {
-      answers += 1;
-      return value;
-    });
+    )
+      .then(applied)
+      .then((value) => {
+        answers += 1;
+        return value;
+      });
     // Spawned: the marker is recorded and the launch record says so, but the
     // host has not written its pid, so the child has not answered.
     await until(

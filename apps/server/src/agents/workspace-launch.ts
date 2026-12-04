@@ -1,4 +1,15 @@
-import { applied } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  displayPath,
+  pathFromWire,
+  RunnerCallError,
+  sessionFromWire,
+  type CallOptions,
+  type Event,
+  type Req,
+  type Res,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
 /*
  * A local launch's workspace, prepared by the local runner: the request
  * Dispatch decides (source folder, worktree, copy list, dependencies) goes to
@@ -11,17 +22,7 @@ import { applied } from "@dispatch/runner-protocol/contract";
  * unavailable the call waits for it (the session's rule) with no deadline,
  * as main's preparation had none.
  */
-import {
-  displayPath,
-  pathFromWire,
-  RunnerCallError,
-  sessionFromWire,
-  type CallOptions,
-  type Event,
-  type Req,
-  type Res,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import path from "node:path";
 import { AgentError } from "./errors.js";
 import type { AgentGitContext } from "./types.js";

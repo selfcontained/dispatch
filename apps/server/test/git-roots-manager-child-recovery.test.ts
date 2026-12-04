@@ -1,4 +1,9 @@
 import {
+  applied,
+  sessionFromWire,
+  pathFromWire,
+} from "@dispatch/runner-protocol/contract";
+import {
   recoveryRepository,
   recoveryChild,
   readyRecoveryChild,
@@ -7,10 +12,6 @@ import {
   stopBlockedGit,
 } from "./helpers/child-recovery.js";
 import { AgentManager } from "./helpers/agent-manager.js";
-import {
-  sessionFromWire,
-  pathFromWire,
-} from "@dispatch/runner-protocol/contract";
 
 import { readFile, rm, writeFile } from "node:fs/promises";
 
@@ -30,12 +31,14 @@ it("manager roots read identically when a bound child dies during its Git comman
     worktreePath: null,
   };
   const bind = (child: ReturnType<typeof startTestLocalRunner>) =>
-    child.session.call("workspace.prepare", {
-      session: sessionFromWire(agent.id),
-      source: { directory: pathFromWire(repo) },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    child.session
+      .call("workspace.prepare", {
+        session: sessionFromWire(agent.id),
+        source: { directory: pathFromWire(repo) },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+      .then(applied);
   const read = (child: ReturnType<typeof startTestLocalRunner>) =>
     AgentManager.prototype.inspectCheckout.call(
       {

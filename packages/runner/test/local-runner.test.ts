@@ -1,3 +1,10 @@
+import {
+  applied,
+  runnerIdFromWire,
+  runnerIdToWire,
+  sessionFromWire,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 import { BUNDLED_ADAPTERS } from "../src/session-events/adapters.generated.js";
 /*
  * The local runner child with real processes: a fixture app (bun) supervises
@@ -20,13 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  pathFromWire,
-  runnerIdFromWire,
-  runnerIdToWire,
-  sessionFromWire,
-  RunnerCallError,
-} from "@dispatch/runner-protocol/contract";
+
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
 import {
   callLocalSocket,
@@ -428,31 +429,35 @@ describe("local runner child (real processes)", () => {
             .map((line) => (JSON.parse(line) as { key: string }).key)
         : [];
     const launch = (launchId: string) =>
-      session.call(
-        "session.launch",
-        {
-          session: sessionFromWire("s"),
-          launchId,
-          engine: "fixture",
-          model: null,
-          effort: null,
-          access: "default",
-          resume: null,
-          systemText: null,
-          firstText: null,
-          overflowNotice: null,
-          env: {},
-          mcp: [],
-          owner: null,
-        },
-        { wait: true, signal: AbortSignal.timeout(10000) }
-      );
+      session
+        .call(
+          "session.launch",
+          {
+            session: sessionFromWire("s"),
+            launchId,
+            engine: "fixture",
+            model: null,
+            effort: null,
+            access: "default",
+            resume: null,
+            systemText: null,
+            firstText: null,
+            overflowNotice: null,
+            env: {},
+            mcp: [],
+            owner: null,
+          },
+          { wait: true, signal: AbortSignal.timeout(10000) }
+        )
+        .then(applied);
     const submit = (key: string) =>
-      session.call(
-        "engine.login.submit",
-        { loginId: key, code: "once" },
-        { wait: true, signal: AbortSignal.timeout(10000) }
-      );
+      session
+        .call(
+          "engine.login.submit",
+          { loginId: key, code: "once" },
+          { wait: true, signal: AbortSignal.timeout(10000) }
+        )
+        .then(applied);
 
     // Native launch recovery and dispatcher request-ID retention survive one child loss.
     const keyed = launch("hang-keyed");

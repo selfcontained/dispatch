@@ -1,6 +1,10 @@
-import { applied } from "@dispatch/runner-protocol/contract";
-import type { Runner, SessionHandle } from "@dispatch/runner-protocol/contract";
-import { displayPath } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  type Runner,
+  type SessionHandle,
+  displayPath,
+} from "@dispatch/runner-protocol/contract";
+
 import {
   readSessionFileBlob,
   withSessionFileBlob,

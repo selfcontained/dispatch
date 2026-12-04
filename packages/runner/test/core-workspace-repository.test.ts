@@ -1,3 +1,10 @@
+import {
+  applied,
+  displayPath,
+  pathFromWire,
+  sessionFromWire,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The core's preparation from a repository, over the real socket with a
  * port that runs real Git against a local bare remote: one cached clone per
@@ -21,12 +28,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  displayPath,
-  pathFromWire,
-  sessionFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { BindingStore } from "../src/local/bindings.js";
 import { WriteFence } from "../src/local/fence.js";
@@ -364,10 +366,12 @@ describe("workspace.prepare from a repository", () => {
     const { root, connection, store, calls, state } = await harness();
     const { bare } = remote(root);
     const events: unknown[] = [];
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("n", bare, { kind: "new", branch: "feature/n" }),
-      { onEvent: (event) => events.push(event) }
+    const binding = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("n", bare, { kind: "new", branch: "feature/n" }),
+        { onEvent: (event) => events.push(event) }
+      )
     );
     const key = repositoryKey(repositoryIdentity(bare)!);
     const clone = join(root, "cache", key, "origin");
@@ -411,16 +415,20 @@ describe("workspace.prepare from a repository", () => {
 
     // A repeat answers from the record without touching the clone.
     calls.length = 0;
-    await connection.call(
-      "workspace.prepare",
-      request("n", bare, { kind: "new", branch: "feature/n" })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("n", bare, { kind: "new", branch: "feature/n" })
+      )
     );
     expect(calls).toEqual([]);
     await expect(
-      connection.call(
-        "workspace.prepare",
-        request("n", bare, { kind: "new", branch: "other" })
-      )
+      connection
+        .call(
+          "workspace.prepare",
+          request("n", bare, { kind: "new", branch: "other" })
+        )
+        .then(applied)
     ).rejects.toMatchObject({
       code: "conflict",
       message: "This launch already owns a different worktree.",
@@ -430,16 +438,20 @@ describe("workspace.prepare from a repository", () => {
   it("shares one clone across spellings and fetches what is new", async () => {
     const { root, connection, calls } = await harness();
     const { bare, work } = remote(root);
-    await connection.call(
-      "workspace.prepare",
-      request("a", bare, { kind: "branch", branch: "topic" })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("a", bare, { kind: "branch", branch: "topic" })
+      )
     );
     commit(work, "later");
     git(work, "tag", "v2");
     git(work, "push", "-q", bare, "main", "v2");
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("b", `file://${bare}/`, { kind: "default" })
+    const binding = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("b", `file://${bare}/`, { kind: "default" })
+      )
     );
     expect(readdirSync(join(root, "cache"))).toHaveLength(1);
     expect(calls.filter((c) => c.startsWith("cache "))).toEqual([
@@ -453,14 +465,18 @@ describe("workspace.prepare from a repository", () => {
   it("checks out an existing branch and a pull request head", async () => {
     const { root, connection, calls } = await harness();
     const { bare, head } = remote(root);
-    const topic = await connection.call(
-      "workspace.prepare",
-      request("t", bare, { kind: "branch", branch: "topic" })
+    const topic = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("t", bare, { kind: "branch", branch: "topic" })
+      )
     );
     expect(topic.worktree).toMatchObject({ branch: "topic", base: "topic" });
-    const pr = await connection.call(
-      "workspace.prepare",
-      request("p", bare, { kind: "pr", branch: "contrib", number: 7 })
+    const pr = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("p", bare, { kind: "pr", branch: "contrib", number: 7 })
+      )
     );
     expect(calls).toContain("pull 7 contrib");
     expect(pr.worktree).toMatchObject({ branch: "contrib" });
@@ -470,9 +486,11 @@ describe("workspace.prepare from a repository", () => {
   it("finishes a recorded preparation on resume", async () => {
     const { root, connection, state } = await harness();
     const { bare } = remote(root);
-    const first = await connection.call(
-      "workspace.prepare",
-      request("r", bare, { kind: "new", branch: "r" })
+    const first = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("r", bare, { kind: "new", branch: "r" })
+      )
     );
     // As if the binding was never written: resume binds the same checkout.
     const receipt = join(state, "r", "workspace-preparation");
@@ -484,32 +502,40 @@ describe("workspace.prepare from a repository", () => {
         worktree: { ...recorded.worktree, complete: false },
       })
     );
-    const resumed = await connection.call("workspace.resume", {
-      session: sessionFromWire("r"),
-    });
+    const resumed = applied(
+      await connection.call("workspace.resume", {
+        session: sessionFromWire("r"),
+      })
+    );
     expect(resumed?.worktree).toEqual(first.worktree);
   });
 
   it("refuses what it cannot prepare", async () => {
     const plain = await harness(false);
     await expect(
-      plain.connection.call(
-        "workspace.prepare",
-        request("u", "https://host/o/r", { kind: "default" })
-      )
+      plain.connection
+        .call(
+          "workspace.prepare",
+          request("u", "https://host/o/r", { kind: "default" })
+        )
+        .then(applied)
     ).rejects.toMatchObject({ code: "unsupported" });
     const { connection, root } = await harness();
     await expect(
-      connection.call(
-        "workspace.prepare",
-        request("i", "not a url", { kind: "default" })
-      )
+      connection
+        .call(
+          "workspace.prepare",
+          request("i", "not a url", { kind: "default" })
+        )
+        .then(applied)
     ).rejects.toMatchObject({ code: "invalid" });
     await expect(
-      connection.call("workspace.prepare", {
-        ...request("c", join(root, "x.git"), { kind: "default" }),
-        copyIgnored: ["a/b"],
-      })
+      connection
+        .call("workspace.prepare", {
+          ...request("c", join(root, "x.git"), { kind: "default" }),
+          copyIgnored: ["a/b"],
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "invalid" });
     expect(existsSync(join(root, "cache"))).toBe(false);
   });
@@ -537,9 +563,11 @@ describe("workspace.prepare at the platform's location", () => {
     } = await harness(true, sessions(root, made));
     const { bare } = remote(root);
     const at = join(root, "sessions", "p", "checkout");
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("p", bare, { kind: "new", branch: "feature/p" })
+    const binding = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("p", bare, { kind: "new", branch: "feature/p" })
+      )
     );
     expect(binding).toMatchObject({
       path: at,
@@ -570,9 +598,11 @@ describe("workspace.prepare at the platform's location", () => {
       sessions(root, made)
     );
     const { bare } = remote(root);
-    await connection.call(
-      "workspace.prepare",
-      request("q", bare, { kind: "branch", branch: "topic" })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("q", bare, { kind: "branch", branch: "topic" })
+      )
     );
     // Back to "Git made it, the receipt only says pending".
     const file = join(state, "q", "workspace-preparation");
@@ -586,9 +616,11 @@ describe("workspace.prepare at the platform's location", () => {
       })
     );
     calls.length = 0;
-    const resumed = await connection.call("workspace.resume", {
-      session: sessionFromWire("q"),
-    });
+    const resumed = applied(
+      await connection.call("workspace.resume", {
+        session: sessionFromWire("q"),
+      })
+    );
     expect(resumed).toMatchObject({ worktree: { path: worktree.path } });
     expect(calls).toContain("made? checkout");
     expect(calls.some((call) => call.startsWith("create"))).toBe(false);
@@ -604,10 +636,12 @@ describe("workspace.prepare at the platform's location", () => {
     });
     const { bare } = remote(root);
     await expect(
-      connection.call(
-        "workspace.prepare",
-        request("m", bare, { kind: "branch", branch: "topic" })
-      )
+      connection
+        .call(
+          "workspace.prepare",
+          request("m", bare, { kind: "branch", branch: "topic" })
+        )
+        .then(applied)
     ).rejects.toMatchObject({ code: "conflict" });
     expect(
       JSON.parse(
@@ -626,12 +660,14 @@ it.each(["worktree", "pending"])(
   async (stage) => {
     const { root, connection, state, store, calls } = await harness();
     const { bare } = remote(root);
-    const made = await connection.call(
-      "workspace.prepare",
-      request("interrupted", bare, {
-        kind: "new",
-        branch: "feature/interrupted",
-      })
+    const made = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("interrupted", bare, {
+          kind: "new",
+          branch: "feature/interrupted",
+        })
+      )
     );
     const file = join(state, "interrupted", "workspace-preparation");
     const receipt = JSON.parse(readFileSync(file, "utf8"));
@@ -676,7 +712,7 @@ it("replays a repository preparation receipt without creating a second checkout"
     kind: "new",
     branch: "feature/replay",
   });
-  const made = await connection.call("workspace.prepare", input);
+  const made = applied(await connection.call("workspace.prepare", input));
   const receiptPath = join(state, "replay", "workspace-preparation");
   const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
   receipt.worktree.complete = false;
@@ -684,9 +720,13 @@ it("replays a repository preparation receipt without creating a second checkout"
   await store.forget("replay");
   calls.length = 0;
   expect(
-    await connection.call("workspace.resume", { session: input.session })
+    applied(
+      await connection.call("workspace.resume", { session: input.session })
+    )
   ).toMatchObject({ path: made.path });
-  expect(await connection.call("workspace.prepare", input)).toMatchObject({
+  expect(
+    applied(await connection.call("workspace.prepare", input))
+  ).toMatchObject({
     path: made.path,
   });
   expect(calls.some((call) => call.startsWith("create"))).toBe(false);
@@ -696,9 +736,11 @@ it("replays a repository preparation receipt without creating a second checkout"
 it("refuses to remove a replacement at an interrupted preparation's path", async () => {
   const { root, connection, state, store } = await harness();
   const { bare } = remote(root);
-  const made = await connection.call(
-    "workspace.prepare",
-    request("replaced", bare, { kind: "new", branch: "feature/replaced" })
+  const made = applied(
+    await connection.call(
+      "workspace.prepare",
+      request("replaced", bare, { kind: "new", branch: "feature/replaced" })
+    )
   );
   await store.forget("replaced");
   const checkout = displayPath(made.path);
@@ -730,12 +772,14 @@ it.each(["bound", "worktree", "pending"])(
     );
     const { bare } = remote(root);
     const session = sessionFromWire("discard-repository");
-    const made = await connection.call(
-      "workspace.prepare",
-      request("discard-repository", bare, {
-        kind: "new",
-        branch: "feature/discard",
-      })
+    const made = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("discard-repository", bare, {
+          kind: "new",
+          branch: "feature/discard",
+        })
+      )
     );
     const file = join(state, "discard-repository", "workspace-preparation");
     const receipt = JSON.parse(readFileSync(file, "utf8"));
@@ -761,12 +805,14 @@ it.each(["bound", "worktree", "pending"])(
     expect(await store.get("discard-repository")).toBeNull();
     expect(existsSync(receipt.source)).toBe(true);
     expect(git(receipt.source, "rev-parse", "feature/discard")).toBe(head);
-    const reused = await connection.call(
-      "workspace.prepare",
-      request("reuse-discarded", bare, {
-        kind: "branch",
-        branch: "feature/discard",
-      })
+    const reused = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("reuse-discarded", bare, {
+          kind: "branch",
+          branch: "feature/discard",
+        })
+      )
     );
     expect(git(displayPath(reused.path), "rev-parse", "HEAD")).toBe(head);
     expect(
@@ -785,18 +831,20 @@ it("local discard leaves folder-backed project checkouts unchanged", async () =>
   const folder = join(root, "user-folder");
   git(root, "clone", "-q", bare, folder);
   const session = sessionFromWire("discard-folder");
-  const made = await connection.call("workspace.prepare", {
-    session,
-    source: { directory: pathFromWire(folder) },
-    worktree: {
-      name: "folder",
-      branch: "feature/folder",
-      base: "main",
-      create: true,
-    },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  const made = applied(
+    await connection.call("workspace.prepare", {
+      session,
+      source: { directory: pathFromWire(folder) },
+      worktree: {
+        name: "folder",
+        branch: "feature/folder",
+        base: "main",
+        create: true,
+      },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
   expect(await connection.call("session.discard", { session })).toEqual({});
   expect(existsSync(displayPath(made.path))).toBe(true);
   expect(existsSync(folder)).toBe(true);

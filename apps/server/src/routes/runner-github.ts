@@ -1,7 +1,11 @@
-import { applied, mutationOutcome } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  mutationOutcome,
+  type Runners,
+} from "@dispatch/runner-protocol/contract";
 import type { FastifyInstance } from "fastify";
 import type { GitHubStatus } from "@dispatch/runner-protocol";
-import type { Runners } from "@dispatch/runner-protocol/contract";
+
 import { placementForRunner } from "../runners/host.js";
 import type { RunnerSnapshots } from "../runners/host.js";
 

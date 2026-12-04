@@ -1,4 +1,12 @@
-import { applied } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  RunnerCallError,
+  pathFromWire,
+  type Runner,
+  type Req,
+  sessionToWire,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { MATRIX_TEXT } from "../target-matrix.js";
 import { FIXTURE_GITHUB } from "./fixtures.js";
 /*
@@ -27,14 +35,7 @@ import {
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  RunnerCallError,
-  pathFromWire,
-  type Runner,
-  type Req,
-  sessionToWire,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { checked } from "../checked.js";
 import { acceptRemoteRunner } from "../reference-client.js";
 import { LaneUnavailable, type Lane } from "../run.js";

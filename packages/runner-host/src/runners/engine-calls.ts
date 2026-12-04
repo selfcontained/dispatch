@@ -1,11 +1,10 @@
 import {
   type CallResult,
-  type OpenResult,
-  operationOutcome,
-  applied,
+  RunnerCallError,
+  type CallOptions,
+  type Req,
 } from "@dispatch/runner-protocol/contract";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import type { CallOptions, Req, Res } from "@dispatch/runner-protocol/contract";
+
 import type { RunnerSettings } from "./settings-namespace.js";
 
 export type EngineCallName =

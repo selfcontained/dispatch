@@ -1,8 +1,11 @@
 import {
   type CallResult,
-  type OpenResult,
-  operationOutcome,
-  applied,
+  RunnerCallError,
+  runnerIdToWire,
+  type Req,
+  type Res,
+  type Runner,
+  type RunnerDescription,
 } from "@dispatch/runner-protocol/contract";
 import { runnerIdentities } from "./identity.js";
 import {
@@ -13,14 +16,7 @@ import type {
   EngineScope,
   EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
-import {
-  RunnerCallError,
-  runnerIdToWire,
-  type Req,
-  type Res,
-  type Runner,
-  type RunnerDescription,
-} from "@dispatch/runner-protocol/contract";
+
 import { RUNNER_WIRE_VERSION } from "@dispatch/runner-protocol";
 import {
   selfCommand,

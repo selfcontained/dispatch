@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
 import {
+  applied,
   RunnerCallError,
   runnerIdFromWire,
   placementOf,
@@ -7,6 +7,8 @@ import {
   type Runner,
   type RunnerDescription,
 } from "@dispatch/runner-protocol/contract";
+import { describe, expect, it, vi } from "vitest";
+
 import {
   createLocalCheckoutRunner,
   createEnrolledCheckoutRunner,
@@ -140,7 +142,9 @@ describe.each(["local", "enrolled"] as const)(
         });
         call.mockRejectedValueOnce(lost);
         const input = requests.find(([name]) => name === op)![1];
-        await expect(runner.call(op, input as never)).rejects.toBe(lost);
+        await expect(
+          runner.call(op, input as never).then(applied)
+        ).rejects.toBe(lost);
         expect(call).toHaveBeenCalledTimes(1);
       }
     );

@@ -2,8 +2,15 @@ import {
   type CallResult,
   operationOutcome,
   mapOperationOutcome,
+  applied,
+  runnerIdFromWire,
+  sessionFromWire,
+  type Event,
+  type Res,
+  type Req,
+  type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { applied } from "@dispatch/runner-protocol/contract";
+
 /*
  * A reference client for the runner protocol that uses only the protocol and
  * client packages. It knows nothing about the product that normally drives a
@@ -15,14 +22,7 @@ import { Readable, Writable } from "node:stream";
 import { createServer, type TLSSocket } from "node:tls";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { operationChannel } from "@dispatch/runner-client/session";
-import {
-  runnerIdFromWire,
-  sessionFromWire,
-  type Event,
-  type Res,
-  type Req,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import { checked } from "./checked.js";
 import { launchRequest, promptSession } from "./session.js";
 

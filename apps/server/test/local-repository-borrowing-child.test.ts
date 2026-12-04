@@ -1,3 +1,4 @@
+import { applied, sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -10,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
 
@@ -52,15 +53,17 @@ it("adopts a repository borrow after the Local child restarts without turning th
     child = sessionFromWire("borrower");
   try {
     await runner.ready();
-    const owned = await runner.session.call("workspace.prepare", {
-      session: owner,
-      source: {
-        repository: origin,
-        checkout: { kind: "new", branch: "feature", base: "main" },
-      },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    const owned = applied(
+      await runner.session.call("workspace.prepare", {
+        session: owner,
+        source: {
+          repository: origin,
+          checkout: { kind: "new", branch: "feature", base: "main" },
+        },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+    );
     const request = {
       session: child,
       source: { session: owner },
@@ -68,7 +71,7 @@ it("adopts a repository borrow after the Local child restarts without turning th
       installDependencies: false,
     };
     expect(
-      await runner.session.call("workspace.prepare", request)
+      applied(await runner.session.call("workspace.prepare", request))
     ).toMatchObject({ path: owned.path, worktree: null });
     const bindings = new BindingStore(state);
     const before = await bindings.get("owner");
@@ -85,7 +88,7 @@ it("adopts a repository borrow after the Local child restarts without turning th
     process.kill(runner.current()!.pid, "SIGKILL");
     await runner.ready(count);
     expect(
-      await runner.session.call("workspace.prepare", request)
+      applied(await runner.session.call("workspace.prepare", request))
     ).toMatchObject({ path: owned.path, worktree: null });
     expect(
       await runner.session.call("workspace.observe", {
@@ -155,21 +158,25 @@ it("adopts a repository borrow after the Local child restarts without turning th
     });
     const releaseOwner = sessionFromWire("release-owner"),
       releaseChild = sessionFromWire("release-child");
-    const releasing = await runner.session.call("workspace.prepare", {
-      session: releaseOwner,
-      source: {
-        repository: origin,
-        checkout: { kind: "new", branch: "release-after-retirement" },
-      },
-      copyIgnored: [],
-      installDependencies: false,
-    });
-    await runner.session.call("workspace.prepare", {
-      session: releaseChild,
-      source: { session: releaseOwner },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    const releasing = applied(
+      await runner.session.call("workspace.prepare", {
+        session: releaseOwner,
+        source: {
+          repository: origin,
+          checkout: { kind: "new", branch: "release-after-retirement" },
+        },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+    );
+    applied(
+      await runner.session.call("workspace.prepare", {
+        session: releaseChild,
+        source: { session: releaseOwner },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+    );
     expect(
       await runner.session.call("workspace.release", {
         session: releaseOwner,

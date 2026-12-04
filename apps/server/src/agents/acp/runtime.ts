@@ -1,4 +1,15 @@
-import { applied } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  pathFromWire,
+  RunnerCallError,
+  sessionFromWire,
+  sessionToWire,
+  type Req,
+  type Res,
+  operations,
+  type SessionCommand,
+  type SessionSetting,
+} from "@dispatch/runner-protocol/contract";
 import { AgentError } from "../errors.js";
 import { classifyStartError, withLaunchFailure } from "../launch-failure.js";
 import { isPromptImageMimeType } from "./prompt-source.js";
@@ -7,24 +18,11 @@ import { sameConversation, type PromptConversation } from "@dispatch/shared";
 import { removeHostState } from "../../files/session-directories.js";
 import type { Duplex } from "node:stream";
 import type { SessionLifecycleOperation } from "@dispatch/runner-protocol";
-import {
-  pathFromWire,
-  RunnerCallError,
-  sessionFromWire,
-  sessionToWire,
-  type Req,
-  type Res,
-  operations,
-} from "@dispatch/runner-protocol/contract";
 
 import { sessionHostChannel } from "../../runners/host.js";
 import { defaultRunnerId, placementForRunner } from "../../runners/host.js";
 
 import type { FastifyBaseLogger } from "fastify";
-import type {
-  SessionCommand,
-  SessionSetting,
-} from "@dispatch/runner-protocol/contract";
 
 import type { AppConfig } from "../../config.js";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";

@@ -1,3 +1,8 @@
+import {
+  applied,
+  pathFromWire,
+  runnerIdFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
@@ -6,10 +11,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchRunner } from "../../../packages/runner-client/src/launcher/index.js";
 import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import {
-  pathFromWire,
-  runnerIdFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { embeddedBuild } from "../src/agents/build-identity.js";
 import { terminalBackendFor } from "../../../packages/runner-host/src/runners/directory.js";
 import { controllerPlacement } from "../../../packages/runner-host/src/runners/placement.js";
@@ -139,11 +141,13 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
 
       await child.fence(true, 3000);
       await expect(
-        runner.open("terminal.open", {
-          target: { path: pathFromWire(workspace) },
-          cols: 80,
-          rows: 24,
-        })
+        runner
+          .open("terminal.open", {
+            target: { path: pathFromWire(workspace) },
+            cols: 80,
+            rows: 24,
+          })
+          .then(applied)
       ).rejects.toMatchObject({ code: "fenced" });
       first.terminal.terminal.write("printf '\\nFENCE_%s\\n' ALIVE\n");
       await expect.poll(first.output).toContain("FENCE_ALIVE");

@@ -2,6 +2,27 @@ import {
   operationOutcome,
   type CallResult,
   type OpenResult,
+  operations,
+  retainsRequestId,
+  empty,
+  runnerError,
+  RunnerCallError,
+  json,
+  boolean,
+  integer,
+  literal,
+  object,
+  optional,
+  string,
+  union,
+  type CallName,
+  type ErrorCode,
+  type Infer,
+  type OpenName,
+  type OperationSpec,
+  type Req,
+  type Res,
+  type RunnerError,
 } from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 export { CommandOutput } from "./command-output.js";
@@ -49,30 +70,7 @@ import { CommandOutput } from "./command-output.js";
 import { connect } from "node:net";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import {
-  operations,
-  retainsRequestId,
-  empty,
-  runnerError,
-  RunnerCallError,
-  json,
-  boolean,
-  integer,
-  literal,
-  object,
-  optional,
-  string,
-  union,
-  type CallName,
-  type ErrorCode,
-  type Infer,
-  type OpenName,
-  type OpName,
-  type OperationSpec,
-  type Req,
-  type Res,
-  type RunnerError,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   parseUpdateStatus,
   type UpdateStatusFrame,

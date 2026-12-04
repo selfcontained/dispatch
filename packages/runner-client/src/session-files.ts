@@ -2,13 +2,7 @@ import {
   type CallResult,
   operationOutcome,
   applied,
-} from "@dispatch/runner-protocol/contract";
-import { randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
-import { posix, basename } from "node:path";
-import {
   RunnerCallError,
-  pathFromWire,
   sessionToWire,
   type Runner,
   type Req,
@@ -16,6 +10,9 @@ import {
   type CallName,
   type CallOptions,
 } from "@dispatch/runner-protocol/contract";
+import { randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
+import { posix, basename } from "node:path";
 
 /** The bytes of a session file, as a runner transport sends them. */
 export type SessionFileSource = {
@@ -229,8 +226,9 @@ export function localSessionFiles({
         }),
       ]);
       if (answer.status === "rejected") throw answer.reason;
+      const result = applied(answer.value);
       if (sent.status === "rejected") throw sent.reason;
-      return applied(answer.value);
+      return result;
     },
     async download(input, signal) {
       const child = connected();

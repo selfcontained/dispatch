@@ -1,9 +1,23 @@
 import {
   type CallResult,
   type OpenResult,
-  operationOutcome,
-  applied,
   mapOperationOutcome,
+  operations,
+  retainsRequestId,
+  RunnerCallError,
+  type CallName,
+  type CallOptions,
+  type CallerChannel,
+  type Connection,
+  type ConnectionState,
+  type OpenName,
+  type OperationSpec,
+  type Req,
+  type Res,
+  type Runner,
+  type RunnerDescription,
+  type RunnerError,
+  type Schema,
 } from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 /*
@@ -22,24 +36,7 @@ import { randomUUID } from "node:crypto";
  *   most one connection.
  */
 import type { Duplex } from "node:stream";
-import {
-  operations,
-  retainsRequestId,
-  RunnerCallError,
-  type CallName,
-  type CallOptions,
-  type CallerChannel,
-  type Connection,
-  type ConnectionState,
-  type OpenName,
-  type OperationSpec,
-  type Req,
-  type Res,
-  type Runner,
-  type RunnerDescription,
-  type RunnerError,
-  type Schema,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   jsonLines,
   LocalSocketConnection,

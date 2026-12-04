@@ -1,14 +1,6 @@
 import {
   type CallResult,
   type OpenResult,
-  operationOutcome,
-  applied,
-} from "@dispatch/runner-protocol/contract";
-import {
-  isCheckoutObservation,
-  projectRepositoryUrl,
-} from "@dispatch/runner-protocol";
-import {
   RunnerCallError,
   sessionFromWire,
   pathFromWire,
@@ -18,10 +10,13 @@ import {
   type CallOptions,
   type OpenName,
   type Req,
-  type Res,
   type RunnerDescription,
-  type CallerChannel,
 } from "@dispatch/runner-protocol/contract";
+import {
+  isCheckoutObservation,
+  projectRepositoryUrl,
+} from "@dispatch/runner-protocol";
+
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { withSessionFiles, type SessionFileSource } from "./session-files.js";

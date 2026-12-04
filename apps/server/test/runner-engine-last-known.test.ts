@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { localRunnerSettings } from "../../../packages/runner-host/src/runners/settings-namespace.js";
 import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
@@ -231,15 +232,19 @@ describe("a runner's engines across its update", () => {
       expect(lost.service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
     );
     await expect(
-      lost.service.call(scope.runnerId, "engine.update.release", {
-        operationId: "fixture",
-      })
+      lost.service
+        .call(scope.runnerId, "engine.update.release", {
+          operationId: "fixture",
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "unknown_outcome" });
     const absent = world();
     await expect(
-      absent.service.call(scope.runnerId, "engine.update.release", {
-        operationId: "fixture",
-      })
+      absent.service
+        .call(scope.runnerId, "engine.update.release", {
+          operationId: "fixture",
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "unavailable" });
   });
 });

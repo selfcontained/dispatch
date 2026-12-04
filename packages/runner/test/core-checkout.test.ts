@@ -1,3 +1,11 @@
+import {
+  applied,
+  pathFromWire,
+  displayPath,
+  RunnerCallError,
+  sessionFromWire,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The core's checkout reads: a session's target resolves only through the
  * runner's own binding, the workload gets a directory and the request
@@ -8,13 +16,7 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  pathFromWire,
-  displayPath,
-  RunnerCallError,
-  sessionFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { BindingStore } from "../src/local/bindings.js";
 import { WriteFence } from "../src/local/fence.js";
@@ -102,10 +104,12 @@ describe("core checkout commands", () => {
   it("runs a command in the selected checkout, on the request's terms", async () => {
     const { connection, calls } = await harness(() => result);
     for (const checkout of ["current", "launch", "moved"] as const)
-      await connection.call("checkout.exec", {
-        target: target("moved", checkout),
-        ...exec,
-      });
+      applied(
+        await connection.call("checkout.exec", {
+          target: target("moved", checkout),
+          ...exec,
+        })
+      );
     expect(calls.map(({ input }) => input)).toEqual([
       { directory: "/moved", selector: "current", request: exec },
       { directory: "/launch", selector: "launch", request: exec },
@@ -120,7 +124,9 @@ describe("core checkout commands", () => {
     await fence.freeze();
     cleanups.push(() => fence.thaw());
     await expect(
-      connection.call("checkout.exec", { target: target("plain"), ...exec })
+      connection
+        .call("checkout.exec", { target: target("plain"), ...exec })
+        .then(applied)
     ).rejects.toMatchObject({ code: "fenced" });
     // Reads stay served.
     await connection.call("checkout.list", {
@@ -136,7 +142,9 @@ describe("core checkout commands", () => {
         throw new RunnerCallError({ code, message: code });
       });
       await expect(
-        connection.call("checkout.exec", { target: target("plain"), ...exec })
+        connection
+          .call("checkout.exec", { target: target("plain"), ...exec })
+          .then(applied)
       ).rejects.toMatchObject({ code, message: code });
     }
   });
@@ -316,7 +324,9 @@ describe("core checkout writes", () => {
   it("writes in the bound session's current checkout, never at a requested path", async () => {
     const { connection, calls } = await harness(() => ({ digest: "d" }));
     await expect(
-      connection.call("checkout.write", { target: target("moved"), ...write })
+      connection
+        .call("checkout.write", { target: target("moved"), ...write })
+        .then(applied)
     ).resolves.toEqual({ digest: "d" });
     expect(calls).toEqual([
       { op: "checkout.write", input: { directory: "/moved", request: write } },
@@ -326,10 +336,14 @@ describe("core checkout writes", () => {
       { repository: "https://example.com/o/r" },
     ])
       await expect(
-        connection.call("checkout.write", { target: other, ...write })
+        connection
+          .call("checkout.write", { target: other, ...write })
+          .then(applied)
       ).rejects.toMatchObject({ code: "unsupported" });
     await expect(
-      connection.call("checkout.write", { target: target("unknown"), ...write })
+      connection
+        .call("checkout.write", { target: target("unknown"), ...write })
+        .then(applied)
     ).rejects.toMatchObject({ code: "not_found" });
     expect(calls).toHaveLength(1);
   });
@@ -338,7 +352,9 @@ describe("core checkout writes", () => {
     const { connection, calls, fence } = await harness(() => ({ digest: "d" }));
     await fence.freeze();
     await expect(
-      connection.call("checkout.write", { target: target("plain"), ...write })
+      connection
+        .call("checkout.write", { target: target("plain"), ...write })
+        .then(applied)
     ).rejects.toMatchObject({ code: "fenced" });
     expect(calls).toEqual([]);
   });

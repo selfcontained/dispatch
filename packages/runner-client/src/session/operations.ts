@@ -1,12 +1,13 @@
-import { type CallResult, applied } from "@dispatch/runner-protocol/contract";
-import type { Duplex } from "node:stream";
 import {
+  type CallResult,
+  applied,
   RunnerCallError,
   sessionFromWire,
   type Req,
-  type Res,
   type OpenName,
 } from "@dispatch/runner-protocol/contract";
+import type { Duplex } from "node:stream";
+
 import type { LocalRunnerSession, SessionCallOptions } from "./local-runner.js";
 import {
   encodeHostFrame,

@@ -1,5 +1,12 @@
-import { applied, mutationOutcome } from "@dispatch/runner-protocol/contract";
-import { type CallResult } from "@dispatch/runner-protocol/contract";
+import {
+  applied,
+  mutationOutcome,
+  type CallResult,
+  RunnerCallError,
+  type Req,
+  type Res,
+} from "@dispatch/runner-protocol/contract";
+
 import { clearEngineVersionCache } from "@dispatch/runner-protocol/engine-version-cache";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -8,11 +15,7 @@ import {
   namespaced,
   type RunnerSettings,
 } from "../runners/host.js";
-import {
-  RunnerCallError,
-  type Req,
-  type Res,
-} from "@dispatch/runner-protocol/contract";
+
 import type { AcpEngineId } from "@dispatch/runner-protocol/host";
 import type { EngineHostCallName } from "@dispatch/runner-protocol/engine-management";
 import { compareVersions } from "@dispatch/runner-protocol/engine-options";

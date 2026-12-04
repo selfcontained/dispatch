@@ -1,12 +1,13 @@
-import { applied } from "@dispatch/runner-protocol/contract";
-import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
-import { checkoutRunners } from "../runners/host.js";
 import {
+  applied,
   displayPath,
   pathFromWire,
   sessionFromWire,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
+import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
+import { checkoutRunners } from "../runners/host.js";
+
 import type { FastifyBaseLogger } from "fastify";
 
 import {

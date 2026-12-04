@@ -1,13 +1,8 @@
 import {
   type CallResult,
-  type OpenResult,
-  operationOutcome,
-  applied,
   mutationOutcome,
   mapOperationOutcome,
-} from "@dispatch/runner-protocol/contract";
-import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
-import {
+  SESSION_EVENTS_VERSION,
   RunnerCallError,
   sessionFromWire,
   type CallName,
@@ -17,6 +12,7 @@ import {
   type Runner,
   type RunnerDescription,
 } from "@dispatch/runner-protocol/contract";
+
 import {
   operationChannel,
   launchLocalSession,

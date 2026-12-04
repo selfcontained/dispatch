@@ -1,5 +1,5 @@
-import { applied } from "@dispatch/runner-protocol/contract";
 import {
+  applied,
   displayPath,
   pathFromWire,
   RunnerCallError,
@@ -9,7 +9,10 @@ import {
   type Req,
   type Res,
   type Placement,
+  type SessionSetting,
+  type SessionCommand,
 } from "@dispatch/runner-protocol/contract";
+
 import {
   checkoutRunners,
   runnerDirectory,
@@ -129,8 +132,7 @@ import {
   runnerWorktree,
 } from "./workspace-launch.js";
 import { createAgentMcpToken, createJobMcpToken } from "../auth.js";
-import type { SessionSetting } from "@dispatch/runner-protocol/contract";
-import type { SessionCommand } from "@dispatch/runner-protocol/contract";
+
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import { recordEngineModels, recordEngineEffort } from "./engine-models.js";
 import { syncTurnUsage } from "./usage-recorder.js";

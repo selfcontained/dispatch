@@ -1,3 +1,8 @@
+import {
+  applied,
+  RunnerCallError,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import {
   mkdir,
@@ -10,10 +15,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  RunnerCallError,
-  sessionFromWire,
-} from "@dispatch/runner-protocol/contract";
+
 import { createLocalCheckoutRunner } from "../../../packages/runner-host/src/runners/local.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -136,12 +138,14 @@ describe("checkout.write through the local adapter", () => {
       testCheckoutRunners(agent).child!()
     );
     await expect(
-      runner.call("checkout.write", {
-        target: { session: sessionFromWire("agent"), checkout: "current" },
-        path: file,
-        data: "local",
-        expectedDigest: null,
-      })
+      runner
+        .call("checkout.write", {
+          target: { session: sessionFromWire("agent"), checkout: "current" },
+          path: file,
+          data: "local",
+          expectedDigest: null,
+        })
+        .then(applied)
     ).resolves.toEqual({ digest: textDigest("local") });
     expect(await readFile(path.join(root, file), "utf8")).toBe("local");
   });

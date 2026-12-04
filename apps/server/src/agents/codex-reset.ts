@@ -1,8 +1,5 @@
-import { applied } from "@dispatch/runner-protocol/contract";
-import {
-  mutationOutcome,
-  type CallResult,
-} from "@dispatch/runner-protocol/contract";
+import { applied, type CallResult } from "@dispatch/runner-protocol/contract";
+
 import { randomUUID } from "node:crypto";
 import type { ProviderPlansResponse } from "@dispatch/shared";
 import {
@@ -167,12 +164,9 @@ export function createRunnerUsage(calls: {
     providerPlans,
     consume: async (requestId) => {
       const request = { engine: "codex", account: "", requestId };
-      const result = applied(
-        await mutationOutcome(
-          calls.call("engine.quota.reset", request),
-          (signal) => calls.call("engine.quota.reset", request, { signal })
-        )
-      );
+      // Preserve the coordinator's existing uncertain-spend receipt; it never
+      // submits a possibly consumed credit again automatically.
+      const result = applied(await calls.call("engine.quota.reset", request));
       if (result.error)
         throw new CodexResetError(
           result.error.reason as ConstructorParameters<

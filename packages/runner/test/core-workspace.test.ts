@@ -1,3 +1,9 @@
+import {
+  applied,
+  pathFromWire,
+  sessionFromWire,
+  type Req,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The core's preparation from a directory, over the real socket with a
  * platform port that runs real Git on temp repositories: the steps and
@@ -20,11 +26,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  pathFromWire,
-  sessionFromWire,
-  type Req,
-} from "@dispatch/runner-protocol/contract";
+
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { BindingStore } from "../src/local/bindings.js";
 import { WriteFence } from "../src/local/fence.js";
@@ -242,14 +244,16 @@ describe("workspace.release", () => {
     async (gone) => {
       const { root, state, connection, calls, store } = await harness();
       const repo = repository(root);
-      const prepared = await connection.call(
-        "workspace.prepare",
-        request("owner", repo, {
-          name: "feature",
-          branch: "feature",
-          base: "main",
-          create: true,
-        })
+      const prepared = applied(
+        await connection.call(
+          "workspace.prepare",
+          request("owner", repo, {
+            name: "feature",
+            branch: "feature",
+            base: "main",
+            create: true,
+          })
+        )
       );
       const tree = String(prepared.worktree!.path);
       if (gone) rmSync(tree, { recursive: true });
@@ -279,14 +283,16 @@ describe("workspace.release", () => {
     const repo = repository(root);
     const folder = join(root, "folder");
     mkdirSync(folder);
-    const owner = await connection.call(
-      "workspace.prepare",
-      request("owner", repo, {
-        name: "feature",
-        branch: "feature",
-        base: "main",
-        create: true,
-      })
+    const owner = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("owner", repo, {
+          name: "feature",
+          branch: "feature",
+          base: "main",
+          create: true,
+        })
+      )
     );
     const tree = String(owner.worktree!.path);
     await store.import([
@@ -297,8 +303,12 @@ describe("workspace.release", () => {
         worktree: { path: repo, branch: "main", base: "main" },
       },
     ]);
-    await connection.call("workspace.prepare", request("folder", folder));
-    await connection.call("workspace.prepare", request("borrower", tree));
+    applied(
+      await connection.call("workspace.prepare", request("folder", folder))
+    );
+    applied(
+      await connection.call("workspace.prepare", request("borrower", tree))
+    );
     for (const session of ["primary", "folder", "borrower"]) {
       expect(
         await connection.call("workspace.release", release(session))
@@ -315,12 +325,10 @@ describe("workspace.prepare from a directory", () => {
     const folder = join(root, "folder");
     mkdirSync(folder);
     const events: unknown[] = [];
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("f", folder),
-      {
+    const binding = applied(
+      await connection.call("workspace.prepare", request("f", folder), {
         onEvent: (event) => events.push(event),
-      }
+      })
     );
     expect(binding).toMatchObject({
       path: folder,
@@ -339,15 +347,17 @@ describe("workspace.prepare from a directory", () => {
     const { root, connection, store, calls, state } = await harness();
     const checkout = repository(root);
     const events: unknown[] = [];
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("w", checkout, {
-        name: "W",
-        branch: "feature/w",
-        create: true,
-        location: { nested: "nest/here" },
-      }),
-      { onEvent: (event) => events.push(event) }
+    const binding = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("w", checkout, {
+          name: "W",
+          branch: "feature/w",
+          create: true,
+          location: { nested: "nest/here" },
+        }),
+        { onEvent: (event) => events.push(event) }
+      )
     );
     const made = join(checkout, "nest", "here", "feature-w");
     expect(binding).toMatchObject({
@@ -385,21 +395,25 @@ describe("workspace.prepare from a directory", () => {
 
     // A repeat answers from the record; a different request is a conflict.
     calls.length = 0;
-    await connection.call(
-      "workspace.prepare",
-      request("w", checkout, {
-        name: "W",
-        branch: "feature/w",
-        create: true,
-        location: { nested: "nest/here" },
-      })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("w", checkout, {
+          name: "W",
+          branch: "feature/w",
+          create: true,
+          location: { nested: "nest/here" },
+        })
+      )
     );
     expect(calls).toEqual([]);
     await expect(
-      connection.call(
-        "workspace.prepare",
-        request("w", checkout, { name: "W", branch: "other", create: true })
-      )
+      connection
+        .call(
+          "workspace.prepare",
+          request("w", checkout, { name: "W", branch: "other", create: true })
+        )
+        .then(applied)
     ).rejects.toMatchObject({
       code: "conflict",
       details: { status: 409 },
@@ -411,14 +425,16 @@ describe("workspace.prepare from a directory", () => {
     const { root, connection, calls } = await harness();
     const checkout = repository(root);
     git(checkout, "branch", "topic");
-    const binding = await connection.call(
-      "workspace.prepare",
-      request("t", checkout, {
-        name: "T",
-        branch: "",
-        base: "topic",
-        create: false,
-      })
+    const binding = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("t", checkout, {
+          name: "T",
+          branch: "",
+          base: "topic",
+          create: false,
+        })
+      )
     );
     expect(calls[0]).toBe("plan topic topic false");
     expect(binding.worktree).toMatchObject({ branch: "topic", base: "topic" });
@@ -429,10 +445,12 @@ describe("workspace.prepare from a directory", () => {
     const checkout = repository(root);
     mkdirSync(join(root, "repo-taken"));
     await expect(
-      connection.call(
-        "workspace.prepare",
-        request("x", checkout, { name: "X", branch: "taken", create: true })
-      )
+      connection
+        .call(
+          "workspace.prepare",
+          request("x", checkout, { name: "X", branch: "taken", create: true })
+        )
+        .then(applied)
     ).rejects.toMatchObject({ message: expect.stringContaining("exists") });
     const receipt = JSON.parse(
       readFileSync(join(state, "x", "workspace-preparation"), "utf8")
@@ -447,9 +465,11 @@ describe("workspace.prepare from a directory", () => {
     await store.import([
       { session: "r", path: checkout, currentPath: null, worktree: null },
     ]);
-    await connection.call(
-      "workspace.prepare",
-      request("r", checkout, { name: "R", branch: "r", create: true })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("r", checkout, { name: "R", branch: "r", create: true })
+      )
     );
     expect(await store.get("r")).toMatchObject({
       checkout: { ownership: "owned", branch: "r" },
@@ -467,30 +487,38 @@ describe("workspace.prepare from a directory", () => {
     const checkout = repository(root);
     for (const nested of ["", "../out", "/abs", "a/../../b"])
       await expect(
-        connection.call(
-          "workspace.prepare",
-          request("n", checkout, {
-            name: "N",
-            branch: "n",
-            create: true,
-            location: { nested },
-          })
-        )
+        connection
+          .call(
+            "workspace.prepare",
+            request("n", checkout, {
+              name: "N",
+              branch: "n",
+              create: true,
+              location: { nested },
+            })
+          )
+          .then(applied)
       ).rejects.toMatchObject({ code: "invalid" });
     await expect(
-      connection.call("workspace.prepare", {
-        ...request("c", checkout),
-        copyIgnored: ["a/b"],
-      })
+      connection
+        .call("workspace.prepare", {
+          ...request("c", checkout),
+          copyIgnored: ["a/b"],
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "invalid" });
     await expect(
-      connection.call("workspace.prepare", {
-        ...request("s", checkout),
-        source: { scratch: true },
-      })
+      connection
+        .call("workspace.prepare", {
+          ...request("s", checkout),
+          source: { scratch: true },
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "unsupported" });
     await expect(
-      connection.call("workspace.prepare", request("..", checkout))
+      connection
+        .call("workspace.prepare", request("..", checkout))
+        .then(applied)
     ).rejects.toMatchObject({ code: "invalid" });
   });
 
@@ -498,17 +526,21 @@ describe("workspace.prepare from a directory", () => {
     const { root, connection, fence } = await harness();
     const checkout = repository(root);
     expect(
-      await connection.call("workspace.resume", {
-        session: sessionFromWire("none"),
-      })
+      applied(
+        await connection.call("workspace.resume", {
+          session: sessionFromWire("none"),
+        })
+      )
     ).toBeNull();
     await fence.freeze();
     cleanups.push(() => fence.thaw());
     await expect(
-      connection.call("workspace.prepare", request("z", checkout))
+      connection.call("workspace.prepare", request("z", checkout)).then(applied)
     ).rejects.toMatchObject({ code: "fenced" });
     await expect(
-      connection.call("workspace.resume", { session: sessionFromWire("z") })
+      connection
+        .call("workspace.resume", { session: sessionFromWire("z") })
+        .then(applied)
     ).rejects.toMatchObject({ code: "fenced" });
   });
 });
@@ -520,7 +552,9 @@ describe("workspace.prepare from another session", () => {
     const elsewhere = join(root, "elsewhere");
     mkdirSync(elsewhere);
     const current = repository(elsewhere);
-    await connection.call("workspace.prepare", request("parent", checkout));
+    applied(
+      await connection.call("workspace.prepare", request("parent", checkout))
+    );
     await store.select("parent", current);
     const source = { session: sessionFromWire("parent") };
     const borrower = { ...request("borrower", checkout), source };
@@ -533,11 +567,15 @@ describe("workspace.prepare from another session", () => {
       }),
       source,
     };
-    expect(await connection.call("workspace.prepare", borrower)).toMatchObject({
+    expect(
+      applied(await connection.call("workspace.prepare", borrower))
+    ).toMatchObject({
       path: current,
       worktree: null,
     });
-    const prepared = await connection.call("workspace.prepare", independent);
+    const prepared = applied(
+      await connection.call("workspace.prepare", independent)
+    );
     expect(prepared.worktree).toMatchObject({ branch: "independent" });
     expect(git(current, "branch", "--list", "independent")).toBe(
       "+ independent"
@@ -545,12 +583,14 @@ describe("workspace.prepare from another session", () => {
     expect(git(checkout, "branch", "--list", "independent")).toBe("");
 
     await store.select("parent", null);
-    expect(await connection.call("workspace.prepare", borrower)).toMatchObject({
+    expect(
+      applied(await connection.call("workspace.prepare", borrower))
+    ).toMatchObject({
       path: current,
     });
-    expect(await connection.call("workspace.prepare", independent)).toEqual(
-      prepared
-    );
+    expect(
+      applied(await connection.call("workspace.prepare", independent))
+    ).toEqual(prepared);
   });
 });
 
@@ -563,9 +603,11 @@ describe("workspace.select", () => {
   it("records the folder a session moved into, never as its own, and moves back", async () => {
     const { root, connection, store } = await harness();
     const checkout = repository(root);
-    await connection.call(
-      "workspace.prepare",
-      request("s", checkout, { name: "S", branch: "agent/s", create: true })
+    applied(
+      await connection.call(
+        "workspace.prepare",
+        request("s", checkout, { name: "S", branch: "agent/s", create: true })
+      )
     );
     const launched = await store.get("s");
     const otherParent = join(root, "other-parent");
@@ -603,7 +645,7 @@ describe("workspace.select", () => {
     const { root, connection, store } = await harness();
     const folder = join(root, "folder");
     mkdirSync(folder);
-    await connection.call("workspace.prepare", request("p", folder));
+    applied(await connection.call("workspace.prepare", request("p", folder)));
     const plain = join(root, "plain");
     mkdirSync(plain);
     expect(
@@ -643,7 +685,7 @@ describe("workspace.select", () => {
     const { root, connection, store, fence } = await harness();
     const folder = join(root, "folder");
     mkdirSync(folder);
-    await connection.call("workspace.prepare", request("f", folder));
+    applied(await connection.call("workspace.prepare", request("f", folder)));
     await fence.freeze();
     await expect(
       connection.call("workspace.select", select("f", root))
@@ -660,21 +702,27 @@ describe("workspace.observe", () => {
     const repo = repository(root);
     const folder = join(root, "folder");
     mkdirSync(folder);
-    const owner = await connection.call(
-      "workspace.prepare",
-      request("owner", repo, {
-        name: "feature",
-        branch: "feature",
-        base: "main",
-        create: true,
-      })
+    const owner = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("owner", repo, {
+          name: "feature",
+          branch: "feature",
+          base: "main",
+          create: true,
+        })
+      )
     );
     const tree = String(owner.worktree!.path);
-    await connection.call("workspace.prepare", request("folder", folder));
-    await connection.call("workspace.prepare", {
-      ...request("borrower", folder),
-      source: { session: sessionFromWire("owner") },
-    });
+    applied(
+      await connection.call("workspace.prepare", request("folder", folder))
+    );
+    applied(
+      await connection.call("workspace.prepare", {
+        ...request("borrower", folder),
+        source: { session: sessionFromWire("owner") },
+      })
+    );
     calls.length = 0;
     expect(
       await connection.call("workspace.observe", observe("owner"))
@@ -737,14 +785,16 @@ describe("workspace.observe with policy ownership", () => {
   it("answers ownership and reads no checkout state; without it, the state is read", async () => {
     const { root, connection, calls } = await harness();
     const repo = repository(root);
-    const owner = await connection.call(
-      "workspace.prepare",
-      request("owner", repo, {
-        name: "feature",
-        branch: "feature",
-        base: "main",
-        create: true,
-      })
+    const owner = applied(
+      await connection.call(
+        "workspace.prepare",
+        request("owner", repo, {
+          name: "feature",
+          branch: "feature",
+          base: "main",
+          create: true,
+        })
+      )
     );
     const tree = String(owner.worktree!.path);
     calls.length = 0;
@@ -821,7 +871,7 @@ describe("inline session files", () => {
   it("round trips inline bytes and preserves the previous file on invalid metadata", async () => {
     const { connection, repo } = await files();
     const request = input("hello ✓");
-    const { path } = await connection.call("files.put", request);
+    const { path } = applied(await connection.call("files.put", request));
     expect(readFileSync(String(path), "utf8")).toBe("hello ✓");
     const result = await connection.call("files.get", {
       session: request.session,
@@ -838,9 +888,9 @@ describe("inline session files", () => {
       { ...input("other"), digest: request.digest },
       { ...request, name: "../escape" },
     ])
-      await expect(connection.call("files.put", invalid)).rejects.toMatchObject(
-        { code: "invalid" }
-      );
+      await expect(
+        connection.call("files.put", invalid).then(applied)
+      ).rejects.toMatchObject({ code: "invalid" });
     expect(readFileSync(String(path), "utf8")).toBe("hello ✓");
     expect(existsSync(join(repo, "escape"))).toBe(false);
     writeFileSync(join(repo, "relative.txt"), "selected checkout");
@@ -857,10 +907,12 @@ describe("inline session files", () => {
   it("rejects unbound sessions and nonregular download sources", async () => {
     const { connection, repo } = await files();
     await expect(
-      connection.call("files.put", {
-        ...input("secret"),
-        session: sessionFromWire("missing"),
-      })
+      connection
+        .call("files.put", {
+          ...input("secret"),
+          session: sessionFromWire("missing"),
+        })
+        .then(applied)
     ).rejects.toMatchObject({ code: "not_found" });
     await expect(
       connection.call("files.get", {
@@ -880,21 +932,23 @@ describe("inline session files", () => {
 it("preserves borrowed Local bindings across restart imports and an ordered parent/child release", async () => {
   const { root, state, store, connection, calls } = await harness();
   const repo = repository(root);
-  const prepared = await connection.call(
-    "workspace.prepare",
-    request("owner", repo, {
-      name: "owned",
-      branch: "owned",
-      base: "main",
-      create: true,
-    })
+  const prepared = applied(
+    await connection.call(
+      "workspace.prepare",
+      request("owner", repo, {
+        name: "owned",
+        branch: "owned",
+        base: "main",
+        create: true,
+      })
+    )
   );
   const tree = String(prepared.path);
   const borrow = {
     ...request("child", tree),
     source: { session: sessionFromWire("owner") },
   };
-  await connection.call("workspace.prepare", borrow);
+  applied(await connection.call("workspace.prepare", borrow));
   expect(await store.get("child")).toMatchObject({
     source: "prepare",
     borrowedFrom: "owner",
@@ -975,21 +1029,25 @@ it("preserves borrowed Local bindings across restart imports and an ordered pare
 it("keeps a checkout while borrowers hold it, including after the intermediate borrower retires", async () => {
   const { root, connection, store } = await harness();
   const repo = repository(root);
-  const prepared = await connection.call(
-    "workspace.prepare",
-    request("owner", repo, {
-      name: "borrowed",
-      branch: "borrowed",
-      base: "main",
-      create: true,
-    })
+  const prepared = applied(
+    await connection.call(
+      "workspace.prepare",
+      request("owner", repo, {
+        name: "borrowed",
+        branch: "borrowed",
+        base: "main",
+        create: true,
+      })
+    )
   );
   const tree = String(prepared.path);
   const borrow = async (session: string, parent: string) =>
-    connection.call("workspace.prepare", {
-      ...request(session, tree),
-      source: { session: sessionFromWire(parent) },
-    });
+    connection
+      .call("workspace.prepare", {
+        ...request(session, tree),
+        source: { session: sessionFromWire(parent) },
+      })
+      .then(applied);
   await borrow("child", "owner");
   await borrow("grandchild", "child");
   expect(await store.borrowers("owner")).toEqual(["child", "grandchild"]);
@@ -1023,14 +1081,16 @@ it("keeps a checkout while borrowers hold it, including after the intermediate b
 it("holds an owned checkout for another session's moved workspace without claiming the moved folder", async () => {
   const { root, connection, store } = await harness();
   const repo = repository(root);
-  const prepared = await connection.call(
-    "workspace.prepare",
-    request("owner", repo, {
-      name: "moved-hold",
-      branch: "moved-hold",
-      base: "main",
-      create: true,
-    })
+  const prepared = applied(
+    await connection.call(
+      "workspace.prepare",
+      request("owner", repo, {
+        name: "moved-hold",
+        branch: "moved-hold",
+        base: "main",
+        create: true,
+      })
+    )
   );
   const tree = String(prepared.path),
     alias = join(root, "checkout-alias");
@@ -1068,7 +1128,7 @@ it("records a master default before preparation and reuses it on replay", async 
     branch: "feature/master",
     create: true,
   });
-  const prepared = await connection.call("workspace.prepare", input);
+  const prepared = applied(await connection.call("workspace.prepare", input));
   expect(prepared.worktree).toMatchObject({
     branch: "feature/master",
     base: "master",
@@ -1079,6 +1139,6 @@ it("records a master default before preparation and reuses it on replay", async 
   expect(receipt.resolvedBase).toBe("master");
   expect(receipt.request).not.toHaveProperty("base");
   git(checkout, "branch", "main");
-  const replay = await connection.call("workspace.prepare", input);
+  const replay = applied(await connection.call("workspace.prepare", input));
   expect(replay.worktree).toEqual(prepared.worktree);
 });

@@ -1,15 +1,5 @@
-import { applied } from "@dispatch/runner-protocol/contract";
-import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
-import { targetMatrix } from "./target-matrix.js";
-import { createHash } from "node:crypto";
-/*
- * One scenario set for every implementation of the contract. A scenario talks
- * to a `Runner` only; the lane supplies the runner and a session whose
- * checkout it can seed. Every operation has at least one scenario. An
- * operation whose scenarios have not been written yet has a `pending`
- * scenario that fails, so it is a named red baseline entry, never a skip.
- */
 import {
+  applied,
   RunnerCallError,
   displayPath,
   operationNames,
@@ -21,6 +11,17 @@ import {
   type Runner,
   type SessionHandle,
 } from "@dispatch/runner-protocol/contract";
+import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
+import { targetMatrix } from "./target-matrix.js";
+import { createHash } from "node:crypto";
+/*
+ * One scenario set for every implementation of the contract. A scenario talks
+ * to a `Runner` only; the lane supplies the runner and a session whose
+ * checkout it can seed. Every operation has at least one scenario. An
+ * operation whose scenarios have not been written yet has a `pending`
+ * scenario that fails, so it is a named red baseline entry, never a skip.
+ */
+
 import {
   CONFORMANCE_OWNER,
   launchRequest,

@@ -1,12 +1,14 @@
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
+  applied,
   displayPath,
   pathFromWire,
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
+import { checkoutWorkload } from "./helpers/checkout-workload.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+
 import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { runnerDirectory } from "../../../packages/runner-host/src/runners/directory.js";
@@ -85,9 +87,11 @@ it.each(names.flatMap((name) => [[name, "child"]] as const))(
 it("keeps imported roots through receiptless resume and child recycle", async () => {
   for (const row of fixture.rows) {
     expect(
-      await child.session.call("workspace.resume", {
-        session: sessionFromWire(row.id),
-      })
+      applied(
+        await child.session.call("workspace.resume", {
+          session: sessionFromWire(row.id),
+        })
+      )
     ).toBeNull();
     expect(
       displayPath(
@@ -120,24 +124,28 @@ it("keeps imported roots through receiptless resume and child recycle", async ()
 });
 it("keeps a prepared worktree's root when its receipt resumes after a workspace move", async () => {
   const session = sessionFromWire("agt_prepared");
-  const prepared = await child.session.call("workspace.prepare", {
-    session,
-    source: { directory: pathFromWire(fixture.repo) },
-    worktree: {
-      name: "owned-resume",
-      branch: "owned-resume",
-      base: "main",
-      create: true,
-    },
-    copyIgnored: [],
-    installDependencies: false,
-  });
+  const prepared = applied(
+    await child.session.call("workspace.prepare", {
+      session,
+      source: { directory: pathFromWire(fixture.repo) },
+      worktree: {
+        name: "owned-resume",
+        branch: "owned-resume",
+        base: "main",
+        create: true,
+      },
+      copyIgnored: [],
+      installDependencies: false,
+    })
+  );
   const mainRoot = displayPath(prepared.worktree!.path);
   await child.session.call("workspace.select", {
     session,
     path: pathFromWire(fixture.moved),
   });
-  const resumed = await child.session.call("workspace.resume", { session });
+  const resumed = applied(
+    await child.session.call("workspace.resume", { session })
+  );
   expect(resumed?.worktree?.path).toBe(mainRoot);
   const binding = await new BindingStore(state).get("agt_prepared");
   expect(binding?.checkout.path).toBe(mainRoot);
@@ -151,18 +159,20 @@ it.each([true, false])(
       prepared ? "agt_receiptrecycle" : "agt_noreceiptrecycle"
     );
     if (prepared) {
-      await child.session.call("workspace.prepare", {
-        session,
-        source: { directory: pathFromWire(fixture.repo) },
-        worktree: {
-          name: "receipt-recycle",
-          branch: "receipt-recycle",
-          base: "main",
-          create: true,
-        },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      applied(
+        await child.session.call("workspace.prepare", {
+          session,
+          source: { directory: pathFromWire(fixture.repo) },
+          worktree: {
+            name: "receipt-recycle",
+            branch: "receipt-recycle",
+            base: "main",
+            create: true,
+          },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
     } else {
       await new BindingStore(state).import([
         {
@@ -176,7 +186,9 @@ it.each([true, false])(
     await child.stop();
     child = startTestLocalRunner(state);
     await child.ready();
-    const resumed = await child.session.call("workspace.resume", { session });
+    const resumed = applied(
+      await child.session.call("workspace.resume", { session })
+    );
     if (prepared) expect(resumed?.worktree?.branch).toBe("receipt-recycle");
     else expect(resumed).toBeNull();
     expect(

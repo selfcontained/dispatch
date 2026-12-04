@@ -2,10 +2,6 @@ import {
   sessionSetting,
   hostEvent,
   SESSION_EVENTS_VERSION,
-} from "@dispatch/runner-protocol/contract";
-import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import {
   RunnerCallError,
   clientMessage,
   hostMessage,
@@ -15,6 +11,8 @@ import {
   type Runner,
   type SessionHandle,
 } from "@dispatch/runner-protocol/contract";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 type HostMessage = Infer<typeof hostMessage>;
 type JournalEvent = Extract<HostMessage, { type: "event" }>;

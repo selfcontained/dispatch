@@ -1,8 +1,15 @@
 import {
   type CallResult,
-  type OpenResult,
-  operationOutcome,
   applied,
+  displayPath,
+  pathFromWire,
+  RunnerCallError,
+  sessionFromWire,
+  sessionToWire,
+  type CallName,
+  type CallOptions,
+  type Req,
+  type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { MATRIX_PATH, MATRIX_IMAGE, MATRIX_TEXT } from "../target-matrix.js";
 import { userInfo } from "node:os";
@@ -37,18 +44,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { superviseRunner } from "@dispatch/runner-client/launcher";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
-import {
-  displayPath,
-  pathFromWire,
-  RunnerCallError,
-  sessionFromWire,
-  sessionToWire,
-  type CallName,
-  type CallOptions,
-  type Req,
-  type Res,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+
 import { checked } from "../checked.js";
 import { LaneUnavailable, type Lane } from "../run.js";
 import { FIXTURE_GITHUB } from "./fixtures.js";

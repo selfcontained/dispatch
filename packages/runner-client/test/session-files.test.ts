@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
 import {
+  applied,
   sessionFromWire,
   pathFromWire,
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
+import { describe, expect, it, vi } from "vitest";
+
 import {
   readSessionFileBlob,
   localSessionFiles,
@@ -46,29 +48,34 @@ describe("session file routing", () => {
     const a = withSessionFiles(base, "agt_files", transfer);
     const b = withSessionFiles(base, "agt_files", transfer);
     await withSessionFileBlob(file(), async (blob) => {
-      await expect(a.call("files.put", { ...input, blob })).rejects.toThrow(
-        "lost"
-      );
+      await expect(
+        a.call("files.put", { ...input, blob }).then(applied)
+      ).rejects.toThrow("lost");
       const results = await Promise.all([
-        a.call("files.put", { ...input, blob }),
-        b.call("files.put", { ...input, blob }),
+        a.call("files.put", { ...input, blob }).then(applied),
+        b.call("files.put", { ...input, blob }).then(applied),
       ]);
       expect(results).toEqual([{ path: "/stored" }, { path: "/stored" }]);
       expect(upload).toHaveBeenCalledTimes(2);
       expect(upload.mock.calls[1][0].name).toBe("reference-digest.txt");
       const other = withSessionFiles(base, "agt_other", transfer);
-      await other.call("files.put", {
-        ...input,
-        session: sessionFromWire("agt_other"),
-        blob,
-      });
+      applied(
+        await other.call("files.put", {
+          ...input,
+          session: sessionFromWire("agt_other"),
+          blob,
+        })
+      );
       expect(upload).toHaveBeenCalledTimes(3);
     });
   });
 
   it("hands Local paths over without reading or hashing them", async () => {
     const local = file();
-    const call = vi.fn(async () => ({ path: pathFromWire(local.path) }));
+    const call = vi.fn(async () => ({
+      outcome: "confirmed",
+      value: { path: pathFromWire(local.path) },
+    }));
     const sendBlob = vi.fn(async () => {});
     const fallback = { put: vi.fn(), get: vi.fn() };
     const runner = withSessionFiles(
@@ -79,7 +86,9 @@ describe("session file routing", () => {
       })
     );
     await withSessionFileBlob(local, async (blob) => {
-      expect(await runner.call("files.put", { ...input, blob })).toEqual({
+      expect(
+        applied(await runner.call("files.put", { ...input, blob }))
+      ).toEqual({
         path: local.path,
       });
     });
@@ -92,7 +101,7 @@ describe("session file routing", () => {
     });
   });
 
-  it("does not retry an uncertain Local mutation", async () => {
+  it("preserves an uncertain Local result when its blob carrier also fails", async () => {
     const fallback = { put: vi.fn(), get: vi.fn() };
     const error = new RunnerCallError({
       code: "unknown_outcome",
@@ -100,10 +109,16 @@ describe("session file routing", () => {
     });
     const transfer = localSessionFiles({
       peer: {
-        call: vi.fn(async () => {
-          throw error;
-        }) as Runner["call"],
-        sendBlob: vi.fn(async () => {}),
+        call: vi.fn(async () => ({
+          outcome: "unknown_outcome",
+          error,
+        })) as Runner["call"],
+        sendBlob: vi.fn(async () => {
+          throw new RunnerCallError({
+            code: "unavailable",
+            message: "Carrier closed",
+          });
+        }),
       },
     });
     await expect(

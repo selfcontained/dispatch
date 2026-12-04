@@ -1,9 +1,17 @@
 import {
   type CallResult,
-  type OpenResult,
-  operationOutcome,
   applied,
   mapOperationOutcome,
+  runnerIdFromWire,
+  type RunnerDescription,
+  sessionFromWire,
+  pathFromWire,
+  displayPath,
+  type CallName,
+  type OpName,
+  type OpenName,
+  type CallOptions,
+  type Req,
 } from "@dispatch/runner-protocol/contract";
 import {
   attachAuthenticatedRunner,
@@ -15,19 +23,7 @@ import {
   type OperationConnection,
 } from "./connection.js";
 import type { SessionFileSource } from "../session-files.js";
-import {
-  runnerIdFromWire,
-  type RunnerDescription,
-  sessionFromWire,
-  pathFromWire,
-  displayPath,
-  type CallName,
-  type OpName,
-  type OpenName,
-  type CallOptions,
-  type Req,
-  type Res,
-} from "@dispatch/runner-protocol/contract";
+
 import {
   type EngineInventoryEntry,
   type EngineHostCallName,
@@ -1696,15 +1692,19 @@ export class RemoteRunnerService {
   ): Promise<GitHubStatus> {
     try {
       const status = parseGitHubStatus(
-        await (type === "status"
-          ? this.call(runnerId, "github.account", {})
-          : type === "logout"
-            ? this.call(runnerId, "github.logout", {})
-            : this.call(
-                runnerId,
-                type === "login" ? "github.login.start" : "github.login.cancel",
-                { requestId: crypto.randomUUID() }
-              ))
+        await (
+          type === "status"
+            ? this.call(runnerId, "github.account", {})
+            : type === "logout"
+              ? this.call(runnerId, "github.logout", {})
+              : this.call(
+                  runnerId,
+                  type === "login"
+                    ? "github.login.start"
+                    : "github.login.cancel",
+                  { requestId: crypto.randomUUID() }
+                )
+        ).then((result) => ("outcome" in result ? applied(result) : result))
       );
       if (status.status === "failed")
         return {

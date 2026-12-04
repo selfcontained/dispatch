@@ -1,3 +1,8 @@
+import {
+  operationOutcome,
+  type OpName,
+  RunnerCallError,
+} from "@dispatch/runner-protocol/contract";
 /*
  * The app's real local runner child for tests that drive local agent hosts:
  * the runtime attaches, checks and reads local hosts through it. One child
@@ -12,7 +17,7 @@ import {
 } from "../../../../packages/runner-client/src/launcher/index.js";
 import { LocalRunnerSession } from "../../../../packages/runner-client/src/session/local-runner.js";
 import type { LocalEndpoint } from "../../../../packages/runner-client/src/transport/local-socket.js";
-import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+
 import {
   createSessionCore,
   localSessionHandlers,
@@ -192,18 +197,20 @@ export function inProcessLocalRunner(
   };
   return {
     async call(op, input) {
-      const handler = (
-        handlers.calls as Record<
-          string,
-          ((input: unknown, ctx: typeof context) => unknown) | undefined
-        >
-      )[op];
-      if (!handler)
-        throw new RunnerCallError({
-          code: "unsupported",
-          message: `Unsupported operation: ${op}`,
-        });
-      return (await handler(input, context)) as never;
+      return operationOutcome(op as OpName, async () => {
+        const handler = (
+          handlers.calls as Record<
+            string,
+            ((input: unknown, ctx: typeof context) => unknown) | undefined
+          >
+        )[op];
+        if (!handler)
+          throw new RunnerCallError({
+            code: "unsupported",
+            message: `Unsupported operation: ${op}`,
+          });
+        return (await handler(input, context)) as never;
+      }) as never;
     },
     async openStream(op, input) {
       const handler = handlers.opens?.[op as "session.attach"];
