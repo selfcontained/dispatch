@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDown, Square } from "lucide-react";
+import { Square } from "lucide-react";
 
 import type { Agent } from "@/components/app/types";
 import { IconButton } from "@/components/ui/icon-button";
@@ -129,7 +129,8 @@ export function StopTurnButton({
   const button = (
     <IconButton
       ref={triggerRef}
-      className="disabled:pointer-events-auto"
+      size="icon-round"
+      className="bg-surface-hover hover:bg-muted disabled:pointer-events-auto"
       onClick={single ? () => stop(single) : undefined}
       disabled={turns.length === 0 || singleState === "stopping"}
       data-testid="chat-stop-turn"
@@ -140,13 +141,9 @@ export function StopTurnButton({
       {singleState === "stopping" ? (
         <Spinner />
       ) : (
-        // Wrapped: smaller than the size's own icon, to leave room for the chevron.
-        <span className="flex items-center gap-0.5">
-          <Square className="size-icon-sm fill-current" aria-hidden="true" />
-          {turns.length > 1 && (
-            <ChevronDown className="size-icon-sm" aria-hidden="true" />
-          )}
-        </span>
+        // One round shape whatever the count; with several turns open the
+        // label says so and a press opens the menu to choose one.
+        <Square className="!size-icon-sm fill-current" aria-hidden="true" />
       )}
     </IconButton>
   );

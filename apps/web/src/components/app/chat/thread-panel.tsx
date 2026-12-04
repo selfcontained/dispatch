@@ -618,8 +618,6 @@ export function ThreadPanel({
               onStart={() => setStopError(null)}
             />
           }
-          deliveryAgents={deliveryAgents}
-          conversation={{ streamId: rootId, threadId: threadBlockId }}
           uploadFile={uploadFile}
           disabledReason={disabledReason}
           waitReason={waitReason}

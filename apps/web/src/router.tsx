@@ -2,7 +2,11 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AuthLayout } from "@/layouts/auth-layout";
 import { DashboardLayout } from "@/App";
 import { AgentsRoute } from "@/layouts/agents-route";
-import { RouteLoadError, RouteLoading } from "@/layouts/route-loading";
+import {
+  RouteLoadError,
+  RouteLoading,
+  SettingsRouteLoading,
+} from "@/layouts/route-loading";
 import { LoginRoute } from "@/components/app/login-page";
 import {
   LegacyDocsRedirect,
@@ -70,16 +74,19 @@ export const router = createBrowserRouter([
               {
                 path: "settings",
                 lazy: loadSettingsRoute,
+                HydrateFallback: SettingsRouteLoading,
                 handle: { navSection: "settings" },
               },
               {
                 path: "settings/:section",
                 lazy: loadSettingsRoute,
+                HydrateFallback: SettingsRouteLoading,
                 handle: { navSection: "settings" },
               },
               {
                 path: "settings/:section/:subsection",
                 lazy: loadSettingsRoute,
+                HydrateFallback: SettingsRouteLoading,
                 handle: { navSection: "settings" },
               },
               {

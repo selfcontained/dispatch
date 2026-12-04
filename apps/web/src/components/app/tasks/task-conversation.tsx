@@ -395,8 +395,6 @@ export function TaskConversation({
                   : undefined
               }
               canQueue={Boolean(assignee)}
-              deliveryAgents={deliveryAgents}
-              conversation={{ streamId: taskId, threadId: null }}
             />
           </div>
         </>

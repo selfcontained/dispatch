@@ -364,7 +364,10 @@ export function PlanLimits({
   configured,
   engine,
   visibleEngines,
+  title = "Plan limits",
 }: {
+  /** The section's heading; the composer calls it Usage. */
+  title?: string;
   visibleEngines?: ProviderPlan["engine"][];
   allowReset?: boolean;
   /** Only this engine's plan. */
@@ -395,11 +398,9 @@ export function PlanLimits({
       setFloor(cardsRef.current.offsetHeight);
   }, [enabled, plans.data]);
   return (
-    <section className="space-y-3" aria-label="Plan limits">
+    <section className="space-y-3" aria-label={title}>
       <div className="flex h-6 items-center justify-between gap-2">
-        <h3 className="text-label-sm font-medium text-foreground">
-          Plan limits
-        </h3>
+        <h3 className="text-label-sm font-medium text-foreground">{title}</h3>
         {/* A failed refresh keeps the last values; say so in the header row
             rather than in a line that pushes the cards down. */}
         {failure && plans.data && configured !== false ? (

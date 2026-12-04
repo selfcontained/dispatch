@@ -2,6 +2,7 @@ import * as React from "react";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Link, useLocation, useNavigate, type To } from "react-router-dom";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { panelFrame } from "@/components/ui/card";
@@ -65,6 +66,41 @@ export function BackLink({
  */
 export function sharedName(kind: string, id: string): React.CSSProperties {
   return { viewTransitionName: `${kind}-${id.replace(/[^\w-]/g, "_")}` };
+}
+
+/** The runner's quiet labels, in the order they read: built in, then default. */
+export function runnerLabels(runner: {
+  builtIn: boolean;
+  isDefault: boolean;
+}): string[] {
+  return [
+    ...(runner.builtIn ? ["Built in"] : []),
+    ...(runner.isDefault ? ["Default"] : []),
+  ];
+}
+
+/** Display only: what kind of runner this is never changes what it does. */
+export function RunnerLabels({
+  runner,
+}: {
+  runner: { id: string; builtIn: boolean; isDefault: boolean };
+}): JSX.Element | null {
+  const labels = runnerLabels(runner);
+  if (labels.length === 0) return null;
+  return (
+    <>
+      {labels.map((label) => (
+        <Badge
+          key={label}
+          size="sm"
+          tone="neutral"
+          data-testid={`runner-label-${runner.id}-${label === "Default" ? "default" : "built-in"}`}
+        >
+          {label}
+        </Badge>
+      ))}
+    </>
+  );
 }
 
 export type Tone = "danger" | "warning" | "info" | "success" | "neutral";
