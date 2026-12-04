@@ -2,7 +2,8 @@
 import * as workers from "./composition.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import type { PathProbePolicy } from "./workload/agents/local-workspace-probes.js";
-import { useRunnerEmbedding, type RunnerEmbedding } from "./embedding.js";
+import { useRunnerEmbedding } from "./use-embedding.js";
+import type { RunnerEmbedding } from "./embedding.js";
 
 export type RunnerAssets = {
   build: BuildIdentity;

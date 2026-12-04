@@ -4,11 +4,8 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
-import {
-  runnerEmbedding,
-  useRunnerEmbedding,
-  type RunnerEmbedding,
-} from "../src/embedding.js";
+import { runnerEmbedding, type RunnerEmbedding } from "../src/embedding.js";
+import { useRunnerEmbedding } from "../src/use-embedding.js";
 import { childProcessEnv } from "../src/workload/shared/process/child-environment.js";
 import { loginShellCommand } from "../src/host/host-command.js";
 import { buildHostEnv } from "../src/host/host-env.js";

@@ -58,6 +58,8 @@ it("reaches no Dispatch module", () => {
     "zod",
   ]);
   expect(files).toEqual([
+    // The embedding product's values, as the host reads them.
+    "embedding.ts",
     "host/background-ingress.ts",
     "host/background-work.ts",
     "host/driver.ts",
