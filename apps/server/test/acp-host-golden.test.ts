@@ -35,9 +35,9 @@ import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import {
-  localRunnerFor,
-  stopLocalRunners,
-} from "./helpers/local-runner-child.js";
+  publicSessionRunnerFor as localRunnerFor,
+  stopPublicSessionRunners as stopLocalRunners,
+} from "./helpers/public-session-runner.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");

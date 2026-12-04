@@ -34,7 +34,13 @@ const { shouldSkipAutomaticMacPathProbe } =
   await import("../../src/shared/mac-path-privacy.js");
 await runRunnerMode(
   argv,
-  fixtureAssets,
+  configuration.build
+    ? {
+        build: configuration.build,
+        packageVersion: configuration.build.version,
+        gitSha: configuration.build.revision ?? "",
+      }
+    : fixtureAssets,
   shouldSkipAutomaticMacPathProbe,
   EMBEDDING
 );

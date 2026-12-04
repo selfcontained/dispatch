@@ -15,6 +15,7 @@ import {
 export async function startPublicRunner(
   options: PublicRunnerConfiguration & {
     launchEnvironment?: string;
+    stateRoot?: string;
     agents?: Array<Partial<CheckoutSession>>;
   }
 ) {
@@ -23,14 +24,21 @@ export async function startPublicRunner(
   // Keep the Unix socket name below macOS's path limit.
   const root = await mkdtemp("/tmp/app-public-runner-");
   const configuration = join(root, "fixture.json");
+  const launchEnv = {
+    ...options.env,
+    ...(options.launchEnvironment && {
+      RUNNER_LOCAL_LAUNCH: options.launchEnvironment,
+    }),
+  };
   await writeFile(
     configuration,
     JSON.stringify({
       env: {
-        ...options.env,
+        ...launchEnv,
         CODEX_HOME: options.env.CODEX_HOME ?? join(options.env.HOME, ".codex"),
       },
       providerOrigin: options.providerOrigin,
+      build: options.build,
     }),
     { mode: 0o600 }
   );
@@ -48,9 +56,9 @@ export async function startPublicRunner(
             : [],
         }),
       } as never,
-      stateRoot: root,
-      filesRoot: root,
-      build: fixtureAssets.build,
+      stateRoot: options.stateRoot ?? root,
+      filesRoot: options.stateRoot ?? root,
+      build: options.build ?? fixtureAssets.build,
       launchEnvironment: options.launchEnvironment,
       log: { info() {}, warn() {} },
       databaseReady: async () => {},
@@ -71,9 +79,8 @@ export async function startPublicRunner(
       lifecycle.start({
         command: [
           "/usr/bin/env",
-          ...Object.entries(options.env).map(
-            ([key, value]) => `${key}=${value}`
-          ),
+          "-i",
+          ...Object.entries(launchEnv).map(([key, value]) => `${key}=${value}`),
           process.env.BUN_BINARY ??
             execFileSync("/usr/bin/which", ["bun"], {
               encoding: "utf8",
