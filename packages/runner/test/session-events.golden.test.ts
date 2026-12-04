@@ -86,6 +86,28 @@ describe("adapter golden fixtures", () => {
     }
     expect([...new Set(tested)].sort()).toEqual([...TESTED_ADAPTERS].sort());
   });
+  it.each(["agent_message_chunk", "agent_thought_chunk"] as const)(
+    "retains the adapter message id on %s",
+    (kind) => {
+      for (const messageId of ["message-1", undefined, null, 7, ""]) {
+        expect(
+          normalizeUpdate(
+            {
+              sessionUpdate: kind,
+              messageId,
+              content: { type: "text", text: "hello" },
+            } as unknown as acp.SessionUpdate,
+            { adapter: null, droppedKinds: new Set(), log: () => {} }
+          )
+        ).toEqual({
+          type: "message_chunk",
+          stream: kind === "agent_message_chunk" ? "assistant" : "thought",
+          part: { type: "text", text: "hello" },
+          ...(messageId === "message-1" ? { messageId } : {}),
+        });
+      }
+    }
+  );
   it("preserves explicit compaction clears as empty typed patches", () => {
     expect(
       normalizeUpdate(

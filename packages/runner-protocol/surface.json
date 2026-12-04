@@ -172,6 +172,9 @@
             "stream": {
               "literal": ["assistant", "thought"]
             },
+            "messageId": {
+              "optional": "string"
+            },
             "part": {
               "union": [
                 {
@@ -1581,6 +1584,9 @@
                         },
                         "stream": {
                           "literal": ["assistant", "thought"]
+                        },
+                        "messageId": {
+                          "optional": "string"
                         },
                         "part": {
                           "union": [

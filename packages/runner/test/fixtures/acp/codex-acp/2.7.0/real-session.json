@@ -4539,6 +4539,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": "Hello"
@@ -4547,6 +4548,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": "!"
@@ -4555,6 +4557,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " I"
@@ -4563,6 +4566,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": "’ll"
@@ -4571,6 +4575,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " check"
@@ -4579,6 +4584,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " the"
@@ -4587,6 +4593,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " active"
@@ -4595,6 +4602,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " conversation"
@@ -4603,6 +4611,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " location"
@@ -4611,6 +4620,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": ","
@@ -4619,6 +4629,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " then"
@@ -4627,6 +4638,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " read"
@@ -4635,6 +4647,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": ","
@@ -4643,6 +4656,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " replace"
@@ -4651,6 +4665,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": ","
@@ -4659,6 +4674,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " and"
@@ -4667,6 +4683,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " verify"
@@ -4675,6 +4692,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": " "
@@ -4683,6 +4701,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": "`sample"
@@ -4691,6 +4710,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": ".txt"
@@ -4699,6 +4719,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e5c070887d081c2e77197ddd142",
       "part": {
         "type": "text",
         "text": "`."
@@ -4834,6 +4855,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "Done"
@@ -4842,6 +4864,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "."
@@ -4850,6 +4873,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " "
@@ -4858,6 +4882,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "`sample"
@@ -4866,6 +4891,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": ".txt"
@@ -4874,6 +4900,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "` now"
@@ -4882,6 +4909,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " contains"
@@ -4890,6 +4918,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " "
@@ -4898,6 +4927,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "`capt"
@@ -4906,6 +4936,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "ured"
@@ -4914,6 +4945,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "`,"
@@ -4922,6 +4954,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " and"
@@ -4930,6 +4963,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " I"
@@ -4938,6 +4972,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " read"
@@ -4946,6 +4981,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " it"
@@ -4954,6 +4990,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " back"
@@ -4962,6 +4999,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " to"
@@ -4970,6 +5008,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": " confirm"
@@ -4978,6 +5017,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e67cbcc87d09c8b902261b52150",
       "part": {
         "type": "text",
         "text": "."
@@ -5323,6 +5363,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e9b40e087d0b75af5eafc3c15a6",
       "part": {
         "type": "text",
         "text": "Hello"
@@ -5331,6 +5372,7 @@
     {
       "type": "message_chunk",
       "stream": "assistant",
+      "messageId": "msg_0f3518ad3136c0e8016b121e9b40e087d0b75af5eafc3c15a6",
       "part": {
         "type": "text",
         "text": "!"

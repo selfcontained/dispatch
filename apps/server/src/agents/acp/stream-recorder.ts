@@ -22,6 +22,7 @@ type TextKind = "assistant" | "thought";
 
 type OpenText = {
   row: StreamEventRow;
+  messageId?: string;
   text: string;
   truncated: boolean;
   written: string;
@@ -163,7 +164,7 @@ function projectToolContent(
 /**
  * Folds driver events into `agent_stream_events` rows. Assistant and
  * thought chunks accumulate into one open row each until something else
- * interrupts them (a tool call, a settled turn, a process exit); the row is
+ * interrupts them (a new message id, a tool call, a settled turn, a process exit); the row is
  * rewritten at most every {@link FLUSH_INTERVAL_MS} and on close. Tool calls
  * are keyed by toolCallId and rewritten as they settle. One instance serves
  * every agent; open-row state is per agent, and callers serialize events
@@ -657,7 +658,8 @@ export class StreamRecorder {
         return this.appendText(
           agentId,
           update.stream,
-          update.part.type === "text" ? update.part.text : ""
+          update.part.type === "text" ? update.part.text : "",
+          update.messageId
         );
       case "tool_call": {
         await this.closeText(agentId);
@@ -871,7 +873,8 @@ export class StreamRecorder {
   private async appendText(
     agentId: string,
     kind: TextKind,
-    delta: string
+    delta: string,
+    messageId?: string
   ): Promise<void> {
     if (!delta) return;
     if (kind === "assistant") await this.startResponse(agentId);
@@ -879,6 +882,10 @@ export class StreamRecorder {
     const other: TextKind = kind === "assistant" ? "thought" : "assistant";
     if (state[other]) await this.closeText(agentId, other);
     let current = state[kind];
+    if (messageId && current?.messageId && current.messageId !== messageId) {
+      await this.closeText(agentId, kind);
+      current = undefined;
+    }
     if (!current) {
       const row = await this.store.append(
         agentId,
@@ -889,6 +896,7 @@ export class StreamRecorder {
       );
       current = {
         row,
+        messageId,
         text: delta,
         truncated: false,
         written: delta,
@@ -899,6 +907,7 @@ export class StreamRecorder {
       this.open.set(agentId, state);
       return;
     }
+    if (messageId) current.messageId = messageId;
     if (current.truncated) return;
     current.text += delta;
     if (Buffer.byteLength(current.text, "utf8") > TEXT_MAX_BYTES) {
