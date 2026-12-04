@@ -2,9 +2,8 @@ import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { writeFifo } from "./helpers/fifo.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
 import { MergeRiskAssessor } from "../src/agents/merge-risk/assessor.js";
 import {
   loadCodeownersFromFiles,
@@ -13,7 +12,6 @@ import {
 } from "../src/personas/codeowners.js";
 import { OWNERS_PATH, LEGACY_OWNERS_PATH } from "../src/personas/paths.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { bindingFromRow } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import {
   controllerPlacement,
   placementForRunner,
@@ -25,26 +23,25 @@ import {
   ownerEvidence,
   ownerReply,
 } from "./helpers/owned-checkout-fixture.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startPublicRunner } from "./helpers/public-runner.js";
 import path from "node:path";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
-let child: ReturnType<typeof startTestLocalRunner>;
+let child: Awaited<ReturnType<typeof startPublicRunner>>;
 beforeAll(async () => {
   fixture = await ownedCheckoutFixture(checkoutWorkload);
-  const state = path.join(fixture.root, "assessor-local");
-  const store = new BindingStore(state);
-  for (const row of fixture.rows) {
-    await store.import([bindingFromRow({ ...row, workspacePath: null })]);
-    if (row.workspacePath) await store.select(row.id, row.workspacePath);
-  }
+  const home = path.join(fixture.root, "assessor-home");
+  await mkdir(home);
+  child = await startPublicRunner({
+    env: { HOME: home, PATH: process.env.PATH! },
+    agents: fixture.rows,
+  });
+  for (const row of fixture.rows)
+    await vi.waitFor(() =>
+      child.lifecycle
+        .connection()!
+        .call("workspace.describe", { session: sessionFromWire(row.id) })
+    );
   await fixture.finalizeGone();
-  child = startTestLocalRunner(state);
-  await child.ready();
-  await child.session.call(
-    "runner.describe",
-    {},
-    { wait: true, signal: AbortSignal.timeout(5000) }
-  );
 });
 afterAll(async () => {
   await child?.stop();
@@ -108,7 +105,7 @@ it.each(
       mode === "enrolled"
         ? { remote }
         : mode === "child"
-          ? { child: () => child.session }
+          ? { child: () => child.lifecycle.connection()! }
           : testCheckoutRunners(row),
       agent
     ).for(placement);

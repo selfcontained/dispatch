@@ -37,7 +37,10 @@ import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const main = path.resolve(here, "../../src/main.ts");
-const adapter = path.resolve(here, "../helpers/recycle-acp-fixture.ts");
+const adapter = path.resolve(
+  here,
+  "../../../../packages/runner/test/helpers/recycle-acp-fixture.ts"
+);
 const logger = {
   info() {},
   warn() {},

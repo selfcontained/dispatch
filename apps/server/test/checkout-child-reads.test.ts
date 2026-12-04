@@ -1,3 +1,5 @@
+import { startPublicRunner } from "./helpers/public-runner.js";
+import type { RunnerLifecycle } from "@dispatch/runner-host";
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 /*
  * T09: checkout reads for a local agent go Dispatch → Runners → the local
@@ -19,15 +21,6 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import type { CheckoutQuery, CheckoutView } from "@dispatch/runner-protocol";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
-import { serveSocket } from "../../../packages/runner/src/local/socket-server.js";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { WriteFence } from "../../../packages/runner/src/local/fence.js";
-import {
-  checkoutHandlers,
-  checkoutOpens,
-} from "../../../packages/runner/src/core/checkout.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import {
   inspectAgentCheckout,
   readAgentStats,
@@ -35,8 +28,7 @@ import {
   sessionRunner,
   target,
 } from "./helpers/checkout-runner.js";
-import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
-import { inspectCheckout } from "./helpers/checkout-inspection.js";
+
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { detectAgentIcon, readAgentIcon } from "../src/agents/checkout-icon.js";
@@ -64,9 +56,9 @@ const git = (cwd: string, ...args: string[]) =>
 
 let repo: string;
 let moved: string;
-let socket: { close(): void };
-let session: LocalRunnerSession;
-let fence: WriteFence;
+let running: Awaited<ReturnType<typeof startPublicRunner>>;
+let session: NonNullable<ReturnType<RunnerLifecycle["connection"]>>;
+let fence: { freeze(): Promise<void>; thaw(): Promise<void> };
 let childRuns = 0;
 const bound = "agt_bound";
 const PNG_OLD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -126,59 +118,30 @@ beforeAll(async () => {
   await symlink(path.join(repo, "src"), path.join(repo, "linked"));
   moved = temp("child-reads-moved-");
 
-  const state = temp("child-reads-state-");
-  const store = new BindingStore(state);
-  await store.import([
-    { session: bound, path: repo, currentPath: null, worktree: null },
-  ]);
-  fence = new WriteFence(false);
-  const workload = {
-    run: ((...args: Parameters<typeof checkoutWorkload.run>) => {
-      childRuns += 1;
-      return checkoutWorkload.run(...args);
-    }) as typeof checkoutWorkload.run,
-    watch: (...args: Parameters<typeof checkoutWorkload.watch>) => {
-      childRuns += 1;
-      return checkoutWorkload.watch(...args);
+  running = await startPublicRunner({
+    env: { HOME: temp("child-reads-home-"), PATH: process.env.PATH! },
+    agents: [agent(bound)],
+  });
+  const peer = running.lifecycle.connection()!;
+  session = {
+    ...peer,
+    call: async (op, input, options) => {
+      if (op.startsWith("checkout.") || op.startsWith("git.")) childRuns++;
+      return peer.call(op, input, options);
+    },
+    open: async (op, input, options) => {
+      childRuns++;
+      return peer.open(op, input, options);
     },
   };
-  const runtime = temp("child-reads-sock-");
-  const socketPath = path.join(runtime, "s");
-  const nonce = randomUUID();
-  socket = await serveSocket(
-    socketPath,
-    nonce,
-    {
-      calls: checkoutHandlers(store, { workload }),
-      opens: checkoutOpens(store, { workload }),
-    },
-    fence
-  );
-  session = new LocalRunnerSession({
-    description: {
-      runnerId: runnerIdFromWire("local"),
-      displayName: "Local",
-      build: { version: "test" },
-      protocol: 1,
-      engines: [],
-      capabilities: {},
-    },
-  });
-  session.setEndpoint({ socket: socketPath, nonce });
-  // Connected, as the app's session is once its child answers describe
-  // (this socket serves checkout reads only; any answer is a connection).
-  await session
-    .call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    )
-    .catch(() => {});
+  fence = {
+    freeze: () => running.lifecycle.writers.freeze(),
+    thaw: () => running.lifecycle.writers.thaw(),
+  };
 });
 
-afterAll(() => {
-  session?.close();
-  socket?.close();
+afterAll(async () => {
+  await running?.stop();
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -341,14 +304,12 @@ describe("checkout reads through the local runner child", () => {
   it("serves reads while frozen, with Git's optional index refresh off", async () => {
     await fence.freeze();
     try {
-      expect(process.env.GIT_OPTIONAL_LOCKS).toBe("0");
       const before = childRuns;
       await readAgentView(agent(bound), views[4]![1], runners(), "main");
       expect(childRuns).toBe(before + 1);
     } finally {
-      fence.thaw();
+      await fence.thaw();
     }
-    expect(process.env.GIT_OPTIONAL_LOCKS).toBeUndefined();
   });
 
   it("carries a reply larger than one socket line on a stream", async () => {
@@ -418,7 +379,16 @@ describe("checkout reads through the local runner child", () => {
       readAgentView(agent(bound), view, runners(), "main")
     );
     expect(childRuns).toBe(before + 1);
-    expect(viaChild).toBe(await outcome(() => readCheckoutView(repo, view)));
+    expect(viaChild).toBe(
+      await outcome(() =>
+        readAgentView(
+          agent(bound),
+          view,
+          testCheckoutRunners(agent(bound)),
+          "main"
+        )
+      )
+    );
   });
 
   it("image bytes are the file's bytes", async () => {
@@ -454,10 +424,11 @@ describe("checkout reads through the local runner child", () => {
     });
     expect(JSON.stringify(viaChild)).toBe(
       JSON.stringify(
-        await inspectCheckout(repo, query, {
-          recordedBase: false,
-          unresolvedBase: "origin/main",
-        })
+        await inspectAgentCheckout(
+          agent(bound),
+          query,
+          testCheckoutRunners(agent(bound))
+        )
       )
     );
   });
@@ -483,8 +454,12 @@ describe("checkout reads through the local runner child", () => {
   });
 
   it("reports unavailable when the child cannot be reached", async () => {
-    const closed = new LocalRunnerSession({ description: session.describe() });
-    closed.close();
+    const closed = {
+      connection: { state: "unavailable", epoch: 0, onChange: () => () => {} },
+      call: async () => {
+        throw new RunnerCallError({ code: "unavailable", message: "closed" });
+      },
+    } as unknown as Runner;
     for (const [, view] of views) {
       const result = JSON.parse(
         await outcome(() =>

@@ -27,86 +27,43 @@ vi.mock("../../src/agents/lifecycle-hooks.js", () => ({
 }));
 import { runLifecycleHook } from "../../src/agents/lifecycle-hooks.js";
 
-// Silence shell side effects (git, hooks) from AgentManager.
-// A worktree is its own top level, as the local runner's removal checks.
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../../src/shared/lib/run-command.js")
-);
-vi.mock("../../src/shared/lib/run-command.js", () => ({
-  runCommand: vi.fn(async (_command: string, args: string[] = []) => ({
-    exitCode: 0,
-    stdout:
-      args[0] === "-C" &&
-      args[2] === "rev-parse" &&
-      args[3] === "--show-toplevel"
-        ? args[1]
-        : "",
-    stderr: "",
-  })),
-}));
-
-vi.mock(
-  "../../../../packages/runner/src/workload/agents/checkout-inspection.js",
-  () => ({
-    observeGitCheckout: vi.fn(async (path: string) => ({
-      path,
-      branch: null,
-      stateId: "a".repeat(64),
-      unmerged: false,
-      changedFiles: [],
-      uncommittedFiles: [],
-    })),
+// App decisions use explicit public workspace responses; package suites own Git removal.
+import {
+  operationOutcome,
+  pathFromWire,
+  RunnerCallError,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+let fixtureRoot: string;
+const releaseOwnedCheckout = vi.fn(
+  async (_input: { cwd: string; deleteBranch: boolean }) => ({
+    removed: true,
   })
 );
-
-// Stub the worktree helpers so we can (a) skip real git work during archive
-// and (b) observe what AgentManager asks us to do.
-let fixtureRoot: string;
-
-const cleanupGitWorktreeSpy = vi.fn(async () => ({
-  repoRoot: "/tmp/repo",
-  worktreePath: "/tmp/repo-wt",
-  worktreeName: "repo-wt",
-  branchName: null,
-  baseBranch: "main",
-  updatedBaseBranch: false,
-  deletedBranch: false,
-}));
-
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/worktree.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/worktree.js")
-    >("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    return {
-      ...actual,
-      cleanupGitWorktree: cleanupGitWorktreeSpy,
-      createGitWorktree: vi.fn(async (input) => ({
-        repoRoot: "/tmp/repo",
-        worktreePath: await mkdtemp(path.join(fixtureRoot, "worktree-")),
-        worktreeName: "repo-wt",
-        branchName:
-          input.createNewBranch === false
-            ? (input.baseBranch ?? "main")
-            : (input.branchName ?? "work"),
-        baseBranch: input.baseBranch ?? "main",
-        baseRef: `origin/${input.baseBranch ?? "main"}`,
-        baseSha: "deadbeef",
-      })),
-    };
-  }
-);
-
-const { AgentManager: HostAgentManager, AgentError } =
-  await import("../helpers/agent-manager.js");
-const { withTestWorkspaceRunner } =
-  await import("../helpers/test-workspace-runner.js");
-const AgentManager = withTestWorkspaceRunner(HostAgentManager, {
-  recordedArchiveFixture: true,
+const prepareWorkspace = vi.fn(async (request: any) => {
+  const worktree = request.worktree;
+  const directory = worktree
+    ? await mkdtemp(path.join(fixtureRoot, "worktree-"))
+    : String(request.source.directory);
+  return {
+    path: pathFromWire(directory),
+    moved: false,
+    origin: null,
+    ...(worktree
+      ? {
+          worktree: {
+            path: pathFromWire(directory),
+            branch: worktree.create
+              ? worktree.branch
+              : (worktree.base ?? "main"),
+            base: worktree.base ?? "main",
+          },
+        }
+      : {}),
+  };
 });
-
+const { AgentManager, AgentError } =
+  await import("../helpers/agent-manager.js");
 const { deleteAgentDirect } = await import("../../src/agents/archive.js");
 
 let pool: Pool;
@@ -149,6 +106,106 @@ beforeAll(async () => {
     ...inertConfig,
     agentStateRoot: path.join(fixtureRoot, "hosts"),
   });
+  const bindings = new Map<string, any>();
+  const child = {
+    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
+    call: async (op: string, request: any) =>
+      operationOutcome(op as never, async () => {
+        const id = String(request.session ?? request.target?.session ?? "");
+        if (op === "workspace.prepare") {
+          const result = await prepareWorkspace(request);
+          bindings.set(id, result);
+          return result;
+        }
+        if (op === "workspace.describe") {
+          const binding = bindings.get(id);
+          if (binding) return binding;
+          throw new RunnerCallError({
+            code: "not_found",
+            message: "Fixture session has no workspace",
+          });
+        }
+        if (op === "git.defaultBranch")
+          return { branch: "main", currentBranch: "main" };
+        if (op === "git.context") return null;
+        if (op === "git.roots")
+          return { repositoryRoot: null, checkoutRoot: null };
+        if (op === "path.resolve")
+          return {
+            resolvedPath: request.path,
+            canonicalPath: request.path,
+            exists: true,
+            isDirectory: true,
+            isGitRepo: false,
+            privacyRestricted: false,
+            projectRoot: null,
+            git: null,
+          };
+        if (op === "checkout.defaultFiles")
+          return { agentsMd: null, files: [] };
+        if (op === "checkout.list") return { entries: [] };
+        if (op === "checkout.read") return null;
+        if (op === "workspace.observe" || op === "workspace.release") {
+          const row = (
+            await pool.query(
+              "SELECT id,cwd,worktree_path,worktree_branch FROM agents WHERE id=$1",
+              [id]
+            )
+          ).rows[0];
+          if (op === "workspace.release") {
+            await releaseOwnedCheckout({
+              cwd: row.worktree_path,
+              deleteBranch: request.deleteBranch,
+            });
+            return { removed: true };
+          }
+          const owner = row?.worktree_path
+            ? row
+            : (
+                await pool.query(
+                  "SELECT id,cwd,worktree_path,worktree_branch FROM agents WHERE worktree_path=$1 AND (deleted_at IS NULL OR runner_cleanup_pending) ORDER BY id LIMIT 1",
+                  [row?.cwd]
+                )
+              ).rows[0];
+          const borrowers = owner?.worktree_path
+            ? (
+                await pool.query(
+                  `SELECT id FROM agents WHERE id <> $1 AND deleted_at IS NULL AND (cwd=$2 OR workspace_path=$2 OR worktree_path=$2) AND (worktree_path IS NOT NULL OR workspace_path=$2 OR NOT COALESCE(runner_preparation->'source' ? 'directory', false)) ORDER BY id`,
+                  [owner.id, owner.worktree_path]
+                )
+              ).rows.map((r) => r.id)
+            : [];
+          return {
+            ownership: !owner?.worktree_path
+              ? "external"
+              : owner.id === id
+                ? "owned"
+                : "borrowed",
+            owner: owner?.worktree_path ? owner.id : null,
+            borrowers,
+            checkout:
+              owner?.worktree_path && !request.policy
+                ? {
+                    path: pathFromWire(owner.worktree_path),
+                    branch: owner.worktree_branch,
+                    stateId: "a".repeat(64),
+                    unmerged: false,
+                    changedFiles: [],
+                    uncommittedFiles: [],
+                  }
+                : null,
+          };
+        }
+        if (op === "session.retire") {
+          bindings.delete(id);
+          return {};
+        }
+        if (op === "session.describe") return null;
+        if (op.startsWith("session.")) return {};
+        throw new Error(`Unexpected archive fixture operation ${op}`);
+      }),
+  } as unknown as Runner;
+  manager.attachLocalRunner(() => child);
 });
 
 afterAll(async () => {
@@ -160,7 +217,7 @@ beforeEach(async () => {
   await pool.query("DELETE FROM files_seen");
   await pool.query("DELETE FROM files");
   await pool.query("DELETE FROM agents");
-  cleanupGitWorktreeSpy.mockClear();
+  releaseOwnedCheckout.mockClear();
 });
 
 async function archive(id: string): Promise<void> {
@@ -271,7 +328,7 @@ describe("archive branch cleanup", () => {
       useWorktree: false,
     });
     let reviewerDeletedAtCleanup = false;
-    cleanupGitWorktreeSpy.mockImplementationOnce(async () => {
+    releaseOwnedCheckout.mockImplementationOnce(async () => {
       reviewerDeletedAtCleanup = Boolean(
         (
           await pool.query("SELECT deleted_at FROM agents WHERE id=$1", [
@@ -279,15 +336,7 @@ describe("archive branch cleanup", () => {
           ])
         ).rows[0].deleted_at
       );
-      return {
-        repoRoot: "/tmp/repo",
-        worktreePath: child.worktreePath!,
-        worktreeName: "test",
-        branchName: null,
-        baseBranch: "main",
-        updatedBaseBranch: false,
-        deletedBranch: false,
-      };
+      return { removed: true };
     });
     await archive(child.id);
     expect(reviewerDeletedAtCleanup).toBe(true);
@@ -313,10 +362,9 @@ describe("archive branch cleanup", () => {
 
     await archive(agent.id);
 
-    expect(cleanupGitWorktreeSpy).toHaveBeenCalledTimes(1);
-    expect(cleanupGitWorktreeSpy.mock.calls[0][0]).toMatchObject({
+    expect(releaseOwnedCheckout).toHaveBeenCalledTimes(1);
+    expect(releaseOwnedCheckout.mock.calls[0][0]).toMatchObject({
       deleteBranch: false,
-      force: true,
     });
   });
 
@@ -334,10 +382,9 @@ describe("archive branch cleanup", () => {
 
     await archive(agent.id);
 
-    expect(cleanupGitWorktreeSpy).toHaveBeenCalledTimes(1);
-    expect(cleanupGitWorktreeSpy.mock.calls[0][0]).toMatchObject({
+    expect(releaseOwnedCheckout).toHaveBeenCalledTimes(1);
+    expect(releaseOwnedCheckout.mock.calls[0][0]).toMatchObject({
       deleteBranch: true,
-      force: true,
     });
   });
 
@@ -359,10 +406,9 @@ describe("archive branch cleanup", () => {
 
       await archive(agent.id);
 
-      expect(cleanupGitWorktreeSpy).toHaveBeenCalledTimes(1);
-      expect(cleanupGitWorktreeSpy.mock.calls[0][0]).toMatchObject({
+      expect(releaseOwnedCheckout).toHaveBeenCalledTimes(1);
+      expect(releaseOwnedCheckout.mock.calls[0][0]).toMatchObject({
         deleteBranch: false,
-        force: true,
       });
     }
   );
@@ -390,13 +436,12 @@ describe("archive branch cleanup", () => {
   });
 
   it("fails the agent with a clear last_error when worktree creation fails on the inert path (review #1160)", async () => {
-    const worktreeMod =
-      await import("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    vi.mocked(worktreeMod.createGitWorktree).mockRejectedValueOnce(
-      new worktreeMod.GitWorktreeError(
-        "branch 'feature/x' is already checked out at /tmp/other",
-        409
-      )
+    prepareWorkspace.mockRejectedValueOnce(
+      new RunnerCallError({
+        code: "conflict",
+        message: "branch 'feature/x' is already checked out at /tmp/other",
+        details: { status: 409 },
+      })
     );
 
     try {
@@ -425,7 +470,7 @@ describe("archive branch cleanup", () => {
 
     // Crucially: cleanupGitWorktree was NOT called, since the worktree was
     // never created in the first place.
-    expect(cleanupGitWorktreeSpy).not.toHaveBeenCalled();
+    expect(releaseOwnedCheckout).not.toHaveBeenCalled();
   });
 
   it("deletes the branch for legacy agents where baseBranch is unset (no confident way to tell otherwise)", async () => {
@@ -446,10 +491,9 @@ describe("archive branch cleanup", () => {
 
     await archive(agent.id);
 
-    expect(cleanupGitWorktreeSpy).toHaveBeenCalledTimes(1);
-    expect(cleanupGitWorktreeSpy.mock.calls[0][0]).toMatchObject({
+    expect(releaseOwnedCheckout).toHaveBeenCalledTimes(1);
+    expect(releaseOwnedCheckout.mock.calls[0][0]).toMatchObject({
       deleteBranch: true,
-      force: true,
     });
   });
 });
