@@ -262,7 +262,7 @@ export function runnerDirectory(
       return waitsForStartup(
         resolveFor(selected),
         () => resolveFor(selected),
-        registered(selected),
+        registered(selected, { child, remote }),
         ["call", "open"]
       );
     },
@@ -455,11 +455,12 @@ export function sessionRunnerDirectory(
     },
     for(placement: Placement): SessionRunner {
       const resolved = resolveSession(placement);
-      return waitsForStartup(resolved, () => resolved, registered(placement), [
-        "call",
-        "open",
-        "openStream",
-      ]);
+      return waitsForStartup(
+        resolved,
+        () => resolved,
+        registered(placement, { child, remote }),
+        ["call", "open", "openStream"]
+      );
     },
   };
   function resolveSession(placement: Placement): SessionRunner {
@@ -492,11 +493,22 @@ export function sessionRunnerDirectory(
   }
 }
 
-/** A runner Dispatch knows and has not revoked; only those are waited for. */
-function registered(placement: Placement): boolean {
+/**
+ * Only a runner Dispatch knows, has not revoked, and this directory has a
+ * carrier for (the child port, or the enrolled service) can still arrive.
+ */
+function registered(
+  placement: Placement,
+  carriers: { child?: unknown; remote?: unknown }
+): boolean {
   const id = runnerIdToWire(placementRunner(placement));
-  return runnerIdentities.current.runners.some(
-    (runner) => runner.id === id && !runner.revoked
+  const carrier =
+    runnerIdentities.builtIn()?.id === id ? carriers.child : carriers.remote;
+  return (
+    carrier !== undefined &&
+    runnerIdentities.current.runners.some(
+      (runner) => runner.id === id && !runner.revoked
+    )
   );
 }
 

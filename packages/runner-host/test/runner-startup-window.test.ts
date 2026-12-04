@@ -93,6 +93,13 @@ it("outside startup, and for runners Dispatch does not know, nothing waits", asy
   expect(Date.now() - started).toBeLessThan(50);
 
   openRunnerStartupWindow();
+  // A directory with no carrier for the runner: nothing can arrive.
+  const uncarried = runnerDirectory({}).for(controllerPlacement());
+  started = Date.now();
+  await expect(uncarried.call("runner.health", {})).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  expect(Date.now() - started).toBeLessThan(50);
   const unknown = runnerDirectory({}).for(placementForRunner("not-enrolled"));
   started = Date.now();
   await expect(unknown.call("runner.health", {})).rejects.toBeInstanceOf(

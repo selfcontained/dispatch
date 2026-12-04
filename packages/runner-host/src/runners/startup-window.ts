@@ -33,11 +33,7 @@ export function waitsForStartup<T extends Connected>(
   registered: boolean,
   methods: readonly string[]
 ): T {
-  if (
-    !registered ||
-    Date.now() >= windowEnds ||
-    first.connection.state === "ready"
-  )
+  if (!registered || Date.now() >= windowEnds || ready(first) !== false)
     return first;
   // Settled once, then every call uses that one runner: an adapter can hold
   // per-connection state (an enrolled archive's epoch binding).
@@ -62,9 +58,18 @@ export function waitsForStartup<T extends Connected>(
   });
 }
 
+/** False only for a runner known not to be ready yet; unknown is no wait. */
+function ready(runner: Connected): boolean | undefined {
+  try {
+    return runner.connection.state === "ready";
+  } catch {
+    return undefined;
+  }
+}
+
 async function started<T extends Connected>(resolve: () => T): Promise<T> {
   let runner = resolve();
-  while (runner.connection.state !== "ready" && Date.now() < windowEnds) {
+  while (ready(runner) === false && Date.now() < windowEnds) {
     await new Promise((done) =>
       setTimeout(done, Math.min(POLL_MS, Math.max(1, windowEnds - Date.now())))
     );
