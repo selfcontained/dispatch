@@ -1,3 +1,8 @@
+import { useRunnerEmbedding } from "../src/use-embedding.js";
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { NEUTRAL_EMBEDDING } from "@dispatch/runner-protocol/embedding";
+beforeEach(() => useRunnerEmbedding(EMBEDDING));
+afterEach(() => useRunnerEmbedding(NEUTRAL_EMBEDDING));
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,8 +12,8 @@ import {
   applyPluginUpdate,
   checkPluginStatus,
   createPluginStatusChecker,
-} from "../../../packages/runner/src/workload/shared/plugin-status.js";
-import type { RunCommandResult } from "../src/shared/lib/run-command.js";
+} from "../src/workload/shared/plugin-status.js";
+import type { RunCommandResult } from "@dispatch/runner-utils/shared/lib/run-command";
 
 type Call = { command: string; args: string[] };
 

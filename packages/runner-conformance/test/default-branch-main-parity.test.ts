@@ -11,12 +11,13 @@ import { join } from "node:path";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it } from "vitest";
 import {
-  runCommand,
+  createCommandRunner,
   type CommandRunner,
-} from "../src/shared/lib/run-command.js";
-import { detectDefaultBranch } from "../../../packages/runner/src/workload/shared/git/default-branch.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+} from "@dispatch/runner-utils/shared/lib/run-command";
+const runCommand = createCommandRunner(false);
+import { detectDefaultBranch } from "../../runner/src/workload/shared/git/default-branch.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 
 /** origin/main `apps/server/src/agents/workspace-target.ts`, verbatim. */
 async function mainDetectDefaultBranch(

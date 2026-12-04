@@ -1,4 +1,4 @@
-import { runCommand } from "../../../../packages/runner/src/workload/shared/lib/run-command.js";
+import { runCommand } from "../../src/workload/shared/lib/run-command.js";
 
 const [node, mode] = process.argv.slice(2);
 const script =

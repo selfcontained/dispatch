@@ -448,6 +448,9 @@ importers:
       '@dispatch/runner-host':
         specifier: workspace:*
         version: link:../runner-host
+      '@dispatch/runner-utils':
+        specifier: workspace:*
+        version: link:../runner-utils
       bun-types:
         specifier: 1.3.13
         version: 1.3.13

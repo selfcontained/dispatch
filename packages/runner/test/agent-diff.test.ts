@@ -2,13 +2,13 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RunCommandResult } from "../src/shared/lib/run-command.js";
+import type { RunCommandResult } from "@dispatch/runner-utils/shared/lib/run-command";
 import {
   getAgentDiff,
   getAgentFileDiff,
-} from "../../../packages/runner/src/workload/shared/git/agent-diff.js";
+} from "../src/workload/shared/git/agent-diff.js";
 
 const WORKTREE = "/fake/worktree";
 const BASE_REF = "main";

@@ -9,17 +9,17 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { githubWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+import { githubWorkload } from "../../runner/src/workload/agents/checkout-worker.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-import { githubHandlers } from "../../../packages/runner/src/core/github.js";
-import type { Platform } from "../../../packages/runner/src/platform/types.js";
+import { githubHandlers } from "../../runner/src/core/github.js";
+import type { Platform } from "../../runner/src/platform/types.js";
 import {
   localPullRequestEvidence,
   localPullRequestStatus,
-} from "../../../packages/runner/src/workload/agents/remote/github-runner-executor.js";
-import type { CommandRunner } from "../src/shared/lib/run-command.js";
+} from "../../runner/src/workload/agents/remote/github-runner-executor.js";
+import type { CommandRunner } from "@dispatch/runner-utils/shared/lib/run-command";
 
 it("the local runner serves only GitHub reads, with no account operations", () => {
   const handlers = githubHandlers({
