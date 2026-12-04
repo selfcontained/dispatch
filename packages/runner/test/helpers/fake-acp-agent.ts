@@ -1,3 +1,4 @@
+import type { ChildProcessLike } from "../../src/host/driver.js";
 import { EventEmitter } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
@@ -230,7 +231,7 @@ export function createFakeAcpAgent(
   );
   connection = new acp.AgentSideConnection(() => agent, stream);
   return {
-    child,
+    child: child as unknown as typeof child & ChildProcessLike,
     wireUpdate: (sessionId: string, update: unknown) =>
       fromAgent.write(
         JSON.stringify({

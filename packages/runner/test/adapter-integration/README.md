@@ -1,0 +1,1 @@
+ACP adapter and driver coverage lives here because only the runner understands the engine protocol. Application lifecycle and stored-event projection coverage stays in apps/server/test and uses runner-owned events.

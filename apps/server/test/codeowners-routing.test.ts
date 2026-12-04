@@ -34,10 +34,19 @@ const cases: [string, string[]][] = [
     "patches/@agentclientprotocol__codex-acp@2.7.0.patch",
     ["agent-runtime-owner"],
   ],
-  ["apps/server/test/claude-adapter-steering.test.ts", ["agent-runtime-owner"]],
-  ["apps/server/test/claude-steering-patch.test.ts", ["agent-runtime-owner"]],
-  ["apps/server/test/codex-adapter-patch.test.ts", ["agent-runtime-owner"]],
-  ["apps/server/test/helpers/fake-acp-agent.ts", ["agent-runtime-owner"]],
+  [
+    "packages/runner/test/adapter-integration/claude-adapter-steering.test.ts",
+    ["agent-runtime-owner"],
+  ],
+  [
+    "packages/runner/test/adapter-integration/claude-steering-patch.test.ts",
+    ["agent-runtime-owner"],
+  ],
+  [
+    "packages/runner/test/adapter-integration/codex-adapter-patch.test.ts",
+    ["agent-runtime-owner"],
+  ],
+  ["packages/runner/test/helpers/fake-acp-agent.ts", ["agent-runtime-owner"]],
   ["packages/shared/src/mcp-inventory-types.ts", ["mcp-contract-owner"]],
   [
     "packages/runner/src/host/mcp-inventory.ts",

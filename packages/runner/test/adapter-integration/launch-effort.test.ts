@@ -1,6 +1,6 @@
 import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import { describe, expect, it, vi } from "vitest";
-import { applyLaunchEffort } from "../../../packages/runner/src/host/launch-effort.js";
+import { applyLaunchEffort } from "../../src/host/launch-effort.js";
 
 function driver(options: SessionSetting[] = []) {
   return {
@@ -8,7 +8,9 @@ function driver(options: SessionSetting[] = []) {
     setConfigOption: vi.fn(
       async (_id: string, configId: string, value: string) =>
         options.map((option) =>
-          option.id === configId ? { ...option, current: value } : option
+          option.id === configId && option.kind === "select"
+            ? { ...option, current: value }
+            : option
         )
     ),
   };
@@ -20,16 +22,10 @@ const reasoning: SessionSetting = {
   kind: "select",
   role: "effort",
   current: "medium",
-  choices: ["low", "medium", "high", "xhigh"]
-    .map((value) => ({
-      value,
-      name: value,
-    }))
-    .flatMap((entry) =>
-      "options" in entry
-        ? entry.options.map((choice) => ({ ...choice, group: entry.name }))
-        : [entry]
-    ),
+  choices: ["low", "medium", "high", "xhigh"].map((value) => ({
+    value,
+    name: value,
+  })),
 };
 
 describe("launch effort", () => {

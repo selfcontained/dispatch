@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BackgroundWorkRegistry } from "../../../packages/runner/src/host/background-work.js";
+import { BackgroundWorkRegistry } from "../../src/host/background-work.js";
 const spawn = {
   sessionUpdate: "async_task_spawned" as const,
   asyncTaskId: "a",

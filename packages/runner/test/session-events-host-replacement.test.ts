@@ -1,3 +1,4 @@
+import mainWire from "./fixtures/acp-main-wire.json" with { type: "json" };
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
@@ -28,16 +29,13 @@ it.each([undefined, 1, 2])(
           buffer = buffer.slice(end + 1);
           if (message.type === "hello")
             socket.write(
-              JSON.stringify({
-                type: "event",
-                event: { sessionUpdate: "never-forward" },
-              }) +
-                "\n" +
-                JSON.stringify({
-                  type: "welcome",
-                  ...(version ? { session: { eventsVersion: version } } : {}),
-                }) +
-                "\n"
+              mainWire.replay +
+                (version === undefined
+                  ? mainWire.welcome
+                  : JSON.stringify({
+                      type: "welcome",
+                      session: { eventsVersion: version },
+                    }) + "\n")
             );
           if (message.type === "shutdown") {
             shutdown = true;

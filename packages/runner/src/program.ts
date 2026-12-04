@@ -1,3 +1,4 @@
+/// <reference path="./adapters.d.ts" />
 import * as workers from "./composition.js";
 import type { BuildIdentity } from "@dispatch/runner-protocol/build-identity";
 import type { PathProbePolicy } from "./workload/agents/local-workspace-probes.js";
