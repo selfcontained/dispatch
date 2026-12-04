@@ -9,6 +9,7 @@ const configuration = JSON.parse(
   await readFile(configurationPath!, "utf8")
 ) as PublicRunnerConfiguration;
 Object.assign(process.env, configuration.env);
+if (configuration.cwd) process.chdir(configuration.cwd);
 if (configuration.providerOrigin) {
   const original = globalThis.fetch.bind(globalThis);
   const origin = configuration.providerOrigin;

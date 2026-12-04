@@ -40,6 +40,7 @@ export async function startPublicRunner(
         CODEX_HOME: options.env.CODEX_HOME ?? join(options.env.HOME, ".codex"),
       },
       providerOrigin: options.providerOrigin,
+      cwd: options.cwd,
       build: options.build,
     }),
     { mode: 0o600 }

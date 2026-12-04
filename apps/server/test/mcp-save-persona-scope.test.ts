@@ -275,6 +275,7 @@ describe.each(routes)("a runner agent on the %s route", (route) => {
         expect.objectContaining({ id: "agt_caller", cwd: HOME }),
         { kind: "readFile", path: ".agents/personas/runner-builder.md" }
       );
+      expect(operationPaths).toEqual([]);
       expect(disk.calls.filter((entry) => entry.includes(root))).toEqual([]);
       expect(await saved(tool, args)).toEqual({
         directory: "",

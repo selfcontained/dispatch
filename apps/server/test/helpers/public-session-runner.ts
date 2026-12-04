@@ -10,6 +10,7 @@ export function startPublicSessionRunner(
   stateRoot: string,
   options: {
     env?: Record<string, string>;
+    cwd?: string;
     pool?: Parameters<typeof startPublicRunner>[0]["pool"];
     settings?: ReturnType<typeof localLaunchSettings>;
   } = {}
@@ -20,6 +21,7 @@ export function startPublicSessionRunner(
     try {
       const fixture = await startPublicRunner({
         stateRoot,
+        cwd: options.cwd,
         pool: options.pool,
         build: embeddedBuild,
         env: { HOME: home, PATH: process.env.PATH!, ...options.env },

@@ -12,8 +12,10 @@ it("restores controller-relative error spelling when the child has a different c
   await symlink("missing", join(root, ".agents/personas/a.md"));
   await mkdir(join(root, "state"));
   await mkdir(join(root, "elsewhere"));
+  const childCwd = join(root, "elsewhere");
+  expect(childCwd).not.toBe(process.cwd());
   const child = startPublicSessionRunner(join(root, "state"), {
-    env: { PWD: join(root, "elsewhere") },
+    cwd: childCwd,
   });
 
   try {
@@ -22,6 +24,13 @@ it("restores controller-relative error spelling when the child has a different c
       {},
       { wait: true, signal: AbortSignal.timeout(5000) }
     );
+    expect(
+      await child.session.call("path.resolve", {
+        path: childCwd,
+        git: false,
+        canonical: ["."],
+      })
+    ).toMatchObject({ canonical: [childCwd] });
     const relative = path.relative(process.cwd(), root);
     const warnings: string[] = [];
     expect(
