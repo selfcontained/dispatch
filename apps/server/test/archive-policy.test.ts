@@ -17,8 +17,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { finishCheckout, type ArchiveDeps } from "./helpers/archive.js";
-import { workspaceWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { observeGitCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
+import { startPublicRunner } from "./helpers/public-runner.js";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import {
   controllerPlacement,
   placementForRunner,
@@ -29,6 +29,7 @@ import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 let fixture: string;
 let repo: string;
 let checkout: string;
+let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -38,7 +39,7 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   fixture = realpathSync(
@@ -54,9 +55,34 @@ beforeEach(() => {
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "base");
   git(repo, "worktree", "add", "-q", "-b", "feature", checkout);
+  publicRunner = await startPublicRunner({
+    env: {
+      HOME: fixture,
+      PATH: process.env.PATH!,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+    agents: [
+      {
+        id: "agent-fixture",
+        cwd: checkout,
+        worktreePath: checkout,
+        workspacePath: null,
+        worktreeBranch: "feature",
+        baseBranch: "main",
+      },
+    ],
+  });
+  await vi.waitFor(() =>
+    publicRunner.lifecycle
+      .connection()!
+      .call("workspace.describe", { session: sessionFromWire("agent-fixture") })
+  );
 });
 
-afterEach(() => {
+afterEach(async () => {
+  vi.useRealTimers();
+  await publicRunner?.stop();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(fixture, { recursive: true, force: true });
@@ -69,7 +95,11 @@ const clean = async () => ({
   ownership: "owned",
   owner: "agent-fixture",
   borrowers: [] as string[],
-  checkout: existsSync(checkout) ? await observeGitCheckout(checkout) : null,
+  checkout: (
+    await publicRunner.lifecycle
+      .connection()!
+      .call("workspace.observe", { session: sessionFromWire("agent-fixture") })
+  ).checkout,
 });
 function fixtureRunner(
   kind: "local" | "runner",
@@ -124,13 +154,9 @@ function fixtureRunner(
           code: options.releaseError as never,
           message: "release",
         });
-      return {
-        removed: await workspaceWorkload.release(
-          "agent-fixture",
-          { path: checkout },
-          input
-        ),
-      };
+      return publicRunner.lifecycle
+        .connection()!
+        .call("workspace.release", input);
     }
     throw new Error(`Unexpected archive operation ${op}`);
   });

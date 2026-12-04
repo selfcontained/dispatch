@@ -14,7 +14,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { Pool } from "pg";
 import { HumanTerminalManager, REPLAY_BYTES } from "../src/terminal/manager.js";
-import { terminalEnvironment } from "../../../packages/runner/src/workload/terminal/pty.js";
 import {
   registerHumanTerminalRoutes,
   terminalOriginAllowed,
@@ -146,24 +145,6 @@ describe("human terminal lifecycle", () => {
     h.manager.shutdown();
     expect(h.channel.close).toHaveBeenCalledOnce();
     expect(h.manager.owns(id, "a")).toBe(false);
-  });
-  it("does not inherit credential, identity, startup-hook or arbitrary application environment", () => {
-    expect(
-      terminalEnvironment({
-        HOME: "/home/me",
-        PATH: "/bin",
-        DISPATCH_AUTH_TOKEN: "secret",
-        DISPATCH_AGENT_ID: "agent",
-        AWS_SECRET_ACCESS_KEY: "secret",
-        NODE_OPTIONS: "hooks",
-        BASH_ENV: "hooks",
-      })
-    ).toEqual({
-      HOME: "/home/me",
-      PATH: "/bin",
-      TERM: "xterm-256color",
-      COLORTERM: "truecolor",
-    });
   });
 });
 

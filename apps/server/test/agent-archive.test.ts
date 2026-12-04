@@ -33,54 +33,10 @@ vi.mock("../src/agents/lifecycle-hooks.js", () => ({
   runLifecycleHook: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../../../packages/runner/src/workload/shared/git/worktree.js", () => ({
-  cleanupGitWorktree: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock(
-  "../../../packages/runner/src/workload/agents/checkout-inspection.js",
-  () => ({
-    observeGitCheckout: vi.fn(),
-  })
-);
-
-// The local runner's removal port, over the mocked Git cleanup above: these
-// tests are about the archive's sequence. archive-policy.test.ts removes
-// real worktrees through the real port.
-vi.mock(
-  "../../../packages/runner/src/workload/agents/checkout-worker.js",
-  async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../../packages/runner/src/workload/agents/checkout-worker.js")
-      >();
-    const { lstat } = await import("node:fs/promises");
-    const { cleanupGitWorktree } =
-      await import("../../../packages/runner/src/workload/shared/git/worktree.js");
-    return {
-      ...actual,
-      workspaceWorkload: {
-        ...actual.workspaceWorkload,
-        async release(
-          _session: string,
-          checkout: { path: string },
-          request: { deleteBranch: boolean; originalBranch: string | null }
-        ) {
-          if (!(await lstat(checkout.path).catch(() => null))) return true;
-          await cleanupGitWorktree(
-            { cwd: checkout.path, force: true, ...request },
-            async () => ({ exitCode: 0, stdout: "", stderr: "" })
-          );
-          return true;
-        },
-      },
-    };
-  }
-);
-
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
-import { cleanupGitWorktree } from "../../../packages/runner/src/workload/shared/git/worktree.js";
-import { observeGitCheckout } from "../../../packages/runner/src/workload/agents/checkout-inspection.js";
+// Scripted protocol ports for application archive sequencing.
+const removeOwnedCheckout = vi.fn().mockResolvedValue(undefined);
+const observeOwnedCheckout = vi.fn();
 import {
   controllerPlacement,
   placementForRunner,
@@ -203,10 +159,10 @@ const makeDeps = (overrides: Partial<ArchiveDeps> = {}): ArchiveDeps => {
             checkout:
               !agent.worktreePath || input.policy === "ownership"
                 ? null
-                : await observeGitCheckout(agent.worktreePath!),
+                : await observeOwnedCheckout(agent.worktreePath!),
           };
         if (op === "workspace.release") {
-          await cleanupGitWorktree(
+          await removeOwnedCheckout(
             {
               cwd: agent.worktreePath!,
               force: true,
@@ -312,7 +268,7 @@ describe("beginArchive", () => {
 describe("executeArchive", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(observeGitCheckout).mockResolvedValue(cleanCheckout);
+    vi.mocked(observeOwnedCheckout).mockResolvedValue(cleanCheckout);
   });
 
   it.each(["built-in", "enrolled"])(
@@ -366,7 +322,7 @@ describe("executeArchive", () => {
           ([op, input]) => op === "session.retire" && input.session === agent.id
         )
       ).toBe(true);
-      expect(cleanupGitWorktree).toHaveBeenCalled();
+      expect(removeOwnedCheckout).toHaveBeenCalled();
       expect(callbacks.onError).not.toHaveBeenCalled();
       expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
     }
@@ -439,14 +395,14 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt" }),
         expect.any(Function)
       );
     });
 
     it("preserves the worktree when there are unmerged commits", async () => {
-      vi.mocked(observeGitCheckout).mockResolvedValue({
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
         ...cleanCheckout,
         unmerged: true,
         changedFiles: ["file1.ts", "file2.ts"],
@@ -464,11 +420,11 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
 
     it("preserves the worktree when there are uncommitted changes", async () => {
-      vi.mocked(observeGitCheckout).mockResolvedValue({
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
         ...cleanCheckout,
         uncommittedFiles: ["dirty.ts"],
       });
@@ -485,11 +441,11 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
 
     it("preserves worktree when both unmerged and uncommitted changes exist", async () => {
-      vi.mocked(observeGitCheckout).mockResolvedValue({
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
         ...cleanCheckout,
         unmerged: true,
         changedFiles: ["a.ts"],
@@ -508,13 +464,13 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
   describe("worktree cleanup decision — force mode", () => {
     it("authorizes the observed checkout in force mode even with outstanding changes", async () => {
-      vi.mocked(observeGitCheckout).mockResolvedValue({
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
         ...cleanCheckout,
         unmerged: true,
         changedFiles: ["file.ts"],
@@ -533,13 +489,13 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalled();
-      expect(observeGitCheckout).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
   it("archives and keeps the checkout when the built-in runner cannot observe it", async () => {
-    vi.mocked(observeGitCheckout).mockRejectedValueOnce(
+    vi.mocked(observeOwnedCheckout).mockRejectedValueOnce(
       new Error("Git status unavailable")
     );
     const deps = makeDeps({
@@ -551,7 +507,7 @@ describe("executeArchive", () => {
       ),
     });
     await executeArchive(deps, "a1", makeCallbacks());
-    expect(cleanupGitWorktree).not.toHaveBeenCalled();
+    expect(removeOwnedCheckout).not.toHaveBeenCalled();
   });
 
   describe("worktree cleanup decision — keep mode", () => {
@@ -569,8 +525,8 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
-      expect(observeGitCheckout).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
@@ -591,7 +547,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: true }),
         expect.any(Function)
       );
@@ -613,7 +569,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: false }),
         expect.any(Function)
       );
@@ -634,7 +590,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: false }),
         expect.any(Function)
       );
@@ -656,7 +612,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ deleteBranch: true }),
         expect.any(Function)
       );
@@ -675,8 +631,8 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "a1", makeCallbacks());
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
-      expect(observeGitCheckout).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(observeOwnedCheckout).not.toHaveBeenCalled();
     });
   });
 
@@ -787,7 +743,7 @@ describe("executeArchive", () => {
           expect.anything(),
           undefined
         );
-        expect(cleanupGitWorktree).not.toHaveBeenCalled();
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
         expect(callbacks.onComplete).toHaveBeenCalledWith(["a1"]);
       }
     );
@@ -1111,7 +1067,7 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       // Leaving it behind would register a worktree no agent record can reach.
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt-child", deleteBranch: true }),
         expect.any(Function)
       );
@@ -1125,7 +1081,7 @@ describe("executeArchive", () => {
         worktreePath: "/tmp/wt-child",
         worktreeBranch: "agt/child",
       });
-      vi.mocked(observeGitCheckout).mockResolvedValue({
+      vi.mocked(observeOwnedCheckout).mockResolvedValue({
         ...cleanCheckout,
         uncommittedFiles: ["src/wip.ts"],
       });
@@ -1143,7 +1099,7 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       // The parent's confirmation answered for the whole cascade.
-      expect(cleanupGitWorktree).toHaveBeenCalledWith(
+      expect(removeOwnedCheckout).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/tmp/wt-child" }),
         expect.any(Function)
       );
@@ -1243,7 +1199,7 @@ describe("executeArchive", () => {
       await executeArchive(deps, "parent", makeCallbacks());
 
       const cleaned = vi
-        .mocked(cleanupGitWorktree)
+        .mocked(removeOwnedCheckout)
         .mock.calls.map(([input]) => input.cwd);
       expect(cleaned).toContain("/tmp/wt-child");
       expect(cleaned).not.toContain("/tmp/wt-parent");
@@ -1280,7 +1236,7 @@ describe("executeArchive", () => {
 
       await executeArchive(deps, "parent", cb);
 
-      expect(cleanupGitWorktree).not.toHaveBeenCalled();
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
       // The agent records still go — only the worktree is spared.
       expect(cb.onComplete).toHaveBeenCalledWith(["parent", "child"]);
     });
@@ -1343,7 +1299,7 @@ describe("executeArchive", () => {
           "error",
           failure.message
         );
-        expect(cleanupGitWorktree).not.toHaveBeenCalled();
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
         expect(callbacks.onComplete).toHaveBeenCalledWith([parent.id]);
         expect(deletedAgentIds(pool)).toEqual([parent.id]);
 
@@ -1422,7 +1378,7 @@ describe("executeArchive", () => {
     });
 
     it("handles worktree cleanup errors gracefully (continues to finalize)", async () => {
-      vi.mocked(cleanupGitWorktree).mockRejectedValueOnce(
+      vi.mocked(removeOwnedCheckout).mockRejectedValueOnce(
         new Error("worktree locked")
       );
       const agent = makeAgent("a1", {
