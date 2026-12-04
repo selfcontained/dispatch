@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(
-  path.resolve(here, "../../apps/server/package.json")
+  path.resolve(here, "../../packages/runner/package.json")
 );
 const acp = require("@agentclientprotocol/sdk");
 

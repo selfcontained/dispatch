@@ -1,5 +1,4 @@
 /**
- * The Codex CLI entry has no type declarations. main.ts imports it for its
- * side effect of serving ACP over stdio.
+ * The Codex CLI entry serves ACP over stdio and has no type declarations.
  */
 declare module "@agentclientprotocol/codex-acp/dist/index.js";

@@ -12,7 +12,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "1.8.0",
     "@dispatch/runner": "workspace:*",
     "@dispatch/runner-client": "workspace:*",
     "@dispatch/runner-protocol": "workspace:*",
