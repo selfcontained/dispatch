@@ -1,5 +1,3 @@
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { readLocalBindings } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,10 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInjectApp } from "./helpers/inject-app.js";
 
-vi.mock(
-  "../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../src/shared/lib/run-command.js")
-);
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
@@ -41,9 +35,8 @@ describe("MCP auth integration", () => {
           [id, dir, path.join(dir, id), id === child ? parent : null]
         );
       }
-      await new BindingStore(process.env.DISPATCH_AGENT_STATE_ROOT!).import(
-        await readLocalBindings(ctx.pool)
-      );
+      for (const id of [parent, child, stranger])
+        await ctx.prepareWorkspace(id, dir);
       const token = (
         await ctx.pool.query<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'auth_token'"

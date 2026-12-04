@@ -17,7 +17,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, expect } from "vitest";
+import { afterAll, beforeAll, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
@@ -46,6 +46,8 @@ export interface InjectAppContext {
    * launch writes). Wait here for the launch to settle first.
    */
   awaitLaunched: (agentId: string) => Promise<void>;
+  /** Prepare a fixture checkout through the actual app runner connection. */
+  prepareWorkspace: (agentId: string, directory: string) => Promise<void>;
   runner?: { id: string };
 }
 
@@ -135,7 +137,38 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     }
 
     const auth = await import("../../src/auth.js");
-    const serverModule = await import("../../src/server.js");
+    const composition = await import("../../src/runners/host.js");
+    const createLifecycle = composition.createRunnerLifecycle;
+    let lifecycle: ReturnType<typeof createLifecycle> | undefined;
+    const observer = vi
+      .spyOn(composition, "createRunnerLifecycle")
+      .mockImplementation((options) => {
+        lifecycle = createLifecycle(options);
+        return lifecycle;
+      });
+    let serverModule: typeof import("../../src/server.js");
+    try {
+      serverModule = await import("../../src/server.js");
+    } finally {
+      observer.mockRestore();
+    }
+    ctx.prepareWorkspace = async (agentId, directory) => {
+      const { pathFromWire, sessionFromWire } =
+        await import("@dispatch/runner-protocol/contract");
+      const connection = lifecycle?.connection();
+      if (!connection)
+        throw new Error("The app's runner connection is unavailable");
+      await connection.call(
+        "workspace.prepare",
+        {
+          session: sessionFromWire(agentId),
+          source: { directory: pathFromWire(directory) },
+          copyIgnored: [],
+          installDependencies: false,
+        },
+        { wait: true, signal: AbortSignal.timeout(10_000) }
+      );
+    };
     const app = await serverModule.initializeApp({
       runMigrations: false,
       reconcileState: false,

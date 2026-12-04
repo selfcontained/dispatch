@@ -1096,7 +1096,12 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     input.fullAccess = false;
     const adapter = {
       bin: "bun",
-      args: [path.join(here, "helpers/remote-acp-fixture.ts")],
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
     };
     const controller = path.join(stateRoot, "handoff.ts");
     // The earlier app reaches the same local runner child as the next one.
@@ -1245,7 +1250,12 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     input.fullAccess = false;
     const hostAdapter = adapter ?? {
       bin: "bun",
-      args: [path.join(here, "helpers/remote-acp-fixture.ts")],
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
     };
     const hosts: ReturnType<typeof mainLocalHosts>[] = [];
     async function launchHost(dir: string) {
@@ -1786,7 +1796,12 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const id = "agt_host_receipt";
     const { runtime } = runtimeWith(stateRoot, () => 0, null, {
       bin: "bun",
-      args: [path.join(here, "helpers/remote-acp-fixture.ts")],
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
     });
     const launch = launchFor(id, cwd);
     const token = "reauthentication-is-not-required-on-attach";

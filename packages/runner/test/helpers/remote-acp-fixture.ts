@@ -1,11 +1,11 @@
-import { proveFileTransfer } from "../../../../e2e/fixtures/runner-file-transfer.mjs";
+import { proveFileTransfer } from "./runner-file-transfer.mjs";
 // A standalone deterministic ACP provider for the isolated runner proof.
 import { execFileSync } from "node:child_process";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createFakeAcpAgent } from "../../../../packages/runner/test/helpers/fake-acp-agent.js";
+import { createFakeAcpAgent } from "./fake-acp-agent.js";
 
 const fake = createFakeAcpAgent({
   supportsImages: true,

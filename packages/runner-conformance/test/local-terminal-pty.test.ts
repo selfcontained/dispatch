@@ -12,20 +12,19 @@ import { expect, it } from "vitest";
 import { launchRunner } from "../../runner-client/src/launcher/index.js";
 import { LocalRunnerSession } from "../../runner-client/src/session/local-runner.js";
 
-const embeddedBuild = { version: "1.7.28", revision: "fixture" };
-import { createRunnerDirectory } from "@dispatch/runner-host";
-const { terminalBackendFor, placementForRunner } = createRunnerDirectory({
-  privateState: {} as never,
-  engines: {} as never,
-});
-const controllerPlacement = () => placementForRunner("local");
+const embeddedBuild = { version: "1.0.0-fixture", revision: "a".repeat(40) };
+import { terminalBackendFor } from "../../runner-host/src/runners/directory.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 
 it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
   "runs a real terminal in the child and reaps its shell and job on channel close and lifeline EOF",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "local-terminal-pty-"));
     const entry = fileURLToPath(
-      new URL("./fixtures/slice-b-supervisor-entry.ts", import.meta.url)
+      new URL(
+        "../../runner/test/fixtures/runner-program-entry.ts",
+        import.meta.url
+      )
     );
     const { version, revision } = embeddedBuild;
     const build = { version, ...(revision && { revision }) };
