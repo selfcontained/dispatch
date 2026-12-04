@@ -3,7 +3,7 @@ import {
   EngineUpdateOperations,
   type EngineOperationStore,
 } from "../src/agents/engine-update-operations.js";
-import { engineUpdatePort } from "./helpers/native-engine-updates.js";
+import { engineUpdatePort } from "./helpers/engine-update-coordinator.js";
 
 it.each(["success", "lost release"] as const)(
   "invalidates the version cache around the gated update: %s",

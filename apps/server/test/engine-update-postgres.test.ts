@@ -14,7 +14,7 @@ import {
   engineOperationStore,
   observeModelUpdates,
   type Installation,
-} from "./helpers/native-engine-updates.js";
+} from "./helpers/engine-update-coordinator.js";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "./db/setup.js";
 
 let pool: Pool;

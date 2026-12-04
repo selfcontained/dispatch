@@ -15,7 +15,7 @@ import {
   EngineUpdateOperations,
   engineUpdatePort,
   type EngineOperationStore,
-} from "./helpers/native-engine-updates.js";
+} from "../src/agents/engine-update-operations.js";
 import type { EngineCalls } from "@dispatch/runner-host";
 import { startPublicRunner } from "./helpers/public-runner.js";
 import { localLaunchSettings } from "../src/agents/acp/launch-env.js";

@@ -6,7 +6,7 @@ import {
   type EngineOperationStore,
   type Installation,
   type UpdateObserver,
-} from "./helpers/native-engine-updates.js";
+} from "./helpers/engine-update-coordinator.js";
 import type { RunCommandResult } from "../src/shared/lib/run-command.js";
 
 function store(): EngineOperationStore {

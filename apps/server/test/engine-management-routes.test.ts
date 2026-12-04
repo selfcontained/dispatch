@@ -19,7 +19,7 @@ function EngineManager(deps: FixtureEngineDeps) {
   });
 }
 import type { EngineCalls } from "@dispatch/runner-host";
-import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
+import type { EngineUpdateOperations } from "./helpers/engine-update-coordinator.js";
 import type { AgentRecord } from "@dispatch/shared";
 import {
   controllerPlacement,
