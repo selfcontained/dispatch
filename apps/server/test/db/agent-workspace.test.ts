@@ -12,6 +12,7 @@ import path from "node:path";
 
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -23,68 +24,22 @@ import type { Pool } from "pg";
 
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
-const cleanupGitWorktreeSpy = vi.fn(async () => ({
-  repoRoot: "/tmp/repo",
-  worktreePath: "/tmp/repo-wt",
-  worktreeName: "repo-wt",
-  branchName: null,
-  baseBranch: "main",
-  updatedBaseBranch: false,
-  deletedBranch: false,
-}));
-
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/worktree.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/worktree.js")
-    >("../../../../packages/runner/src/workload/shared/git/worktree.js");
-    return { ...actual, cleanupGitWorktree: cleanupGitWorktreeSpy };
-  }
-);
-
-// Lets a test hold one directory's git probe open to reorder it against a
-// workspace change.
+import { startPublicRunner } from "../helpers/public-runner.js";
+import {
+  sessionFromWire,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+import type { CheckoutSession } from "@dispatch/runner-host";
+import type { EnrolledFixture } from "../helpers/runner-host-public.js";
 const probeGates = new Map<string, Promise<void>>();
-vi.mock(
-  "../../../../packages/runner/src/workload/shared/git/git-context.js",
-  async () => {
-    const actual = await vi.importActual<
-      typeof import("../../../../packages/runner/src/workload/shared/git/git-context.js")
-    >("../../../../packages/runner/src/workload/shared/git/git-context.js");
-    return {
-      ...actual,
-      probeGitContext: async (
-        cwd: string,
-        opts?: Parameters<typeof actual.probeGitContext>[1]
-      ) => {
-        const result = await actual.probeGitContext(cwd, opts);
-        const gate = probeGates.get(cwd);
-        if (gate) {
-          probeGates.delete(cwd);
-          await gate;
-        }
-        return result;
-      },
-    };
-  }
+const releaseOwnedCheckout = vi.fn(
+  async (_input: { cwd: string; deleteBranch: boolean }) => ({ removed: true })
 );
-
-const { AgentManager: BaseManager } =
-  await import("../helpers/agent-manager.js");
-const { withTestWorkspaceRunner } =
-  await import("../helpers/test-workspace-runner.js");
-const AgentManager = withTestWorkspaceRunner(BaseManager);
+const { AgentManager } = await import("../helpers/agent-manager.js");
+const BaseManager = AgentManager;
 const { createMcpHandlers } = await import("../../src/server/mcp-handlers.js");
-const { BindingStore } =
-  await import("../../../../packages/runner/src/local/bindings.js");
-const { workspaceHandlers } =
-  await import("../../../../packages/runner/src/core/workspace.js");
-const { workspaceWorkload } =
-  await import("../../../../packages/runner/src/workload/agents/checkout-worker.js");
-const { readLocalBindings } =
-  await import("../../../../packages/runner-host/src/runners/local-bindings.js");
-
+let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
+let rows: Partial<CheckoutSession>[];
 const noopLogger = {
   info: () => {},
   warn: () => {},
@@ -135,14 +90,18 @@ let otherRepo: string;
 beforeAll(async () => {
   pool = await setupTestDb();
   await runTestMigrations();
-
+});
+afterAll(async () => {
+  await teardownTestDb();
+});
+beforeEach(async () => {
+  await pool.query("DELETE FROM agents");
+  releaseOwnedCheckout.mockClear();
+  probeGates.clear();
+  rows = [];
   root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "dispatch-agent-workspace-"))
   );
-  manager = new AgentManager(pool, noopLogger, {
-    ...inertConfig,
-    agentStateRoot: path.join(root, "state"),
-  });
   repo = path.join(root, "repo");
   await mkdir(repo);
   git(repo, "init", "-q", "-b", "main");
@@ -156,16 +115,44 @@ beforeAll(async () => {
   git(otherRepo, "init", "-q", "-b", "main");
   git(otherRepo, "commit", "-q", "--allow-empty", "-m", "init");
   git(otherRepo, "checkout", "-q", "-b", "fix/wrong-repo");
+  publicRunner = await startPublicRunner({
+    env: { HOME: root, PATH: process.env.PATH! },
+    agents: rows,
+  });
+  const peer = publicRunner.lifecycle.connection()!;
+  const child = {
+    ...peer,
+    call: async (op, input, opts) => {
+      if (op === "workspace.release") {
+        const row = await manager.getAgent(
+          String((input as { session: string }).session)
+        );
+        await releaseOwnedCheckout({
+          cwd: row!.worktreePath!,
+          deleteBranch: (input as { deleteBranch: boolean }).deleteBranch,
+        });
+      }
+      const answer = await peer.call(op, input, opts);
+      if (op === "git.context") {
+        const cwd = (answer as { worktreePath: string }).worktreePath;
+        const gate = probeGates.get(cwd);
+        if (gate) {
+          probeGates.delete(cwd);
+          await gate;
+        }
+      }
+      return answer;
+    },
+  } as Runner;
+  manager = new AgentManager(pool, noopLogger, {
+    ...inertConfig,
+    agentStateRoot: path.join(root, "state"),
+  });
+  manager.attachLocalRunner(() => child);
 });
-
-afterAll(async () => {
-  await teardownTestDb();
+afterEach(async () => {
+  await publicRunner?.stop();
   await rm(root, { recursive: true, force: true });
-});
-
-beforeEach(async () => {
-  await pool.query("DELETE FROM agents");
-  cleanupGitWorktreeSpy.mockClear();
 });
 
 async function insertWorktreeAgent(
@@ -178,66 +165,32 @@ async function insertWorktreeAgent(
      VALUES ($1, $1, 'stopped', $2, $3, $2, $4, 'main')`,
     [id, worktreePath, repo, branch]
   );
+  rows.push({
+    id,
+    cwd: worktreePath,
+    worktreePath,
+    worktreeBranch: branch,
+    baseBranch: "main",
+    workspacePath: null,
+  });
+  await publicRunner.lifecycle.writers.thaw();
+  await vi.waitFor(async () => {
+    await publicRunner.lifecycle
+      .connection()!
+      .call("workspace.describe", { session: sessionFromWire(id) });
+  });
   await manager.populateGitContext(id);
 }
 
 async function archive(id: string): Promise<void> {
-  // Archive unit tests supply the real workspace core at the Runner seam.
-  // setWorkspace tests use the shared workspace runner fixture.
-  const state = await mkdtemp(path.join(root, "archive-state-"));
-  const store = new BindingStore(state);
-  await store.import(await readLocalBindings(pool));
-  const { checkoutHandlers } =
-    await import("../../../../packages/runner/src/core/checkout.js");
-  const { checkoutWorkload } = await import("../helpers/checkout-workload.js");
-  const calls = {
-    ...workspaceHandlers(state, store, workspaceWorkload),
-    ...checkoutHandlers(store, {
-      workload: checkoutWorkload,
-      workspace: workspaceWorkload,
-    }),
-  };
-  const child = {
-    connection: { state: "ready", epoch: 1, onChange: () => () => {} },
-    async call(op: string, request: any) {
-      if (op === "session.retire") {
-        if (!request.checkoutPending)
-          await store.retire(String(request.session));
-        return {};
-      }
-      if (op === "workspace.describe")
-        throw new RunnerCallError({
-          code: "not_found",
-          message: "Native hook fixture",
-        });
-      const handler = calls[op as keyof typeof calls];
-      if (!handler) throw new Error(`Unexpected ${op}`);
-      return handler(request, {
-        emit: () => {},
-        receiveBlob: async () => {
-          throw new Error("No blobs");
-        },
-      });
-    },
-  } as unknown as import("@dispatch/runner-protocol/contract").Runner;
-  const previous = (
-    manager as unknown as {
-      localRunnerChild: () => import("@dispatch/runner-protocol/contract").Runner;
-    }
-  ).localRunnerChild;
-  manager.attachLocalRunner(() => child);
-  try {
-    await manager.beginArchive(id, "force");
-    await new Promise<void>((resolve, reject) => {
-      void manager.executeArchive(id, {
-        onPhaseChange: () => {},
-        onComplete: () => resolve(),
-        onError: reject,
-      });
+  await manager.beginArchive(id, "force");
+  await new Promise<void>((resolve, reject) => {
+    void manager.executeArchive(id, {
+      onPhaseChange: () => {},
+      onComplete: resolve,
+      onError: reject,
     });
-  } finally {
-    manager.attachLocalRunner(previous);
-  }
+  });
 }
 
 describe("setWorkspace", () => {
@@ -353,7 +306,7 @@ describe("set_workspace parity", () => {
     );
     const remote = {
       call,
-    } as unknown as import("../../../../packages/runner-host/src/runners/enrolled/service.js").RemoteRunnerService;
+    } as unknown as EnrolledFixture;
     const runnerManager = new BaseManager(pool, noopLogger, inertConfig, {
       remote,
     });
@@ -505,7 +458,7 @@ describe("archive with a moved workspace", () => {
 
     await archive("agt_a");
 
-    const cleaned = cleanupGitWorktreeSpy.mock.calls.map(
+    const cleaned = releaseOwnedCheckout.mock.calls.map(
       (call) => (call as unknown as [{ cwd: string }])[0].cwd
     );
     expect(cleaned).toEqual([launchWorktree]);
@@ -518,7 +471,7 @@ describe("archive with a moved workspace", () => {
 
     await archive("agt_owner");
 
-    expect(cleanupGitWorktreeSpy).not.toHaveBeenCalled();
+    expect(releaseOwnedCheckout).not.toHaveBeenCalled();
   });
 
   it("spares it when the owner recorded the worktree through a symlink", async () => {
@@ -540,7 +493,7 @@ describe("archive with a moved workspace", () => {
 
       await archive("agt_owner");
 
-      expect(cleanupGitWorktreeSpy).not.toHaveBeenCalled();
+      expect(releaseOwnedCheckout).not.toHaveBeenCalled();
     } finally {
       await rm(alias, { force: true });
     }
