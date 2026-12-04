@@ -90,14 +90,6 @@ export const localEngineCalls = (
   child: NonNullable<RunnerDirectoryPorts["child"]>
 ) => runnerDirectory({ child }).engines(localRunnerSettings.runnerId);
 
-import { createLocalCheckoutRunner as localCheckoutClient } from "../../../../packages/runner-client/src/checkout.js";
-type LocalCheckoutInput = Parameters<typeof localCheckoutClient>[0];
-export const createLocalCheckoutRunner = (
-  agent: LocalCheckoutInput["agent"],
-  description: LocalCheckoutInput["description"],
-  child?: LocalCheckoutInput["child"]
-) => localCheckoutClient({ agent, description, child });
-
 import type {
   RunnerHostPorts,
   RunnerUpdateHoldsService,
