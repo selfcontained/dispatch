@@ -1,7 +1,9 @@
-// Compatibility wiring for the former local test convenience wrapper.
+import {displayPath} from "@dispatch/runner-protocol/contract";
+// App matching over project roots reported through the public host.
 import { realpath } from "node:fs/promises";
 import { resolveTilde } from "../../src/shared/lib/resolve-tilde.js";
-import { resolveProjectRoot } from "../../../../packages/runner/src/workload/projects/resolve-root.js";
+import { runnerDirectory, controllerPlacement } from "./runner-host-public.js";
+import { testCheckoutRunners } from "./public-checkout-runner.js";
 import { matchProjectIdentity } from "../../src/projects/matching.js";
 
 type Project = {
@@ -18,7 +20,10 @@ export async function matchingProjects(
 ): Promise<Project[]> {
   if (!projects.length) return [];
   const directory = await realpath(resolveTilde(cwd));
-  const root = await resolveProjectRoot(directory);
+  const observation = await runnerDirectory(testCheckoutRunners())
+    .for(controllerPlacement())
+    .call("path.resolve", { path: directory, projectRoot: true });
+  const root = observation.projectRoot === null ? directory : displayPath(observation.projectRoot);
   return matchProjectIdentity(directory, root, projects, (root) =>
     realpath(root).catch(() => null)
   );
