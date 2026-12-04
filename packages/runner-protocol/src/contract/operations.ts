@@ -106,7 +106,7 @@ const program = object({ path: string, args: optional(array(string)) });
 const engineEvent = union(engineProgress, engineComplete);
 const loginOp = (
   request: Parameters<typeof object>[0],
-  retry: typeof repeatSafe | typeof none
+  retry: typeof repeatSafe | typeof none | ReturnType<typeof key>
 ) =>
   op({
     scope: "runner",
@@ -284,10 +284,15 @@ export const operations = {
   "terminal.open": op({
     scope: "session",
     kind: "open",
-    request: object({ target, cols: integer, rows: integer }),
+    request: object({
+      target,
+      cols: integer,
+      rows: integer,
+      requestId: optional(string),
+    }),
     response: terminalInfo,
-    errors: ["not_found", "busy"],
-    retry: none,
+    errors: ["not_found", "busy", "conflict"],
+    retry: key("requestId"),
     timeout: "default",
     capability: "baseline",
     channel: { toRunner: terminalControl, fromRunner: terminalEvent },
@@ -612,10 +617,12 @@ export const operations = {
     request: union(
       object({
         target,
+        requestId: optional(string),
         guard: object({ path: string, digest: string }),
         ...execOptions,
       }),
       object({
+        requestId: optional(string),
         target: union(
           object({ session: sessionHandle, checkout: checkoutSelector }),
           // A retained legacy launch folder is controller-recorded metadata;
@@ -627,8 +634,8 @@ export const operations = {
       })
     ),
     response: commandResult,
-    errors: ["stale", "busy", "too_large"],
-    retry: none,
+    errors: ["stale", "busy", "too_large", "conflict"],
+    retry: key("requestId"),
     timeout: "request",
     capability: "baseline",
     cancellable: true,
@@ -983,7 +990,10 @@ export const operations = {
     capability: "baseline",
     events: object({ type: literal("login_update"), login: engineLogin }),
   }),
-  "engine.login.submit": loginOp({ loginId: string, code: string }, none),
+  "engine.login.submit": loginOp(
+    { loginId: string, code: string, requestId: optional(string) },
+    key("requestId")
+  ),
   "engine.login.status": loginOp({ loginId: string }, repeatSafe),
   // Cancellation is scoped to loginId; repeats return its cancelled state.
   "engine.login.cancel": loginOp({ loginId: string }, repeatSafe),

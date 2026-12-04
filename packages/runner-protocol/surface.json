@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "sessionEvents": {
     "version": 1,
     "event": {
@@ -2606,7 +2606,10 @@
             ]
           },
           "cols": "integer",
-          "rows": "integer"
+          "rows": "integer",
+          "requestId": {
+            "optional": "string"
+          }
         }
       },
       "response": {
@@ -2616,9 +2619,10 @@
           "user": "string"
         }
       },
-      "errors": ["not_found", "busy"],
+      "errors": ["not_found", "busy", "conflict"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "default",
       "capability": "baseline",
@@ -4311,6 +4315,9 @@
                   }
                 ]
               },
+              "requestId": {
+                "optional": "string"
+              },
               "guard": {
                 "object": {
                   "path": "string",
@@ -4336,6 +4343,9 @@
           },
           {
             "object": {
+              "requestId": {
+                "optional": "string"
+              },
               "target": {
                 "union": [
                   {
@@ -4394,9 +4404,10 @@
           }
         }
       },
-      "errors": ["stale", "busy", "too_large"],
+      "errors": ["stale", "busy", "too_large", "conflict"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "request",
       "capability": "baseline",
@@ -4907,7 +4918,7 @@
           }
         ]
       },
-      "errors": ["busy"],
+      "errors": ["busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5343,7 +5354,7 @@
           }
         }
       },
-      "errors": ["busy", "unsupported"],
+      "errors": ["busy", "unsupported", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5397,7 +5408,7 @@
           }
         }
       },
-      "errors": ["busy", "unsupported"],
+      "errors": ["busy", "unsupported", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5599,7 +5610,7 @@
           "pid": "integer"
         }
       },
-      "errors": ["busy"],
+      "errors": ["busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5780,7 +5791,7 @@
           }
         }
       },
-      "errors": ["unsupported", "busy"],
+      "errors": ["unsupported", "busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -5836,7 +5847,10 @@
       "request": {
         "object": {
           "loginId": "string",
-          "code": "string"
+          "code": "string",
+          "requestId": {
+            "optional": "string"
+          }
         }
       },
       "response": {
@@ -5874,9 +5888,10 @@
           }
         }
       },
-      "errors": ["not_found"],
+      "errors": ["not_found", "conflict", "busy"],
       "retry": {
-        "kind": "none"
+        "kind": "key",
+        "key": ["requestId"]
       },
       "timeout": "default",
       "capability": "baseline"
@@ -6194,7 +6209,7 @@
           }
         }
       },
-      "errors": ["stale"],
+      "errors": ["stale", "conflict", "busy"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]
@@ -6318,7 +6333,7 @@
           }
         }
       },
-      "errors": ["unsupported", "busy"],
+      "errors": ["unsupported", "busy", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["requestId"]

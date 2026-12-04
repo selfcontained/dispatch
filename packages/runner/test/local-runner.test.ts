@@ -447,24 +447,18 @@ describe("local runner child (real processes)", () => {
         },
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
-    const exec = (key: string) =>
+    const submit = (key: string) =>
       session.call(
-        "checkout.exec",
-        {
-          target: { path: pathFromWire("/tmp") },
-          guard: { path: "/tmp", digest: "d" },
-          argv: [key],
-          env: {},
-          timeoutMs: null,
-          maxOutput: null,
-          shell: "direct",
-        },
+        "engine.login.submit",
+        { loginId: key, code: "once" },
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
 
-    // Two calls in flight when the child dies: a keyed one and a `none` one.
+    // Native launch recovery and dispatcher request-ID retention survive one child loss.
     const keyed = launch("hang-keyed");
-    const unkeyed = exec("hang-unkeyed").catch((error: unknown) => error);
+    const interruptedSubmit = submit("hang-submit").catch(
+      (error: unknown) => error
+    );
     await until(() => received().length === 2);
     process.kill(first.pid!, "SIGKILL");
     await a.next(waiting);
@@ -481,18 +475,17 @@ describe("local runner child (real processes)", () => {
     session.setEndpoint({ socket: second.socket!, nonce: second.nonce! });
     await expect(keyed).resolves.toEqual({});
     await expect(queued).resolves.toEqual({});
-    const lost = (await unkeyed) as RunnerCallError;
+    const lost = (await interruptedSubmit) as RunnerCallError;
     expect(lost).toBeInstanceOf(RunnerCallError);
     expect(lost.code).toBe("unknown_outcome");
 
     const byKey = (key: string) => received().filter((r) => r.key === key);
-    // The keyed call was repeated by its rule; the runner applied it once.
+    // The native launch handler adopts by launchId; request-ID effects remain tombstoned.
     expect(byKey("hang-keyed").map((r) => r.pid)).toEqual([
       first.pid,
       second.pid,
     ]);
-    // A `none` call is never repeated; a queued call is sent exactly once.
-    expect(byKey("hang-unkeyed").map((r) => r.pid)).toEqual([first.pid]);
+    expect(byKey("hang-submit").map((r) => r.pid)).toEqual([first.pid]);
     expect(byKey("queued").map((r) => r.pid)).toEqual([second.pid]);
     expect(effects().sort()).toEqual(["hang-keyed", "queued"]);
     expect(states).toContain("unavailable");

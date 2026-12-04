@@ -1,5 +1,8 @@
 export type AgentPullRequest = {
   ci?: CiSnapshot;
+  /** Last successful runner observation; stale observations retain their original time. */
+  observedAt?: string;
+  stale?: boolean;
   url: string;
   title: string;
   status: "Open" | "Draft" | "Merged" | "Closed" | "Unavailable" | "Pending";

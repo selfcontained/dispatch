@@ -1,10 +1,15 @@
+import { randomUUID } from "node:crypto";
 import {
   MAX_CHECKOUT_COMMAND_FILE_BYTES,
   type CheckoutCommand,
   type CheckoutCommandFile,
   type CheckoutCommandResult,
 } from "@dispatch/runner-protocol";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  mutationOutcome,
+  RunnerCallError,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import {
   checkoutRunners,
   type CheckoutCommandRunners,
@@ -61,19 +66,31 @@ export async function requestCheckoutCommand(
     if (!file.digest) throw new Error("Missing checkout command guard.");
     return { content: file.data, state: file.digest };
   }
-  return runner.call(
-    "checkout.exec",
-    {
-      target,
-      guard: { path: operation.path, digest: operation.state },
-      argv: operation.argv,
-      // Dispatch's terms for every runner: main's environment addition and
-      // deadline, no caller truncation within the shared collection ceiling, direct spawn.
-      env: { DISPATCH_AGENT_ID: agent.id },
-      timeoutMs: operation.checkout === "effective" ? null : timeoutMs,
-      maxOutput: null,
-      shell: "direct",
-    },
-    { signal }
+  const request = {
+    target,
+    requestId: randomUUID(),
+    guard: { path: operation.path, digest: operation.state },
+    argv: operation.argv,
+    env: { DISPATCH_AGENT_ID: agent.id },
+    timeoutMs: operation.checkout === "effective" ? null : timeoutMs,
+    maxOutput: null,
+    shell: "direct" as const,
+  };
+  const outcome = await mutationOutcome(
+    runner.call("checkout.exec", request, { signal }),
+    (retrySignal) =>
+      runner.call("checkout.exec", request, {
+        signal: signal ? AbortSignal.any([signal, retrySignal]) : retrySignal,
+      })
   );
+  if (outcome.outcome === "unknown_outcome") {
+    // The runner recorded this request ID before execution, including across replacement.
+    throw new RunnerCallError({
+      code: "unknown_outcome",
+      message:
+        "Command outcome is unknown. The runner de-duplicates this request ID; its result could not be read back.",
+      details: { requestId: request.requestId },
+    });
+  }
+  return outcome.value;
 }

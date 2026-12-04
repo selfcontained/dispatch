@@ -1,3 +1,4 @@
+import { RetainedRequests } from "../../../local/request-results.js";
 import { BUNDLED_ADAPTERS } from "../../../session-events/adapters.generated.js";
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { X509Certificate } from "node:crypto";
@@ -762,6 +763,9 @@ export async function runRemoteRunner(
     bindingWritten: (agentId) =>
       workspacePreparation?.bindingWritten(agentId) ?? Promise.resolve(),
   });
+  const receipts = new RetainedRequests(supervisor.stateDirectory, {
+    write: () => admission.admit(5000)?.release ?? null,
+  });
   workspacePreparation = await updateOptions.createWorkspacePreparation?.({
     state: supervisor.stateDirectory,
     ids: {
@@ -993,7 +997,8 @@ export async function runRemoteRunner(
             },
             opens: { ...sessions.opens, ...channels.opens },
           },
-          enrolledAdmission(admission)
+          enrolledAdmission(admission),
+          receipts
         );
       });
     }).catch((error) => {

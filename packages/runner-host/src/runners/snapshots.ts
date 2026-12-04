@@ -13,7 +13,8 @@ export type RunnerSnapshotKind =
   | "engine-status"
   | "plugins"
   | "github"
-  | "health";
+  | "health"
+  | "pull-requests";
 
 type Entry = { value: unknown; at: Date };
 
