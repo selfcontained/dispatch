@@ -1,6 +1,4 @@
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
-import { BindingStore } from "../../../packages/runner/src/local/bindings.js";
-import { readLocalBindings } from "../../../packages/runner-host/src/runners/local-bindings.js";
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from "node:child_process";
 import {
@@ -14,24 +12,13 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
-import { createSessionCore } from "../../../packages/runner/src/cli.js";
 import {
-  createSessionSupervisor,
-  runnerStorageKey,
-} from "../../../packages/runner/src/workload/agents/remote/session-supervisor.js";
-import { inspectCheckout } from "./helpers/checkout-inspection.js";
-import {
-  workspaceWorkload,
-  writeCheckoutFile,
-} from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import {
+  applied,
   pathFromWire,
   sessionToWire,
 } from "@dispatch/runner-protocol/contract";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { enrolledSessions } from "../../../packages/runner/src/workload/agents/remote/session-operations.js";
-import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { REPO_TOOL_MANIFEST_PATH } from "../src/shared/mcp/repo-tools.js";
 import baseline from "./fixtures/mcp-caller-parity-baseline.json";
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -49,48 +36,15 @@ const root = await realpath(
 );
 const callers = ["agt_parity_local", "agt_parity_runner"] as const;
 const runnerState = path.join(root, "runner");
-const runnerKey = runnerStorageKey(callers[1]);
+const runnerKey = "fixture";
 const checkout = path.join(runnerState, "sessions", runnerKey, "checkout");
 const outside = path.join(runnerState, "outside");
 const state = "a".repeat(64);
 
-// Use the same persisted managed checkout shape as the runner supervisor tests.
-const supervisor = await createSessionSupervisor(
-  {
-    state: runnerState,
-    build: { version: "1.0.0", revision: state },
-    uid: process.getuid!(),
-    gid: process.getgid!(),
-    ca: path.join(runnerState, "ca.pem"),
-    bins: { claudeBin: "", codexBin: "" },
-    sessions: createSessionCore,
-    env: {},
-    hostCommand: () => {
-      throw new Error("The parity fixture does not start hosts");
-    },
-    async asWorkload(command, args) {
-      if (command === "realpath") return realpath(args.at(-1)!);
-      return execFileSync(command, args, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    },
-  },
-  {
-    acquire: () => () => {},
-    alive: () => false,
-    async cleanup() {},
-    async cleanupLegacy() {},
-    async stop() {},
-    socketInUse: () => false,
-    socketMatchesHost: () => false,
-    async spawn() {
-      throw new Error("The parity fixture does not start hosts");
-    },
-  }
-);
+import { startPublicRunner } from "./helpers/public-runner.js";
+let backend: Awaited<ReturnType<typeof startPublicRunner>>;
 afterAll(async () => {
-  supervisor.close();
+  await backend?.stop();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -102,18 +56,26 @@ const ctx = useInjectApp({
   },
   enrolledRunner: {
     calls: {
-      ...enrolledSessions(supervisor, () => {}).calls,
+      "workspace.select": (input) =>
+        backend.lifecycle.connection()!.call("workspace.select", input),
+      "session.alive": async () => ({ state: "gone" as const }),
+      "session.describe": async () => null,
+      "session.stop": async () => ({}),
+      "session.discard": async () => ({}),
+      "session.list": async () => ({ sessions: [] }),
       "checkout.write": ({ target: _target, ...write }) =>
-        writeCheckoutFile(checkout, write),
+        backend.lifecycle
+          .connection()!
+          .call("checkout.write", { target: _target, ...write })
+          .then(applied),
       "path.resolve": ({ path: raw, ...options }) =>
-        workspaceWorkload.resolvePath(raw, options),
+        backend.lifecycle
+          .connection()!
+          .call("path.resolve", { path: raw, ...options }),
       "git.roots": async () => {
-        const roots = await inspectCheckout(checkout, { kind: "roots" });
-        if (roots.kind !== "roots") throw new Error("Expected checkout roots");
-        return {
-          repositoryRoot: pathFromWire(roots.repoRoot ?? checkout),
-          checkoutRoot: pathFromWire(checkout),
-        };
+        return backend.lifecycle
+          .connection()!
+          .call("git.roots", { target: { path: pathFromWire(checkout) } });
       },
       "git.defaultBranch": () => ({ branch: "main", currentBranch: null }),
       "workspace.prepare": async ({ source, worktree }) => {
@@ -132,20 +94,17 @@ const ctx = useInjectApp({
         stdout: "fixture",
         stderr: "",
       }),
-      "files.get": async ({ session, path: file }, { sendFile }) =>
-        supervisor.withSessionFile(
-          sessionToWire(session),
-          { path: file },
-          async (dir, name) => {
-            const bytes = await readFile(dir ? path.join(dir, name) : name);
-            return {
-              name: path.basename(name),
-              size: bytes.length,
-              digest: createHash("sha256").update(bytes).digest("hex"),
-              blob: await sendFile!(Readable.from([bytes])),
-            };
-          }
-        ),
+      "files.get": async ({ path: file }, { sendFile }) => {
+        const bytes = await readFile(
+          path.isAbsolute(file) ? file : path.join(checkout, file)
+        );
+        return {
+          name: path.basename(file),
+          size: bytes.length,
+          digest: createHash("sha256").update(bytes).digest("hex"),
+          blob: await sendFile!(Readable.from([bytes])),
+        };
+      },
     },
     checkoutRead: async (op, input, signal) => {
       const { target: _target, ...request } = input;
@@ -163,11 +122,9 @@ const ctx = useInjectApp({
           digest: state,
         };
       else
-        data = await checkoutWorkload.run(
-          op,
-          { directory: checkout, request } as never,
-          { signal }
-        );
+        data = await backend.lifecycle
+          .connection()!
+          .call(op, input as never, { signal });
       return Readable.from([Buffer.from(JSON.stringify({ data }))]);
     },
   },
@@ -222,11 +179,6 @@ it(
     let callCount = 0;
 
     await mkdir(path.join(checkout, ".agents/personas"), { recursive: true });
-    await writeFile(path.join(runnerState, "bindings", runnerKey), "\0managed");
-    await writeFile(
-      path.join(runnerState, "bindings", `${runnerKey}.repository`),
-      "{}"
-    );
     await mkdir(path.join(checkout, ".dispatch"));
     await mkdir(outside);
     await writeFile(
@@ -301,9 +253,23 @@ it(
       ]
     );
 
-    await new BindingStore(process.env.DISPATCH_AGENT_STATE_ROOT!).import(
-      await readLocalBindings(ctx.pool)
-    );
+    backend = await startPublicRunner({
+      env: { HOME: root, PATH: process.env.PATH! },
+      agents: [
+        {
+          id: callers[1],
+          cwd: checkout,
+          worktreePath: null,
+          workspacePath: null,
+        },
+      ],
+    });
+    await vi.waitFor(async () => {
+      await backend.lifecycle
+        .connection()!
+        .call("workspace.describe", { session: callers[1] as never });
+    });
+    await ctx.prepareWorkspace(callers[0], checkout);
 
     async function request(
       id: string,

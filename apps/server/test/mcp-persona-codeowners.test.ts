@@ -16,10 +16,7 @@ import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerPersonaRoutes } from "../src/routes/personas.js";
 import { createPersonaHandlers } from "../src/server/mcp-persona-handlers.js";
-import {
-  resolveRepoRoot,
-  resolveWorktreeRoot,
-} from "../../../packages/runner/src/workload/shared/git/git-context.js";
+
 import { getBuiltInPersona } from "../src/personas/built-in.js";
 import { agentComparisonBase } from "../src/agents/effective-base.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
@@ -36,20 +33,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
     throw new Error("Unexpected checkout filesystem listing");
   }),
 }));
-vi.mock(
-  "../../../packages/runner/src/workload/shared/git/git-context.js",
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("../../../packages/runner/src/workload/shared/git/git-context.js")
-    >()),
-    resolveRepoRoot: vi.fn(async () => "/main-checkout"),
-    resolveWorktreeRoot: vi.fn(async () => "/worktree"),
-  })
-);
-vi.mock(
-  "../../../packages/runner/src/workload/shared/lib/run-command.js",
-  () => import("../src/shared/lib/run-command.js")
-);
+
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(() => {
     throw new Error("Unexpected local process");
@@ -250,14 +234,7 @@ describe("code owner launches through the checkout boundary", () => {
       );
       // These spies also catch checkout access hidden inside a helper. The source
       // locator may be opaque, and neither placement may consult the server host.
-      for (const forbidden of [
-        access,
-        readFile,
-        readdir,
-        runCommand,
-        resolveRepoRoot,
-        resolveWorktreeRoot,
-      ])
+      for (const forbidden of [access, readFile, readdir, runCommand])
         expect(forbidden).not.toHaveBeenCalled();
     }
   );

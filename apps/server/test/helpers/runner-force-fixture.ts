@@ -35,16 +35,25 @@ import {
 import {
   encodeMessage,
   ndjsonDecoder,
-} from "../../../../packages/runner-client/src/host-framing.js";
+} from "../runner-update-hold-fixtures.js";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";
 import { RunnerUnavailable } from "@dispatch/runner-host";
-import { type RunnerUpdateEvent } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
+
 import { type EnrolledFixture as RemoteRunnerService } from "./runner-host-public.js";
 import {
-  RunnerUpdateCoordinator,
-  type RunnerUpdateRecord,
-} from "../../../../packages/runner-host/src/agents/remote/update-coordinator.js";
+  createRunnerDirectory,
+  type RunnerHostPorts,
+} from "@dispatch/runner-host";
+import { hostPrivateState, hostEnginePorts } from "./runner-host-ports.js";
+type UpdateOptions = NonNullable<RunnerHostPorts["updates"]>;
+type RunnerUpdateRecord = Awaited<
+  ReturnType<NonNullable<UpdateOptions["store"]>["read"]>
+>[number];
+type RunnerUpdateEvent = Parameters<
+  Parameters<UpdateOptions["service"]["onUpdateStatus"]>[0]
+>[0];
+
 import {
   type RunnerUpdateHolds,
   type RunnerHoldState,
@@ -616,30 +625,34 @@ export async function forceWorld(pool: Pool) {
         return frame({ type: "cancel", attemptId });
       },
     };
-    const coordinator = new RunnerUpdateCoordinator({
-      service: service as never,
-      holds,
-      agents: manager,
-      artifacts: () =>
-        ({
-          updateEnabled: runner.trust,
-          getUpdate: async () => ({
-            manifest: { sha256: target.sha256, version: build.version },
-          }),
-        }) as never,
-      build: { version: build.version, revision: build.revision },
-      logger,
-      now,
-      store: {
-        read: async () => structuredClone(saved.records),
-        async write(records) {
-          if (dead) throw new Error("controller stopped");
-          saved.beforeWrite?.(records);
-          saved.records = structuredClone(records);
-          saved.afterWrite?.(records);
+    const coordinator = createRunnerDirectory({
+      privateState: hostPrivateState,
+      engines: hostEnginePorts,
+      updates: {
+        service: service as never,
+        holds,
+        agents: manager,
+        artifacts: () =>
+          ({
+            updateEnabled: runner.trust,
+            getUpdate: async () => ({
+              manifest: { sha256: target.sha256, version: build.version },
+            }),
+          }) as never,
+        build: { version: build.version, revision: build.revision },
+        logger,
+        now,
+        store: {
+          read: async () => structuredClone(saved.records),
+          async write(records) {
+            if (dead) throw new Error("controller stopped");
+            saved.beforeWrite?.(records);
+            saved.records = structuredClone(records);
+            saved.afterWrite?.(records);
+          },
         },
       },
-    });
+    }).updates!;
     return {
       async readyLocal() {
         await localRunnerFor(
