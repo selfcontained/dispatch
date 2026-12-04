@@ -1,0 +1,1 @@
+- Updating from 1.8.x to v2 now asks for confirmation first, from Settings, the update notification, and the Mac app card. It explains that v2 migrates the database and merges projects that share a repository, and that Dispatch keeps a backup from before the update for 30 days.

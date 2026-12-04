@@ -158,4 +158,26 @@ export function progressPercent(
 }
 
 export const v2UpdateWarning =
-  "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.";
+  "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup. Dispatch keeps a backup from before the update for 30 days.";
+
+function majorVersion(tag: string | null | undefined): number | null {
+  const match = /^v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.exec(
+    tag?.trim() ?? ""
+  );
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Whether installing `targetTag` moves this install from 1.x onto v2 — the
+ * one update that migrates the database and can't be undone without a
+ * backup. A running version we can't read is treated as 1.x: only 1.x
+ * builds carry this code.
+ */
+export function isV2Crossing(
+  currentTag: string | null | undefined,
+  targetTag: string | null | undefined
+): boolean {
+  if (majorVersion(targetTag) !== 2) return false;
+  const current = majorVersion(currentTag);
+  return current === null || current === 1;
+}

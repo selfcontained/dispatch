@@ -7,6 +7,7 @@ import {
   formatBytes,
   formatInlineProgress,
   formatProgressLabel,
+  isV2Crossing,
   progressPercent,
 } from "./release-utils";
 
@@ -207,5 +208,30 @@ describe("formatAgo", () => {
 
   it("clamps a future timestamp to 'just now'", () => {
     expect(formatAgo(now + 5_000, now)).toBe("just now");
+  });
+});
+
+describe("isV2Crossing", () => {
+  it("is true from a 1.x install onto a v2 prerelease or release", () => {
+    expect(isV2Crossing("v1.8.4", "v2.0.0-beta.1")).toBe(true);
+    expect(isV2Crossing("1.8.4", "v2.0.0")).toBe(true);
+    expect(isV2Crossing("v1.8.4-preview.2", "v2.1.0-beta.3")).toBe(true);
+  });
+
+  it("treats an unreadable running version as 1.x", () => {
+    expect(isV2Crossing(null, "v2.0.0-beta.1")).toBe(true);
+    expect(isV2Crossing("dev", "v2.0.0-beta.1")).toBe(true);
+  });
+
+  it("is false for updates that stay on one major", () => {
+    expect(isV2Crossing("v1.8.4", "v1.8.5")).toBe(false);
+    expect(isV2Crossing("v1.8.4", "v1.9.0-beta.1")).toBe(false);
+    expect(isV2Crossing("v2.0.0-beta.1", "v2.0.0-beta.2")).toBe(false);
+  });
+
+  it("is false without a readable v2 target", () => {
+    expect(isV2Crossing("v1.8.4", null)).toBe(false);
+    expect(isV2Crossing("v1.8.4", "v20.0.0")).toBe(false);
+    expect(isV2Crossing("v1.8.4", "main")).toBe(false);
   });
 });

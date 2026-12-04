@@ -119,7 +119,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
             displayInfo={displayInfo}
             updateError={updateError}
             onCheckForUpdates={() => void handleCheckForUpdates()}
-            onUpdate={(tag) => void handleUpdate(tag)}
+            onUpdate={handleUpdate}
           />
         </>
       )}
