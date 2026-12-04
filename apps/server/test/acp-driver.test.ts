@@ -85,6 +85,16 @@ describe("AcpDriver", () => {
       const events: DriverEvent[] = [];
       driver.onEvent((event) => events.push(event));
       const started = await driver.start(launch({}, provider));
+      expect(driver.getSessionIdentity("agt_1")).toEqual({
+        eventsVersion: 1,
+        adapter: {
+          name: "fake-acp-agent",
+          version: "0.0.0",
+          patched: true,
+          tested: false,
+        },
+        engineProtocol: { name: "acp", version: 1 },
+      });
       try {
         const notification = {
           sessionUpdate: "async_task_spawned",

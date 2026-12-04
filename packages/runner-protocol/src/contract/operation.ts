@@ -4,7 +4,7 @@ import type { Schema } from "./schema.js";
 /** How a repeat of the same request behaves. */
 export type Retry =
   /** Safe to repeat. */
-  | { kind: "read" }
+  | { kind: "repeat-safe" }
   /** A repeat with the same key returns the first result; a different request under it is `conflict`. */
   | { kind: "key"; key: readonly string[] }
   /** Safe to repeat; rejected with `stale` if the named field no longer matches. */

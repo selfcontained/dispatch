@@ -517,6 +517,16 @@ const pullRequests = new PullRequestRefresher({
   warn: (error) => app.log.warn({ err: error }, "PR status refresh failed"),
 });
 runnerManagement?.onConnectionChange((id) => {
+  const runner = runnerDirectory(agentManager.checkoutReadRunners()).for(
+    placementForRunner(id)
+  );
+  app.log.info(
+    {
+      runnerId: id,
+      sessionEvents: runner.describe().capabilities.sessionEvents,
+    },
+    "runner connection changed"
+  );
   pullRequests.invalidateRunner(id);
   if (runnerManagement.connectionEpoch(id) !== undefined)
     agentManager.retryStopsOnReconnect();
@@ -1936,6 +1946,13 @@ function startRunnerSupervision(command?: string[]) {
     command,
     frozen: updateRecoveryRuntime.writersStartFrozen(),
     onReady: () => {
+      app.log.info(
+        {
+          sessionEvents: runnerLifecycle.connection()?.describe().capabilities
+            .sessionEvents,
+        },
+        "built-in runner connected"
+      );
       agentManager.retryStopsOnReconnect();
       backfillRepositoriesWhenReady();
       runnerConnectionChanged?.();

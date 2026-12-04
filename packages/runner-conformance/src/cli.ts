@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 /*
  * `tsx src/cli.ts local|remote`: run one lane's scenarios, compare them with
- * the red baseline, and on the remote lane also run the reference client.
+ * the documented gap baseline, and on the remote lane also run the reference client.
  * Exits non-zero on any unexpected result.
  */
 import { startLocalLane } from "./lanes/local.js";
@@ -103,7 +103,11 @@ try {
   console.log(
     `${lane}: ${results.length} scenarios, ${green.length} green (${green
       .map((result) => `${result.id} ${result.ms} ms`)
-      .join(", ")}), ${red.length} red baseline (${[...byTask]
+      .join(
+        ", "
+      )}), ${red.length} baseline gaps (${red.filter((entry) => entry.scenario.endsWith("/pending")).length} unwritten, ${red.filter((entry) => !entry.scenario.endsWith("/pending")).length} observed failures; ${[
+      ...byTask,
+    ]
       .sort()
       .map(([task, count]) => `${task} ${count}`)
       .join(", ")}), ${Math.round((performance.now() - began) / 1000)} s`

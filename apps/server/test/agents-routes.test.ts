@@ -123,6 +123,7 @@ describe("GET /api/v1/agents/:id (get)", () => {
     const res = await authedInject("GET", `/api/v1/agents/${agent.id}`);
     expect(res.statusCode).toBe(200);
     expect(res.json().agent.name).toBe("lookup-test");
+    expect(res.json().session).toBeNull();
   });
 
   it("returns 404 for non-existent agent", async () => {

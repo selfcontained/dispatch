@@ -1,7 +1,10 @@
 import { watch } from "node:fs";
-import { stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  execFile,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 
 type Close = () => void;
 type Open = (root: string, changed: () => void, closed: () => void) => Close;
@@ -41,16 +44,136 @@ export class SharedCheckoutWatches {
   }
 }
 
+const ignored = (name: string) =>
+  /(^|\/)(node_modules|\.dispatch)(\/|$)/.test(name) ||
+  /(^|\/)\.git\/(objects(\/|$)|logs(\/|$)|.*\.lock$)/.test(name);
+
+/** Metadata-only fallback scan, also used by performance validation. */
+export async function checkoutWatchMetadata(root: string, recursive: boolean) {
+  // Git collapses ignored build trees, without parsing ignore rules ourselves.
+  const ignoredOutput = recursive
+    ? await new Promise<string>((resolve) => {
+        execFile(
+          "git",
+          [
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+          ],
+          { cwd: root, timeout: 5000, maxBuffer: 4 * 1024 * 1024 },
+          (error, stdout) => resolve(error ? "" : stdout)
+        );
+      })
+    : "";
+  const ignoredPaths = new Set(
+    ignoredOutput
+      .split("\0")
+      .filter(Boolean)
+      .map((name) => name.replace(/\/$/, ""))
+  );
+  let files = 0;
+
+  async function scan(
+    directory: string,
+    recursive: boolean,
+    entries: string[] = []
+  ): Promise<string[]> {
+    const children = await readdir(directory, { withFileTypes: true }).catch(
+      (error) => {
+        if (directory === root) throw error;
+        return [];
+      }
+    );
+    for (const child of children) {
+      const file = path.join(directory, child.name);
+      if (
+        ignored(path.relative(root, file)) ||
+        ignoredPaths.has(path.relative(root, file))
+      )
+        continue;
+      const entry = await lstat(file).catch(() => null);
+      if (!entry) continue;
+      if (!entry.isDirectory()) files++;
+      entries.push(
+        `${file}:${entry.ino}:${entry.mtimeMs}:${entry.ctimeMs}:${entry.size}`
+      );
+      if (recursive && child.isDirectory()) await scan(file, true, entries);
+    }
+    return entries;
+  }
+  const entries = await scan(root, recursive);
+  return {
+    files,
+    entries: entries.length,
+    signature: entries.sort().join("\n"),
+  };
+}
+
 /** Run in the native process or the Linux workload account. Never recursively
  * watch an arbitrary non-repository cwd (it may be a user's home directory). */
 export const watchCheckout: Open = (root, changed, closed) => {
   let stopped = false;
   let watcher: ReturnType<typeof watch> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let polling = false;
+  async function poll(
+    recursive: boolean,
+    previous?: string,
+    idleMs = 1000
+  ): Promise<void> {
+    try {
+      const began = performance.now();
+      const { signature: current } = await checkoutWatchMetadata(
+        root,
+        recursive
+      );
+      if (stopped) return;
+      if (current !== previous) changed();
+      const next = current === previous ? Math.min(30_000, idleMs * 2) : 1000;
+      const interval = Math.min(
+        30_000,
+        Math.max(next, (performance.now() - began) * 20)
+      );
+      pollTimer = setTimeout(
+        () => void poll(recursive, current, interval),
+        interval
+      );
+      pollTimer.unref();
+    } catch {
+      if (!stopped) {
+        close();
+        closed();
+      }
+    }
+  }
+  function unavailableWatch(error: unknown, recursive: boolean) {
+    // Bun 1.3.13 on Linux opens files even for a non-recursive watch; one
+    // unreadable file kills it. Poll metadata without reading file contents.
+    if (
+      ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "")
+    ) {
+      watcher?.close();
+      if (!polling && !stopped) {
+        polling = true;
+        console.warn(
+          `Checkout watch fell back to metadata polling for ${root}: ${(error as NodeJS.ErrnoException).code}`
+        );
+        void poll(recursive);
+      }
+    } else {
+      close();
+      closed();
+    }
+  }
   const close = () => {
     stopped = true;
     watcher?.close();
     clearTimeout(timer);
+    clearTimeout(pollTimer);
   };
   void stat(path.join(root, ".git"))
     .then(
@@ -61,12 +184,7 @@ export const watchCheckout: Open = (root, changed, closed) => {
       if (stopped) return;
       try {
         watcher = watch(root, { recursive, persistent: false }, (_, name) => {
-          if (
-            name &&
-            (/(^|\/)(node_modules|\.dispatch)(\/|$)/.test(name) ||
-              /(^|\/)\.git\/(objects\/|logs\/|.*\.lock$)/.test(name))
-          )
-            return;
+          if (name && ignored(String(name))) return;
           if (!timer)
             timer = setTimeout(() => {
               timer = undefined;
@@ -74,13 +192,9 @@ export const watchCheckout: Open = (root, changed, closed) => {
             }, 450);
         });
         changed(); // Reconcile edits during asynchronous watch setup.
-        watcher.once("error", () => {
-          close();
-          closed();
-        });
-      } catch {
-        close();
-        closed();
+        watcher.once("error", (error) => unavailableWatch(error, recursive));
+      } catch (error) {
+        unavailableWatch(error, recursive);
       }
     });
   return close;
@@ -92,7 +206,7 @@ export function childWatch(
   closed: () => void
 ): Close {
   child.stdout.on("data", changed);
-  child.stderr.resume();
+  child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
   child.stdin.on("error", () => {});
   let closing = false;
   child.on("error", () => {});

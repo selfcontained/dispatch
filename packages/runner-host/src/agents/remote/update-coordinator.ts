@@ -5,7 +5,7 @@ import {
   type RunnerUpdateAction,
   type RunnerUpdateResultReason,
   type RunnerUpdateView,
-} from "@dispatch/shared";
+} from "@dispatch/runner-protocol";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 

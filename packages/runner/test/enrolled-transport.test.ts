@@ -729,7 +729,7 @@ it("cancels only the caller's outstanding checkout command", async () => {
   );
 });
 
-it("never replays an admitted mutation or an interrupted read on the next connection", async () => {
+it("does not replay interrupted repeat-safe operations on the next connection", async () => {
   let drop!: () => void;
   const stop = vi.fn(() => {
     drop();
@@ -748,7 +748,7 @@ it("never replays an admitted mutation or an interrupted read on the next connec
   ).rejects.toMatchObject({ code: "unavailable" });
   const mutation = expect(
     first.client.call("session.stop", { session, force: false })
-  ).rejects.toMatchObject({ code: "unknown_outcome" });
+  ).rejects.toMatchObject({ code: "unavailable" });
   const next = await pair({
     calls: { "session.stop": stop, "session.alive": () => ({ state: "gone" }) },
   });

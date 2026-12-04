@@ -1,3 +1,4 @@
+import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
 import { checkoutRunners } from "../runners/host.js";
 import {
   displayPath,
@@ -68,7 +69,7 @@ export async function* resolveArchiveHooks(
           path: REPO_TOOL_MANIFEST_PATH,
           mode: "native",
           encoding: "utf8",
-          maxBytes: null,
+          maxBytes: MAX_CHECKOUT_COMMAND_FILE_BYTES,
           bindRoot: true,
         })
         .catch((error) => {

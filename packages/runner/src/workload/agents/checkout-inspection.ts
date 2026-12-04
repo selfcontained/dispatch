@@ -1,3 +1,5 @@
+import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { detectDefaultBranch } from "../shared/git/default-branch.js";
 import { DefaultBranchFiles } from "./default-branch-files.js";
 import { execFile } from "node:child_process";
@@ -123,7 +125,8 @@ function validateFilePath(file: string): string[] {
 
 async function readWorktreeFile(
   root: string,
-  segments: string[]
+  segments: string[],
+  maxBytes = Infinity
 ): Promise<string | null> {
   try {
     // Configuration files may be symlinks, as they were before the runner
@@ -135,6 +138,30 @@ async function readWorktreeFile(
     try {
       const stat = await file.stat();
       if (!stat.isFile()) throw new Error("Expected a regular worktree file");
+      const tooLarge = () =>
+        new RunnerCallError({
+          code: "too_large",
+          message: `${segments.join("/")} exceeds the ${maxBytes / 1024} KiB manifest limit (${maxBytes} bytes).`,
+        });
+      if (stat.size > maxBytes) throw tooLarge();
+      if (Number.isFinite(maxBytes)) {
+        const buffer = Buffer.alloc(maxBytes + 1);
+        let length = 0;
+        while (length < buffer.length) {
+          const { bytesRead } = await file.read(
+            buffer,
+            length,
+            buffer.length - length,
+            null
+          );
+          if (!bytesRead) break;
+          length += bytesRead;
+        }
+        if (length > maxBytes) throw tooLarge();
+        const content = buffer.subarray(0, length).toString("utf8");
+        if (Buffer.byteLength(content) > maxBytes) throw tooLarge();
+        return content;
+      }
       return await file.readFile("utf8");
     } finally {
       await file.close();
@@ -563,7 +590,11 @@ export async function readCheckoutCommandFile(
   { exact = false }: { exact?: boolean } = {}
 ) {
   const root = exact ? await realpath(cwd) : await effectiveCommandRoot(cwd);
-  const content = await readWorktreeFile(root, validateFilePath(file));
+  const content = await readWorktreeFile(
+    root,
+    validateFilePath(file),
+    MAX_CHECKOUT_COMMAND_FILE_BYTES
+  );
   return { root, content };
 }
 

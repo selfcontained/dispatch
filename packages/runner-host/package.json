@@ -16,7 +16,6 @@
     "@dispatch/runner": "workspace:*",
     "@dispatch/runner-client": "workspace:*",
     "@dispatch/runner-protocol": "workspace:*",
-    "@dispatch/shared": "workspace:*",
     "fastify": "^5.8.5",
     "pg": "^8.20.0",
     "zod": "^4.3.6",

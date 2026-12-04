@@ -94,9 +94,17 @@ export async function runCheckoutCommandCli(
       await reportCheckoutWorkerStatus({
         error: message,
         ...(error instanceof RunnerCallError &&
-          error.code === "stale" && { code: "stale" }),
+          (error.code === "stale" || error.code === "too_large") && {
+            code: error.code,
+          }),
       });
-    else process.stderr.write(message);
+    else
+      process.stderr.write(
+        JSON.stringify({
+          code: error instanceof RunnerCallError ? error.code : "failed",
+          message,
+        })
+      );
     process.exitCode = 1;
   }
 }

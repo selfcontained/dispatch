@@ -335,7 +335,7 @@ export const regressions = [
   },
   {
     name: "audit-3-manifest-size",
-    title: "A tools manifest over 256 KiB still loads",
+    title: "A tools manifest over 256 KiB is rejected by the runner",
     async run(w) {
       const marker = join(w.root, "hook-ran");
       w.write(w.paths.work, { "hook.sh": markerScript(marker) });

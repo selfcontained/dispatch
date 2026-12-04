@@ -71,11 +71,18 @@ export function enrolledWorkspace(
     },
     "workspace.release": async (input) => {
       const id = sessionToWire(input.session);
-      const removed = await supervisor.releaseWorkspace(
-        id,
-        async () =>
-          (await port().call("workspace.release", input, () => {})).removed
-      );
+      const removed = await supervisor
+        .releaseWorkspace(
+          id,
+          async () =>
+            (await port().call("workspace.release", input, () => {})).removed
+        )
+        .catch((error: unknown) => {
+          // A protected or replaced checkout was not removed, as on every carrier.
+          if (error instanceof RunnerCallError && error.code === "forbidden")
+            return false;
+          throw error;
+        });
       if (removed) closeTerminals(id);
       return { removed };
     },

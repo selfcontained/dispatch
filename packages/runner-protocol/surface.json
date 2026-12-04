@@ -1,5 +1,627 @@
 {
   "version": 2,
+  "sessionEvents": {
+    "version": 1,
+    "event": {
+      "union": [
+        {
+          "object": {
+            "type": {
+              "literal": ["steered"]
+            },
+            "text": "string",
+            "source": {
+              "optional": "json"
+            },
+            "receiptId": {
+              "optional": "string"
+            },
+            "at": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["prompt_delivered"]
+            },
+            "receiptId": "string",
+            "source": {
+              "optional": "json"
+            },
+            "at": "string"
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["steering_picked_up"]
+            },
+            "receiptId": "string",
+            "source": {
+              "optional": "json"
+            },
+            "at": "string"
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["permissions"]
+            },
+            "requests": {
+              "array": {
+                "object": {
+                  "id": "string",
+                  "toolCallId": "string",
+                  "title": "string",
+                  "details": "string",
+                  "createdAt": "string",
+                  "options": {
+                    "array": {
+                      "object": {
+                        "optionId": "string",
+                        "name": "string",
+                        "kind": {
+                          "literal": [
+                            "allow_once",
+                            "allow_always",
+                            "reject_once",
+                            "reject_always"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["turn"]
+            },
+            "state": {
+              "literal": ["started"]
+            },
+            "text": "string",
+            "origin": {
+              "literal": ["prompt", "engine"]
+            },
+            "source": {
+              "optional": "json"
+            },
+            "model": {
+              "optional": "string"
+            },
+            "sessionId": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["turn"]
+            },
+            "state": {
+              "literal": ["settled"]
+            },
+            "stopReason": {
+              "optional": {
+                "literal": [
+                  "end_turn",
+                  "max_tokens",
+                  "max_turn_requests",
+                  "refusal",
+                  "cancelled"
+                ]
+              }
+            },
+            "usage": {
+              "optional": {
+                "object": {
+                  "inputTokens": "integer",
+                  "outputTokens": "integer",
+                  "totalTokens": "integer",
+                  "thoughtTokens": {
+                    "optional": "integer"
+                  },
+                  "cachedReadTokens": {
+                    "optional": "integer"
+                  },
+                  "cachedWriteTokens": {
+                    "optional": "integer"
+                  }
+                }
+              }
+            },
+            "error": {
+              "optional": "string"
+            },
+            "errorKind": {
+              "optional": {
+                "literal": [
+                  "authentication_required",
+                  "access_denied",
+                  "quota_exhausted",
+                  "rate_limited",
+                  "overloaded",
+                  "server_error",
+                  "transport_lost",
+                  "no_result",
+                  "bad_request",
+                  "context_exhausted",
+                  "unknown"
+                ]
+              }
+            },
+            "engineErrorCode": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["message_chunk"]
+            },
+            "stream": {
+              "literal": ["assistant", "thought"]
+            },
+            "part": {
+              "union": [
+                {
+                  "object": {
+                    "type": {
+                      "literal": ["text"]
+                    },
+                    "text": "string"
+                  }
+                },
+                {
+                  "object": {
+                    "type": {
+                      "literal": ["image"]
+                    },
+                    "mimeType": "string",
+                    "data": {
+                      "optional": "string"
+                    },
+                    "uri": {
+                      "optional": "string"
+                    }
+                  }
+                },
+                {
+                  "object": {
+                    "type": {
+                      "literal": ["file"]
+                    },
+                    "uri": "string",
+                    "name": {
+                      "optional": "string"
+                    },
+                    "mimeType": {
+                      "optional": "string"
+                    },
+                    "text": {
+                      "optional": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["tool_call"]
+            },
+            "id": "string",
+            "title": "string",
+            "kind": {
+              "literal": [
+                "read",
+                "edit",
+                "delete",
+                "move",
+                "search",
+                "execute",
+                "think",
+                "fetch",
+                "switch_mode",
+                "other"
+              ]
+            },
+            "status": {
+              "literal": ["pending", "in_progress", "completed", "failed"]
+            },
+            "content": {
+              "array": {
+                "union": [
+                  {
+                    "object": {
+                      "type": {
+                        "literal": ["text"]
+                      },
+                      "text": "string"
+                    }
+                  },
+                  {
+                    "object": {
+                      "type": {
+                        "literal": ["image"]
+                      },
+                      "mimeType": "string",
+                      "data": {
+                        "optional": "string"
+                      },
+                      "uri": {
+                        "optional": "string"
+                      }
+                    }
+                  },
+                  {
+                    "object": {
+                      "type": {
+                        "literal": ["file"]
+                      },
+                      "uri": "string",
+                      "name": {
+                        "optional": "string"
+                      },
+                      "mimeType": {
+                        "optional": "string"
+                      }
+                    }
+                  },
+                  {
+                    "object": {
+                      "type": {
+                        "literal": ["diff"]
+                      },
+                      "path": "string",
+                      "oldText": {
+                        "nullable": "string"
+                      },
+                      "newText": "string"
+                    }
+                  },
+                  {
+                    "object": {
+                      "type": {
+                        "literal": ["terminal"]
+                      },
+                      "terminalId": "string"
+                    }
+                  }
+                ]
+              }
+            },
+            "locations": {
+              "array": {
+                "object": {
+                  "path": "string",
+                  "line": {
+                    "optional": "integer"
+                  }
+                }
+              }
+            },
+            "input": {
+              "optional": "json"
+            },
+            "parentId": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["tool_call_update"]
+            },
+            "id": "string",
+            "title": {
+              "optional": "string"
+            },
+            "kind": {
+              "optional": {
+                "literal": [
+                  "read",
+                  "edit",
+                  "delete",
+                  "move",
+                  "search",
+                  "execute",
+                  "think",
+                  "fetch",
+                  "switch_mode",
+                  "other"
+                ]
+              }
+            },
+            "status": {
+              "optional": {
+                "literal": ["pending", "in_progress", "completed", "failed"]
+              }
+            },
+            "content": {
+              "optional": {
+                "array": {
+                  "union": [
+                    {
+                      "object": {
+                        "type": {
+                          "literal": ["text"]
+                        },
+                        "text": "string"
+                      }
+                    },
+                    {
+                      "object": {
+                        "type": {
+                          "literal": ["image"]
+                        },
+                        "mimeType": "string",
+                        "data": {
+                          "optional": "string"
+                        },
+                        "uri": {
+                          "optional": "string"
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "type": {
+                          "literal": ["file"]
+                        },
+                        "uri": "string",
+                        "name": {
+                          "optional": "string"
+                        },
+                        "mimeType": {
+                          "optional": "string"
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "type": {
+                          "literal": ["diff"]
+                        },
+                        "path": "string",
+                        "oldText": {
+                          "nullable": "string"
+                        },
+                        "newText": "string"
+                      }
+                    },
+                    {
+                      "object": {
+                        "type": {
+                          "literal": ["terminal"]
+                        },
+                        "terminalId": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "locations": {
+              "optional": {
+                "array": {
+                  "object": {
+                    "path": "string",
+                    "line": {
+                      "optional": "integer"
+                    }
+                  }
+                }
+              }
+            },
+            "input": {
+              "optional": "json"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["plan"]
+            },
+            "entries": {
+              "array": {
+                "object": {
+                  "content": "string",
+                  "status": {
+                    "literal": ["pending", "in_progress", "completed"]
+                  },
+                  "priority": {
+                    "optional": {
+                      "literal": ["high", "medium", "low"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["compaction"]
+            },
+            "id": "string",
+            "status": {
+              "literal": ["in_progress", "completed", "failed", "cancelled"]
+            },
+            "summary": {
+              "optional": "string"
+            },
+            "error": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["compaction_summary_chunk"]
+            },
+            "id": "string",
+            "text": "string"
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["notice"]
+            },
+            "severity": {
+              "literal": ["info", "warning", "error"]
+            },
+            "title": "string",
+            "description": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["context_usage"]
+            },
+            "used": "integer",
+            "size": "integer",
+            "cost": {
+              "optional": {
+                "object": {
+                  "amount": "number",
+                  "currency": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["settings"]
+            },
+            "settings": {
+              "array": {
+                "union": [
+                  {
+                    "object": {
+                      "id": "string",
+                      "name": "string",
+                      "description": {
+                        "optional": "string"
+                      },
+                      "role": {
+                        "literal": ["model", "effort", "mode", "other"]
+                      },
+                      "kind": {
+                        "literal": ["select"]
+                      },
+                      "current": "string",
+                      "choices": {
+                        "array": {
+                          "object": {
+                            "value": "string",
+                            "name": "string",
+                            "description": {
+                              "optional": "string"
+                            },
+                            "group": {
+                              "optional": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "object": {
+                      "id": "string",
+                      "name": "string",
+                      "description": {
+                        "optional": "string"
+                      },
+                      "role": {
+                        "literal": ["model", "effort", "mode", "other"]
+                      },
+                      "kind": {
+                        "literal": ["boolean"]
+                      },
+                      "current": "boolean"
+                    }
+                  }
+                ]
+              }
+            },
+            "source": {
+              "literal": ["engine", "override"]
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["commands"]
+            },
+            "commands": {
+              "array": {
+                "object": {
+                  "name": "string",
+                  "description": "string",
+                  "inputHint": {
+                    "optional": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["session_info"]
+            },
+            "title": {
+              "optional": "string"
+            },
+            "updatedAt": {
+              "optional": "string"
+            }
+          }
+        },
+        {
+          "object": {
+            "type": {
+              "literal": ["exit"]
+            },
+            "code": {
+              "nullable": "integer"
+            },
+            "signal": {
+              "nullable": "string"
+            },
+            "stderrTail": "string",
+            "expected": "boolean"
+          }
+        }
+      ]
+    }
+  },
   "errors": [
     "invalid",
     "not_found",
@@ -50,6 +672,21 @@
       },
       "capabilities": {
         "object": {
+          "sessionEvents": {
+            "optional": {
+              "object": {
+                "version": "integer",
+                "adapters": {
+                  "record": {
+                    "object": {
+                      "name": "string",
+                      "version": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "selfUpdate": {
             "optional": {
               "object": {
@@ -79,6 +716,9 @@
             }
           },
           "repositoryPicker": {
+            "optional": "boolean"
+          },
+          "pathCheckoutViews": {
             "optional": "boolean"
           },
           "revoke": {
@@ -136,6 +776,21 @@
           },
           "capabilities": {
             "object": {
+              "sessionEvents": {
+                "optional": {
+                  "object": {
+                    "version": "integer",
+                    "adapters": {
+                      "record": {
+                        "object": {
+                          "name": "string",
+                          "version": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "selfUpdate": {
                 "optional": {
                   "object": {
@@ -167,6 +822,9 @@
               "repositoryPicker": {
                 "optional": "boolean"
               },
+              "pathCheckoutViews": {
+                "optional": "boolean"
+              },
               "revoke": {
                 "optional": "boolean"
               },
@@ -194,7 +852,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -231,7 +889,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -381,7 +1039,7 @@
       },
       "errors": ["host_gone"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -394,6 +1052,13 @@
                   "literal": ["hello"]
                 },
                 "fromSeq": "integer",
+                "events": {
+                  "optional": {
+                    "object": {
+                      "version": "integer"
+                    }
+                  }
+                },
                 "journalId": {
                   "optional": {
                     "nullable": "string"
@@ -557,6 +1222,33 @@
                 },
                 "type": {
                   "literal": ["welcome"]
+                },
+                "session": {
+                  "optional": {
+                    "object": {
+                      "eventsVersion": "integer",
+                      "adapter": {
+                        "nullable": {
+                          "object": {
+                            "name": "string",
+                            "version": "string",
+                            "patched": "boolean",
+                            "tested": "boolean"
+                          }
+                        }
+                      },
+                      "engineProtocol": {
+                        "nullable": {
+                          "object": {
+                            "name": {
+                              "literal": ["acp"]
+                            },
+                            "version": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
                 },
                 "engine": "string",
                 "sessionId": "string",
@@ -1091,7 +1783,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1121,7 +1813,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1141,7 +1833,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1164,7 +1856,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1187,7 +1879,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1236,7 +1928,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1284,7 +1976,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -1803,7 +2495,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -1897,7 +2589,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -1952,7 +2644,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -1978,7 +2670,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2076,7 +2768,7 @@
       },
       "errors": ["forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -2102,7 +2794,7 @@
       },
       "errors": ["forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -2191,7 +2883,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2235,7 +2927,7 @@
       "response": "boolean",
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2348,7 +3040,7 @@
       },
       "errors": ["forbidden", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2485,7 +3177,7 @@
       },
       "errors": ["not_found", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2539,7 +3231,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2610,7 +3302,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2730,7 +3422,7 @@
       },
       "errors": ["too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2787,7 +3479,7 @@
       },
       "errors": ["not_found", "too_large"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2847,7 +3539,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2939,7 +3631,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -2984,7 +3676,7 @@
       },
       "errors": ["busy"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline",
@@ -3173,7 +3865,7 @@
       },
       "errors": ["not_found", "forbidden"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3234,7 +3926,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3256,7 +3948,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3323,7 +4015,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3375,7 +4067,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3397,7 +4089,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -3449,7 +4141,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3504,7 +4196,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3564,7 +4256,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3689,7 +4381,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3749,7 +4441,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3776,7 +4468,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3802,7 +4494,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3830,7 +4522,7 @@
       },
       "errors": ["unauthenticated", "not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3871,7 +4563,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3920,7 +4612,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -3965,7 +4657,7 @@
       },
       "errors": ["unauthenticated", "stale"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4038,7 +4730,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4283,7 +4975,7 @@
       },
       "errors": ["unsupported"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4374,7 +5066,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4447,7 +5139,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4643,7 +5335,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4693,7 +5385,7 @@
       },
       "errors": ["not_found"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "baseline"
@@ -4742,7 +5434,7 @@
       },
       "errors": ["unauthenticated"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4869,7 +5561,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -4975,7 +5667,7 @@
       },
       "errors": ["unsupported"],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "long",
       "capability": "baseline"
@@ -5422,7 +6114,7 @@
       },
       "errors": [],
       "retry": {
-        "kind": "read"
+        "kind": "repeat-safe"
       },
       "timeout": "default",
       "capability": "selfUpdate"

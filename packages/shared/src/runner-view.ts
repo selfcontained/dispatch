@@ -1,8 +1,7 @@
-/** Engine destination exposed to application clients. Runner IDs are opaque. */
-export type EngineScope = { runnerId: string };
-export function engineScopeKey(scope: EngineScope): string {
-  return `runner:${scope.runnerId}`;
-}
+export {
+  engineScopeKey,
+  type EngineScope,
+} from "@dispatch/runner-protocol/engine-management";
 export type {
   RunnerHealth,
   RunnerEngine,
@@ -77,19 +76,8 @@ export type RunnerView = {
   };
 };
 
-export type EngineUpdateOperation = {
-  id: string;
-  engineId: string;
-  action?: "install" | "update";
-  status: "running" | "succeeded" | "failed" | "interrupted";
-  phase: "starting" | "refreshing" | "updating" | "complete";
-  message: string;
-  output: string;
-  startedAt: string;
-  updatedAt: string;
-  finishedAt: string | null;
-  retryBlocked: boolean;
-};
+export type { EngineUpdateOperation } from "@dispatch/runner-protocol/engine-management";
+import type { EngineUpdateOperation } from "@dispatch/runner-protocol/engine-management";
 
 /**
  * An engine Dispatch can drive and whether this machine has its CLI. The

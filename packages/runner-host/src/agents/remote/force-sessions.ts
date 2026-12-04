@@ -10,7 +10,13 @@ import type {
   RunnerHostIdentity,
 } from "../../ports.js";
 
-import type { AgentRecord } from "@dispatch/shared";
+/** Only the controller facts needed to resume a runner session. */
+export type ResumableAgent = {
+  id: string;
+  placement: import("@dispatch/runner-protocol/contract").Placement;
+  status: string;
+  cliSessionId: string | null;
+};
 import { isOnRunner } from "../../runners/placement.js";
 
 /*
@@ -43,7 +49,7 @@ export class RunnerForceSessions {
       runtime: AgentRuntime;
       recorder: Pick<StreamRecorder, "beginStop" | "settleStopped">;
       turns: Pick<StreamStore, "openTurn" | "turns">;
-      getAgent(id: string): Promise<AgentRecord | null>;
+      getAgent(id: string): Promise<ResumableAgent | null>;
       /** A user's stop or archive is under way. */
       leaving(id: string): boolean;
       rowClaims(ids: string[]): Promise<{ id: string; updatedAt: string }[]>;
@@ -271,8 +277,8 @@ export class RunnerForceSessions {
   }
 
   private resumable(
-    agent: AgentRecord | null
-  ): agent is AgentRecord & { cliSessionId: string } {
+    agent: ResumableAgent | null
+  ): agent is ResumableAgent & { cliSessionId: string } {
     return (
       agent?.status === "running" &&
       Boolean(agent.cliSessionId) &&

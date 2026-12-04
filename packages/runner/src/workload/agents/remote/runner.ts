@@ -1,3 +1,5 @@
+import { BUNDLED_ADAPTERS } from "../../../session-events/adapters.generated.js";
+import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { X509Certificate } from "node:crypto";
 import { serveOperationSocket } from "../../../local/socket-server.js";
 import { enrolledSessions } from "./session-operations.js";
@@ -223,8 +225,8 @@ async function runCheckoutWorker(
   }
   async function collectErrors() {
     for await (const chunk of child.stderr as AsyncIterable<Buffer>) {
-      if (stderr.length < 1024)
-        stderr = (stderr + Buffer.from(chunk).toString()).slice(0, 1024);
+      if (stderr.length < 8192)
+        stderr = (stderr + Buffer.from(chunk).toString()).slice(0, 8192);
     }
   }
   const [status] = await waitForCheckoutWorker(
@@ -234,7 +236,16 @@ async function runCheckoutWorker(
     stopCheckoutWorker(child);
     throw error;
   });
-  if (status !== "0") throw new Error(stderr || "Checkout worker failed.");
+  if (status !== "0") {
+    let failure: unknown;
+    try {
+      failure = JSON.parse(stderr);
+    } catch {
+      /* A crashed worker can emit plain diagnostics. */
+    }
+    if (runnerError.check(failure)) throw new RunnerCallError(failure);
+    throw new Error(stderr || "Checkout worker failed.");
+  }
   return Buffer.concat(stdout).toString("utf8");
 }
 
@@ -356,8 +367,11 @@ export async function streamCommandOutput(
     );
     completed = true;
     const value = JSON.parse(status || "null");
-    if (workerStatus === "1" && value?.code === "stale")
-      throw new RunnerCallError({ code: "stale", message: value.error });
+    if (
+      workerStatus === "1" &&
+      (value?.code === "stale" || value?.code === "too_large")
+    )
+      throw new RunnerCallError({ code: value.code, message: value.error });
     if (workerStatus !== "0" || !isCheckoutCommandStatus(value))
       throw new Error(
         value?.error || `Checkout worker failed (status ${workerStatus}).`
@@ -423,6 +437,9 @@ type WorkspacePreparationFactory = (options: {
   step: (op: string, args: unknown[]) => Promise<unknown>;
 }) => Promise<
   WorkspacePreparationPort & {
+    checkoutOwnership?(
+      session: string
+    ): Promise<{ owner: string | null; borrowers: string[] }>;
     bindingWritten(session: string): Promise<void>;
     hasReceipt(session: string): Promise<boolean>;
     remove(session: string): Promise<boolean>;
@@ -740,6 +757,8 @@ export async function runRemoteRunner(
       workspacePreparation?.remove(session) ?? Promise.resolve(false),
     forgetPreparedCheckout: (session) =>
       workspacePreparation?.forget?.(session) ?? Promise.resolve(),
+    checkoutOwnership: async (agentId) =>
+      workspacePreparation?.checkoutOwnership?.(agentId) ?? null,
     bindingWritten: (agentId) =>
       workspacePreparation?.bindingWritten(agentId) ?? Promise.resolve(),
   });
@@ -952,8 +971,13 @@ export async function runRemoteRunner(
                   protocol: RUNNER_WIRE_VERSION,
                   engines: [],
                   capabilities: {
+                    sessionEvents: {
+                      version: SESSION_EVENTS_VERSION,
+                      adapters: BUNDLED_ADAPTERS,
+                    },
                     ...(advert && { selfUpdate: advert }),
                     repositoryPicker: true,
+                    pathCheckoutViews: false,
                     revoke: true,
                     rename: true,
                     ideOpen: false,

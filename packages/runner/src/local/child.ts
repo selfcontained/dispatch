@@ -1,3 +1,5 @@
+import { BUNDLED_ADAPTERS } from "../session-events/adapters.generated.js";
+import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -243,8 +245,13 @@ export async function runLocalRunner(
     protocol: RUNNER_WIRE_VERSION,
     engines: message.config.engines,
     capabilities: {
+      sessionEvents: {
+        version: SESSION_EVENTS_VERSION,
+        adapters: BUNDLED_ADAPTERS,
+      },
       sources: { directory: true, repository: true, defaultBaseBranch: "" },
       repositoryPicker: true,
+      pathCheckoutViews: true,
       revoke: false,
       rename: false,
       ideOpen: true,

@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { RunnerCapabilityUnavailable } from "../runners/host.js";
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
 import {
@@ -50,6 +51,8 @@ export async function discoverRepoTools(
   try {
     file = await manager.readRepoManifest(agent);
   } catch (error) {
+    if (error instanceof RunnerCallError && error.code === "too_large")
+      throw error;
     if (!(error instanceof RunnerCapabilityUnavailable)) return [];
     let content: string | null;
     try {
