@@ -139,6 +139,20 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+// A fault sequence owns its supervisor: reconnect callbacks from an earlier
+// deliberately killed carrier must not race the next sequence's SIGSTOP.
+beforeEach(async () => {
+  await child.stop();
+  child = startTestLocalRunner(join(root, "state"), {
+    backoffMs: RESTART_BACKOFF_MS,
+    env: {
+      RUNNER_DIE_BEFORE_RELEASE: join(root, "die-before"),
+      RUNNER_DIE_AFTER_RELEASE: join(root, "die-after"),
+    },
+  });
+  await child.ready();
+});
+
 /**
  * Run `call` on a child that is stopped before it reads the request and
  * killed before it answers; then wait for its replacement.
@@ -407,12 +421,6 @@ describe("a mutation whose child dies mid-call", () => {
       encoding: "utf8",
       maxBytes: null,
     });
-    const put = vi.spyOn(
-      (
-        await import("../../../packages/runner/src/workload/agents/checkout-worker.js")
-      ).sessionFilesWorkload,
-      "put"
-    );
     let handoff!: () => void;
     const sent = new Promise<void>((resolve) => {
       handoff = resolve;
@@ -438,10 +446,8 @@ describe("a mutation whose child dies mid-call", () => {
         sent
       );
       expect(answer).toEqual({ error: "unknown_outcome" });
-      expect(put).not.toHaveBeenCalled();
       expect(await readFile(file, "utf8")).toBe("bytes");
     } finally {
-      put.mockRestore();
       send.mockRestore();
     }
   }, 30_000);

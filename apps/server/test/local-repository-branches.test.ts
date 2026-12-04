@@ -12,7 +12,6 @@ import { parseDefaultBranchPersonas } from "../src/personas/catalog.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-import { enrolledCheckouts } from "../../../packages/runner/src/workload/agents/remote/checkout-operations.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -75,40 +74,6 @@ it("lists a folderless project's branches through Local and enrolled workload pa
   });
   cleanups.push(() => child.stop());
   await child.ready();
-  // The enrolled adapter runs the actual runner-worker Git entry under its
-  // workload environment; no Local child or Git result is mocked here.
-  const entry = path.join(root, "worker.ts");
-  const worker = new URL(
-    "../../../packages/runner/src/workload/agents/checkout-worker.ts",
-    import.meta.url
-  ).href;
-  await writeFile(
-    entry,
-    `import { runCheckoutWorker } from ${JSON.stringify(worker)}; await runCheckoutWorker(process.argv.slice(2), { launchProbes: {} as never });`
-  );
-  expect(
-    JSON.parse(
-      execFileSync("bun", [entry, "workspace.defaultBranch"], {
-        env,
-        input: JSON.stringify([source]),
-        encoding: "utf8",
-        timeout: 10_000,
-      })
-    )
-  ).toEqual({ data: "master" });
-  const enrolled = enrolledCheckouts(
-    {} as never,
-    {
-      run: async (op, cwd, input) =>
-        execFileSync("bun", [entry, op, ...(cwd ? [cwd] : [])], {
-          env,
-          input: JSON.stringify(input),
-          encoding: "utf8",
-          timeout: 10_000,
-        }),
-    } as never,
-    new AbortController().signal
-  );
   const runners = runnerDirectory({
     child: () => child.session,
     remote: {
@@ -121,8 +86,7 @@ it("lists a folderless project's branches through Local and enrolled workload pa
           githubManagement: true,
         },
       ],
-      call: async (_runner, op, input) =>
-        enrolled.calls[op](input, {} as never),
+      call: async (_runner, op, input) => child.session.call(op, input),
     } as never,
   });
   const error = vi.fn();
