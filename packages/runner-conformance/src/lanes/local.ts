@@ -27,7 +27,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { superviseRunner } from "@dispatch/runner-client/launcher";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
@@ -306,6 +306,17 @@ export async function startLocalLane(): Promise<Lane> {
       request: Req<K>,
       options?: CallOptions<K>
     ): Promise<Res<K>> {
+      if (op === "files.get") {
+        // Match product downloads: collect the file stream, not an inline JSON reply.
+        const input = request as Req<"files.get">;
+        const bytes = await session.getFile(input, options?.signal);
+        return {
+          name: basename(input.path),
+          size: bytes.length,
+          digest: createHash("sha256").update(bytes).digest("hex"),
+          blob: bytes.toString("base64"),
+        } as Res<K>;
+      }
       if (op !== "session.launch") return session.call(op, request, options);
       const launch = request as Req<"session.launch">;
       await bind(launch.session);

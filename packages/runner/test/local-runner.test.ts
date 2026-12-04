@@ -247,6 +247,7 @@ describe("local runner child (real processes)", () => {
     expect(description.build).toEqual({ version: "0.0.0-test" });
     expect(description.capabilities).toEqual({
       repositoryPicker: true,
+      pathCheckoutViews: true,
       revoke: false,
       rename: false,
       ideOpen: true,

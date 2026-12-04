@@ -19,6 +19,10 @@ Session lifecycle, file delivery, and human terminals select a Runner through th
 
 The runner layer lives in `packages/runner-host`. Checkout adapters, binding caches, stale-write checks, connection-epoch checks and repository normalization stay behind its facade. The directory returns the same `Runner.call/open` interface for every runner. The built-in runner is an ordinary database row with an opaque id and an immutable `built_in` label used only for display.
 
+Checkout watches use filesystem notifications. If a watch fails with a permission error, that checkout alone falls back to metadata polling and logs the reason once. Polling skips Git-ignored output and backs off while idle, up to 30 seconds. It never reads file contents.
+
+Explicit filesystem paths name paths on the selected runner. `pathCheckoutViews` advertises whether checkout views and `git.context` accept those targets; runners without it use session bindings or the operation's supported repository target. Git discovery queries keep their own path-target schemas. Folder launch sources remain governed by `sources.directory`.
+
 ## Keeping the boundary intact
 
 The application consumes `@dispatch/runner-host` through its root factory and public contract types. Child supervision, enrollment transports, registration identity, update holds and recovery stay behind that package's single public facade export. The `/cli` binary entry dispatches executable modes. Controller services enter through typed ports; the host package has no imports from `apps/server`.

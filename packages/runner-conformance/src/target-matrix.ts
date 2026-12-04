@@ -220,6 +220,19 @@ const cases: Case[] = [
     },
   },
 ];
+const pathCheckoutViews = new Set<OpName>([
+  "checkout.access",
+  "checkout.read",
+  "checkout.list",
+  "checkout.preview",
+  "checkout.index",
+  "checkout.stats",
+  "checkout.diff",
+  "checkout.changes",
+  "checkout.image",
+  "checkout.defaultFiles",
+  "git.context",
+]);
 export const TARGET_MATRIX_OPERATIONS = cases.map(({ op }) => op);
 async function binding(fixture: LaneFixture) {
   if (!fixture.workspace) throw new Error("Missing offline repository fixture");
@@ -274,7 +287,10 @@ export const targetMatrix: readonly Scenario[] = cases.flatMap((test) =>
             : { repository: f.repository };
       if (
         (kind === "repository" && rejectedRepositoryTargets.has(test.op)) ||
-        (kind === "path" && test.op === "checkout.watch")
+        (kind === "path" &&
+          (test.op === "checkout.watch" ||
+            (pathCheckoutViews.has(test.op) &&
+              !f.runner.describe().capabilities.pathCheckoutViews)))
       ) {
         try {
           await test.read(f.runner, target);

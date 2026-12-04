@@ -4,6 +4,8 @@
  * runner: it accepts a remote runner's TLS connection (or would spawn a local
  * runner), then drives a session through a turn and a guarded command.
  */
+import { randomUUID } from "node:crypto";
+import { Readable, Writable } from "node:stream";
 import { createServer, type TLSSocket } from "node:tls";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { operationChannel } from "@dispatch/runner-client/session";
@@ -62,12 +64,44 @@ export function acceptRemoteRunner(
               epoch: 1,
               onChange: (listen) => connection.onClose(() => listen("closed")),
             },
-            call: (op, request, options) =>
-              connection.call(op, request, {
+            async call(op, request, options) {
+              if (op === "runner.describe") {
+                return {
+                  ...(await connection.call("runner.describe", {})),
+                  runnerId: description.runnerId,
+                } as Res<typeof op>;
+              }
+              // Scenarios carry inline bytes; the enrolled carrier uses blob streams.
+              if (op === "files.put") {
+                const input = request as Req<"files.put">;
+                return connection.putFile(
+                  { ...input, blob: randomUUID() },
+                  () => Readable.from(Buffer.from(input.blob, "base64"))
+                ) as Promise<Res<typeof op>>;
+              }
+              if (op === "files.get") {
+                const chunks: Buffer[] = [];
+                const result = await connection.getFile(
+                  request as Req<"files.get">,
+                  new Writable({
+                    write(chunk: Buffer, _encoding, done) {
+                      chunks.push(Buffer.from(chunk));
+                      done();
+                    },
+                  }),
+                  options?.signal
+                );
+                return {
+                  ...result,
+                  blob: Buffer.concat(chunks).toString("base64"),
+                } as Res<typeof op>;
+              }
+              return connection.call(op, request, {
                 signal: options?.signal,
                 onEvent: (event) =>
                   options?.onEvent?.(event as Event<typeof op>),
-              }),
+              });
+            },
             async open(op, request, options) {
               const { info, channel } = await connection.openChannel(
                 op,

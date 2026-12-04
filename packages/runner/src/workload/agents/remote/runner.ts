@@ -971,6 +971,7 @@ export async function runRemoteRunner(
                   capabilities: {
                     ...(advert && { selfUpdate: advert }),
                     repositoryPicker: true,
+                    pathCheckoutViews: false,
                     revoke: true,
                     rename: true,
                     ideOpen: false,

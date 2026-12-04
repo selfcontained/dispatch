@@ -813,23 +813,36 @@ const checkoutReads: Scenario[] = [
         maxBytes: null,
       } as const;
       await seed(path, content);
-      expect(
-        (await runner.call("checkout.read", request))?.data === content,
-        "A 256 KiB manifest did not fit."
-      );
+      const accepted = await runner.call("checkout.read", request);
+      expect(accepted?.data === content, "A 256 KiB manifest did not fit.");
       await seed(path, content + "x");
-      try {
-        await runner.call("checkout.read", request);
-        throw new ScenarioFailure("An oversized manifest was accepted.");
-      } catch (error) {
-        if (!(error instanceof RunnerCallError)) throw error;
-        expect(
-          error.code === "too_large" &&
-            error.message.includes(path) &&
-            error.message.includes("256 KiB"),
-          "Manifest size error omitted its code, path or limit."
-        );
-      }
+      if (!accepted?.digest)
+        throw new ScenarioFailure("Missing manifest guard.");
+      for (const operation of [
+        () => runner.call("checkout.read", request),
+        () =>
+          runner.call("checkout.exec", {
+            target: { session, checkout: "current" },
+            guard: { path, digest: accepted.digest! },
+            argv: ["/bin/true"],
+            env: {},
+            timeoutMs: 1000,
+            maxOutput: 1024,
+            shell: "direct",
+          }),
+      ])
+        try {
+          await operation();
+          throw new ScenarioFailure("An oversized manifest was accepted.");
+        } catch (error) {
+          if (!(error instanceof RunnerCallError)) throw error;
+          expect(
+            error.code === "too_large" &&
+              error.message.includes(path) &&
+              error.message.includes("256 KiB"),
+            `Manifest size error omitted its code, path or limit: ${error.code}: ${error.message}`
+          );
+        }
     },
   },
 ];
@@ -893,7 +906,8 @@ const putFile: Scenario = {
   id: "files.put/bytes",
   op: "files.put",
   async run({ runner, session }) {
-    const contents = "put contents ✓\n";
+    // Cross the 256 KiB stream and 1 MiB connection credit windows.
+    const contents = "put contents ✓\n".repeat(150_000);
     const blob = Buffer.from(contents).toString("base64");
     const name = "put (1).txt";
     const { path } = await runner.call("files.put", {
@@ -925,13 +939,23 @@ const runnerGitQueries: Scenario[] = [
         target: { path: binding.path },
       });
       expect(branch === "main", "The path's default branch was not found.");
-      const context = await runner.call("git.context", {
-        target: { path: binding.path },
-      });
-      expect(
-        currentBranch === (context?.branch || null),
-        "The path's current branch differs from its Git context."
-      );
+      if (runner.describe().capabilities.pathCheckoutViews) {
+        const context = await runner.call("git.context", {
+          target: { path: binding.path },
+        });
+        expect(
+          currentBranch === (context?.branch || null),
+          "The path's current branch differs from its Git context."
+        );
+      } else {
+        const context = await runner.call("git.context", {
+          target: { session },
+        });
+        expect(
+          currentBranch === (context?.branch || null),
+          "The path's current branch differs from its session context."
+        );
+      }
     },
   },
   {
@@ -1263,6 +1287,13 @@ const workspaceRelease: Scenario = {
 
 /** Offline contract checks: all paths and repositories come from the lane. */
 const offlineScenarios: readonly Scenario[] = [
+  {
+    op: "runner.health",
+    id: "runner.health/success",
+    async run({ runner }) {
+      await runner.call("runner.health", {});
+    },
+  },
   {
     op: "github.login.cancel",
     id: "github.login.cancel/no-login",
@@ -1659,8 +1690,109 @@ const fakeGitHub: Scenario[] = [
   },
 ];
 
+const engineUpdates: Scenario[] = [
+  {
+    op: "engine.update.inspect",
+    id: "engine.update.inspect/fixture",
+    async run({ runner }) {
+      const inspected = await runner.call("engine.update.inspect", {
+        engine: "claude",
+        presentation: false,
+      });
+      expect(
+        inspected.realPath !== null && inspected.target.length > 0,
+        "The fake engine was not inspected."
+      );
+    },
+  },
+  {
+    op: "engine.update.spawn",
+    id: "engine.update.spawn/repeat-gate",
+    async run({ runner }) {
+      const request = {
+        requestId: "conformance-update-spawn",
+        command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
+        timeoutMs: 5000,
+      };
+      const first = await runner.call("engine.update.spawn", request);
+      try {
+        const repeat = await runner.call("engine.update.spawn", request);
+        expect(
+          first.pid > 0 &&
+            repeat.pid === first.pid &&
+            repeat.operationId === first.operationId,
+          "A repeated spawn created another update process."
+        );
+      } finally {
+        await runner.call("engine.update.release", {
+          operationId: first.operationId,
+          abort: true,
+        });
+      }
+    },
+  },
+  {
+    op: "engine.update.release",
+    id: "engine.update.release/completion",
+    async run({ runner }) {
+      const started = await runner.call("engine.update.spawn", {
+        requestId: "conformance-update-release",
+        command: {
+          executable: "/bin/sh",
+          args: ["-c", "printf conformance-update"],
+        },
+        timeoutMs: 5000,
+      });
+      await runner.call("engine.update.release", {
+        operationId: started.operationId,
+      });
+      await runner.call("engine.update.release", {
+        operationId: started.operationId,
+      });
+      const result = await runner.call("engine.operation", {
+        operationId: started.operationId,
+      });
+      expect(
+        result.type === "operation_state" &&
+          !result.running &&
+          result.result?.exitCode === 0 &&
+          result.output.includes("conformance-update"),
+        "Released update did not finish exactly once."
+      );
+    },
+  },
+  {
+    op: "engine.update.probe",
+    id: "engine.update.probe/live-gate",
+    async run({ runner }) {
+      const started = await runner.call("engine.update.spawn", {
+        requestId: "conformance-update-probe",
+        command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
+        timeoutMs: 5000,
+      });
+      try {
+        const probe = await runner.call("engine.update.probe", {
+          pids: [started.pid],
+        });
+        expect(
+          probe.alive.length === 1 &&
+            probe.alive[0] === true &&
+            probe.version === null,
+          "Probe did not find its gated process."
+        );
+      } finally {
+        await runner.call("engine.update.release", {
+          operationId: started.operationId,
+          abort: true,
+        });
+      }
+    },
+  },
+];
+
 export const remoteScenarios: readonly Scenario[] = [
   ...targetMatrix,
+  ...engineUpdates,
   ...fakeGitHub,
   workspaceRelease,
   workspaceObserveOwnership,
@@ -1672,6 +1804,7 @@ export const remoteScenarios: readonly Scenario[] = [
   putFile,
   ...scenarios.filter(
     ({ op }) =>
+      !engineUpdates.some((scenario) => scenario.op === op) &&
       !fakeGitHub.some(
         (scenario) => scenario.op === op && op !== "github.account"
       ) &&

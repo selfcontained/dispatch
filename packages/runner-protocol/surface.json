@@ -81,6 +81,9 @@
           "repositoryPicker": {
             "optional": "boolean"
           },
+          "pathCheckoutViews": {
+            "optional": "boolean"
+          },
           "revoke": {
             "optional": "boolean"
           },
@@ -165,6 +168,9 @@
                 }
               },
               "repositoryPicker": {
+                "optional": "boolean"
+              },
+              "pathCheckoutViews": {
                 "optional": "boolean"
               },
               "revoke": {

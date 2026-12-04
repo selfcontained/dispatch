@@ -138,48 +138,6 @@
     "reason": "Unwritten scenario: No executable scenario exists on either lane for update.cancel; /pending fails before calling the runner."
   },
   {
-    "lane": "local",
-    "scenario": "engine.update.inspect/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update.inspect; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
-    "scenario": "engine.update.spawn/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update.spawn; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
-    "scenario": "engine.update.release/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update.release; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
-    "scenario": "engine.update.probe/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update.probe; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "runner.describe/success",
-    "task": "L1",
-    "reason": "Observed Linux lane failure: ScenarioFailure: runner.describe and describe() name different runners. Requires diagnosis; not an unrun scenario."
-  },
-  {
-    "lane": "remote",
-    "scenario": "runner.health/pending",
-    "task": "L1",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for runner.health; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "workspace.select/move-and-reset",
-    "task": "T16",
-    "reason": "Observed Linux lane failure: ScenarioFailure: Expected invalid, got failed: The checkout directory is unavailable to the runner workload. Requires diagnosis; not an unrun scenario."
-  },
-  {
     "lane": "remote",
     "scenario": "github.login.start/pending",
     "task": "T32",
@@ -316,77 +274,5 @@
     "scenario": "update.cancel/pending",
     "task": "L3",
     "reason": "Unwritten scenario: No executable scenario exists on either lane for update.cancel; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.access/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.read/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.list/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.preview/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.index/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.stats/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.diff/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.changes/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.image/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "checkout.defaultFiles/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "git.context/target-path",
-    "task": "T40",
-    "reason": "Observed Linux lane failure: RunnerCallError: Invalid checkout read binding. Path targets remain unsupported on this carrier."
-  },
-  {
-    "lane": "remote",
-    "scenario": "session.retire/retains-checkout",
-    "task": "T26",
-    "reason": "Observed Linux lane failure: ScenarioFailure: Owner did not report its borrower. Requires diagnosis; not an unrun scenario."
   }
 ]
