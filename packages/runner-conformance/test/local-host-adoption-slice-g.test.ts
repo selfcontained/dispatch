@@ -240,7 +240,13 @@ it("reports a stale pid, refuses attachment and sweeps records without signallin
     )
   ).toMatchObject({ state: "stale" });
   await expect(localHostChannel(runner.session, id)).rejects.toBeDefined();
-  await new Promise((r) => setTimeout(r, 6000));
+  await until(() => {
+    expect(alive(foreign.pid!)).toBe(true);
+    return (
+      !existsSync(path.join(dir, "host.pid")) &&
+      !existsSync(path.join(dir, "ownership"))
+    );
+  });
   expect(alive(foreign.pid!)).toBe(true);
   expect(existsSync(path.join(dir, "host.pid"))).toBe(false);
   expect(existsSync(path.join(dir, "ownership"))).toBe(false);
