@@ -164,7 +164,7 @@ final class SettingsWindowController: NSWindowController {
         let path = Form.value(AppPaths.root.path)
         return Form.page([
             Form.section(nil, [header]),
-            Form.section("Updates", [Form.row("Channel", channel)], footer: "Stable gets promoted releases. Preview gets early releases. Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup."),
+            Form.section("Updates", [Form.row("Channel", channel)], footer: "Stable gets promoted releases. Preview gets early releases. " + V2Crossing.consequences),
             Form.section("Data", [Form.valueRow("Location", path), Form.actions([button("Copy Path", #selector(copyDataPath)), button("Show in Finder", #selector(showData))])],
                          footer: "Your database, sessions, settings, and logs."),
         ])
