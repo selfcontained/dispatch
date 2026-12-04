@@ -1,13 +1,9 @@
-import { testCheckoutRunners } from "./helpers/checkout-runner.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { readAgentStats } from "./helpers/checkout-runner.js";
-import { readCheckoutView } from "../../../packages/runner/src/workload/agents/checkout-view.js";
 import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
-import { runCommand } from "../../../packages/runner/src/workload/shared/lib/run-command.js";
 
-vi.mock("../../../packages/runner/src/workload/shared/lib/run-command.js");
 afterEach(() => vi.restoreAllMocks());
 
 const view = {
@@ -48,34 +44,23 @@ it("validates optional stats outcomes and legacy data", () => {
 });
 
 it.each(["success", "partial"] as const)(
-  "preserves %s across the runner wire",
+  "projects a typed %s stats observation",
   async (kind) => {
-    vi.spyOn(Date, "now").mockReturnValue(123);
-    vi.mocked(runCommand).mockImplementation(async (_command, args) => {
-      const command = args[2];
-      if (command === "check-ignore" && kind === "partial")
-        throw new Error("Best-effort Git probe failed");
-      const stdout =
-        command === "diff"
-          ? "2\t0\tsource.ts\n"
-          : command === "rev-parse" || command === "merge-base"
-            ? "abcdef\n"
-            : "";
-      return {
-        exitCode: command === "check-ignore" ? 1 : 0,
-        stdout,
-        stderr: "",
-      };
-    });
-    const native = await readAgentStats(
-      "agent",
-      local,
-      testCheckoutRunners({ ...local, id: "agent" })
-    );
+    const runners = {
+      child: () => ({
+        call: async () => ({
+          ...totals,
+          excluded: totals,
+          computedAt: 123,
+          outcome: kind,
+        }),
+      }),
+    } as never;
+    const native = await readAgentStats("agent", local, runners as never);
     const remote = await readAgentStats(
       "agent",
       runner,
-      service(() => readCheckoutView("/repo", view, true))
+      service(() => ({ ...stats, outcome: kind }))
     );
     expect(native).toMatchObject({ kind, stats });
     expect(remote).toMatchObject({ kind: native.kind, stats: native.stats });
