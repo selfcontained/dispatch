@@ -1,4 +1,11 @@
 import {
+  type CallResult,
+  type OpenResult,
+  operationOutcome,
+  applied,
+  mapOperationOutcome,
+} from "@dispatch/runner-protocol/contract";
+import {
   attachAuthenticatedRunner,
   type OperationPeer,
 } from "./operation-peer.js";
@@ -1410,7 +1417,7 @@ export class RemoteRunnerService {
     input: Req<K>,
     options?: CallOptions<K>,
     epoch?: number
-  ): Promise<Res<K>> {
+  ): Promise<CallResult<K>> {
     return this.onPeer(
       id,
       op,
@@ -1439,8 +1446,11 @@ export class RemoteRunnerService {
     input: Req<K>,
     signal?: AbortSignal
   ) {
-    const { info, channel } = await this.openStream(id, op, input, signal);
-    return { info, channel: openOperationChannel(op, channel) };
+    const opened = await this.openStream(id, op, input, signal);
+    return mapOperationOutcome(op, opened, ({ info, channel }) => ({
+      info,
+      channel: openOperationChannel(op, channel),
+    }));
   }
   async getFile(
     runnerId: string,
@@ -1468,7 +1478,7 @@ export class RemoteRunnerService {
     };
     return this.onPeer(runnerId, "files.put", input, async (connection) => {
       const result = await connection.putFile(input, () => source.open());
-      return displayPath(result.path);
+      return displayPath(applied(result).path);
     });
   }
 
@@ -1676,7 +1686,7 @@ export class RemoteRunnerService {
     runnerId: string,
     op: K,
     request: Req<K>
-  ): Promise<Res<K>> {
+  ): Promise<CallResult<K>> {
     return this.call(runnerId, op, request);
   }
 

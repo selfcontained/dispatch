@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 /*
  * Persona authoring's view of an agent's checkout: reads, listings and one
  * guarded write, all through the agent's own runner, the same for every
@@ -56,12 +57,14 @@ export function sessionPersonaFiles(
     },
     async write(path, data, expectedDigest) {
       try {
-        await runner.call("checkout.write", {
-          target: target(agent),
-          path,
-          data,
-          expectedDigest,
-        });
+        applied(
+          await runner.call("checkout.write", {
+            target: target(agent),
+            path,
+            data,
+            expectedDigest,
+          })
+        );
       } catch (error) {
         if (!(error instanceof RunnerCallError) || error.code !== "forbidden")
           throw error;

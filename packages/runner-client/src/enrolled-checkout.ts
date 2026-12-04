@@ -1,4 +1,10 @@
 import {
+  type CallResult,
+  type OpenResult,
+  operationOutcome,
+  applied,
+} from "@dispatch/runner-protocol/contract";
+import {
   isCheckoutObservation,
   projectRepositoryUrl,
 } from "@dispatch/runner-protocol";
@@ -32,13 +38,13 @@ export type EnrolledCheckoutTransport = {
     input: Req<K>,
     options?: CallOptions<K>,
     epoch?: number
-  ): Promise<Res<K>>;
+  ): Promise<CallResult<K>>;
   open<K extends OpenName>(
     id: string,
     op: K,
     input: Req<K>,
     signal?: AbortSignal
-  ): Promise<{ info: Res<K>; channel: CallerChannel<K> }>;
+  ): Promise<OpenResult<K>>;
   getFile(
     runnerId: string,
     session: string,
@@ -92,8 +98,8 @@ export function createEnrolledCheckoutRunner(
       op: K,
       input: Req<K>,
       options?: CallOptions<K>
-    ): Promise<Res<K>> {
-      if (op === "runner.describe") return describe() as Res<K>;
+    ): Promise<CallResult<K>> {
+      if (op === "runner.describe") return describe() as CallResult<K>;
       if (!service)
         throw new RunnerCallError({
           code: "unavailable",

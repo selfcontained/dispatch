@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import { MATRIX_TEXT } from "../target-matrix.js";
 import { FIXTURE_GITHUB } from "./fixtures.js";
 /*
@@ -364,17 +365,19 @@ export async function startRemoteLane(): Promise<Lane> {
       ...accepted.runner,
       async call(op, request, options) {
         if (op === "session.launch") {
-          await accepted.runner.call("workspace.prepare", {
-            session: (request as Req<"session.launch">).session,
-            source: { directory: pathFromWire(WORKSPACE_DIR) },
-            copyIgnored: [],
-            installDependencies: false,
-          });
+          applied(
+            await accepted.runner.call("workspace.prepare", {
+              session: (request as Req<"session.launch">).session,
+              source: { directory: pathFromWire(WORKSPACE_DIR) },
+              copyIgnored: [],
+              installDependencies: false,
+            })
+          );
         }
         return accepted.runner.call(op, request, options);
       },
     };
-    await runner.call("session.launch", launchRequest(SESSION));
+    applied(await runner.call("session.launch", launchRequest(SESSION)));
     {
       const target = { session: SESSION, checkout: "current" } as const;
       const path = ".exec-probe";
@@ -395,17 +398,19 @@ export async function startRemoteLane(): Promise<Lane> {
         maxOutput: null,
       } as const;
       const call = (argv: string[]) =>
-        accepted.runner.call("checkout.exec", { ...exec, argv });
+        accepted.runner.call("checkout.exec", { ...exec, argv }).then(applied);
       const profile = await call(["fixture-checkout"]);
       if (profile.exitCode !== 0 || profile.stdout !== `${UID}:literal ; $HOME`)
         throw new Error(
           "Direct checkout exec did not use the workload login PATH and request environment."
         );
-      const bounded = await accepted.runner.call("checkout.exec", {
-        ...exec,
-        argv: ["/bin/sh", "-c", "printf 12345; printf abcde >&2"],
-        maxOutput: 4,
-      });
+      const bounded = applied(
+        await accepted.runner.call("checkout.exec", {
+          ...exec,
+          argv: ["/bin/sh", "-c", "printf 12345; printf abcde >&2"],
+          maxOutput: 4,
+        })
+      );
       if (
         bounded.exitCode !== 0 ||
         bounded.stdout !== "1234" ||
@@ -416,11 +421,13 @@ export async function startRemoteLane(): Promise<Lane> {
           "Checkout exec did not honor its requested output limit."
         );
       try {
-        await accepted.runner.call("checkout.exec", {
-          ...exec,
-          argv: ["/bin/sleep", "5"],
-          timeoutMs: 30,
-        });
+        applied(
+          await accepted.runner.call("checkout.exec", {
+            ...exec,
+            argv: ["/bin/sleep", "5"],
+            timeoutMs: 30,
+          })
+        );
         throw new Error("Checkout exec ignored its requested timeout.");
       } catch (error) {
         if (!(error instanceof RunnerCallError) || error.code !== "timeout")
@@ -476,15 +483,17 @@ export async function startRemoteLane(): Promise<Lane> {
           const missing = sessionFromWire("release-missing");
           const borrower = sessionFromWire("release-borrower");
           const prepare = async (session: typeof owner, branch: string) => {
-            await runner.call("workspace.prepare", {
-              session,
-              source: {
-                repository: `file://${BARE_REMOTE}`,
-                checkout: { kind: "new", branch },
-              },
-              copyIgnored: [],
-              installDependencies: false,
-            });
+            applied(
+              await runner.call("workspace.prepare", {
+                session,
+                source: {
+                  repository: `file://${BARE_REMOTE}`,
+                  checkout: { kind: "new", branch },
+                },
+                copyIgnored: [],
+                installDependencies: false,
+              })
+            );
           };
           const release = (
             session: typeof owner,

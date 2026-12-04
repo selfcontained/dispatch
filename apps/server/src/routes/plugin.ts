@@ -1,3 +1,4 @@
+import { type CallResult } from "@dispatch/runner-protocol/contract";
 import {
   mutationOutcome,
   RunnerCallError,
@@ -96,7 +97,7 @@ export function runnerPluginChecker(
       op: K,
       request: Req<K>,
       opts?: { signal?: AbortSignal }
-    ): Promise<Res<K>>;
+    ): Promise<CallResult<K>>;
   },
   plugin = PLUGIN_ID
 ): PluginStatusChecker {

@@ -1,3 +1,9 @@
+import {
+  type CallResult,
+  operationOutcome,
+  mapOperationOutcome,
+} from "@dispatch/runner-protocol/contract";
+import { applied } from "@dispatch/runner-protocol/contract";
 /*
  * A reference client for the runner protocol that uses only the protocol and
  * client packages. It knows nothing about the product that normally drives a
@@ -69,15 +75,16 @@ export function acceptRemoteRunner(
                 return {
                   ...(await connection.call("runner.describe", {})),
                   runnerId: description.runnerId,
-                } as Res<typeof op>;
+                } as CallResult<typeof op>;
               }
               // Scenarios carry inline bytes; the enrolled carrier uses blob streams.
               if (op === "files.put") {
                 const input = request as Req<"files.put">;
-                return connection.putFile(
-                  { ...input, blob: randomUUID() },
-                  () => Readable.from(Buffer.from(input.blob, "base64"))
-                ) as Promise<Res<typeof op>>;
+                return operationOutcome("files.put", () =>
+                  connection.putFile({ ...input, blob: randomUUID() }, () =>
+                    Readable.from(Buffer.from(input.blob, "base64"))
+                  )
+                ) as Promise<CallResult<typeof op>>;
               }
               if (op === "files.get") {
                 const chunks: Buffer[] = [];
@@ -94,7 +101,7 @@ export function acceptRemoteRunner(
                 return {
                   ...result,
                   blob: Buffer.concat(chunks).toString("base64"),
-                } as Res<typeof op>;
+                } as CallResult<typeof op>;
               }
               return connection.call(op, request, {
                 signal: options?.signal,
@@ -103,12 +110,11 @@ export function acceptRemoteRunner(
               });
             },
             async open(op, request, options) {
-              const { info, channel } = await connection.openChannel(
-                op,
-                request,
-                options
-              );
-              return { info, channel: operationChannel(op, channel) };
+              const opened = await connection.openChannel(op, request, options);
+              return mapOperationOutcome(op, opened, ({ info, channel }) => ({
+                info,
+                channel: operationChannel(op, channel),
+              }));
             },
           };
           resolve({ runner, close: () => connection.close() });
@@ -157,7 +163,7 @@ export async function walkthrough(
   const description = runner.describe();
   const handle = sessionFromWire(session);
   const { prompt, ...launch } = config;
-  await runner.call("session.launch", launchRequest(handle, launch));
+  applied(await runner.call("session.launch", launchRequest(handle, launch)));
   try {
     const { events, welcome } = await promptSession(runner, handle, prompt);
     const target = { session: handle, checkout: "current" } as const;
@@ -170,18 +176,20 @@ export async function walkthrough(
     });
     if (file?.data !== guard.content || !file.digest)
       throw new Error("The guard file did not read back with a digest.");
-    const exec = await runner.call("checkout.exec", {
-      target,
-      guard: {
-        path: guard.path,
-        digest: file.digest,
-      },
-      argv: ["cat", guard.path],
-      env: {},
-      timeoutMs: null,
-      maxOutput: null,
-      shell: "direct",
-    });
+    const exec = applied(
+      await runner.call("checkout.exec", {
+        target,
+        guard: {
+          path: guard.path,
+          digest: file.digest,
+        },
+        argv: ["cat", guard.path],
+        env: {},
+        timeoutMs: null,
+        maxOutput: null,
+        shell: "direct",
+      })
+    );
     return { description, exec, events, session: welcome.session };
   } finally {
     await runner.call("session.stop", { session: handle, force: false });

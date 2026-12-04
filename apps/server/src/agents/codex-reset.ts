@@ -1,3 +1,8 @@
+import { applied } from "@dispatch/runner-protocol/contract";
+import {
+  mutationOutcome,
+  type CallResult,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 import type { ProviderPlansResponse } from "@dispatch/shared";
 import {
@@ -130,8 +135,9 @@ export function createCodexResetCoordinator(deps: {
 export function createRunnerUsage(calls: {
   call<K extends "engine.usage" | "engine.quota.reset">(
     op: K,
-    request: import("@dispatch/runner-protocol/contract").Req<K>
-  ): Promise<import("@dispatch/runner-protocol/contract").Res<K>>;
+    request: import("@dispatch/runner-protocol/contract").Req<K>,
+    options?: { signal?: AbortSignal }
+  ): Promise<import("@dispatch/runner-protocol/contract").CallResult<K>>;
 }) {
   const providerPlans = createProviderPlansReporter({
     load: async (request) => {
@@ -160,11 +166,13 @@ export function createRunnerUsage(calls: {
   const redeemCodexReset = createCodexResetCoordinator({
     providerPlans,
     consume: async (requestId) => {
-      const result = await calls.call("engine.quota.reset", {
-        engine: "codex",
-        account: "",
-        requestId,
-      });
+      const request = { engine: "codex", account: "", requestId };
+      const result = applied(
+        await mutationOutcome(
+          calls.call("engine.quota.reset", request),
+          (signal) => calls.call("engine.quota.reset", request, { signal })
+        )
+      );
       if (result.error)
         throw new CodexResetError(
           result.error.reason as ConstructorParameters<

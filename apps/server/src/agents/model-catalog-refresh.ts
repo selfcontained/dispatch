@@ -1,3 +1,4 @@
+import { type CallResult } from "@dispatch/runner-protocol/contract";
 import type { Pool } from "pg";
 import type { AgentType } from "../shared/agent-types.js";
 import type { EngineCalls } from "../runners/host.js";
@@ -291,7 +292,7 @@ async function boundedCall<K extends "engine.list" | "engine.models">(
   calls: EngineCalls,
   op: K,
   request: import("@dispatch/runner-protocol/contract").Req<K>
-): Promise<Res<K>> {
+): Promise<CallResult<K>> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import {
   displayPath,
   pathFromWire,
@@ -3595,15 +3596,17 @@ export class AgentManager {
     const runner = directory.for(placement);
     const session = sessionFromWire(agent.id);
     const existing = resume
-      ? await runner.call("workspace.resume", { session })
+      ? applied(await runner.call("workspace.resume", { session }))
       : null;
     const prepared =
       existing ??
-      (await runner.call(
-        "workspace.prepare",
-        { ...preparation, session },
-        { onEvent }
-      ));
+      applied(
+        await runner.call(
+          "workspace.prepare",
+          { ...preparation, session },
+          { onEvent }
+        )
+      );
     const cwd = displayPath(prepared.path);
     const worktree = prepared.worktree;
     const recorded = await this.pool.query(

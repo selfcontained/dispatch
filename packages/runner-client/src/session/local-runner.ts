@@ -1,3 +1,10 @@
+import {
+  type CallResult,
+  type OpenResult,
+  operationOutcome,
+  applied,
+  mapOperationOutcome,
+} from "@dispatch/runner-protocol/contract";
 import { randomUUID } from "node:crypto";
 /*
  * The caller's side of a local runner: one connection at a time to the
@@ -240,7 +247,7 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<Res<K>> {
+  ): Promise<CallResult<K>> {
     const spec = operations[op] as OperationSpec;
     if (retainsRequestId(spec))
       req = {
@@ -251,11 +258,26 @@ export class LocalRunnerSession implements Runner {
     for (;;) {
       const connection = await this.connected(opts.wait === true, opts.signal);
       try {
-        return await connection.call(op, req, {
+        const result = await connection.call(op, req, {
           signal: opts.signal,
           timeoutMs: opts.timeoutMs,
           onEvent: opts.onEvent as ((event: unknown) => void) | undefined,
         });
+        if (spec.retry.kind !== "repeat-safe") {
+          const outcome =
+            result as import("@dispatch/runner-protocol/contract").MutationOutcome<
+              Res<K>
+            >;
+          if (
+            outcome.outcome === "unknown_outcome" &&
+            repeatable &&
+            !connection.connected &&
+            opts.wait === true &&
+            !opts.signal?.aborted
+          )
+            throw outcome.error;
+        }
+        return result;
       } catch (error) {
         if (!(error instanceof RunnerCallError)) throw error;
         const again =
@@ -273,7 +295,7 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<{ info: Res<K>; channel: Duplex }> {
+  ): Promise<OpenResult<K, Duplex>> {
     const connection = await this.connected(opts.wait === true, opts.signal);
     return connection.openChannel(op, req, { signal: opts.signal });
   }
@@ -282,9 +304,12 @@ export class LocalRunnerSession implements Runner {
     op: K,
     req: Req<K>,
     opts: SessionCallOptions<K> = {}
-  ): Promise<{ info: Res<K>; channel: CallerChannel<K> }> {
-    const { info, channel } = await this.openStream(op, req, opts);
-    return { info, channel: operationChannel(op, channel) };
+  ): Promise<OpenResult<K>> {
+    const result = await this.openStream(op, req, opts);
+    return mapOperationOutcome(op, result, ({ info, channel }) => ({
+      info,
+      channel: operationChannel(op, channel),
+    }));
   }
 
   /** Uncapped Local download, read once on the live connection. */

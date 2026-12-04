@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 /*
  * A local launch's workspace, prepared by the local runner: the request
  * Dispatch decides (source folder, worktree, copy list, dependencies) goes to
@@ -255,10 +256,12 @@ async function prepare(
   const steps = ordered(progress);
   let binding: Binding;
   try {
-    binding = await required(runner).call(
-      "workspace.prepare",
-      { ...request, session: sessionFromWire(session) },
-      withoutDeadline<"workspace.prepare">({ onEvent: steps.onEvent })
+    binding = applied(
+      await required(runner).call(
+        "workspace.prepare",
+        { ...request, session: sessionFromWire(session) },
+        withoutDeadline<"workspace.prepare">({ onEvent: steps.onEvent })
+      )
     );
   } catch (error) {
     await steps.settled().catch(() => {});
@@ -306,10 +309,12 @@ export async function resumeLocalWorkspace(
   const steps = ordered(progress);
   let binding: Res<"workspace.resume">;
   try {
-    binding = await required(runner).call(
-      "workspace.resume",
-      { session: sessionFromWire(session) },
-      withoutDeadline<"workspace.resume">({ onEvent: steps.onEvent })
+    binding = applied(
+      await required(runner).call(
+        "workspace.resume",
+        { session: sessionFromWire(session) },
+        withoutDeadline<"workspace.resume">({ onEvent: steps.onEvent })
+      )
     );
   } catch (error) {
     await steps.settled().catch(() => {});

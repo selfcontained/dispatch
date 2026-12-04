@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
 import { checkoutRunners } from "../runners/host.js";
 import {
@@ -173,15 +174,17 @@ export async function runLifecycleHook(
       const [command, ...args] = hook.command;
       await runners.recordArchivePhase?.("archive-hook-running");
       const result = await whileFenced(() =>
-        executor.call("checkout.exec", {
-          target,
-          guard: { root, identity },
-          argv: hook.command,
-          env: { DISPATCH_AGENT_ID: agent.id },
-          timeoutMs: 60_000,
-          maxOutput: null,
-          shell: "direct",
-        })
+        executor
+          .call("checkout.exec", {
+            target,
+            guard: { root, identity },
+            argv: hook.command,
+            env: { DISPATCH_AGENT_ID: agent.id },
+            timeoutMs: 60_000,
+            maxOutput: null,
+            shell: "direct",
+          })
+          .then(applied)
       ).catch(async (error) => {
         // Unavailable means the command was never sent. Resume at this selector.
         if (error instanceof RunnerCallError && error.code === "unavailable")

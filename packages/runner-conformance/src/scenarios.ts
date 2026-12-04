@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
 import { targetMatrix } from "./target-matrix.js";
 import { createHash } from "node:crypto";
@@ -163,7 +164,7 @@ const written: Scenario[] = [
         "-c",
         "printf out; printf err >&2; exit 3",
       ]);
-      const result = await fixture.runner.call("checkout.exec", req);
+      const result = applied(await fixture.runner.call("checkout.exec", req));
       expect(result.exitCode === 3, `exitCode ${result.exitCode}, want 3`);
       expect(
         result.stdout === "out",
@@ -187,7 +188,9 @@ const written: Scenario[] = [
           `head -c ${bytes} /dev/zero | tr '\\000' x${output === "stderr" ? " >&2" : ""}`,
         ]);
         await rejectsWith(
-          fixture.runner.call("checkout.exec", { ...req, maxOutput: null }),
+          fixture.runner
+            .call("checkout.exec", { ...req, maxOutput: null })
+            .then(applied),
           "too_large"
         );
       }
@@ -196,10 +199,12 @@ const written: Scenario[] = [
         "-c",
         "printf still-connected",
       ]);
-      const result = await fixture.runner.call("checkout.exec", {
-        ...small,
-        maxOutput: null,
-      });
+      const result = applied(
+        await fixture.runner.call("checkout.exec", {
+          ...small,
+          maxOutput: null,
+        })
+      );
       expect(
         result.stdout === "still-connected" && result.exitCode === 0,
         "Collection refusal poisoned the session."
@@ -212,7 +217,10 @@ const written: Scenario[] = [
     async run(fixture) {
       const req = await guarded(fixture, ["true"]);
       await fixture.seed(GUARD, "changed\n");
-      await rejectsWith(fixture.runner.call("checkout.exec", req), "stale");
+      await rejectsWith(
+        fixture.runner.call("checkout.exec", req).then(applied),
+        "stale"
+      );
     },
   },
   {
@@ -221,9 +229,11 @@ const written: Scenario[] = [
     async run(fixture) {
       const req = await guarded(fixture, ["sh", "-c", "sleep 10"]);
       const controller = new AbortController();
-      const call = fixture.runner.call("checkout.exec", req, {
-        signal: controller.signal,
-      });
+      const call = fixture.runner
+        .call("checkout.exec", req, {
+          signal: controller.signal,
+        })
+        .then(applied);
       setTimeout(() => controller.abort(), 300);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const hung = new Promise<never>((_, reject) => {
@@ -246,9 +256,9 @@ const written: Scenario[] = [
     async run({ runner }) {
       const session = sessionFromWire("launch-retry");
       const request = launchRequest(session);
-      await runner.call("session.launch", request);
+      applied(await runner.call("session.launch", request));
       try {
-        await runner.call("session.launch", request);
+        applied(await runner.call("session.launch", request));
         expect(
           (await runner.call("session.alive", { session })).state === "live",
           "The retried launch did not leave a live session."
@@ -264,7 +274,7 @@ const written: Scenario[] = [
     op: "session.launch",
     async run({ runner, session }) {
       await rejectsWith(
-        runner.call("session.launch", launchRequest(session)),
+        runner.call("session.launch", launchRequest(session)).then(applied),
         "conflict"
       );
     },
@@ -276,9 +286,11 @@ const written: Scenario[] = [
       const session = sessionFromWire("launch-environment");
       const key = "CONFORMANCE_SAMPLE";
       const value = "sample";
-      await runner.call(
-        "session.launch",
-        launchRequest(session, { env: { [key]: value } })
+      applied(
+        await runner.call(
+          "session.launch",
+          launchRequest(session, { env: { [key]: value } })
+        )
       );
       try {
         const { events } = await promptSession(
@@ -845,15 +857,17 @@ const checkoutReads: Scenario[] = [
       for (const operation of [
         () => runner.call("checkout.read", request),
         () =>
-          runner.call("checkout.exec", {
-            target: { session, checkout: "current" },
-            guard: { path, digest: accepted.digest! },
-            argv: ["/bin/true"],
-            env: {},
-            timeoutMs: 1000,
-            maxOutput: 1024,
-            shell: "direct",
-          }),
+          runner
+            .call("checkout.exec", {
+              target: { session, checkout: "current" },
+              guard: { path, digest: accepted.digest! },
+              argv: ["/bin/true"],
+              env: {},
+              timeoutMs: 1000,
+              maxOutput: 1024,
+              shell: "direct",
+            })
+            .then(applied),
       ])
         try {
           await operation();
@@ -875,11 +889,13 @@ const interactiveTerminal: Scenario = {
   id: "terminal.open/interactive",
   op: "terminal.open",
   async run(fixture) {
-    const { info, channel } = await fixture.runner.open("terminal.open", {
-      target: { session: fixture.session },
-      cols: 91,
-      rows: 37,
-    });
+    const { info, channel } = applied(
+      await fixture.runner.open("terminal.open", {
+        target: { session: fixture.session },
+        cols: 91,
+        rows: 37,
+      })
+    );
     try {
       const output = await new Promise<string>((resolve, reject) => {
         let output = "";
@@ -934,13 +950,15 @@ const putFile: Scenario = {
     const contents = "put contents ✓\n".repeat(150_000);
     const blob = Buffer.from(contents).toString("base64");
     const name = "put (1).txt";
-    const { path } = await runner.call("files.put", {
-      session,
-      name,
-      size: Buffer.byteLength(contents),
-      digest: createHash("sha256").update(contents).digest("hex"),
-      blob,
-    });
+    const { path } = applied(
+      await runner.call("files.put", {
+        session,
+        name,
+        size: Buffer.byteLength(contents),
+        digest: createHash("sha256").update(contents).digest("hex"),
+        blob,
+      })
+    );
     expect(
       displayPath(path).endsWith(`/${name}`),
       `files.put returned ${displayPath(path)}.`
@@ -989,15 +1007,17 @@ const runnerGitQueries: Scenario[] = [
       expect(workspace, "Missing managed runner fixture.");
       const { runner, repository } = workspace;
       const session = sessionFromWire("branch-query");
-      await runner.call("workspace.prepare", {
-        session,
-        source: {
-          repository,
-          checkout: { kind: "new", branch: "branch-query" },
-        },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      applied(
+        await runner.call("workspace.prepare", {
+          session,
+          source: {
+            repository,
+            checkout: { kind: "new", branch: "branch-query" },
+          },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
       const { branches } = await runner.call("git.branches", {
         target: { session },
       });
@@ -1030,21 +1050,25 @@ const workspacePreparation: Scenario[] = [
       const { runner, repository } = workspace;
       const owner = sessionFromWire("retire-owner");
       const borrower = sessionFromWire("retire-borrower");
-      const checkout = await runner.call("workspace.prepare", {
-        session: owner,
-        source: {
-          repository,
-          checkout: { kind: "new", branch: "retire-checkout" },
-        },
-        copyIgnored: [],
-        installDependencies: false,
-      });
-      await runner.call("workspace.prepare", {
-        session: borrower,
-        source: { session: owner },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      const checkout = applied(
+        await runner.call("workspace.prepare", {
+          session: owner,
+          source: {
+            repository,
+            checkout: { kind: "new", branch: "retire-checkout" },
+          },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
+      applied(
+        await runner.call("workspace.prepare", {
+          session: borrower,
+          source: { session: owner },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
       const owned = await runner.call("workspace.observe", {
         session: owner,
         policy: "ownership",
@@ -1114,12 +1138,13 @@ const workspacePreparation: Scenario[] = [
       const session = sessionFromWire("prepare-new");
       if (workspace.configuredResume === "empty")
         expect(
-          (await configured.call("workspace.resume", { session })) === null,
+          applied(await configured.call("workspace.resume", { session })) ===
+            null,
           "An unknown configured session unexpectedly resumed."
         );
       else
         await rejectsWith(
-          configured.call("workspace.resume", { session }),
+          configured.call("workspace.resume", { session }).then(applied),
           "unsupported"
         );
       const request = {
@@ -1130,13 +1155,15 @@ const workspacePreparation: Scenario[] = [
       } satisfies Req<"workspace.prepare">;
       const phases: string[] = [];
       let installed = false;
-      const result = await runner.call("workspace.prepare", request, {
-        onEvent: (event) => {
-          phases.push(event.phase);
-          if (event.phase === "dependencies" && event.status === "done")
-            installed = event.detail === "npm install completed";
-        },
-      });
+      const result = applied(
+        await runner.call("workspace.prepare", request, {
+          onEvent: (event) => {
+            phases.push(event.phase);
+            if (event.phase === "dependencies" && event.status === "done")
+              installed = event.detail === "npm install completed";
+          },
+        })
+      );
       expect(
         result.branch === "feature" && result.worktree?.base === "main",
         "Wrong branch or base."
@@ -1146,29 +1173,41 @@ const workspacePreparation: Scenario[] = [
         "Missing preparation progress."
       );
       phases.length = 0;
-      const repeat = await runner.call("workspace.prepare", request, {
-        onEvent: (event) => {
-          phases.push(event.phase);
-        },
-      });
+      const repeat = applied(
+        await runner.call("workspace.prepare", request, {
+          onEvent: (event) => {
+            phases.push(event.phase);
+          },
+        })
+      );
       expect(
         repeat.path === result.path && phases.join() === "ready",
         "Repeat did not reuse its receipt."
       );
       await rejectsWith(
-        runner.call("workspace.prepare", {
-          ...request,
-          source: { repository, checkout: { kind: "branch", branch: "main" } },
-        }),
+        runner
+          .call("workspace.prepare", {
+            ...request,
+            source: {
+              repository,
+              checkout: { kind: "branch", branch: "main" },
+            },
+          })
+          .then(applied),
         "conflict"
       );
       await workspace.proveIsolation(session, displayPath(result.path));
-      const reused = await runner.call("workspace.prepare", {
-        ...request,
-        session: sessionFromWire("prepare-reuse"),
-        source: { repository, checkout: { kind: "branch", branch: "feature" } },
-        installDependencies: false,
-      });
+      const reused = applied(
+        await runner.call("workspace.prepare", {
+          ...request,
+          session: sessionFromWire("prepare-reuse"),
+          source: {
+            repository,
+            checkout: { kind: "branch", branch: "feature" },
+          },
+          installDependencies: false,
+        })
+      );
       expect(
         reused.branch === "feature" && reused.path !== result.path,
         "Removal left the branch registered to the old worktree."
@@ -1185,26 +1224,28 @@ const workspacePreparation: Scenario[] = [
       });
       const { runner } = workspace;
       const session = sessionFromWire("directory-worktree");
-      const prepared = await runner.call("workspace.prepare", {
-        session,
-        source: { directory: pathFromWire(displayPath(source.path)) },
-        worktree: {
-          name: "directory-worktree",
-          create: true,
-          branch: "directory-worktree",
-          base: "main",
-        },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      const prepared = applied(
+        await runner.call("workspace.prepare", {
+          session,
+          source: { directory: pathFromWire(displayPath(source.path)) },
+          worktree: {
+            name: "directory-worktree",
+            create: true,
+            branch: "directory-worktree",
+            base: "main",
+          },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
       expect(
         prepared.origin === null && prepared.path !== source.path,
         "Preparing from the current directory required an origin."
       );
       try {
-        await runner.call("session.launch", launchRequest(session));
+        applied(await runner.call("session.launch", launchRequest(session)));
         await runner.call("session.stop", { session, force: true });
-        await runner.call("session.launch", launchRequest(session));
+        applied(await runner.call("session.launch", launchRequest(session)));
         const attached = await runner.call("workspace.describe", { session });
         expect(attached.path === prepared.path, "Relaunch switched checkouts.");
       } finally {
@@ -1221,26 +1262,30 @@ const workspacePreparation: Scenario[] = [
       const { runner, repository } = workspace;
       const session = sessionFromWire("prepare-existing");
       expect(
-        (await runner.call("workspace.resume", { session })) === null,
+        applied(await runner.call("workspace.resume", { session })) === null,
         "An unknown session unexpectedly resumed."
       );
-      const result = await runner.call("workspace.prepare", {
-        session,
-        source: { repository, checkout: { kind: "branch", branch: "main" } },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      const result = applied(
+        await runner.call("workspace.prepare", {
+          session,
+          source: { repository, checkout: { kind: "branch", branch: "main" } },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
       expect(result.branch === "main", "Wrong existing branch.");
       await workspace.interrupt(session);
       const phases: string[] = [];
-      const resumed = await runner.call(
-        "workspace.resume",
-        { session },
-        {
-          onEvent: (event) => {
-            phases.push(event.phase);
-          },
-        }
+      const resumed = applied(
+        await runner.call(
+          "workspace.resume",
+          { session },
+          {
+            onEvent: (event) => {
+              phases.push(event.phase);
+            },
+          }
+        )
       );
       expect(
         resumed?.path === result.path && resumed.branch === "main",
@@ -1265,15 +1310,17 @@ export const workspaceObserveOwnership: Scenario = {
     expect(workspace, "Missing managed runner fixture.");
     const { runner, repository } = workspace;
     const session = sessionFromWire("observe-ownership");
-    await runner.call("workspace.prepare", {
-      session,
-      source: {
-        repository,
-        checkout: { kind: "new", branch: "observe-ownership" },
-      },
-      copyIgnored: [],
-      installDependencies: false,
-    });
+    applied(
+      await runner.call("workspace.prepare", {
+        session,
+        source: {
+          repository,
+          checkout: { kind: "new", branch: "observe-ownership" },
+        },
+        copyIgnored: [],
+        installDependencies: false,
+      })
+    );
     try {
       const ownership = await runner.call("workspace.observe", {
         session,
@@ -1512,29 +1559,35 @@ const offlineScenarios: readonly Scenario[] = [
       const target = { session };
       const path = "offline/written.txt";
       const data = "created café\n";
-      const created = await runner.call("checkout.write", {
-        target,
-        path,
-        data,
-        expectedDigest: null,
-      });
+      const created = applied(
+        await runner.call("checkout.write", {
+          target,
+          path,
+          data,
+          expectedDigest: null,
+        })
+      );
       expect(
         created.digest === createHash("sha256").update(data).digest("hex"),
         "Write digest differs from bytes."
       );
-      const updated = await runner.call("checkout.write", {
-        target,
-        path,
-        data: "updated\n",
-        expectedDigest: created.digest,
-      });
-      await rejectsWith(
-        runner.call("checkout.write", {
+      const updated = applied(
+        await runner.call("checkout.write", {
           target,
           path,
-          data: "stale\n",
+          data: "updated\n",
           expectedDigest: created.digest,
-        }),
+        })
+      );
+      await rejectsWith(
+        runner
+          .call("checkout.write", {
+            target,
+            path,
+            data: "stale\n",
+            expectedDigest: created.digest,
+          })
+          .then(applied),
         "stale"
       );
       const read = await runner.call("checkout.read", {
@@ -1548,12 +1601,14 @@ const offlineScenarios: readonly Scenario[] = [
         "Stale write changed committed content."
       );
       await rejectsWith(
-        runner.call("checkout.write", {
-          target,
-          path: "../escape.txt",
-          data: "escape",
-          expectedDigest: null,
-        }),
+        runner
+          .call("checkout.write", {
+            target,
+            path: "../escape.txt",
+            data: "escape",
+            expectedDigest: null,
+          })
+          .then(applied),
         "forbidden"
       );
     },
@@ -1611,15 +1666,17 @@ const offlineScenarios: readonly Scenario[] = [
     async run({ runner, workspace }) {
       expect(workspace, "Missing offline repository fixture.");
       const querySession = sessionFromWire("remote-heads-query");
-      const prepared = await workspace.runner.call("workspace.prepare", {
-        session: querySession,
-        source: {
-          repository: workspace.repository,
-          checkout: { kind: "new", branch: "remote-heads-query" },
-        },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      const prepared = applied(
+        await workspace.runner.call("workspace.prepare", {
+          session: querySession,
+          source: {
+            repository: workspace.repository,
+            checkout: { kind: "new", branch: "remote-heads-query" },
+          },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
       const { branches } = await runner.call("git.remoteHeads", {
         path: displayPath(prepared.path),
       });
@@ -1738,9 +1795,11 @@ const engineUpdates: Scenario[] = [
         command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
         timeoutMs: 5000,
       };
-      const first = await runner.call("engine.update.spawn", request);
+      const first = applied(await runner.call("engine.update.spawn", request));
       try {
-        const repeat = await runner.call("engine.update.spawn", request);
+        const repeat = applied(
+          await runner.call("engine.update.spawn", request)
+        );
         expect(
           first.pid > 0 &&
             repeat.pid === first.pid &&
@@ -1748,10 +1807,12 @@ const engineUpdates: Scenario[] = [
           "A repeated spawn created another update process."
         );
       } finally {
-        await runner.call("engine.update.release", {
-          operationId: first.operationId,
-          abort: true,
-        });
+        applied(
+          await runner.call("engine.update.release", {
+            operationId: first.operationId,
+            abort: true,
+          })
+        );
       }
     },
   },
@@ -1759,20 +1820,26 @@ const engineUpdates: Scenario[] = [
     op: "engine.update.release",
     id: "engine.update.release/completion",
     async run({ runner }) {
-      const started = await runner.call("engine.update.spawn", {
-        requestId: "conformance-update-release",
-        command: {
-          executable: "/bin/sh",
-          args: ["-c", "printf conformance-update"],
-        },
-        timeoutMs: 5000,
-      });
-      await runner.call("engine.update.release", {
-        operationId: started.operationId,
-      });
-      await runner.call("engine.update.release", {
-        operationId: started.operationId,
-      });
+      const started = applied(
+        await runner.call("engine.update.spawn", {
+          requestId: "conformance-update-release",
+          command: {
+            executable: "/bin/sh",
+            args: ["-c", "printf conformance-update"],
+          },
+          timeoutMs: 5000,
+        })
+      );
+      applied(
+        await runner.call("engine.update.release", {
+          operationId: started.operationId,
+        })
+      );
+      applied(
+        await runner.call("engine.update.release", {
+          operationId: started.operationId,
+        })
+      );
       const result = await runner.call("engine.operation", {
         operationId: started.operationId,
       });
@@ -1789,11 +1856,13 @@ const engineUpdates: Scenario[] = [
     op: "engine.update.probe",
     id: "engine.update.probe/live-gate",
     async run({ runner }) {
-      const started = await runner.call("engine.update.spawn", {
-        requestId: "conformance-update-probe",
-        command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
-        timeoutMs: 5000,
-      });
+      const started = applied(
+        await runner.call("engine.update.spawn", {
+          requestId: "conformance-update-probe",
+          command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
+          timeoutMs: 5000,
+        })
+      );
       try {
         const probe = await runner.call("engine.update.probe", {
           pids: [started.pid],
@@ -1805,10 +1874,12 @@ const engineUpdates: Scenario[] = [
           "Probe did not find its gated process."
         );
       } finally {
-        await runner.call("engine.update.release", {
-          operationId: started.operationId,
-          abort: true,
-        });
+        applied(
+          await runner.call("engine.update.release", {
+            operationId: started.operationId,
+            abort: true,
+          })
+        );
       }
     },
   },

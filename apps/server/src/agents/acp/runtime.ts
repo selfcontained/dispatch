@@ -1,3 +1,4 @@
+import { applied } from "@dispatch/runner-protocol/contract";
 import { AgentError } from "../errors.js";
 import { classifyStartError, withLaunchFailure } from "../launch-failure.js";
 import { isPromptImageMimeType } from "./prompt-source.js";
@@ -576,11 +577,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         if (!request || sessionToWire(request.session) !== operation.agentId)
           throw new Error("Missing or mismatched launch request");
         let observation: SessionResult = {};
-        await runner.call("session.launch", request, {
+        const outcome = await runner.call("session.launch", request, {
           observeLaunch: (value) => {
             observation = value;
           },
         });
+        if (outcome.outcome === "unknown_outcome")
+          throw new RunnerAcknowledgementLost(outcome.error.message);
         return observation;
       }
       case "attach":

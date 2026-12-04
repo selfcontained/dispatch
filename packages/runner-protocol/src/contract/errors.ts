@@ -91,18 +91,28 @@ export type MutationOutcome<T> =
   | { outcome: "unknown_outcome"; error: RunnerCallError };
 
 export async function mutationOutcome<T>(
-  call: Promise<T>,
-  reread?: (signal: AbortSignal) => Promise<T>
+  call: Promise<T | MutationOutcome<T>>,
+  reread?: (signal: AbortSignal) => Promise<T | MutationOutcome<T>>
 ): Promise<MutationOutcome<T>> {
   try {
-    return { outcome: "confirmed", value: await call };
+    const result = await call;
+    if (isMutationOutcome(result)) {
+      if (result.outcome === "unknown_outcome") throw result.error;
+      return result;
+    }
+    return { outcome: "confirmed", value: result };
   } catch (error) {
     if (error instanceof RunnerCallError && error.code === "unknown_outcome") {
       if (reread) {
         const signal = AbortSignal.timeout(5_000);
         while (!signal.aborted) {
           try {
-            return { outcome: "confirmed", value: await reread(signal) };
+            const result = await reread(signal);
+            if (isMutationOutcome(result)) {
+              if (result.outcome === "unknown_outcome") throw result.error;
+              return result;
+            }
+            return { outcome: "confirmed", value: result };
           } catch (readError) {
             if (
               !(readError instanceof RunnerCallError) ||
@@ -117,4 +127,21 @@ export async function mutationOutcome<T>(
     }
     throw error;
   }
+}
+
+function isMutationOutcome<T>(
+  value: T | MutationOutcome<T>
+): value is MutationOutcome<T> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "outcome" in value &&
+    (value.outcome === "confirmed" || value.outcome === "unknown_outcome")
+  );
+}
+
+/** Explicitly surface an uncertain mutation as a retryable protocol error. */
+export function applied<T>(result: MutationOutcome<T>): T {
+  if (result.outcome === "unknown_outcome") throw result.error;
+  return result.value;
 }

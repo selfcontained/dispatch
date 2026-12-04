@@ -1,5 +1,9 @@
 import type { RunnerDescription } from "./description.js";
-import type { RunnerError } from "./errors.js";
+import {
+  mutationOutcome,
+  type MutationOutcome,
+  type RunnerError,
+} from "./errors.js";
 import type { Placement } from "./opaque.js";
 import type { ChannelSpec } from "./operation.js";
 import { operations } from "./operations.js";
@@ -19,6 +23,32 @@ export type Event<K extends OpName> = Operations[K] extends {
 }
   ? Infer<S>
   : never;
+
+/** Derived from the entry itself, including entries added after this type was written. */
+export type OperationOutcome<
+  S extends { retry: { kind: string } },
+  T,
+> = S extends { retry: { kind: "repeat-safe" } } ? T : MutationOutcome<T>;
+export type CallResult<K extends CallName> = OperationOutcome<
+  Operations[K],
+  Res<K>
+>;
+export type OpenResult<
+  K extends OpenName,
+  C = CallerChannel<K>,
+> = OperationOutcome<Operations[K], { info: Res<K>; channel: C }>;
+
+/** Transport boundary: only lost acknowledgements become outcome values. */
+export function operationOutcome<K extends OpName, T>(
+  op: K,
+  run: () => Promise<T>
+): Promise<OperationOutcome<Operations[K], T>> {
+  return (
+    operations[op].retry.kind === "repeat-safe"
+      ? run()
+      : mutationOutcome(Promise.resolve().then(run))
+  ) as Promise<OperationOutcome<Operations[K], T>>;
+}
 
 export const operationNames = Object.keys(operations) as OpName[];
 
@@ -70,12 +100,12 @@ export interface Runner {
     op: K,
     req: Req<K>,
     opts?: CallOptions<K>
-  ): Promise<Res<K>>;
+  ): Promise<CallResult<K>>;
   open<K extends OpenName>(
     op: K,
     req: Req<K>,
     opts?: CallOptions<K>
-  ): Promise<{ info: Res<K>; channel: CallerChannel<K> }>;
+  ): Promise<OpenResult<K>>;
 }
 
 export type HandlerContext<K extends OpName> = {
@@ -103,4 +133,20 @@ export interface Runners {
   for(placement: Placement): Runner;
   list(): RunnerSummary[];
   defaultPlacement(): Placement;
+}
+
+/** Map a transport representation without consuming an uncertain outcome. */
+export function mapOperationOutcome<K extends OpName, T, U>(
+  op: K,
+  result: OperationOutcome<Operations[K], T>,
+  map: (value: T) => U
+): OperationOutcome<Operations[K], U> {
+  if (operations[op].retry.kind === "repeat-safe")
+    return map(result as T) as OperationOutcome<Operations[K], U>;
+  const outcome = result as MutationOutcome<T>;
+  return (
+    outcome.outcome === "confirmed"
+      ? { outcome: "confirmed", value: map(outcome.value) }
+      : outcome
+  ) as OperationOutcome<Operations[K], U>;
 }

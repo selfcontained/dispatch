@@ -1,3 +1,9 @@
+import {
+  type CallResult,
+  type OpenResult,
+  operationOutcome,
+  applied,
+} from "@dispatch/runner-protocol/contract";
 import { MATRIX_PATH, MATRIX_IMAGE, MATRIX_TEXT } from "../target-matrix.js";
 import { userInfo } from "node:os";
 /*
@@ -287,12 +293,14 @@ export async function startLocalLane(): Promise<Lane> {
     } catch (error) {
       if (!(error instanceof RunnerCallError) || error.code !== "not_found")
         throw error;
-      await session.call("workspace.prepare", {
-        session: target,
-        source: { directory: pathFromWire(checkout) },
-        copyIgnored: [],
-        installDependencies: false,
-      });
+      applied(
+        await session.call("workspace.prepare", {
+          session: target,
+          source: { directory: pathFromWire(checkout) },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
     }
     bound.add(key);
   }
@@ -305,7 +313,7 @@ export async function startLocalLane(): Promise<Lane> {
       op: K,
       request: Req<K>,
       options?: CallOptions<K>
-    ): Promise<Res<K>> {
+    ): Promise<CallResult<K>> {
       if (op === "files.get") {
         // Match product downloads: collect the file stream, not an inline JSON reply.
         const input = request as Req<"files.get">;
@@ -315,29 +323,33 @@ export async function startLocalLane(): Promise<Lane> {
           size: bytes.length,
           digest: createHash("sha256").update(bytes).digest("hex"),
           blob: bytes.toString("base64"),
-        } as Res<K>;
+        } as CallResult<K>;
       }
       if (op !== "session.launch") return session.call(op, request, options);
       const launch = request as Req<"session.launch">;
       await bind(launch.session);
-      return session.call(
-        "session.launch",
-        {
-          ...launch,
-          programs: launch.programs ?? {
-            claude: { path: engine },
-            codex: null,
-            adapter: { path: bun, args: [adapter] },
+      return session
+        .call(
+          "session.launch",
+          {
+            ...launch,
+            programs: launch.programs ?? {
+              claude: { path: engine },
+              codex: null,
+              adapter: { path: bun, args: [adapter] },
+            },
+            pathPrefix: launch.pathPrefix ?? [],
           },
-          pathPrefix: launch.pathPrefix ?? [],
-        },
-        options as CallOptions<"session.launch">
-      ) as Promise<Res<K>>;
+          options as CallOptions<"session.launch">
+        )
+        .then(applied) as Promise<CallResult<K>>;
     },
   };
 
   try {
-    await checked(runner).call("session.launch", launchRequest(SESSION));
+    applied(
+      await checked(runner).call("session.launch", launchRequest(SESSION))
+    );
   } catch (error) {
     await close();
     throw new LaneUnavailable(
@@ -414,15 +426,17 @@ export async function startLocalLane(): Promise<Lane> {
         )
           throw new Error("Release accepted an external checkout.");
         const target = sessionFromWire("release-owner");
-        const made = await runner.call("workspace.prepare", {
-          session: target,
-          source: {
-            repository: `file://${repository}`,
-            checkout: { kind: "new", branch: "release-original" },
-          },
-          copyIgnored: [],
-          installDependencies: false,
-        });
+        const made = applied(
+          await runner.call("workspace.prepare", {
+            session: target,
+            source: {
+              repository: `file://${repository}`,
+              checkout: { kind: "new", branch: "release-original" },
+            },
+            copyIgnored: [],
+            installDependencies: false,
+          })
+        );
         const release = () =>
           runner.call("workspace.release", {
             session: target,
@@ -484,15 +498,17 @@ export async function startLocalLane(): Promise<Lane> {
         for (const ahead of [false, true]) {
           const session = sessionFromWire(`release-retain-${ahead}`);
           const branch = `retain-original-${ahead}`;
-          const retained = await runner.call("workspace.prepare", {
-            session,
-            source: {
-              repository: `file://${repository}`,
-              checkout: { kind: "new", branch },
-            },
-            copyIgnored: [],
-            installDependencies: false,
-          });
+          const retained = applied(
+            await runner.call("workspace.prepare", {
+              session,
+              source: {
+                repository: `file://${repository}`,
+                checkout: { kind: "new", branch },
+              },
+              copyIgnored: [],
+              installDependencies: false,
+            })
+          );
           const gitRetained = (...args: string[]) =>
             run("git", ["-C", displayPath(retained.path), ...args]);
           if (ahead) {
@@ -531,15 +547,17 @@ export async function startLocalLane(): Promise<Lane> {
             );
         }
         const missingSession = sessionFromWire("release-missing");
-        const missing = await runner.call("workspace.prepare", {
-          session: missingSession,
-          source: {
-            repository: `file://${repository}`,
-            checkout: { kind: "new", branch: "release-missing" },
-          },
-          copyIgnored: [],
-          installDependencies: false,
-        });
+        const missing = applied(
+          await runner.call("workspace.prepare", {
+            session: missingSession,
+            source: {
+              repository: `file://${repository}`,
+              checkout: { kind: "new", branch: "release-missing" },
+            },
+            copyIgnored: [],
+            installDependencies: false,
+          })
+        );
         rmSync(displayPath(missing.path), { recursive: true, force: true });
         if (
           !(

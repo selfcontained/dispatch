@@ -1,3 +1,9 @@
+import {
+  type CallResult,
+  type OpenResult,
+  operationOutcome,
+  applied,
+} from "@dispatch/runner-protocol/contract";
 import { runnerIdentities } from "./identity.js";
 import {
   localRunnerSettings,
@@ -390,7 +396,7 @@ export function scopedEngineCalls(
           runnerId: string,
           op: K,
           request: Req<K>
-        ): Promise<Res<K>>;
+        ): Promise<CallResult<K>>;
         engineInventorySnapshot?(
           runnerId: string
         ): Res<"engine.list">["entries"] | undefined;
@@ -414,7 +420,7 @@ export function scopedEngineCalls(
         });
       if (op === "engine.list" && !(request as Req<"engine.list">).refresh) {
         const cached = remote.engineInventorySnapshot?.(runnerId);
-        if (cached) return { entries: cached } as Res<typeof op>;
+        if (cached) return { entries: cached } as CallResult<typeof op>;
       }
       try {
         return await remote.callEngine(runnerId, op, request);
@@ -430,7 +436,7 @@ export function scopedEngineCalls(
         return {
           entries: last?.map((entry) => ({ ...entry, actions: [] })) ?? [],
           available: last !== undefined,
-        } as Res<typeof op>;
+        } as CallResult<typeof op>;
       }
     },
   };
