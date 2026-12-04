@@ -10,11 +10,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { type ClientMessage } from "@dispatch/runner-protocol/host";
 import {
   encodeMessage,
   hostFile,
   ndjsonDecoder,
-  type ClientMessage,
 } from "../../../packages/runner-client/src/host-framing.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

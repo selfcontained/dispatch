@@ -32,7 +32,7 @@ import {
 import { HOST_FILES } from "../../../packages/runner-client/src/host-framing.js";
 import type { PromptSource } from "../src/agents/acp/prompt-source.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
-import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
+import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 import {
   localRunnerFor,

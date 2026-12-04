@@ -28,11 +28,13 @@ import type { Pool } from "pg";
 import { expect, vi } from "vitest";
 
 import {
-  encodeMessage,
-  ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
   type JournalEntry,
+} from "@dispatch/runner-protocol/host";
+import {
+  encodeMessage,
+  ndjsonDecoder,
 } from "../../../../packages/runner-client/src/host-framing.js";
 import type { PromptSource } from "../../src/agents/acp/prompt-source.js";
 import { AgentManager } from "./agent-manager.js";

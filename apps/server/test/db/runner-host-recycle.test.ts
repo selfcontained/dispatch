@@ -25,10 +25,12 @@ import {
   stopLocalRunners,
 } from "../helpers/local-runner-child.js";
 import {
-  encodeMessage,
-  ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
+  encodeMessage,
+  ndjsonDecoder,
 } from "../../../../packages/runner-client/src/host-framing.js";
 import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";

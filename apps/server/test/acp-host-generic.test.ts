@@ -26,11 +26,13 @@ import { hostMessage } from "@dispatch/runner-protocol/contract";
 
 import { HostClient } from "../../../packages/runner-client/src/host-client.js";
 import {
+  type HostLaunch,
+  type JournalEntry,
+} from "@dispatch/runner-protocol/host";
+import {
   encodeMessage,
   HOST_FILES,
   ndjsonDecoder,
-  type HostLaunch,
-  type JournalEntry,
 } from "../../../packages/runner-client/src/host-framing.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

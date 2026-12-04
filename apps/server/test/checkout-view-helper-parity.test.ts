@@ -1,12 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  imageMimeType,
-  isImageFile,
-} from "../../../packages/runner/src/workload/shared/git/diff-image.js";
-import {
-  WorkspaceError,
-  workspaceViewError,
-} from "../../../packages/runner/src/workload/files/workspace-view.js";
+import { imageMimeType, isImageFile } from "@dispatch/runner-protocol";
+import { workspaceViewError } from "@dispatch/runner-protocol";
+import { WorkspaceError } from "@dispatch/runner-protocol";
 import { observeBoundCheckout } from "../src/agents/checkout-observation.js";
 import { HumanTerminalManager } from "../src/terminal/manager.js";
 

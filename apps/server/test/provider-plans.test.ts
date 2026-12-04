@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, utimes, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { CodexResetError } from "@dispatch/runner-protocol/engine-plans";
 import {
-  CodexResetError,
   consumeCodexLimitReset,
   loadProviderPlans,
   loadWorkloadProviderPlans,

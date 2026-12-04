@@ -10,10 +10,12 @@ import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
 import { HostClient } from "../../../packages/runner-client/src/host-client.js";
 import {
-  encodeMessage,
-  ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
+  encodeMessage,
+  ndjsonDecoder,
 } from "../../../packages/runner-client/src/host-framing.js";
 import { hostReconnectDisposition } from "./helpers/acp-runtime.js";
 

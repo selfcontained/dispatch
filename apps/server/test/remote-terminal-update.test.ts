@@ -5,7 +5,7 @@ import type {
   CallerChannel,
   RunnerError,
 } from "@dispatch/runner-protocol/contract";
-import { TERMINAL_UPDATE_MESSAGE } from "../../../packages/runner/src/workload/agents/remote/update-admission.js";
+import { TERMINAL_UPDATE_MESSAGE } from "@dispatch/runner-protocol";
 import { HumanTerminalManager } from "../src/terminal/manager.js";
 import { terminalBackendFor } from "./helpers/runner-host-public.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";

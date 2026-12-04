@@ -13,18 +13,17 @@ import zlib from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { DIFF_IMAGE_MAX_BYTES } from "@dispatch/shared";
+import { DIFF_IMAGE_MAX_BYTES } from "@dispatch/runner-protocol/diff-types";
 
-import { getAgentDiff } from "../../../packages/runner/src/workload/shared/git/agent-diff.js";
+import { getAgentDiff } from "../src/workload/shared/git/agent-diff.js";
+import { imageMimeType, isImageFile } from "@dispatch/runner-protocol";
 import {
   collectImageInfo,
   getAgentDiffImage,
-  imageMimeType,
-  isImageFile,
   readImageSide,
   resolveInsideWorktree,
-} from "../../../packages/runner/src/workload/shared/git/diff-image.js";
-import { runCommand } from "../src/shared/lib/run-command.js";
+} from "../src/workload/shared/git/diff-image.js";
+import { runCommand } from "../src/workload/shared/lib/run-command.js";
 
 /**
  * These run against a real repository on purpose: everything under test reads

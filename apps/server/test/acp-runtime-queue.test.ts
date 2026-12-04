@@ -13,11 +13,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  type ClientMessage,
+  type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
   encodeMessage,
   hostFile,
   ndjsonDecoder,
-  type ClientMessage,
-  type HostMessage,
 } from "../../../packages/runner-client/src/host-framing.js";
 import type {
   PromptSource,

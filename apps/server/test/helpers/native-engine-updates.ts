@@ -4,10 +4,10 @@ import {
   inspectInstallation,
   observedUpdateRunner,
 } from "../../../../packages/runner/src/workload/agents/engine-updates.js";
+import { clearEngineVersionCache } from "@dispatch/runner-protocol/engine-version-cache";
 import {
   engineStatuses,
   engineVersion,
-  clearEngineVersionCache,
 } from "../../../../packages/runner/src/workload/agents/engine-availability.js";
 export * from "../../../../packages/runner/src/workload/agents/engine-updates.js";
 export * from "../../src/agents/engine-update-operations.js";

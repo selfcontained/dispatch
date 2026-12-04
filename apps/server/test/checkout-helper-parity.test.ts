@@ -3,8 +3,8 @@ import {
   assertSafeRefName,
   normalizeBaseBranch,
   GitWorktreeError,
-} from "../../../packages/runner/src/workload/shared/git/worktree.js";
-import { shouldExcludePath } from "../../../packages/runner/src/workload/shared/git/diff-file-rules.js";
+} from "@dispatch/runner-protocol";
+import { shouldExcludePath } from "@dispatch/runner-protocol";
 import { isTestFile } from "../src/shared/git/test-files.js";
 import { toToolError } from "../src/shared/mcp/tool-error.js";
 

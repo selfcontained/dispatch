@@ -5,10 +5,8 @@ import {
   type DiffStatsAgent,
   type DiffStatsChangedEvent,
 } from "../src/agents/diff-stats-refresher.js";
-import {
-  getDiffStatsComputation,
-  type DiffStats,
-} from "../../../packages/runner/src/workload/shared/git/diff-stats.js";
+import { type DiffStats } from "@dispatch/runner-protocol/diff-types";
+import { getDiffStatsComputation } from "../../../packages/runner/src/workload/shared/git/diff-stats.js";
 import type { RunCommandResult } from "../src/shared/lib/run-command.js";
 import { SubsystemTracker } from "../src/observability/subsystem-tracker.js";
 

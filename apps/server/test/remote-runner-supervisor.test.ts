@@ -30,10 +30,8 @@ import Fastify from "fastify";
 import { createSessionCore } from "../../../packages/runner/src/cli.js";
 import { buildHostEnv } from "../../../packages/runner/src/host/host-env.js";
 import { hostSearchPath } from "../../../packages/runner/src/host/host-search-path.js";
-import {
-  HOST_FILES,
-  type HostLaunch,
-} from "../../../packages/runner-client/src/host-framing.js";
+import { type HostLaunch } from "@dispatch/runner-protocol/host";
+import { HOST_FILES } from "../../../packages/runner-client/src/host-framing.js";
 import {
   issueAuthority,
   issueServer,

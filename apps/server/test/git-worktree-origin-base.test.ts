@@ -5,10 +5,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runCommand } from "../src/shared/lib/run-command.js";
+import { normalizeBaseBranch } from "@dispatch/runner-protocol";
 import {
   cleanupGitWorktree,
   createGitWorktree,
-  normalizeBaseBranch,
 } from "../../../packages/runner/src/workload/shared/git/worktree.js";
 
 // Real local repositories: no network, production checkout, or host git config.

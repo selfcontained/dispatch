@@ -12,10 +12,12 @@ import type { FastifyBaseLogger } from "fastify";
 import { vi } from "vitest";
 
 import {
-  encodeMessage,
-  ndjsonDecoder,
   type ClientMessage,
   type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
+  encodeMessage,
+  ndjsonDecoder,
 } from "../../../packages/runner-client/src/host-framing.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { AgentManager } from "./helpers/agent-manager.js";

@@ -20,10 +20,8 @@ import {
   loginShellCommand,
 } from "../../../../packages/runner/src/host/host-command.js";
 import { prepareFirstText } from "../../../../packages/runner/src/host/host-env.js";
-import {
-  hostFile,
-  type HostLaunch,
-} from "../../../../packages/runner-client/src/host-framing.js";
+import { type HostLaunch } from "@dispatch/runner-protocol/host";
+import { hostFile } from "../../../../packages/runner-client/src/host-framing.js";
 
 export type MainLaunchSettings = Pick<
   HostLaunch,

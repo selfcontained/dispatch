@@ -22,10 +22,8 @@ import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as keys from "@dispatch/runner-protocol/update-format";
-import {
-  canonicalRunnerManifest,
-  runnerManifestName,
-} from "../../../packages/runner/src/workload/agents/remote/update-manifest.js";
+import { runnerManifestName } from "@dispatch/runner-protocol/update-format";
+import { canonicalRunnerManifest } from "../../../packages/runner/src/workload/agents/remote/update-manifest.js";
 import * as devKeys from "../src/server/runner-dev-key.js";
 import * as cache from "../src/release-tarball-cache.js";
 import { registerRunnerArtifacts } from "../src/routes/runner-artifacts.js";

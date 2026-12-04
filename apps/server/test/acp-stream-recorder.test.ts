@@ -9,7 +9,7 @@ import {
 } from "vitest";
 import type { Pool } from "pg";
 
-import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
+import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import {
   boundOutput,
   StreamRecorder,

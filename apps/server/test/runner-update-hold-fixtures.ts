@@ -18,11 +18,13 @@ import net from "node:net";
 import path from "node:path";
 
 import {
+  type ClientMessage,
+  type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
   encodeMessage,
   hostFile,
   ndjsonDecoder,
-  type ClientMessage,
-  type HostMessage,
 } from "../../../packages/runner-client/src/host-framing.js";
 
 /** A host for one agent that accepts and settles every prompt at once. */

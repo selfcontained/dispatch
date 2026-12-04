@@ -37,16 +37,18 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
-  encodeMessage,
-  HOST_FILES,
-  ndjsonDecoder,
   parseClientMessage,
   type HostLaunch,
   type ClientMessage,
   type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import {
+  encodeMessage,
+  HOST_FILES,
+  ndjsonDecoder,
 } from "../../../packages/runner-client/src/host-framing.js";
 import { embeddedBuild } from "../src/agents/build-identity.js";
-import type { DriverEvent } from "../../../packages/runner/src/host/driver.js";
+import { type DriverEvent } from "@dispatch/runner-protocol/host";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { prepareFirstText } from "../../../packages/runner/src/host/host-env.js";
 import {
