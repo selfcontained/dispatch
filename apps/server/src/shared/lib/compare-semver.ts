@@ -1,1 +1,1 @@
-export * from "@dispatch/runner-utils/shared/lib/compare-semver";
+export { compareLooseVersions as compareSemver } from "@dispatch/runner-protocol/version-order";
