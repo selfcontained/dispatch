@@ -46,6 +46,7 @@ import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
   operations,
+  retainsRequestId,
   empty,
   runnerError,
   RunnerCallError,
@@ -627,7 +628,7 @@ export class LocalSocketConnection {
     } = {}
   ): Promise<Res<K>> {
     const spec = operations[op] as OperationSpec;
-    if (spec?.retry.kind === "key" && spec.retry.key.includes("requestId"))
+    if (retainsRequestId(spec))
       input = {
         ...input,
         requestId: (input as { requestId?: string }).requestId ?? randomUUID(),
@@ -862,7 +863,7 @@ export class LocalSocketConnection {
     opts: { signal?: AbortSignal; timeoutMs?: number } = {}
   ): Promise<{ info: Res<K>; channel: Duplex }> {
     const spec = operations[op] as OperationSpec;
-    if (spec?.retry.kind === "key" && spec.retry.key.includes("requestId"))
+    if (retainsRequestId(spec))
       input = {
         ...input,
         requestId: (input as { requestId?: string }).requestId ?? randomUUID(),

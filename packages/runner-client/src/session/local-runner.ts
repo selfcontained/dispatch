@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import {
   operations,
+  retainsRequestId,
   RunnerCallError,
   type CallName,
   type CallOptions,
@@ -241,7 +242,7 @@ export class LocalRunnerSession implements Runner {
     opts: SessionCallOptions<K> = {}
   ): Promise<Res<K>> {
     const spec = operations[op] as OperationSpec;
-    if (spec.retry.kind === "key" && spec.retry.key.includes("requestId"))
+    if (retainsRequestId(spec))
       req = {
         ...req,
         requestId: (req as { requestId?: string }).requestId ?? randomUUID(),

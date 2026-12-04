@@ -1017,13 +1017,7 @@
       "response": {
         "object": {}
       },
-      "errors": [
-        "conflict",
-        "not_found",
-        "unauthenticated",
-        "unsupported",
-        "busy"
-      ],
+      "errors": ["conflict", "not_found", "unauthenticated", "unsupported"],
       "retry": {
         "kind": "key",
         "key": ["launchId"]
@@ -2882,7 +2876,7 @@
           }
         }
       },
-      "errors": ["conflict", "not_found", "forbidden", "busy"],
+      "errors": ["conflict", "not_found", "forbidden"],
       "retry": {
         "kind": "key",
         "key": ["session"]
@@ -2989,7 +2983,7 @@
           }
         }
       },
-      "errors": ["conflict", "not_found", "busy"],
+      "errors": ["conflict", "not_found"],
       "retry": {
         "kind": "key",
         "key": ["session"]
@@ -4442,7 +4436,7 @@
           }
         }
       },
-      "errors": ["not_found", "conflict", "busy"],
+      "errors": ["not_found", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["name", "digest"]
@@ -5638,7 +5632,7 @@
       "response": {
         "object": {}
       },
-      "errors": ["not_found", "conflict", "busy"],
+      "errors": ["not_found"],
       "retry": {
         "kind": "key",
         "key": ["operationId", "abort"]
@@ -6434,7 +6428,7 @@
           }
         }
       },
-      "errors": ["unsupported", "conflict", "busy"],
+      "errors": ["unsupported", "conflict"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -6539,7 +6533,7 @@
           }
         }
       },
-      "errors": ["stale", "conflict", "busy"],
+      "errors": ["stale"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -6599,7 +6593,7 @@
           }
         }
       },
-      "errors": ["stale", "conflict", "busy"],
+      "errors": ["stale"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]
@@ -6661,7 +6655,7 @@
           }
         }
       },
-      "errors": ["stale", "conflict", "busy"],
+      "errors": ["stale"],
       "retry": {
         "kind": "key",
         "key": ["attempt"]

@@ -185,7 +185,6 @@ describe("runner update fence", () => {
   /** Write callbacks, flushed by the test unless `autoFlush`. */
   let pendingFlush: (() => void)[];
   let autoFlush: boolean;
-  let fenceStarted: boolean;
   const end = new Error("end simulated runner");
 
   const frames = () =>
@@ -227,15 +226,6 @@ describe("runner update fence", () => {
       healthBuild: { version: packageVersion, revision: gitSha },
 
       ...options,
-      ...(options.fenceStore && {
-        fenceStore: {
-          ...options.fenceStore,
-          write(record) {
-            fenceStarted = true;
-            return options.fenceStore!.write(record);
-          },
-        },
-      }),
     }).catch((error) => error);
     await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
     socket.emit("secureConnect");
@@ -246,24 +236,15 @@ describe("runner update fence", () => {
 
   async function stagedAndFenced(retainSessions = true) {
     update("offer", { attempt: attemptId, target, retry: false });
-    await vi.waitFor(() => {
-      expect(statuses().at(-1)).toMatchObject({ reason: "ready" });
-      const label = [...ids.keys()]
-        .filter((key) => key.startsWith("offer"))
-        .at(-1)!;
-      expect(resultFor(label)?.ok).toBe(true);
-    });
+    await vi.waitFor(() =>
+      expect(statuses().at(-1)).toMatchObject({ reason: "ready" })
+    );
     update("fence", { attempt: attemptId, retained: retainSessions });
-    const deadline = performance.now() + 5_000;
-    while (!fenceStarted && performance.now() < deadline)
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(fenceStarted).toBe(true);
   }
 
   beforeEach(async () => {
     vi.resetAllMocks();
     pendingFlush = [];
-    fenceStarted = false;
     ids.clear();
     autoFlush = true;
     root = await mkdtemp(path.join(os.tmpdir(), "dispatch-runner-fence-"));
@@ -495,20 +476,14 @@ describe("runner update fence", () => {
         new Promise((resolve) => (finish = resolve))
       );
       update("offer", { attempt: attemptId, target, retry: false });
-      await vi.waitFor(() => {
-        expect(statuses().at(-1)).toMatchObject({ reason: "ready" });
-        const label = [...ids.keys()]
-          .filter((key) => key.startsWith("offer"))
-          .at(-1)!;
-        expect(resultFor(label)?.ok).toBe(true);
-      });
+      await vi.waitFor(() =>
+        expect(statuses().at(-1)).toMatchObject({ reason: "ready" })
+      );
       // Admitted in frame order, just before the fence.
       request("admitted", "session.stop", fencedCommands["session.stop"]);
       update("fence", { attempt: attemptId, retained: retainSessions });
       request("late", "session.stop", fencedCommands["session.stop"]);
-      await vi.waitFor(() =>
-        expect(resultFor("late")).toMatchObject({ error: { code: "fenced" } })
-      );
+      expect(resultFor("late")).toMatchObject({ error: { code: "fenced" } });
       expect(supervisor.stop).toHaveBeenCalledOnce();
 
       autoFlush = false;

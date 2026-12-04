@@ -253,12 +253,7 @@ export function serveOperationSocket(
     }
   };
 
-  type Request = { id: number; op: string; input: Json; fileStream?: true };
-  const queued: Request[] = [];
-  const deferredTransfers: unknown[] = [];
-  let preparing = false;
-  wireFrames<unknown>(socket, receive);
-  function receive(message: unknown, mayDefer = true) {
+  wireFrames<unknown>(socket, (message) => {
     if (!trusted) {
       if (
         !socketHello.check(message) ||
@@ -271,27 +266,6 @@ export function serveOperationSocket(
         send({ type: "stream", action: "accept" });
         streams.enable();
       }
-      return;
-    }
-    const incoming = message as {
-      type?: unknown;
-      action?: unknown;
-      id?: unknown;
-    };
-    if (
-      mayDefer &&
-      (preparing || queued.length) &&
-      ((endpoint.kind === "local" &&
-        blobPathFrame.check(message) &&
-        !expected.has(message.id)) ||
-        (incoming?.type === "stream" &&
-          incoming.action === "open" &&
-          typeof incoming.id === "string" &&
-          !expected.has(incoming.id) &&
-          !streams.has(incoming.id)))
-    ) {
-      // The upload's request can be behind another intent write. No credit is sent until registered.
-      deferredTransfers.push(message);
       return;
     }
     if (endpoint.kind === "local" && blobPathFrame.check(message))
@@ -325,60 +299,12 @@ export function serveOperationSocket(
     if (streams.handle(message)) return;
     if (socketCancel.check(message)) {
       commands.get(message.id)?.abort();
-      const index = queued.findIndex((request) => request.id === message.id);
-      if (index >= 0) {
-        queued.splice(index, 1);
-        write({
-          id: message.id,
-          ok: false,
-          error: { code: "cancelled", message: "The call was cancelled" },
-        });
-      }
       return;
     }
     if (!socketRequest.check(message)) return socket.destroy();
-    queued.push(message);
-    dispatchQueued();
-  }
-
-  function flushTransfers() {
-    for (const transfer of deferredTransfers.splice(0)) {
-      const id = (transfer as { id: string }).id;
-      if (expected.has(id) || streams.has(id) || (!preparing && !queued.length))
-        receive(transfer, false);
-      else deferredTransfers.push(transfer);
-    }
-  }
-  function dispatchQueued() {
-    while (!preparing && queued.length && !socket.destroyed) {
-      const preparation = dispatch(queued.shift()!);
-      if (preparation) {
-        preparing = true;
-        void preparation.finally(() => {
-          preparing = false;
-          dispatchQueued();
-        });
-      }
-      flushTransfers();
-    }
-    flushTransfers();
-  }
-  socket.once("close", () => {
-    queued.length = 0;
-    deferredTransfers.length = 0;
-  });
-
-  function dispatch(message: Request): Promise<void> | void {
     const { id, op, input } = message;
-    if (commands.has(id)) {
-      socket.destroy();
-      return;
-    }
+    if (commands.has(id)) return socket.destroy();
     const spec = (operations as Record<string, OperationSpec>)[op];
-    const prepared =
-      receipts && spec?.retry.kind === "key"
-        ? Promise.withResolvers<void>()
-        : undefined;
     const reply = (
       result: { value: Json } | { error: RunnerError },
       release?: () => void
@@ -452,9 +378,8 @@ export function serveOperationSocket(
         ? new AbortController()
         : undefined;
     if (command) commands.set(id, command);
-    if (spec?.kind === "open") {
-      void open(op, spec, input, opens, {
-        ...(prepared && { mutationPrepared: prepared.resolve }),
+    if (spec?.kind === "open")
+      return void open(op, spec, input, opens, {
         ...context,
         ...(command && { signal: command.signal }),
         ...(endpoint.kind === "enrolled" &&
@@ -463,50 +388,42 @@ export function serveOperationSocket(
               streams.endWithNotice(channelStreams(id).out, notice),
           }),
         emit: () => {},
-      })
-        .then((result) => {
-          if ("error" in result) {
-            if (command) commands.delete(id);
-            return reply(result, release);
-          }
-          if (command) {
-            result.channel.once("close", () => commands.delete(id));
-            if (command.signal.aborted) {
-              result.channel.destroy();
-              return reply(
-                {
-                  error: {
-                    code: "cancelled",
-                    message: "The call was cancelled",
-                  },
-                },
-                release
-              );
-            }
-            command.signal.addEventListener(
-              "abort",
-              () => result.channel.destroy(),
-              { once: true }
+      }).then((result) => {
+        if ("error" in result) {
+          if (command) commands.delete(id);
+          return reply(result, release);
+        }
+        if (command) {
+          result.channel.once("close", () => commands.delete(id));
+          if (command.signal.aborted) {
+            result.channel.destroy();
+            return reply(
+              {
+                error: { code: "cancelled", message: "The call was cancelled" },
+              },
+              release
             );
           }
-          const ids = channelStreams(id);
-          const { channel } = result;
-          // Register before replying: the caller starts sending after it.
-          void streams
-            .receive(ids.in, channel, undefined, { stall: false })
-            .catch(() => channel.destroy());
-          reply({ value: result.info }, release);
-          void streams
-            .send(ids.out, channel, undefined, { stall: false })
-            .catch(() => channel.destroy());
-        })
-        .finally(() => prepared?.resolve());
-      return prepared?.promise;
-    }
+          command.signal.addEventListener(
+            "abort",
+            () => result.channel.destroy(),
+            { once: true }
+          );
+        }
+        const ids = channelStreams(id);
+        const { channel } = result;
+        // Register before replying: the caller starts sending after it.
+        void streams
+          .receive(ids.in, channel, undefined, { stall: false })
+          .catch(() => channel.destroy());
+        reply({ value: result.info }, release);
+        void streams
+          .send(ids.out, channel, undefined, { stall: false })
+          .catch(() => channel.destroy());
+      });
     let answered = false;
     const callContext: ConnectionContext = {
       ...context,
-      ...(prepared && { mutationPrepared: prepared.resolve }),
       ...(command && {
         signal: command.signal,
         sendOutput(
@@ -531,15 +448,12 @@ export function serveOperationSocket(
           write({ id, event: event as Json });
       },
     };
-    void call(op, spec, input, calls, callContext)
-      .then((result) => {
-        answered = true;
-        if (command) commands.delete(id);
-        reply(result, release);
-      })
-      .finally(() => prepared?.resolve());
-    return prepared?.promise;
-  }
+    void call(op, spec, input, calls, callContext).then((result) => {
+      answered = true;
+      if (command) commands.delete(id);
+      reply(result, release);
+    });
+  });
 }
 
 function unsupported(op: string) {

@@ -454,8 +454,8 @@ describe("local runner child (real processes)", () => {
         { wait: true, signal: AbortSignal.timeout(10000) }
       );
 
-    // Two keyed effects interrupted before their results are durably recorded.
-    const keyed = launch("hang-keyed").catch((error: unknown) => error);
+    // Native launch recovery and dispatcher request-ID retention survive one child loss.
+    const keyed = launch("hang-keyed");
     const interruptedSubmit = submit("hang-submit").catch(
       (error: unknown) => error
     );
@@ -473,18 +473,21 @@ describe("local runner child (real processes)", () => {
     const second = await a.next(ready);
     expect(second.pid).not.toBe(first.pid);
     session.setEndpoint({ socket: second.socket!, nonce: second.nonce! });
-    expect(await keyed).toMatchObject({ code: "unknown_outcome" });
+    await expect(keyed).resolves.toEqual({});
     await expect(queued).resolves.toEqual({});
     const lost = (await interruptedSubmit) as RunnerCallError;
     expect(lost).toBeInstanceOf(RunnerCallError);
     expect(lost.code).toBe("unknown_outcome");
 
     const byKey = (key: string) => received().filter((r) => r.key === key);
-    // The dispatcher keeps the interrupted IDs as tombstones; replacement never repeats an effect.
-    expect(byKey("hang-keyed").map((r) => r.pid)).toEqual([first.pid]);
+    // The native launch handler adopts by launchId; request-ID effects remain tombstoned.
+    expect(byKey("hang-keyed").map((r) => r.pid)).toEqual([
+      first.pid,
+      second.pid,
+    ]);
     expect(byKey("hang-submit").map((r) => r.pid)).toEqual([first.pid]);
     expect(byKey("queued").map((r) => r.pid)).toEqual([second.pid]);
-    expect(effects()).toEqual(["queued"]);
+    expect(effects().sort()).toEqual(["hang-keyed", "queued"]);
     expect(states).toContain("unavailable");
     expect(session.connection.state).toBe("ready");
     expect(session.connection.epoch).toBe(2);

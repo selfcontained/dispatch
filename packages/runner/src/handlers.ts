@@ -11,8 +11,6 @@ import type {
 export type ConnectionContext = {
   /** An enrolled caller cancelled its command, or its authenticated connection closed. */
   signal?: AbortSignal;
-  /** Dispatcher admission order resumes once a keyed request's intent is ready. */
-  mutationPrepared?(): void;
   /** Close this enrolled terminal at its protected update deadline. */
   endTerminal?(notice: Buffer): void;
   /** Forward a checkout process stream on the enrolled command's connection. */

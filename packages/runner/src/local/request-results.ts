@@ -13,12 +13,11 @@ import { PassThrough, Readable, type Duplex } from "node:stream";
 import {
   RunnerCallError,
   operations,
+  retainsRequestId,
   type OperationSpec,
   type RunnerError,
 } from "@dispatch/runner-protocol/contract";
 import { CommandOutput } from "@dispatch/runner-client/transport/local-socket";
-import { isSessionFileData } from "@dispatch/runner-protocol";
-import { pipeline } from "node:stream/promises";
 import type { Handlers, ConnectionContext } from "../handlers.js";
 
 type Receipt = { fingerprint: string; finishedAt?: number; result?: string };
@@ -35,7 +34,7 @@ export class RetainedRequests {
   private readonly directory: string;
   private readonly pending = new Map<
     string,
-    { fingerprint: string; promise: Promise<unknown>; prepared: Promise<void> }
+    { fingerprint: string; promise: Promise<unknown> }
   >();
   private initialized?: Promise<void>;
   private count = 0;
@@ -106,14 +105,15 @@ export class RetainedRequests {
   async result<T, I extends object>(
     op: string,
     input: I,
-    run: () => Promise<T>,
-    onPrepared?: () => void
+    run: () => Promise<T>
   ): Promise<T> {
     const spec = (operations as Record<string, OperationSpec>)[op];
-    if (spec?.retry.kind !== "key")
-      throw new Error(`Operation ${op} does not declare a retry key`);
+    if (!retainsRequestId(spec))
+      throw new Error(
+        `Operation ${op} does not declare a request-ID retry key`
+      );
     const request = input as Record<string, unknown>;
-    if (spec.retry.key.includes("requestId") && !request.requestId)
+    if (!request.requestId)
       throw new RunnerCallError({
         code: "invalid",
         message: "A request ID is required.",
@@ -128,27 +128,12 @@ export class RetainedRequests {
             )
           : value
       );
-    // Retry keys are scoped to the operation and, for session operations, its session.
+    // Preserve the original receipt identity across upgrades from the exec/terminal cache.
     const key = createHash("sha256")
-      .update(
-        // Request IDs are globally unique within their operation. Preserve their
-        // original receipt identity across upgrades from the exec/terminal cache.
-        spec.retry.key.length === 1 && spec.retry.key[0] === "requestId"
-          ? op + "\0" + request.requestId
-          : canonical([
-              op,
-              spec.scope === "session" ? request.session : null,
-              spec.retry.key.map((field) => request[field] ?? null),
-            ])
-      )
+      .update(op + "\0" + request.requestId)
       .digest("hex");
-    // A blob is a connection-local transfer handle. Its content is identified by digest/size.
     const fingerprint = createHash("sha256")
-      .update(
-        canonical(
-          op === "files.put" ? { ...request, blob: undefined } : request
-        )
-      )
+      .update(canonical(request))
       .digest("hex");
     const prior = this.pending.get(key);
     if (prior) {
@@ -157,21 +142,11 @@ export class RetainedRequests {
           code: "conflict",
           message: "The request ID was already used for a different request.",
         });
-      await prior.prepared;
-      onPrepared?.();
       return prior.promise as Promise<T>;
     }
-    const prepared = Promise.withResolvers<void>();
-    const promise = this.execute(op, key, fingerprint, async () => {
-      prepared.resolve();
-      return run();
-    }).finally(prepared.resolve);
-    // The result can fail before a queued caller resumes from preparation.
-    void promise.catch(() => {});
-    this.pending.set(key, { fingerprint, promise, prepared: prepared.promise });
+    const promise = this.execute(op, key, fingerprint, run);
+    this.pending.set(key, { fingerprint, promise });
     try {
-      await prepared.promise;
-      onPrepared?.();
       return await promise;
     } finally {
       this.pending.delete(key);
@@ -184,12 +159,7 @@ export class RetainedRequests {
     run: () => Promise<T>
   ): Promise<T> {
     const file = join(this.directory, key + ".json");
-    // Protected updater metadata remains writable across its own fence transition,
-    // just like its existing durable attempt/fence records. Workload writes still need leases.
-    const protectedUpdate =
-      (operations as Record<string, OperationSpec>)[op].capability ===
-      "selfUpdate";
-    const initialLease = protectedUpdate ? () => {} : this.options.write?.(op);
+    const initialLease = this.options.write?.(op);
     if (this.options.write && !initialLease)
       throw new RunnerCallError({
         code: "fenced",
@@ -284,9 +254,7 @@ export class RetainedRequests {
       result: finishedAt + "-" + bytes + "-" + key + ".json",
     };
     const temporary = file + "." + randomUUID();
-    const completionLease = protectedUpdate
-      ? () => {}
-      : this.options.write?.(op);
+    const completionLease = this.options.write?.(op);
     if (this.options.write && !completionLease) throw unknown();
     let reserved = false;
     try {
@@ -347,133 +315,87 @@ export function retainMutationHandlers(
   const opens = { ...handlers.opens } as Record<string, Open>;
   for (const [op, handler] of Object.entries(calls)) {
     const spec = (operations as Record<string, OperationSpec>)[op];
-    if (spec?.retry.kind !== "key") continue;
+    if (!retainsRequestId(spec)) continue;
     calls[op] = async (input, context) => {
-      let runContext = context;
-      let finishTransfer: (() => Promise<void>) | undefined;
-      if (op === "files.put" && !isSessionFileData(input.blob)) {
-        // Register before the first await: local frames can immediately follow the request.
-        if (context.receiveBlobPath) {
-          const taken = context.receiveBlobPath(String(input.blob));
-          void taken.catch(() => {});
-          runContext = { ...context, receiveBlobPath: () => taken };
-          finishTransfer = async () => {
-            await taken;
-          };
-        } else {
-          const body = new PassThrough();
-          const received = context.receiveBlob(String(input.blob), body);
-          void received.catch(() => {});
-          let consumed = false;
-          runContext = {
-            ...context,
-            receiveBlob: async (_id, sink) => {
-              consumed = true;
-              await Promise.all([received, pipeline(body, sink)]);
-            },
-          };
-          finishTransfer = async () => {
-            // A receipt replay still drains this connection's redundant upload.
-            if (!consumed) body.resume();
-            await received;
-          };
-        }
-      }
-      try {
-        const remembered = await receipts.result(
-          op,
-          input,
-          async () => {
-            context.signal?.throwIfAborted();
-            if (op !== "checkout.exec") return handler(input, runContext);
-            const requested = input.maxOutput as number | null;
-            const limit =
-              requested === null ? null : Math.min(requested, 32 * 1024 * 1024);
-            const output = {
-              stdout: new CommandOutput(limit),
-              stderr: new CommandOutput(limit),
-            };
-            const result = (await handler(input, {
-              ...runContext,
-              async sendOutput(name, source, signal) {
-                for await (const chunk of source) {
-                  signal.throwIfAborted();
-                  if (!output[name].write(Buffer.from(chunk)))
-                    throw new RunnerCallError({
-                      code: "too_large",
-                      message: "Command output exceeds its byte limit",
-                    });
-                }
-              },
-            })) as {
-              stdout: string;
-              stderr: string;
-              exitCode: number;
-              truncated?: boolean;
-            };
-            // Inline and streamed results obey the same collection ceiling before disk retention.
-            for (const name of ["stdout", "stderr"] as const)
-              if (
-                !output[name].received &&
-                !output[name].write(Buffer.from(result[name]))
-              )
+      const remembered = await receipts.result(op, input, async () => {
+        context.signal?.throwIfAborted();
+        if (op !== "checkout.exec") return handler(input, context);
+        const requested = input.maxOutput as number | null;
+        const limit =
+          requested === null ? null : Math.min(requested, 32 * 1024 * 1024);
+        const output = {
+          stdout: new CommandOutput(limit),
+          stderr: new CommandOutput(limit),
+        };
+        const result = (await handler(input, {
+          ...context,
+          async sendOutput(name, source, signal) {
+            for await (const chunk of source) {
+              signal.throwIfAborted();
+              if (!output[name].write(Buffer.from(chunk)))
                 throw new RunnerCallError({
                   code: "too_large",
                   message: "Command output exceeds its byte limit",
                 });
-            const stdout = output.stdout.finish(),
-              stderr = output.stderr.finish();
-            return {
-              ...result,
-              stdout: output.stdout.received ? stdout.text : result.stdout,
-              stderr: output.stderr.received ? stderr.text : result.stderr,
-              ...(limit !== null && {
-                truncated: Boolean(
-                  result.truncated || stdout.truncated || stderr.truncated
-                ),
-              }),
-            };
+            }
           },
-          context.mutationPrepared
-        );
-        if (op === "checkout.exec" && context.sendOutput) {
-          const result = remembered as { stdout: string; stderr: string };
-          const signal = context.signal ?? new AbortController().signal;
-          await Promise.all(
-            (["stdout", "stderr"] as const).map((name) =>
-              context.sendOutput!(
-                name,
-                Readable.from([Buffer.from(result[name])]),
-                signal
-              )
+        })) as {
+          stdout: string;
+          stderr: string;
+          exitCode: number;
+          truncated?: boolean;
+        };
+        // Inline and streamed results obey the same collection ceiling before disk retention.
+        for (const name of ["stdout", "stderr"] as const)
+          if (
+            !output[name].received &&
+            !output[name].write(Buffer.from(result[name]))
+          )
+            throw new RunnerCallError({
+              code: "too_large",
+              message: "Command output exceeds its byte limit",
+            });
+        const stdout = output.stdout.finish(),
+          stderr = output.stderr.finish();
+        return {
+          ...result,
+          stdout: output.stdout.received ? stdout.text : result.stdout,
+          stderr: output.stderr.received ? stderr.text : result.stderr,
+          ...(limit !== null && {
+            truncated: Boolean(
+              result.truncated || stdout.truncated || stderr.truncated
+            ),
+          }),
+        };
+      });
+      if (op === "checkout.exec" && context.sendOutput) {
+        const result = remembered as { stdout: string; stderr: string };
+        const signal = context.signal ?? new AbortController().signal;
+        await Promise.all(
+          (["stdout", "stderr"] as const).map((name) =>
+            context.sendOutput!(
+              name,
+              Readable.from([Buffer.from(result[name])]),
+              signal
             )
-          );
-          return { ...result, stdout: "", stderr: "" };
-        }
-        await finishTransfer?.();
-        return remembered;
-      } catch (error) {
-        await finishTransfer?.().catch(() => {});
-        throw error;
+          )
+        );
+        return { ...result, stdout: "", stderr: "" };
       }
+      return remembered;
     };
   }
   for (const [op, handler] of Object.entries(opens)) {
     const spec = (operations as Record<string, OperationSpec>)[op];
-    if (spec?.retry.kind !== "key") continue;
+    if (!retainsRequestId(spec)) continue;
     opens[op] = async (input, context) => {
       let created: Awaited<ReturnType<Open>> | undefined;
       try {
-        const info = await receipts.result(
-          op,
-          input,
-          async () => {
-            context.signal?.throwIfAborted();
-            created = await handler(input, context);
-            return created.info;
-          },
-          context.mutationPrepared
-        );
+        const info = await receipts.result(op, input, async () => {
+          context.signal?.throwIfAborted();
+          created = await handler(input, context);
+          return created.info;
+        });
         // A replay acknowledges creation; the original resource may have closed.
         return { info, channel: created?.channel ?? new PassThrough().end() };
       } catch (error) {

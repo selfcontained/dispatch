@@ -179,7 +179,7 @@ it("keeps a generated request ID across a waiting client's reconnect", async () 
   expect(executions).toBe(1);
 });
 
-it("admits queued uploads after intent preparation without waiting for an earlier keyed effect", async () => {
+it("keeps native uploads usable while a request-ID effect is still running", async () => {
   const root = await mkdtemp(join(tmpdir(), "receipt-upload-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const sockets = new Set<Socket>();
@@ -254,7 +254,7 @@ it("admits queued uploads after intent preparation without waiting for an earlie
       Readable.from([Buffer.from("body")])
     )
   ).toEqual({ path: "/tmp/file" });
-  expect(files).toBe(1);
+  expect(files).toBe(2);
   release();
   expect(await spawn).toEqual({ operationId: "effect", pid: 1 });
 });
