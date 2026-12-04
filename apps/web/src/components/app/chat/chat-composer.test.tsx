@@ -257,6 +257,24 @@ describe("ChatComposer", () => {
     await waitFor(() => expect(input.value).toBe(""));
   });
 
+  it("sends an edited draft Automatically after a failed queued send", async () => {
+    const onSend = vi
+      .fn<Parameters<typeof ChatComposer>[0]["onSend"]>()
+      .mockRejectedValueOnce(new Error("Temporarily unavailable"))
+      .mockResolvedValue(undefined);
+    const { input } = renderComposer({ onSend, canQueue: true });
+    fireEvent.change(input, { target: { value: "later" } });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, shiftKey: true });
+    await screen.findByTestId("chat-composer-error");
+
+    fireEvent.change(input, { target: { value: "urgent instead" } });
+    expect(screen.getByTestId("chat-composer-error").textContent).not.toContain(
+      "queue again"
+    );
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenLastCalledWith("urgent instead", []);
+  });
+
   it("rests as one line on mobile when empty, enabled or disabled", () => {
     // index.css collapses [data-mobile-idle] under 768px until focus.
     renderComposer();

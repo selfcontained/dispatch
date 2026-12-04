@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import { choiceName, pickableOptions } from "./composer-meta-format";
 
 const NEXT_TURN = "Applies from the next turn of this session.";
+const NOT_RUNNING = "Start the agent to change its model";
 
 /** Every agent control: muted, filled only on hover or press. */
 export const QUIET =
@@ -71,12 +72,15 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
       : label;
   const levels = effort?.choices.filter((c) => c.value !== "default") ?? [];
   const level = levels.findIndex((c) => c.value === effort?.currentValue);
+  // An engine that offers "default" lets the user hand the choice back to it.
+  const defaultChoice = effort?.choices.find((c) => c.value === "default");
   return {
     engine: agent.type ?? null,
     model,
     effort,
     levels,
     level,
+    defaultChoice,
     effortName: effort ? (levels[level]?.name ?? "Default") : null,
     label,
     shortLabel,
@@ -164,7 +168,15 @@ function EffortMark({ controls }: { controls: Controls }): JSX.Element {
 /** The model as a dropdown, each option with the engine's mark. */
 function ModelSelect({ controls }: { controls: Controls }): JSX.Element | null {
   const { model, engine } = controls;
-  if (!model) return null;
+  if (!model)
+    return (
+      <p className="flex h-9 items-center gap-2 text-body-sm text-muted-foreground">
+        <EngineGlyph type={engine} mono />
+        <span className="min-w-0 truncate">
+          {controls.label} can&apos;t be changed here
+        </span>
+      </p>
+    );
   const nameOf = (choice: (typeof model.choices)[number]) =>
     choice.group && !choice.name.startsWith(choice.group)
       ? `${choice.group} ${choice.name}`
@@ -223,6 +235,17 @@ function EffortLevels({
         if (next) void controls.apply(effort.id, next);
       }}
     >
+      {controls.defaultChoice ? (
+        <SegmentedControlItem
+          value={controls.defaultChoice.value}
+          className="col-span-2"
+          aria-label={controls.defaultChoice.name || "Default"}
+        >
+          <span className="max-w-full truncate">
+            {controls.defaultChoice.name || "Default"}
+          </span>
+        </SegmentedControlItem>
+      ) : null}
       {controls.levels.map((choice, index) => (
         <SegmentedControlItem
           key={choice.value}
@@ -298,7 +321,11 @@ function Panel({
   onOpenChange,
 }: {
   title: string;
-  trigger: (openSheet: () => void, phone: boolean) => JSX.Element;
+  trigger: (
+    openSheet: () => void,
+    phone: boolean,
+    open: boolean
+  ) => JSX.Element;
   children: ReactNode;
   testId: string;
   align?: "start" | "end";
@@ -314,7 +341,7 @@ function Panel({
   if (phone)
     return (
       <>
-        {trigger(() => change(true), true)}
+        {trigger(() => change(true), true, open)}
         <Sheet
           open={open}
           onOpenChange={change}
@@ -332,7 +359,7 @@ function Panel({
     );
   return (
     <Popover open={open} onOpenChange={change}>
-      <PopoverTrigger asChild>{trigger(() => {}, false)}</PopoverTrigger>
+      <PopoverTrigger asChild>{trigger(() => {}, false, open)}</PopoverTrigger>
       <PopoverContent
         align={align}
         side="top"
@@ -370,19 +397,31 @@ export function ComposerModelControl({
       onOpenChange={(open) => {
         if (!open) controls.reset();
       }}
-      trigger={(openSheet, phone) => (
+      trigger={(openSheet, phone, open) => (
         <Button
           type="button"
           variant="ghost"
           size="pill"
           disabled={!controls.running}
           onClick={phone ? openSheet : undefined}
+          // The phone sheet is portalled; an open trigger keeps the collapsed
+          // mobile footer (and so this chip, for focus return) on screen.
+          {...(phone && {
+            "data-state": open ? "open" : "closed",
+            "aria-haspopup": "dialog" as const,
+            "aria-expanded": open,
+          })}
           aria-label={`Model ${controls.label}, effort ${controls.effortName ?? "not available"}`}
+          aria-description={controls.running ? undefined : NOT_RUNNING}
           title={
-            controls.shortLabel === controls.label ? undefined : controls.label
+            !controls.running
+              ? NOT_RUNNING
+              : controls.shortLabel === controls.label
+                ? undefined
+                : controls.label
           }
           data-testid="composer-model-chip"
-          className={cn(QUIET, "max-w-full shrink overflow-hidden")}
+          className={cn(QUIET, "min-w-0 max-w-full shrink")}
         >
           <EngineGlyph type={controls.engine} mono />
           <span className="min-w-0 truncate">{controls.shortLabel}</span>
@@ -404,7 +443,7 @@ export function RunnerStatus({ agent }: { agent: Agent }): JSX.Element | null {
       asChild
       variant="ghost"
       size="pill"
-      className={cn(QUIET, "min-w-6 shrink-[1000000] overflow-hidden")}
+      className={cn(QUIET, "min-w-6 shrink-[1000000]")}
     >
       <Link
         to={runnerHref(runner)}
@@ -415,7 +454,7 @@ export function RunnerStatus({ agent }: { agent: Agent }): JSX.Element | null {
         {/* Name, then the mark, so the mark and its status dot always sit
             at the row's right edge. Phones show only the mark; the name is
             in the label and the tooltip. */}
-        <span className="truncate max-md:hidden">{runner.name}</span>
+        <span className="min-w-0 truncate max-md:hidden">{runner.name}</span>
         <RunnerMark runner={runner} />
       </Link>
     </Button>

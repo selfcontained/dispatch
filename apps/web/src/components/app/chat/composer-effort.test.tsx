@@ -32,6 +32,7 @@ it("edits engine-reported effort independently of model and follows updated capa
       category: "thought_level",
       currentValue: "future",
       choices: [
+        { value: "default", name: "Default" },
         { value: "future", name: "Deliberate" },
         { value: "new", name: "Thorough" },
       ],
@@ -77,9 +78,25 @@ it("edits engine-reported effort independently of model and follows updated capa
   expect(chip.textContent).toContain("Model A");
   fireEvent.click(chip);
   const picker = screen.getByTestId("composer-model-picker");
-  // Model and effort share one picker; a "default" choice is not a level.
+  // Model and effort share one picker; the engine's "default" stays pickable.
   expect(within(picker).getByTestId("composer-model-select")).toBeTruthy();
-  expect(within(picker).queryByRole("radio", { name: "Default" })).toBeNull();
+  expect(within(picker).getByRole("radio", { name: "Default" })).toBeTruthy();
+  fireEvent.click(within(picker).getByRole("radio", { name: "Thorough" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
+      "Thorough"
+    )
+  );
+  // ...and the engine's Default can be chosen again.
+  fireEvent.click(within(picker).getByRole("radio", { name: "Default" }));
+  await waitFor(() =>
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/v1/agents/test/config",
+      expect.objectContaining({
+        body: JSON.stringify({ configId: "reasoning", value: "default" }),
+      })
+    )
+  );
   fireEvent.click(within(picker).getByRole("radio", { name: "Thorough" }));
   await waitFor(() =>
     expect(screen.getByTestId("composer-effort-chip").textContent).toContain(
@@ -188,4 +205,7 @@ it("falls back to Default model before the session reports a model", async () =>
   const chip = await screen.findByTestId("composer-model-chip");
   expect(chip.textContent).toContain("Default model");
   expect((chip as HTMLButtonElement).disabled).toBe(true);
+  expect(chip.getAttribute("title")).toBe(
+    "Start the agent to change its model"
+  );
 });

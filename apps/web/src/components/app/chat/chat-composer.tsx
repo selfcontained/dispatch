@@ -346,8 +346,9 @@ export function ChatComposer({
     [editDraft]
   );
 
-  // The queue shortcut's choice, kept only to word the retry hint.
-  const [retryDelivery, setRetryDelivery] = useState<"auto" | "queue">("auto");
+  // The draft a queue-shortcut send failed on: retrying that same draft
+  // queues again; any edit makes it a new message, sent Automatically.
+  const [queuedRetryText, setQueuedRetryText] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState<ComposerError | null>(null);
   const textareaRef = useRef<ComposerInputHandle>(null);
@@ -951,10 +952,10 @@ export function ChatComposer({
       // Delivery is Automatic unless the queue shortcut asks otherwise; a
       // retry after a failed queued send queues again.
       options ??=
-        canQueue && retryDelivery === "queue"
+        canQueue && queuedRetryText === text
           ? { delivery: "queue" }
           : undefined;
-      setRetryDelivery(options?.delivery === "queue" ? "queue" : "auto");
+      setQueuedRetryText(options?.delivery === "queue" ? text : null);
       setError(null);
       // ID creation can fail too. Keep the draft and send controls usable.
       let postId: string;
@@ -1164,7 +1165,7 @@ export function ChatComposer({
       void withChatPostLock(postId, () =>
         run()
           .then(() => {
-            setRetryDelivery("auto");
+            setQueuedRetryText(null);
           })
           .catch(async (err: unknown) => {
             // Unload may reject fetch before this document is destroyed. Keep
@@ -1231,7 +1232,7 @@ export function ChatComposer({
     [
       sendReady,
       canQueue,
-      retryDelivery,
+      queuedRetryText,
       fileViews,
       links,
       onSend,
@@ -1605,7 +1606,7 @@ export function ChatComposer({
                 data-retryable={visibleError.retryable ? "true" : undefined}
               >
                 {visibleError.retryable
-                  ? `${visibleError.text} — your message is still here; press Enter to ${retryDelivery === "queue" ? "queue again" : "try again"}.`
+                  ? `${visibleError.text} — your message is still here; press Enter to ${queuedRetryText === text ? "queue again" : "try again"}.`
                   : visibleError.text}
               </span>
             ) : placeholders.length > 0 ? (
