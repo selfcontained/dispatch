@@ -7,7 +7,7 @@
  *   and a bounded AbortSignal; application operations never wait by default.
  * - A call that was never sent is always sent again (`unavailable` means not
  *   sent). A call lost after it was written (`unknown_outcome`) is sent again
- *   only when its operation's retry rule says a repeat is safe (`read`,
+ *   only when its operation's retry rule says a repeat is safe (`repeat-safe`,
  *   `key`, `state`); a `none` operation surfaces `unknown_outcome`.
  * - The endpoint is never probed: the session dials only when it has calls
  *   to make or channels to open, or to come back after a loss, and holds at

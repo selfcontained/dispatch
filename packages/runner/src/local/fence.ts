@@ -3,7 +3,7 @@ import { EXEC_OPS, WORKER_OPS } from "../platform/types.js";
 
 /**
  * Operations a frozen runner still serves: they read and change nothing. A
- * `read` retry rule is not enough (`session.stop` is repeatable and writes),
+ * `repeat-safe` retry rule is not enough (`session.stop` is repeatable and writes),
  * so the list is explicit; anything not named is refused with `fenced`.
  */
 export const SERVED_WHILE_FROZEN: ReadonlySet<string> = new Set([

@@ -308,7 +308,7 @@ describe("the local runner child is the only spawner", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(pidAlive(host!)).toBe(true);
     const lost = expect(stop).rejects.toMatchObject({
-      code: "unknown_outcome",
+      code: "unavailable",
     });
     process.kill(runner.current()!.pid, "SIGKILL");
     const killed = performance.now();

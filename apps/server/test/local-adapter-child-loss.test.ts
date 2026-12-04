@@ -460,13 +460,13 @@ describe("workspace.release whose reply is lost", () => {
     worktree = prepared.worktree!.path as string;
   }
 
-  it("keeps a lost acknowledgement uncertain until the next idempotent release", async () => {
+  it("reports unavailable until the next idempotent release", async () => {
     await prepareWorktree("after");
 
     await writeFile(join(root, "die-after"), "");
     const { answer } = await crashed(release);
     // The controller never infers ownership from a path after a lost reply.
-    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(answer).toEqual({ error: "unavailable" });
     expect(await release()).toEqual({ removed: true });
     expect(existsSync(worktree)).toBe(false);
   }, 60_000);
@@ -476,7 +476,7 @@ describe("workspace.release whose reply is lost", () => {
 
     await writeFile(join(root, "die-before"), "");
     const { answer } = await crashed(release);
-    expect(answer).toEqual({ error: "unknown_outcome" });
+    expect(answer).toEqual({ error: "unavailable" });
     expect(existsSync(worktree)).toBe(true);
 
     // Archive's next attempt releases it through the restarted child.

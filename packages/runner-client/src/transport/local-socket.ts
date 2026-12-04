@@ -241,54 +241,13 @@ export function channelDuplex(toPeer: PassThrough, fromPeer: PassThrough) {
   return duplex;
 }
 
-/** Repeatable mutations (for example session.stop) still have an uncertain outcome. */
-const repeatableReads: ReadonlySet<OpName> = new Set<OpName>([
-  "runner.describe",
-  "runner.health",
-  "session.attach",
-  "session.alive",
-  "session.logs",
-  "session.list",
-  "session.sample",
-  "workspace.describe",
-  "workspace.observe",
-  "path.resolve",
-  "path.complete",
-  "checkout.list",
-  "checkout.access",
-  "checkout.read",
-  "checkout.preview",
-  "checkout.index",
-  "checkout.stats",
-  "checkout.diff",
-  "checkout.image",
-  "checkout.changes",
-  "checkout.defaultFiles",
-  "checkout.watch",
-  "files.get",
-  "git.roots",
-  "git.origin",
-  "git.context",
-  "git.defaultBranch",
-  "git.remoteHeads",
-  "git.branches",
-  "git.base",
-  "github.account",
-  "github.repositories",
-  "github.branches",
-  "github.pr.head",
-  "github.pr.status",
-  "github.pr.details",
-  "github.pr.diff",
-  "engine.list",
-  "engine.update.inspect",
-  "engine.update.probe",
-  "engine.operation",
-  "engine.login.status",
-  "engine.models",
-  "engine.usage",
-  "engine.plugin.status",
-]);
+/** The contract owns delivery semantics for both socket carriers. */
+function repeatSafe(op: string): boolean {
+  return (
+    (operations as Record<string, OperationSpec>)[op]?.retry.kind ===
+    "repeat-safe"
+  );
+}
 
 /** Budgets count the encoded JSON, including escaped text and worker metadata. */
 function operationReplyBudget(op: string, input: unknown) {
@@ -386,7 +345,7 @@ export class LocalSocketConnection {
   }
 
   private lostReply(pending: Pending, error: RunnerCallError) {
-    return repeatableReads.has(pending.op as OpName)
+    return repeatSafe(pending.op)
       ? fail("unavailable", "The runner connection closed before it answered")
       : error;
   }
@@ -533,7 +492,7 @@ export class LocalSocketConnection {
           // A worker or transfer can fail while the enrolled connection is
           // healthy. Preserve that read failure instead of reporting a redial.
           if (
-            repeatableReads.has(pending.op as OpName) &&
+            repeatSafe(pending.op) &&
             this.connected &&
             error instanceof RunnerCallError &&
             error.code !== "unavailable"
