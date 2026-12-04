@@ -28,35 +28,10 @@ import {
   URL_,
 } from "./merge-risk-local-fixture.js";
 
-const gh = vi.hoisted(() => ({
-  calls: [] as { args: string[]; options: unknown }[],
-  run: null as null | ((args: string[], options: unknown) => unknown),
-}));
-vi.mock(
-  "../../../packages/runner/src/workload/shared/lib/run-command.js",
-  async (original) => {
-    const actual =
-      await original<
-        typeof import("../../../packages/runner/src/workload/shared/lib/run-command.js")
-      >();
-    return {
-      ...actual,
-      runCommand: (
-        bin: string,
-        args: string[],
-        options: Parameters<typeof actual.runCommand>[2]
-      ) =>
-        bin === "gh"
-          ? (gh.run as NonNullable<typeof gh.run>)(args, options)
-          : actual.runCommand(bin, args, options),
-    };
-  }
-);
-
+const calls: Array<{ op: string; input: unknown }> = [];
 import { setupTestDb, runTestMigrations, teardownTestDb } from "./db/setup.js";
 import {
   explanationReply,
-  fixtureGh,
   fixturePr,
   providerAnswers,
 } from "./merge-risk-local-fixture.js";
@@ -68,9 +43,6 @@ import {
 } from "../src/agents/merge-risk/github-source.js";
 import { reviewFingerprint } from "../src/agents/merge-risk/sources.js";
 import { projectPullRequest } from "../src/agents/pull-request-reader.js";
-import { githubWorkload } from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { githubHandlers } from "../../../packages/runner/src/core/github.js";
-import { createLocalCheckoutRunner } from "./helpers/runner-host-public.js";
 import { RoutingSettings } from "../src/chat/routing-settings.js";
 
 /** Captured from main's local path; see the file comment. */
@@ -116,65 +88,38 @@ const GOLDEN = {
     routineProbability: 0.9,
     humanReviewProbability: 0.1,
   },
-  prView: {
-    args: [
-      "pr",
-      "view",
-      "9",
-      "--repo",
-      "acme/widgets",
-      "--json",
-      "number,title,body,state,isDraft,mergedAt,additions,deletions,baseRefName,headRefName,headRefOid,files,statusCheckRollup",
-    ],
-    options: { timeoutMs: 30000, allowedExitCodes: [0, 1] },
-  },
-  pullBase: {
-    args: ["api", "repos/acme/widgets/pulls/9", "--jq", ".base.sha"],
-    options: { timeoutMs: 15000, allowedExitCodes: [0, 1] },
-  },
-  compare: {
-    args: [
-      "api",
-      `repos/acme/widgets/compare/${BASE}...${HEAD}`,
-      "--jq",
-      "[.files[] | {path: .filename, additions, deletions, patch}]",
-    ],
-    options: { timeoutMs: 20000, allowedExitCodes: [0, 1] },
-  },
 };
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const explanationSha = (body: string) =>
   sha(body.replace(/"assessedAt[^,]*,/, ""));
-const description = {
-  runnerId: "local",
-  displayName: "Local",
-  build: { version: "" },
-  protocol: 1,
-  engines: [],
-  capabilities: {},
-} as never;
 const ready = (call: (op: string, input: never) => Promise<unknown>) =>
   ({
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
     call,
   }) as unknown as Runner;
 
-/** The local runner as the app builds it, with and without its child. */
+/** Captured typed observations from the recorded local runner, without app-side workload execution. */
 const locals = {
-  "in the child": () => {
-    const served = githubHandlers({
-      workload: {} as never,
-      github: githubWorkload,
-    }) as Record<string, (input: never, context: never) => Promise<unknown>>;
-    return createLocalCheckoutRunner(
-      undefined,
-      description,
-      ready((op, input) => served[op]!(input, {} as never))
-    );
-  },
+  "typed runner": () =>
+    ready(async (op, input) => {
+      calls.push({ op, input });
+      if (op === "github.pr.details")
+        return {
+          number: PR_VIEW.number,
+          title: PR_VIEW.title,
+          body: PR_VIEW.body,
+          baseRefName: PR_VIEW.baseRefName,
+          headRefName: PR_VIEW.headRefName,
+          headRefOid: PR_VIEW.headRefOid,
+          additions: PR_VIEW.additions,
+          deletions: PR_VIEW.deletions,
+          files: PR_VIEW.files,
+        };
+      if (op === "github.pr.diff") return { base: BASE, files: COMPARE };
+      throw new Error(op);
+    }),
 };
-
 let pool: Pool;
 let settings: RoutingSettings;
 const transport = vi.fn<typeof fetch>();
@@ -194,10 +139,7 @@ beforeEach(async () => {
     "INSERT INTO settings(key,value,updated_at) VALUES('routing_api_key','k',now()),('merge_risk_mode','active',now())"
   );
   settings = new RoutingSettings(pool, {});
-  const fixture = fixtureGh();
-  gh.calls = fixture.calls;
-  gh.run = (args, options) =>
-    fixture.run("gh", args, options as Parameters<typeof fixture.run>[2]);
+  calls.length = 0;
   transport.mockReset();
   transport.mockImplementation(async () => providerAnswers());
   explanationTransport.mockReset();
@@ -242,14 +184,19 @@ describe("local merge-risk evidence matches main", () => {
       );
       expect(sha(JSON.stringify(snapshots.rows))).toBe(GOLDEN.snapshot);
       // main's GitHub calls: one details read for an evaluating assessment.
-      expect(gh.calls).toEqual([GOLDEN.prView]);
+      expect(calls).toEqual([
+        {
+          op: "github.pr.details",
+          input: { owner: "acme", repo: "widgets", number: 9 },
+        },
+      ]);
 
       // None for one that reuses its record.
-      gh.calls.length = 0;
+      calls.length = 0;
       expect((await assessor.assess(URL_, fixturePr(), []))?.assessmentId).toBe(
         assessed?.assessmentId
       );
-      expect(gh.calls).toEqual([]);
+      expect(calls).toEqual([]);
       expect(transport).toHaveBeenCalledTimes(1);
 
       // The explanation compares from the PR's current base, as main did.
@@ -266,7 +213,12 @@ describe("local merge-risk evidence matches main", () => {
           runnerId: null,
         })
       ).toEqual({ state: "ready", text: "Because migrations." });
-      expect(gh.calls).toEqual([GOLDEN.pullBase, GOLDEN.compare]);
+      expect(calls).toEqual([
+        {
+          op: "github.pr.diff",
+          input: { owner: "acme", repo: "widgets", number: 9, head: HEAD },
+        },
+      ]);
       const explained = String(explanationTransport.mock.calls[0]![1]!.body);
       expect(explanationSha(explained)).toBe(GOLDEN.explanationInput);
       expect(explained).toContain("db/migrations/0042_add_users.sql");
@@ -288,7 +240,7 @@ describe("local merge-risk evidence matches main", () => {
     const assessor = new MergeRiskAssessor({
       pool,
       settings,
-      github: createMergeRiskGitHubSource(() => locals["in process"]()),
+      github: createMergeRiskGitHubSource(() => locals["typed runner"]()),
       owners: async () => null,
       transport,
     });
@@ -297,7 +249,7 @@ describe("local merge-risk evidence matches main", () => {
       verdict: "human_review",
     });
     expect(transport).not.toHaveBeenCalled();
-    expect(gh.calls).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -417,7 +369,7 @@ describe("runner merge-risk evidence", () => {
         runnerId: "r2",
       })
     ).toEqual({ state: "unavailable", reason: "not_found" });
-    expect(gh.calls).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
   it("asks again after a runner that could not answer, without recording a failure", async () => {

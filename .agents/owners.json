@@ -854,6 +854,8 @@
         "apps/server/test/merge-risk.test.ts",
         "apps/server/test/merge-risk-evidence-parity.test.ts",
         "apps/server/test/merge-risk-local-fixture.ts",
+        "packages/runner/test/merge-risk-evidence.test.ts",
+        "packages/runner/test/fixtures/merge-risk-cli.ts",
         "docs/ai-merge-risk.md",
         "scripts/backfill-merge-risk.ts",
         "scripts/evaluate-merge-risk.ts",
