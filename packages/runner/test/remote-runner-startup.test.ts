@@ -1,6 +1,10 @@
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { useRunnerEmbedding } from "../src/use-embedding.js";
+useRunnerEmbedding(EMBEDDING);
 import { rootCertificates } from "node:tls";
-import { embeddedBuild } from "../src/agents/build-identity.js";
-import { gitSha, packageVersion } from "../src/generated/runtime-assets.js";
+const embeddedBuild = { version: "1.8.2", revision: "fixture" };
+const gitSha = "fixture",
+  packageVersion = "1.8.2";
 import { chown, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -68,21 +72,21 @@ vi.mock("node:tls", async (original) => ({
 }));
 
 vi.mock(
-  "../../../packages/runner/src/workload/agents/remote/session-processes.js",
+  "../src/workload/agents/remote/session-processes.js",
   async (original) => ({
     ...(await original<
-      typeof import("../../../packages/runner/src/workload/agents/remote/session-processes.js")
+      typeof import("../src/workload/agents/remote/session-processes.js")
     >()),
     createSessionProcesses: () => ({ acquire: () => () => {} }),
   })
 );
 
 vi.mock(
-  "../../../packages/runner/src/workload/agents/remote/session-supervisor.js",
+  "../src/workload/agents/remote/session-supervisor.js",
   async (original) => {
     const real =
       await original<
-        typeof import("../../../packages/runner/src/workload/agents/remote/session-supervisor.js")
+        typeof import("../src/workload/agents/remote/session-supervisor.js")
       >();
     return {
       ...real,
@@ -96,14 +100,14 @@ vi.mock(
   }
 );
 
-import { createSessionCore } from "../../../packages/runner/src/cli.js";
+import { createSessionCore } from "../src/cli.js";
 import {
   runnerStorageKey,
   runRemoteRunner,
   runnerReconnectDelay,
   type RunnerUpdateOptions,
-} from "../../../packages/runner/src/workload/agents/remote/runner.js";
-import { enterDirectory } from "../../../packages/runner/src/workload/agents/remote/workload-tools.js";
+} from "../src/workload/agents/remote/runner.js";
+import { enterDirectory } from "../src/workload/agents/remote/workload-tools.js";
 
 it("preserves prototype storage while keeping opaque wire IDs out of paths", () => {
   expect(runnerStorageKey("agt_123456")).toBe("agt_123456");

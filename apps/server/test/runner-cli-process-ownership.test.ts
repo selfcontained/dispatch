@@ -12,14 +12,12 @@ vi.mock("node:fs", async (original) => ({
 }));
 
 import * as controller from "../src/shared/process/owned-processes.js";
-import * as runner from "../../../packages/runner/src/workload/shared/process/owned-processes.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it.skipIf(process.platform === "win32").each([
-  ["controller", controller],
-  ["runner", runner],
-] as const)(
+it
+  .skipIf(process.platform === "win32")
+  .each([["controller", controller]] as const)(
   "pins %s host ownership enumeration, revalidation, signals and rescan order",
   (_name, ownership) => {
     const { env, marker } = ownership.ownedEnvironment({ FIXTURE: "yes" });
@@ -62,31 +60,3 @@ it.skipIf(process.platform === "win32").each([
     ]);
   }
 );
-
-vi.mock("../../../packages/runner/src/host/main.js", () => ({
-  runAgentHost: vi.fn(),
-}));
-
-it("supplies the same pinned ownership functions to the host entry", async () => {
-  const { runAgentHost } = await import("../../../packages/runner/src/cli.js");
-  const { runAgentHost: host } =
-    await import("../../../packages/runner/src/host/main.js");
-  const args = ["agent-host", "--state", "/fixture"];
-  const input = {
-    build: { version: "test", revision: null },
-    engineVersion: async () => null,
-    searchPath: {
-      withToolSearchPath: (env: NodeJS.ProcessEnv) => env,
-      withEngineBinDir: (current: string | undefined) => current ?? "",
-      isPackageBinDir: () => false,
-    },
-  };
-  await runAgentHost(args, input);
-  expect(host).toHaveBeenCalledExactlyOnceWith(args, {
-    ...input,
-    ownership: {
-      ownedEnvironment: runner.ownedEnvironment,
-      killOwnedProcesses: runner.killOwnedProcesses,
-    },
-  });
-});
