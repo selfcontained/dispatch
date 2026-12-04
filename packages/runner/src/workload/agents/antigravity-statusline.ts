@@ -146,7 +146,7 @@ export async function probeAntigravityStatusLine(
   options: AntigravityStatusLineOptions
 ): Promise<AntigravityStatusLine | null> {
   const dir = await (options.createStageDir?.() ??
-    mkdtemp(path.join(os.tmpdir(), "dispatch-agy-status-")));
+    mkdtemp(path.join(os.tmpdir(), "runner-agy-status-")));
   const partFile = path.join(dir, "statusline.part");
   const outFile = path.join(dir, "statusline.json");
   const settingsJson = JSON.stringify({

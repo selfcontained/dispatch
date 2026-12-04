@@ -63,13 +63,9 @@ export type {
 /**
  * Advertise the UNSTABLE session notices and compaction updates. Without
  * them the adapters fold the same information into agent text, as they did
- * before; DISPATCH_ACP_SESSION_NOTICES=0 restores that should the protocol
- * change under us.
+ * before.
  */
-export function unstableSessionCapabilities(
-  env: NodeJS.ProcessEnv = process.env
-): acp.ClientSessionCapabilities | undefined {
-  if (env.DISPATCH_ACP_SESSION_NOTICES === "0") return undefined;
+export function unstableSessionCapabilities(): acp.ClientSessionCapabilities {
   return { notices: {}, compaction: {} };
 }
 
@@ -230,7 +226,7 @@ function claudeOrigin(update: DriverUpdate): string | null {
 }
 
 /**
- * Codex's app-server turn boundaries, which Dispatch's codex-acp patch
+ * Codex's app-server turn boundaries, which our codex-acp patch
  * forwards as a `session_info_update` carrying `_meta["dispatch/turn"]`.
  */
 function codexTurnMarker(update: DriverUpdate): {
@@ -328,7 +324,7 @@ function describeRpcError(
       antigravity: ["Antigravity", "agy acp --login"],
     }[engine];
     return {
-      message: `${name} sign-in required. Run \`${command}\` in a terminal on the machine running Dispatch, using the same OS account as the Dispatch server. Then restart this agent and resend your message.`,
+      message: `${name} sign-in required. Run \`${command}\` in a terminal on the machine running this runner, using the same OS account as the runner. Then restart this agent and resend your message.`,
       errorKind: AUTHENTICATION_REQUIRED,
     };
   }
@@ -1353,7 +1349,7 @@ export class AcpDriver {
    * of its own, which this one absorbs; either way it is handled once.
    *
    * The engine sends nothing that names the follow-up when the model reads
-   * it, and does not advertise Dispatch's receipt extension, so this never
+   * it, and does not advertise our receipt extension, so this never
    * claims a pickup. The previous request answering is the handoff: until
    * then the follow-up is not known to be in. A follow-up the engine refuses
    * before that is declined and goes out as the next ordinary turn. If the
@@ -1523,7 +1519,7 @@ export class AcpDriver {
           : undefined;
       if (receiptId)
         entry.steeringReceipts.set(receiptId, { source, accepted: false });
-      const dispatched: Promise<acp.PromptResponse> = entry.conn.prompt({
+      const sent: Promise<acp.PromptResponse> = entry.conn.prompt({
         sessionId: entry.sessionId,
         ...(receiptId
           ? { _meta: { "dispatch/steering": { id: receiptId } } }
@@ -1546,11 +1542,11 @@ export class AcpDriver {
         if (receipt) receipt.accepted = true;
         this.emitPickup(agentId, entry, receiptId);
       }
-      entry.turnRequest = dispatched;
+      entry.turnRequest = sent;
       onAccepted?.();
       // Each follow-up steered in by prompt takes over the turn; it settles
       // with the last of them, even when an earlier request failed under it.
-      let current = dispatched;
+      let current = sent;
       let res: acp.PromptResponse | undefined;
       let usage: DriverUsage | undefined;
       for (;;) {
@@ -1658,7 +1654,7 @@ export class AcpDriver {
    * no start, so that is its first content while no prompt runs; content
    * after a prompt's response is new work, because the adapter ends the
    * prompt's turn with its tagged usage before responding. Codex says when
-   * its turns start (Dispatch's adapter patch), and its prompt's tail can
+   * its turns start (our adapter patch), and its prompt's tail can
    * trail the response, so only that marker opens one.
    */
   private beforeUpdate(agentId: string, entry: Live, update: DriverUpdate) {

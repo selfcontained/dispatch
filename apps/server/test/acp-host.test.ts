@@ -263,7 +263,7 @@ describe("agent host", () => {
     cwd = mkdtempSync(path.join(os.tmpdir(), "unrelated-user-repo-"));
     execFileSync("git", ["init", "-q", cwd]);
     writeFileSync(path.join(cwd, "user-notes.txt"), "preserve user work\n");
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       process.execPath.includes("bun") ? process.execPath : "bun",
       mainTs,
       "agent-host",
@@ -276,7 +276,7 @@ describe("agent host", () => {
     const { runtime } = runtimeWith(stateRoot, () => 0);
     for (const id of await runtime.listHosted()) await runtime.stop(id, true);
     await stopLocalRunners();
-    delete process.env.DISPATCH_AGENT_HOST_COMMAND;
+    delete process.env.RUNNER_HOST_COMMAND;
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   });

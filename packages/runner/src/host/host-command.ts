@@ -5,11 +5,11 @@ import { runnerEmbedding } from "../embedding.js";
 /**
  * The command that runs the host: the same executable as the server. Under
  * `bun src/main.ts` that is bun plus the script; a compiled binary is
- * itself. `DISPATCH_AGENT_HOST_COMMAND` (JSON array or whitespace-separated)
+ * itself. `RUNNER_HOST_COMMAND` (JSON array or whitespace-separated)
  * overrides both, for tests and e2e.
  */
 export function hostCommand(env: NodeJS.ProcessEnv = process.env): string[] {
-  const override = env.DISPATCH_AGENT_HOST_COMMAND;
+  const override = env.RUNNER_HOST_COMMAND;
   if (override) {
     try {
       const parsed = JSON.parse(override);
@@ -78,7 +78,7 @@ export function loginShellCommand(
     args: [
       "-lc",
       posixProfile + appendPath + 'exec "$@"',
-      "dispatch-agent-host",
+      "runner-agent-host",
       ...extraArgs,
       ...command,
     ],

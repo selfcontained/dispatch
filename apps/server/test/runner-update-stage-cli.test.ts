@@ -33,7 +33,7 @@ vi.mock(
 it("records and logs a probe failure without refusing the staged candidate", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "runner-stage-cli-"));
   const state = path.join(root, RUNNER_UPDATE_LAYOUT.state);
-  vi.stubEnv("DISPATCH_RUNNER_UPDATE_TEST_ROOT", root);
+  vi.stubEnv("RUNNER_UPDATE_TEST_ROOT", root);
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const exitCode = process.exitCode;
   const target = {
@@ -74,7 +74,7 @@ it("records and logs a probe failure without refusing the staged candidate", asy
 it("records and logs the floor with a downgrade refusal", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "runner-stage-cli-"));
   const state = path.join(root, RUNNER_UPDATE_LAYOUT.state);
-  vi.stubEnv("DISPATCH_RUNNER_UPDATE_TEST_ROOT", root);
+  vi.stubEnv("RUNNER_UPDATE_TEST_ROOT", root);
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const exitCode = process.exitCode;
   const instance = `1.7.29_linux_x64_${"a".repeat(64)}`;

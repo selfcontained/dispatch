@@ -164,7 +164,7 @@ it("uses isolated worktrees, protects occupied and default branches, and keeps e
           expect(bin).toBe("git");
           if (
             failReviewBase &&
-            args.some((arg) => arg.endsWith(".dispatchReviewBase"))
+            args.some((arg) => arg.endsWith(".runnerReviewBase"))
           ) {
             failReviewBase = false;
             return Promise.reject(new Error("interrupted Git configuration"));
@@ -219,7 +219,7 @@ it("uses isolated worktrees, protects occupied and default branches, and keeps e
     await expect(prepare(interrupted, retry)).resolves.toBe(retryPath);
     expect(
       (
-        await git("-C", retryPath, "config", "branch.retry.dispatchReviewBase")
+        await git("-C", retryPath, "config", "branch.retry.runnerReviewBase")
       ).trim()
     ).toBe("topic");
     expect(plans.has(interrupted)).toBe(false);

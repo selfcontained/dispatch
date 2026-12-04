@@ -93,7 +93,7 @@ async function fixture({ periodicRescan = false } = {}) {
   const state = path.join(directory, "s");
   const runnerState = path.join(directory, "r");
   vi.stubEnv(
-    "DISPATCH_AGENT_HOST_COMMAND",
+    "RUNNER_HOST_COMMAND",
     JSON.stringify(["bun", main, "agent-host"])
   );
   const processes = new Map<

@@ -3,7 +3,7 @@ import { withToolSearchPath } from "../shared/lib/tool-environment.js";
 import { userInfo } from "node:os";
 import { captureTerminalSession } from "./process-session.js";
 
-/** Start from a small allowlist: never inherit Dispatch/agent tokens or hooks. */
+/** Start from a small allowlist: never inherit controller or agent tokens or hooks. */
 export function terminalEnvironment(
   source = process.env
 ): Record<string, string> {
@@ -58,7 +58,7 @@ export function spawnTerminal(
   }
   if (process.getuid?.() === 0)
     throw new Error(
-      "Human terminals require Dispatch to run as an ordinary OS user."
+      "Human terminals require the runner to run as an ordinary OS user."
     );
   const { cols, rows } = dimensions;
   const shell =

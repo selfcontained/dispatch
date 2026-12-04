@@ -3,7 +3,7 @@ import {
   gitSha,
   buildRevision,
 } from "./generated/runtime-assets.js";
-import { dispatchRunnerMode } from "./program.js";
+import { runRunnerMode } from "./program.js";
 import { shouldSkipAutomaticMacPathProbe } from "./platform/posix-user/mac-path-privacy.js";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
 
@@ -14,7 +14,7 @@ export const assets = {
 };
 if (
   import.meta.main &&
-  !(await dispatchRunnerMode(
+  !(await runRunnerMode(
     process.argv.slice(2),
     assets,
     shouldSkipAutomaticMacPathProbe,

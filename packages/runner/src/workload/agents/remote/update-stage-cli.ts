@@ -29,11 +29,9 @@ function layoutAndHost(): {
   host: { os: string; arch: string };
   trustedUid: number;
 } {
-  const root = process.env.DISPATCH_RUNNER_UPDATE_TEST_ROOT;
+  const root = process.env.RUNNER_UPDATE_TEST_ROOT;
   if (compiledRunnerDevKey() && root && path.isAbsolute(root)) {
-    const [os, arch] = (
-      process.env.DISPATCH_RUNNER_UPDATE_TEST_HOST ?? ""
-    ).split("/");
+    const [os, arch] = (process.env.RUNNER_UPDATE_TEST_HOST ?? "").split("/");
     return {
       layout: {
         config: path.join(root, RUNNER_UPDATE_LAYOUT.config),

@@ -1,7 +1,7 @@
 /*
  * The host's own names for what it reports, taken from the session
  * contract rather than from any one caller's model. A caller with its own
- * types (Dispatch's `@dispatch/shared`) receives the same shapes.
+ * types (the controller's shared package) receives the same shapes.
  */
 import type { PromptImage as WirePromptImage } from "./session.js";
 import type {

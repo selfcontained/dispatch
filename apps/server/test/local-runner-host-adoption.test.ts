@@ -94,7 +94,7 @@ const cleanups: Array<() => void | Promise<void>> = [];
 beforeAll(() => {
   stateRoot = mkdtempSync("/tmp/dispatch-adopt-");
   cwd = mkdtempSync(path.join(os.tmpdir(), "adopt-cwd-"));
-  process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+  process.env.RUNNER_HOST_COMMAND = JSON.stringify([
     process.execPath.includes("bun") ? process.execPath : "bun",
     mainTs,
     "agent-host",
@@ -106,7 +106,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  delete process.env.DISPATCH_AGENT_HOST_COMMAND;
+  delete process.env.RUNNER_HOST_COMMAND;
   rmSync(stateRoot, { recursive: true, force: true });
   rmSync(cwd, { recursive: true, force: true });
 });
@@ -409,7 +409,7 @@ describe("local hosts tracked by the runner child", () => {
     writeFileSync(path.join(dir, "host.pid"), `${foreign.pid}\n`);
     writeFileSync(
       path.join(dir, "ownership"),
-      "DISPATCH_OWNED_00000000000000000000000000000000=1"
+      "RUNNER_OWNED_00000000000000000000000000000000=1"
     );
     const runner = child();
     await runner.ready();

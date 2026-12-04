@@ -19,8 +19,8 @@ export function enterDirectory(dir: string): string[] {
   return [
     "/bin/sh",
     "-c",
-    'cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$1" ] || { printf "dispatch: %s is unavailable to the runner workload\\n" "$1" >&2; exit 125; }; shift; exec "$@"',
-    "dispatch-enter",
+    'cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$1" ] || { printf "runner: %s is unavailable to the runner workload\\n" "$1" >&2; exit 125; }; shift; exec "$@"',
+    "runner-enter",
     dir,
   ];
 }
@@ -33,7 +33,7 @@ export function githubCredentialHelper(gh: string): string {
   return `!${bin} auth git-credential`;
 }
 
-const marker = "dispatch-tool:";
+const marker = "runner-tool:";
 const lookupScript = `for tool do p=$(command -v "$tool" 2>/dev/null) && [ -x "$p" ] && case $p in /*) printf '${marker}%s=%s\\n' "$tool" "$p";; esac; done; exit 0`;
 
 /** Start with a normal Linux login PATH so the profile sees ordinary defaults.
@@ -66,7 +66,7 @@ export function workloadToolLookup(
       "/bin/sh",
       "-c",
       lookupScript,
-      "dispatch-tool-lookup",
+      "runner-tool-lookup",
       ...(Object.keys(systemTools) as WorkloadTool[]),
     ],
     shell,
@@ -81,7 +81,7 @@ export function parseWorkloadTools(
 ): Partial<Record<WorkloadTool, string>> {
   const found: Partial<Record<WorkloadTool, string>> = {};
   for (const line of output.split("\n")) {
-    const match = /^dispatch-tool:(gh|git)=(\/[^\0\r]*)$/.exec(line.trimEnd());
+    const match = /^runner-tool:(gh|git)=(\/[^\0\r]*)$/.exec(line.trimEnd());
     if (match) found[match[1] as WorkloadTool] ??= match[2];
   }
   return found;

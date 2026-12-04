@@ -50,7 +50,7 @@ import {
 /*
  * The runner side of the self-update frames. Generic: it stages, decides
  * handoff feasibility at the fence, fences process admission and reports
- * inventory. It never sees Dispatch prompts, schedules or policy.
+ * inventory. It never sees the controller's prompts, schedules or policy.
  */
 
 export type StageReport =

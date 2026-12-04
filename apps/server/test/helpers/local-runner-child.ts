@@ -157,7 +157,7 @@ export function localRunnerFor(stateRoot: string, settings?: LaunchSettings) {
       stateRoot,
       (child = startTestLocalRunner(stateRoot, {
         env: settings && {
-          DISPATCH_LOCAL_RUNNER_LAUNCH: JSON.stringify(settings),
+          RUNNER_LOCAL_LAUNCH: JSON.stringify(settings),
         },
       }))
     );

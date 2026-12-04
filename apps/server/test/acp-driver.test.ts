@@ -464,9 +464,7 @@ describe("AcpDriver", () => {
           type: "turn",
           state: "settled",
           errorKind: "authentication_required",
-          error: expect.stringContaining(
-            "same OS account as the Dispatch server"
-          ),
+          error: expect.stringContaining("same OS account as the runner"),
         });
       } finally {
         await driver.stop("agt_1");
@@ -1792,14 +1790,11 @@ describe("Antigravity steering by prompt", () => {
 });
 
 describe("unstableSessionCapabilities", () => {
-  it("advertises notices and compaction unless switched off", () => {
-    expect(unstableSessionCapabilities({})).toEqual({
+  it("advertises notices and compaction", () => {
+    expect(unstableSessionCapabilities()).toEqual({
       notices: {},
       compaction: {},
     });
-    expect(
-      unstableSessionCapabilities({ DISPATCH_ACP_SESSION_NOTICES: "0" })
-    ).toBeUndefined();
   });
 });
 

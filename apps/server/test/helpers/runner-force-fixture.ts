@@ -710,7 +710,7 @@ export async function forceWorld(pool: Pool) {
       const cwd = path.join(dir, "local");
       await mkdir(cwd, { recursive: true });
       vi.stubEnv(
-        "DISPATCH_AGENT_HOST_COMMAND",
+        "RUNNER_HOST_COMMAND",
         JSON.stringify([
           "bun",
           fileURLToPath(new URL("../../src/main.ts", import.meta.url)),

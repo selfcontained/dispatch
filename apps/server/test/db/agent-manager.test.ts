@@ -5098,9 +5098,9 @@ describe("AgentManager", () => {
 
   it("quiesces and resumes a real idle ACP host from an unchanged recovery receipt", async () => {
     const root = await mkdtemp("/tmp/dispatch-ru-host-");
-    const previousHost = process.env.DISPATCH_AGENT_HOST_COMMAND;
+    const previousHost = process.env.RUNNER_HOST_COMMAND;
     const repo = path.resolve(import.meta.dirname, "../../../..");
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       "bun",
       path.join(repo, "apps/server/src/main.ts"),
       "agent-host",
@@ -5172,9 +5172,8 @@ describe("AgentManager", () => {
       if (id) await restarted.stopAgent(id).catch(() => null);
       await first.stopIdleHostsForRecovery(20_000).catch(() => null);
       await restarted.stopIdleHostsForRecovery(20_000).catch(() => null);
-      if (previousHost === undefined)
-        delete process.env.DISPATCH_AGENT_HOST_COMMAND;
-      else process.env.DISPATCH_AGENT_HOST_COMMAND = previousHost;
+      if (previousHost === undefined) delete process.env.RUNNER_HOST_COMMAND;
+      else process.env.RUNNER_HOST_COMMAND = previousHost;
       await rm(root, { recursive: true, force: true });
     }
   }, 60_000);

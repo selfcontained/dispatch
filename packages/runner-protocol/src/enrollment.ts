@@ -120,7 +120,7 @@ export function formatPairingCommand(input: {
  * own one-time code at connect time, so the same invocation can be copied
  * onto any number of clean runners. The target is always this listener's
  * own pinned CA and port — reachable and verifiable even when the ordinary
- * Dispatch API is loopback-only or plain HTTP, since nothing about it
+ * controller API is loopback-only or plain HTTP, since nothing about it
  * depends on the main API's own binding or certificate.
  */
 export function formatConnectCommand(

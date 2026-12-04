@@ -32,7 +32,7 @@ dispatch claude-acp  →  claude   (or dispatch codex-acp → codex)
 The host is the same executable as the server, invoked as
 `dispatch agent-host --state <dir>`. In development that is
 `bun apps/server/src/main.ts agent-host …`; the server derives the command
-from its own `process.execPath`/`argv[1]` and `DISPATCH_AGENT_HOST_COMMAND`
+from its own `process.execPath`/`argv[1]` and `RUNNER_HOST_COMMAND`
 overrides it (tests, e2e).
 
 The server spawns the host `detached`, stdio pointed at the host's log file,

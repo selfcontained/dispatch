@@ -138,7 +138,7 @@ describe("agent host goldens", () => {
   let root: string;
   let cwd: string;
   let ca: string;
-  const previousCommand = process.env.DISPATCH_AGENT_HOST_COMMAND;
+  const previousCommand = process.env.RUNNER_HOST_COMMAND;
 
   beforeAll(async () => {
     // Keep the socket path within macOS's Unix socket path limit.
@@ -147,7 +147,7 @@ describe("agent host goldens", () => {
     mkdirSync(cwd);
     ca = path.join(root, "local-ca.pem");
     writeFileSync(ca, rootCertificates[0]!);
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       process.execPath.includes("bun") ? process.execPath : "bun",
       mainTs,
       "agent-host",
@@ -156,9 +156,8 @@ describe("agent host goldens", () => {
 
   afterAll(async () => {
     await stopLocalRunners();
-    if (previousCommand === undefined)
-      delete process.env.DISPATCH_AGENT_HOST_COMMAND;
-    else process.env.DISPATCH_AGENT_HOST_COMMAND = previousCommand;
+    if (previousCommand === undefined) delete process.env.RUNNER_HOST_COMMAND;
+    else process.env.RUNNER_HOST_COMMAND = previousCommand;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -174,10 +173,10 @@ describe("agent host goldens", () => {
       ),
       override: {
         json: hostCommand({
-          DISPATCH_AGENT_HOST_COMMAND: '["bun","main.ts","agent-host"]',
+          RUNNER_HOST_COMMAND: '["bun","main.ts","agent-host"]',
         }),
         words: hostCommand({
-          DISPATCH_AGENT_HOST_COMMAND: "bun  main.ts agent-host",
+          RUNNER_HOST_COMMAND: "bun  main.ts agent-host",
         }),
       },
       shells: Object.fromEntries(

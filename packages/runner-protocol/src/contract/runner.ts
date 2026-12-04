@@ -98,7 +98,7 @@ export type RunnerSummary = {
   description: RunnerDescription;
 };
 
-/** Dispatch's view of every runner. */
+/** The controller's view of every runner. */
 export interface Runners {
   for(placement: Placement): Runner;
   list(): RunnerSummary[];

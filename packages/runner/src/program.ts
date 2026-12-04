@@ -12,7 +12,7 @@ export type RunnerAssets = {
  * Run one mode of the runner binary. The embedding product passes its
  * embedding here, once per process, before any mode starts.
  */
-export async function dispatchRunnerMode(
+export async function runRunnerMode(
   argv: string[],
   assets: RunnerAssets,
   skipPathProbe: PathProbePolicy,
@@ -141,7 +141,7 @@ export async function dispatchRunnerMode(
       handlers: () => localTerminalHandlers(),
     });
   } else if (argv[0] === "agent-host") {
-    // The host is generic; Dispatch names the build it runs and its search path.
+    // The host is generic; the embedding names the build it runs and its search path.
     const { runAgentHost } = await import("./cli.js");
     const embeddedBuild = assets.build;
     const { hostSearchPath } = await workers.loadHostSearchPath();

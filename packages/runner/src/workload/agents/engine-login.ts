@@ -215,9 +215,9 @@ export function loginScript(
     'CODEX_HOME="$STAGE" "$0" "$@" || exit $?',
     '[ -f "$STAGE/auth.json" ] || { echo "The CLI finished without signing in." >&2; exit 3; }',
     'mkdir -p "$REAL"',
-    'cp "$STAGE/auth.json" "$REAL/.auth.json.dispatch"',
-    'chmod 600 "$REAL/.auth.json.dispatch"',
-    'mv -f "$REAL/.auth.json.dispatch" "$REAL/auth.json"',
+    'cp "$STAGE/auth.json" "$REAL/.auth.json.runner"',
+    'chmod 600 "$REAL/.auth.json.runner"',
+    'mv -f "$REAL/.auth.json.runner" "$REAL/auth.json"',
   ].join("\n");
   return [
     "/bin/sh",
@@ -279,7 +279,7 @@ export class EngineLogins {
     this.command = deps.command ?? shellCommand;
     this.createStageDir =
       deps.createStageDir ??
-      (() => mkdtemp(path.join(os.tmpdir(), "dispatch-engine-login-")));
+      (() => mkdtemp(path.join(os.tmpdir(), "runner-engine-login-")));
     this.env = {
       ...childProcessEnv(deps.env),
       // Claude also tries to open the link itself; on a server that is the
@@ -415,7 +415,7 @@ export class EngineLogins {
     this.arm(
       entry,
       this.linkTimeoutMs,
-      "The CLI did not print a sign-in link. Run the login in a terminal on the machine running Dispatch."
+      "The CLI did not print a sign-in link. Run the login in a terminal on the machine running this runner."
     );
     await linked;
     return entry.view;

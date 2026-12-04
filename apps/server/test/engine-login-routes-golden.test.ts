@@ -415,7 +415,7 @@ describe.each(["child"] as const)(
       expect(
         (await call("POST", "/api/v1/system/engines/claude/login", {})).body
       ).toBe(
-        '{"login":{"id":"<id>","engine":"claude","status":"failed","needsCode":true,"expiresAt":"<time>","error":"The CLI did not print a sign-in link. Run the login in a terminal on the machine running Dispatch.","finishedAt":"<time>"}}'
+        '{"login":{"id":"<id>","engine":"claude","status":"failed","needsCode":true,"expiresAt":"<time>","error":"The CLI did not print a sign-in link. Run the login in a terminal on the machine running this runner.","finishedAt":"<time>"}}'
       );
     });
 

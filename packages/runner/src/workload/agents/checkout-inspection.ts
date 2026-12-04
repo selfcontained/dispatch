@@ -183,7 +183,7 @@ export async function readRecordedBase(root: string): Promise<string | null> {
 
   const { stdout: baseBranch } = await run(
     "git",
-    ["config", "--local", "--get", `branch.${branch}.dispatchReviewBase`],
+    ["config", "--local", "--get", `branch.${branch}.runnerReviewBase`],
     { cwd: root, allowedExitCodes: [0, 1], trimOutput: false }
   );
   const query = { kind: "changes", baseBranch: baseBranch.replace(/\n$/, "") };

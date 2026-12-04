@@ -13,7 +13,7 @@ export const ANTIGRAVITY_PROCESS_ENV = {
 
 /**
  * Claude and Codex adapters are modes of this binary (see main.ts), so each is
- * spawned by re-execing Dispatch rather than by finding a globally
+ * spawned by re-execing the runner binary rather than by finding a globally
  * installed `claude-agent-acp` / `codex-acp` on PATH. Nothing to install,
  * and the adapter is always the version this build was tested against.
  * OpenCode instead ships ACP in its own CLI (`opencode acp`).

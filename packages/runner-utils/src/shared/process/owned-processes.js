@@ -5,7 +5,7 @@ import { childProcessEnv } from "./child-environment.js";
 
 /** An inherited capability, unique to one launch (nested launches retain it). */
 export function ownedEnvironment(env) {
-  const marker = `DISPATCH_OWNED_${randomUUID().replaceAll("-", "")}=1`;
+  const marker = `RUNNER_OWNED_${randomUUID().replaceAll("-", "")}=1`;
   const [key, value] = marker.split("=");
   return { marker, env: { ...env, [key]: value } };
 }
@@ -73,7 +73,7 @@ function members(marker, pid) {
  * Windows requires a Job Object implementation and is not supported here.
  */
 export function killOwnedProcesses(marker) {
-  if (!/^DISPATCH_OWNED_[a-f0-9]{32}=1$/.test(marker))
+  if (!/^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker))
     throw new Error("Invalid process ownership marker");
   if (process.platform === "win32") return;
   for (let pass = 0; pass < 3; pass++) {
@@ -94,7 +94,7 @@ export function killOwnedProcesses(marker) {
 
 /** The pids of every process still bearing this launch's capability. */
 export function ownedProcessPids(marker) {
-  if (!/^DISPATCH_OWNED_[a-f0-9]{32}=1$/.test(marker))
+  if (!/^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker))
     throw new Error("Invalid process ownership marker");
   if (process.platform === "win32") return [];
   return members(marker).filter((pid) => pid !== process.pid);

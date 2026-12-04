@@ -94,7 +94,7 @@ type LocalLaunchEnvironment = {
 export function configuredLaunchEnvironment():
   | LocalLaunchEnvironment
   | undefined {
-  const value = process.env.DISPATCH_LOCAL_RUNNER_LAUNCH;
+  const value = process.env.RUNNER_LOCAL_LAUNCH;
   return value ? (JSON.parse(value) as LocalLaunchEnvironment) : undefined;
 }
 

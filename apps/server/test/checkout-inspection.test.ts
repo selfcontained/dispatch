@@ -354,7 +354,7 @@ describe("native executor base", () => {
   it("ignores a recorded runner base and falls back like main", async () => {
     git(repo, "branch", "trunk");
     git(checkout, "fetch", "origin", "trunk");
-    git(checkout, "config", "branch.feature.dispatchReviewBase", "trunk");
+    git(checkout, "config", "branch.feature.runnerReviewBase", "trunk");
     const query = { kind: "changes", baseBranch: null } as const;
     // A runner checkout still consults the recorded base when sent none.
     expect(await inspectCheckout(checkout, query)).toMatchObject({
@@ -475,14 +475,14 @@ JSON
 
   it("uses the active branch's valid recorded base before inference", async () => {
     git(repo, "branch", "-m", "main", "trunk");
-    git(checkout, "config", "branch.feature.dispatchReviewBase", "trunk");
+    git(checkout, "config", "branch.feature.runnerReviewBase", "trunk");
     git(checkout, "tag", "feature");
     const result = await inspect(checkout, {
       kind: "changes",
       baseBranch: null,
     });
     expect(result).toMatchObject({ baseRef: "origin/trunk", files: [] });
-    git(checkout, "config", "branch.feature.dispatchReviewBase", "trunk.");
+    git(checkout, "config", "branch.feature.runnerReviewBase", "trunk.");
     await expect(
       inspect(checkout, { kind: "changes", baseBranch: null })
     ).rejects.toThrow(/Could not resolve checkout base/);

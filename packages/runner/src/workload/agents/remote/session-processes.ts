@@ -33,7 +33,7 @@ export function runnerStateLockError(code: number): Error {
 function linuxKernel() {
   if (!process.versions.bun)
     throw new Error(
-      "Runner session supervision requires the Bun runtime. Use the compiled Dispatch Linux binary."
+      "Runner session supervision requires the Bun runtime. Use the compiled Linux runner binary."
     );
   // These two supported Linux architectures share the pidfd_send_signal ABI.
   if (process.arch !== "arm64" && process.arch !== "x64")
@@ -189,7 +189,7 @@ export function classifySessionIdentity(
 
 export function validMarker(marker: unknown): marker is string {
   return (
-    typeof marker === "string" && /^DISPATCH_OWNED_[a-f0-9]{32}=1$/.test(marker)
+    typeof marker === "string" && /^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker)
   );
 }
 
@@ -373,7 +373,7 @@ export function createSessionProcesses(
         [
           "-c",
           'IFS= read -r gate && [ "$gate" = start ] && exec "$@" </dev/null',
-          "dispatch-host-gate",
+          "runner-host-gate",
           ...command,
         ],
         { cwd, env: owned.env, detached: true, stdio: ["pipe", log, log] }

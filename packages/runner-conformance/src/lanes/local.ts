@@ -194,7 +194,7 @@ export async function startLocalLane(): Promise<Lane> {
   const supervisor = superviseRunner({
     command: [bun, entry, "local-runner"],
     env: {
-      DISPATCH_LOCAL_RUNNER_LAUNCH: JSON.stringify({
+      RUNNER_LOCAL_LAUNCH: JSON.stringify({
         filesRoot: join(dir, "files"),
         helperBin: bun,
         env: {},

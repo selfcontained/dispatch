@@ -121,11 +121,11 @@ describe("posix-user layout and records", () => {
     const layout = posixUserLayout(dir);
     const processes = posixUserProcesses(layout, entry());
     const identity = processes.parseIdentity(
-      "DISPATCH_OWNED_0123456789abcdef0123456789abcdef=1\n",
+      "RUNNER_OWNED_0123456789abcdef0123456789abcdef=1\n",
       "agt_1"
     );
     expect(identity).toEqual({
-      marker: "DISPATCH_OWNED_0123456789abcdef0123456789abcdef=1",
+      marker: "RUNNER_OWNED_0123456789abcdef0123456789abcdef=1",
       dir: join(dir, "agt_1"),
     });
     expect(processes.formatIdentity!(identity, { extra: 1 })).toBe(

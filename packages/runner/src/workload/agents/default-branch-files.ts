@@ -125,12 +125,7 @@ export class DefaultBranchFiles {
     return { files, truncated: false, diagnostics };
   }
 
-  private async refresh(
-    cwd: string,
-    file: string,
-    ref: string,
-    legacyFile: string
-  ) {
+  private async refresh(cwd: string, file: string, ref: string) {
     const lock = `${file}.lock`;
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     try {
@@ -143,7 +138,7 @@ export class DefaultBranchFiles {
       return;
     }
     try {
-      let cached = (await this.read(file)) ?? (await this.read(legacyFile));
+      let cached = await this.read(file);
       if (cached && cached.nextRefreshAt > this.now()) return;
       if (!cached) {
         cached = {
@@ -229,19 +224,11 @@ export class DefaultBranchFiles {
     const identity = createHash("sha256").update(remote).digest("hex");
     const file = path.join(
       common,
-      "dispatch",
+      "runner",
       "default-branch",
       `${identity}.json`
     );
-    // Reuse the fetched commit and cooldown from the old format, without
-    // depending on its parsed contents. Keep the legacy ref as the GC root.
-    const legacyFile = path.join(
-      common,
-      "dispatch",
-      "persona-catalog",
-      `${identity}.json`
-    );
-    let cached = (await this.read(file)) ?? (await this.read(legacyFile));
+    let cached = await this.read(file);
     if (
       (!cached || cached.nextRefreshAt <= this.now()) &&
       !this.pending.has(file)
@@ -249,8 +236,7 @@ export class DefaultBranchFiles {
       const work = this.refresh(
         cwd,
         file,
-        `refs/dispatch/persona-catalog/${identity}`,
-        legacyFile
+        `refs/runner/default-branch/${identity}`
       )
         .then(() => {
           this.unavailable.delete(file);
@@ -263,7 +249,7 @@ export class DefaultBranchFiles {
     }
     if (waitForRefresh) {
       await this.pending.get(file);
-      cached = (await this.read(file)) ?? (await this.read(legacyFile));
+      cached = await this.read(file);
       // Another server may own the cold refresh. A launch can wait briefly for
       // that publication, while UI requests always remain non-blocking.
       for (let attempt = 0; !cached?.updatedAt && attempt < 250; attempt++) {
@@ -272,7 +258,7 @@ export class DefaultBranchFiles {
           .catch(() => false);
         if (!held) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
-        cached = (await this.read(file)) ?? (await this.read(legacyFile));
+        cached = await this.read(file);
       }
     }
     const locked = await stat(`${file}.lock`)

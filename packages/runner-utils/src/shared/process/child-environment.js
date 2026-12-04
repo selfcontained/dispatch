@@ -1,7 +1,15 @@
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
 
 /** A process-ownership marker variable, which children must inherit. */
-export const OWNED_MARKER_KEY = /^DISPATCH_OWNED_[a-f0-9]{32}$/;
+export const OWNED_MARKER_KEY = /^RUNNER_OWNED_[a-f0-9]{32}$/;
+
+/** The runner's own channels and test overrides, never a child's. */
+const RUNNER_KEYS = new Set([
+  "RUNNER_LOCAL_LAUNCH",
+  "RUNNER_HOST_COMMAND",
+  "RUNNER_UPDATE_TEST_ROOT",
+  "RUNNER_UPDATE_TEST_HOST",
+]);
 
 /** @type {{ prefixes: string[]; keys: string[] }} */
 let scrub = EMBEDDING.scrubEnv;
@@ -29,6 +37,7 @@ export function childProcessEnv(base = process.env) {
         value !== undefined &&
         (OWNED_MARKER_KEY.test(key) ||
           (!keys.has(key) &&
+            !RUNNER_KEYS.has(key) &&
             !scrub.prefixes.some((prefix) => key.startsWith(prefix))))
     )
   );

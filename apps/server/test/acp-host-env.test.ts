@@ -52,7 +52,7 @@ it("preserves the local ACP launch command and its argument boundaries", () => {
       args: [
         "-lc",
         '[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; exec "$@"',
-        "dispatch-agent-host",
+        "runner-agent-host",
         "/local/dispatch",
         "agent-host",
         "--state",
@@ -206,7 +206,7 @@ describe("ACP host environment", () => {
       childProcessEnv({
         PATH: "/usr/bin",
         DISPATCH_ACP_ADAPTER_COMMAND: '["/tmp/fake-acp-agent"]',
-        DISPATCH_AGENT_HOST_COMMAND: '["/tmp/host"]',
+        RUNNER_HOST_COMMAND: '["/tmp/host"]',
         DISPATCH_FILES_ROOT: "/tmp/dispatch-files",
         DATABASE_URL: "postgres://secret",
         ANTHROPIC_API_KEY: "secret",
@@ -356,7 +356,7 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
     vi.stubEnv("HOME", shellEnv.HOME);
     const mcp = { url: "http://127.0.0.1:6767/api/mcp/agt_golden" };
     vi.stubEnv(
-      "DISPATCH_LOCAL_RUNNER_LAUNCH",
+      "RUNNER_LOCAL_LAUNCH",
       JSON.stringify({
         ...localLaunchSettings({
           filesRoot: path.join(root, "files"),

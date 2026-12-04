@@ -2,7 +2,7 @@ import path from "node:path";
 
 /**
  * PATH with the engine CLI's own directory added last. An npm-installed CLI
- * is a `#!/usr/bin/env node` script, and when Dispatch found it outside PATH
+ * is a `#!/usr/bin/env node` script, and when the runner found it outside PATH
  * (an nvm Node's bin, say, which a login shell without .zshrc never sees)
  * its `node` sits beside it and nowhere else. Last, so a `node` the person's
  * PATH already has still wins.

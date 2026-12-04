@@ -323,10 +323,10 @@ export async function runRunnerPairing(argv: string[]) {
 }
 
 /*
- * Runner-initiated ("connect") enrollment. The runner dials the Dispatch
+ * Runner-initiated ("connect") enrollment. The runner dials the controller
  * service itself — no pairing command to copy — and shows its operator a
  * short code plus a service-provided approval URL. The operator approves
- * through the authenticated Dispatch API with that code and a name; the
+ * through the controller's authenticated API with that code and a name; the
  * client certificate is issued automatically for the public key this CLI
  * already submitted, so the code alone can never redeem a different key.
  */

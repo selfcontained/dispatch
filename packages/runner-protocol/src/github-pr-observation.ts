@@ -27,7 +27,7 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** Only the fields selected by the fixed query travel back to Dispatch. In
+/** Only the fields selected by the fixed query travel back to the controller. In
  * particular, gh diagnostics and the GraphQL errors array stay on the runner. */
 export function pullRequestObservation(
   result: unknown

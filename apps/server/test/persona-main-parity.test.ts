@@ -133,23 +133,15 @@ describe("local personas match origin/main", () => {
       .digest("hex");
     const cache = path.join(
       common,
-      "dispatch",
+      "runner",
       "default-branch",
-      `${identity}.json`
-    );
-    const legacy = path.join(
-      common,
-      "dispatch",
-      "persona-catalog",
       `${identity}.json`
     );
     // Another server holds a cold refresh: no published catalog yet.
     await rm(cache, { force: true });
-    await rm(legacy, { force: true });
     await mkdir(`${cache}.lock`, { recursive: true });
-    await mkdir(path.dirname(legacy), { recursive: true });
     await writeFile(
-      legacy,
+      cache,
       JSON.stringify({
         version: 1,
         nextRefreshAt: Date.now() + 3_600_000,
@@ -166,7 +158,7 @@ describe("local personas match origin/main", () => {
       );
     } finally {
       await rm(`${cache}.lock`, { recursive: true, force: true });
-      await rm(legacy, { force: true });
+      await rm(cache, { force: true });
     }
   });
   it("answers an agent's picker as main answered for its workspace", async () => {

@@ -118,7 +118,7 @@ export class RunnerRepositories {
             await git(
               "config",
               "--replace-all",
-              `branch.${branch}.dispatchReviewBase`,
+              `branch.${branch}.runnerReviewBase`,
               plan.reviewBase
             );
           if (plan.trackRemote)

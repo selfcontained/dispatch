@@ -22,7 +22,7 @@ const PROTECTED_HOME_RELATIVE_DIRS = [
  * an unanswered indirect TCC request hangs indefinitely instead of failing
  * with EPERM. Calling `realpath()` on those paths to canonicalize them —
  * what an earlier version of this file did — is enough on its own to wedge
- * every path-info request on the dispatch server until the TCC prompt is
+ * every path-info request on the server until the TCC prompt is
  * answered (which never happens for a daemon with no foreground UI).
  *
  * The trade-off: we no longer follow symlinks. If a user types a path that

@@ -6,7 +6,7 @@ import { applyLaunchEffort } from "./launch-effort.js";
 import { firstPromptContext } from "./first-prompt.js";
 import type { HostSearchPath } from "./types.js";
 /**
- * `dispatch agent-host --state <dir>`: the process that owns one agent's
+ * `<binary> agent-host --state <dir>`: the process that owns one agent's
  * ACP session. It spawns the engine adapter, holds its stdio for its whole
  * life, journals every event, and serves its client over a Unix socket.
  * It is deliberately dumb: one session, one prompt at a time, no queue and
@@ -98,7 +98,7 @@ function parseArgs(argv: string[]): { stateDir: string } {
   const index = argv.indexOf("--state");
   const stateDir = index >= 0 ? argv[index + 1] : undefined;
   if (!stateDir) {
-    throw new Error("usage: dispatch agent-host --state <dir>");
+    throw new Error("usage: agent-host --state <dir>");
   }
   return { stateDir: path.resolve(stateDir) };
 }

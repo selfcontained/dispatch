@@ -49,7 +49,7 @@ def check(config_file, pid_file, main_pid):
             continue
         _, sid, start = processes[pid]
         require(sid == pid and start == identity["start"] and identity["scope"] == scope
-                and re.fullmatch(r"DISPATCH_OWNED_[0-9a-f]{32}=1", identity["marker"]),
+                and re.fullmatch(r"RUNNER_OWNED_[0-9a-f]{32}=1", identity["marker"]),
                 "session process identity changed")
         host = state / "hosts" / record.stem
         require(stat.S_ISDIR(host.lstat().st_mode), "session directory unavailable")

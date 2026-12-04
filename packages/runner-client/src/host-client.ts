@@ -37,7 +37,7 @@ import {
 } from "./host-framing.js";
 
 /**
- * A host carries a prompt's `source` without reading it, so Dispatch checks
+ * A host carries a prompt's `source` without reading it, so the controller checks
  * it here, on receipt: one it did not write is dropped, and the turn reads
  * as a system prompt.
  */

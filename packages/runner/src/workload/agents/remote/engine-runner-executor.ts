@@ -362,7 +362,7 @@ export class EngineWorkload {
  * This machine's engines as the agents run them (the `posix-user`
  * platform): found as main finds them, updated by main's detected update,
  * installed on request, and signed in through the person's login
- * shell. `bins` are the configured CLIs (`DISPATCH_CLAUDE_BIN` and so on).
+ * shell. `bins` are the configured CLIs.
  */
 export function localEngineWorkload(
   bins: Partial<Record<AcpEngineId, string>> & {
@@ -614,7 +614,7 @@ export class EngineRunnerExecutor {
             command: (bin, args) => this.wrap(bin, args),
             createStageDir: async () => {
               const dir = await mkdtemp(
-                path.join(os.tmpdir(), "dispatch-agy-status-")
+                path.join(os.tmpdir(), "runner-agy-status-")
               );
               await chown(dir, config.uid, config.gid);
               return dir;
@@ -634,7 +634,7 @@ export class EngineRunnerExecutor {
         // this chowns it to the workload before the CLI ever touches it.
         createStageDir: async () => {
           const dir = await mkdtemp(
-            path.join(os.tmpdir(), "dispatch-engine-login-")
+            path.join(os.tmpdir(), "runner-engine-login-")
           );
           await chown(dir, config.uid, config.gid);
           return dir;

@@ -93,7 +93,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 type Supervisor = Awaited<ReturnType<typeof createSessionSupervisor>>;
 
-const marker = "DISPATCH_OWNED_00000000000000000000000000000000=1";
+const marker = "RUNNER_OWNED_00000000000000000000000000000000=1";
 const identity = { pid: 100, start: "500", scope: "boot:namespace", marker };
 const agentId = "agt_fixture";
 const build = { version: "1.7.28", revision: "a".repeat(40) };

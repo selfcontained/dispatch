@@ -14,7 +14,7 @@ Every agent on the stack must run `stress-acp-agent.mjs`, which never calls
 a model. `drive.mjs` refuses to start unless both checks pass:
 
 1. **Before any launch.** The API process listening on `--api` has
-   `DISPATCH_AGENT_HOST_COMMAND=…/stress-host.sh` and
+   `RUNNER_HOST_COMMAND=…/stress-host.sh` and
    `DISPATCH_AGENT_RUNTIME=acp` in its environment (read with `lsof` and
    `ps eww`).
 2. **After the first launch.** The root agent's first turn (a one-step
@@ -30,7 +30,7 @@ driver verifies that configuration before it launches agents.
 Add this to the worktree's `.env` (read by `bin/dispatch-dev`, git-ignored):
 
 ```
-DISPATCH_AGENT_HOST_COMMAND=<worktree>/scripts/stream-stress/stress-host.sh
+RUNNER_HOST_COMMAND=<worktree>/scripts/stream-stress/stress-host.sh
 DISPATCH_ACP_ADAPTER_COMMAND='["<worktree>/scripts/stream-stress/stress-acp-agent.mjs"]'
 ```
 

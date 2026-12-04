@@ -205,7 +205,7 @@ export async function probeGitContext(
 }
 
 /**
- * Compose a gitContext for a Dispatch-managed worktree, deriving repoRoot
+ * Compose a gitContext for a runner-managed worktree, deriving repoRoot
  * via a single git call. The branch is read live, since the agent may have
  * switched it; the recorded branch stands in when HEAD is detached or the
  * read fails.

@@ -40,7 +40,7 @@ async function resolveTargetBranch(
       );
       if (upstream.exitCode === 0) {
         const upstreamRef = upstream.stdout.trim();
-        // Review diff refreshes only the origin tracking refs that Dispatch
+        // Review diff refreshes only the origin tracking refs that the runner
         // worktrees are created against. Non-origin upstreams intentionally
         // fall through to the repository default below.
         if (upstreamRef.startsWith("origin/")) {

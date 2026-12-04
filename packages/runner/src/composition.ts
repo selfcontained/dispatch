@@ -25,4 +25,4 @@ export const loadRunner = () => import("./workload/agents/remote/runner.js");
 export const loadHostSearchPath = () => import("./host/host-search-path.js");
 export const loadEngineAvailability = () =>
   import("./workload/agents/engine-availability.js");
-export { dispatchRunnerMode } from "./program.js";
+export { runRunnerMode } from "./program.js";
