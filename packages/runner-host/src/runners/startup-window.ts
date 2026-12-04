@@ -24,7 +24,8 @@ type Connected = { connection: { state: string } };
 /**
  * `first` as resolved now; while the window is open and it is not ready,
  * `methods` wait (re-resolving, since a runner may only exist once it has
- * come up) and then run on the runner as resolved at that point.
+ * come up) and then run on the runner as resolved at that point, which every
+ * later call through this object reuses.
  */
 export function waitsForStartup<T extends Connected>(
   first: T,
@@ -38,6 +39,9 @@ export function waitsForStartup<T extends Connected>(
     first.connection.state === "ready"
   )
     return first;
+  // Settled once, then every call uses that one runner: an adapter can hold
+  // per-connection state (an enrolled archive's epoch binding).
+  let settled: Promise<T> | undefined;
   return new Proxy(first, {
     get(target, property, receiver) {
       if (typeof property !== "string" || !methods.includes(property))
@@ -45,7 +49,9 @@ export function waitsForStartup<T extends Connected>(
       return async (...args: unknown[]) => {
         // Describing a runner never needs it connected.
         const runner =
-          args[0] === "runner.describe" ? target : await started(resolve);
+          args[0] === "runner.describe"
+            ? target
+            : await (settled ??= started(resolve));
         return Reflect.apply(
           Reflect.get(runner, property) as (...a: unknown[]) => unknown,
           runner,

@@ -100,3 +100,41 @@ it("outside startup, and for runners Dispatch does not know, nothing waits", asy
   );
   expect(Date.now() - started).toBeLessThan(50);
 });
+
+it("calls through one waiting runner keep one adapter, so a release stays on the observed connection", async () => {
+  await runnerIdentities.load({
+    query: async () => ({
+      rows: [
+        {
+          id: "local",
+          name: "Local",
+          built_in: true,
+          revoked_at: null,
+          default_runner_id: "local",
+        },
+        {
+          id: "r1",
+          name: "r1",
+          built_in: false,
+          revoked_at: null,
+          default_runner_id: "local",
+        },
+      ],
+    }),
+  } as never);
+  openRunnerStartupWindow();
+  let epoch: number | undefined;
+  const call = vi.fn(async () => ({}));
+  const runner = runnerDirectory({
+    remote: {
+      connectionEpoch: () => epoch,
+      runnerDescriptions: () => [],
+      call,
+    } as never,
+  }).for(placementForRunner("r1"));
+  setTimeout(() => (epoch = 1), 50);
+  await runner.call("workspace.release", {} as never);
+  epoch = 2; // The runner reconnected after the first archive step.
+  await runner.call("workspace.release", {} as never);
+  expect(call.mock.calls.map((args) => (args as unknown[])[4])).toEqual([1, 1]);
+});
