@@ -20,7 +20,8 @@
     "./diff-types": "./src/diff-types.ts",
     "./git-context": "./src/git-context.ts",
     "./embedding": "./src/embedding.ts",
-    "./distribution": "./src/distribution.ts"
+    "./distribution": "./src/distribution.ts",
+    "./version-order": "./src/version-order.ts"
   },
   "files": [
     "src"

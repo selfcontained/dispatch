@@ -1,6 +1,7 @@
 import type { EngineChoice } from "./engine-management.js";
 
 import type { SessionSetting } from "./contract/session-events.js";
+import { compareLooseVersions } from "./version-order.js";
 
 export type EngineModelChoice = {
   id: string;
@@ -72,15 +73,10 @@ export function engineEffortOption(options: readonly SessionSetting[]) {
     : [];
 }
 
+/** Engine CLI versions by SemVer precedence; an unknown version sorts first. */
 export function compareVersions(a: string | null, b: string | null): number {
   if (a === b) return 0;
   if (a === null) return -1;
   if (b === null) return 1;
-  const pa = a.split(/\D+/).filter(Boolean).map(Number);
-  const pb = b.split(/\D+/).filter(Boolean).map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d;
-  }
-  return 0;
+  return compareLooseVersions(a, b);
 }
