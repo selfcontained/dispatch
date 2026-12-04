@@ -3,22 +3,14 @@
  * them (L3): busy checks read through the child, the fence freezes it after
  * hosts stop, the boundary comes from the frozen child, an abort thaws, and
  * a probation start starts it frozen. The update runtime and maintenance are
- * real; the agent manager is a stub, and the child is either the real fence
- * over a real session or a recording stand-in.
+ * real; agent-manager and public writer ports are recording stand-ins.
+ * Runner-host tests cover the fence over real sessions.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  runnerIdFromWire,
-  RunnerCallError,
-} from "@dispatch/runner-protocol/contract";
-import { LocalRunnerSession } from "../../../packages/runner-client/src/session/local-runner.js";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
-import {
-  createLocalRunnerFence,
-  type LocalRunnerFence,
-} from "../../../packages/runner-host/src/runners/local.js";
+import type { RunnerWriterFence as LocalRunnerFence } from "@dispatch/runner-host";
 
 const TX = "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11";
 const roots: string[] = [];
@@ -92,29 +84,12 @@ function recordingRunner(order: string[] = []) {
   return runner;
 }
 
-const session = () =>
-  new LocalRunnerSession({
-    description: {
-      runnerId: runnerIdFromWire("local"),
-      displayName: "Local",
-      build: { version: "1.0.1" },
-      protocol: 1,
-      engines: [],
-      capabilities: {},
-    },
-  });
-
 describe("update fence with the local runner child", () => {
   it("defers when the child is unavailable: nothing is stopped or frozen and the gate reopens", async () => {
-    // The real fence over a real session with no endpoint: the child is down.
-    const unavailable = session();
-    const fence = createLocalRunnerFence({
-      runner: unavailable,
-      current: () => null,
-      frozen: false,
-      log: log(),
-    });
-    const freeze = vi.spyOn(fence, "freeze");
+    // The app sees the public writer port's unavailable answer.
+    const fence = recordingRunner();
+    fence.activity.mockResolvedValueOnce("unavailable" as never);
+    const freeze = fence.freeze;
     const { runtime, manager, stopWriters } = await runtimeWith(fence);
 
     const result = await runtime.maintenance.fence({ transactionId: TX });
@@ -136,7 +111,6 @@ describe("update fence with the local runner child", () => {
         headers: {},
       })
     ).toBeNull();
-    unavailable.close();
   });
 
   it("freezes the child after idle hosts stop and the resume receipt is written, then reads the boundary from it", async () => {
@@ -234,123 +208,5 @@ describe("probation start", () => {
     const normal = await runtimeWith(recordingRunner());
     await normal.runtime.loadProbation();
     expect(normal.runtime.writersStartFrozen()).toBe(false);
-  });
-});
-
-describe("local runner fence", () => {
-  const child = (frozen: boolean, fence = vi.fn(async () => {})) => ({
-    pid: 4242,
-    ready: { frozen },
-    fence,
-  });
-  const health = (sessions: number, working = 0) => ({
-    call: vi.fn(async () => ({
-      version: "1.0.1",
-      sessions,
-      working,
-      cpuPercent: null,
-      memoryUsed: 1,
-      memoryTotal: 2,
-    })),
-  });
-
-  it("answers sessions only from a child that confirmed it is frozen", async () => {
-    const running = child(false);
-    const fence = createLocalRunnerFence({
-      runner: health(0) as never,
-      current: () => running,
-      frozen: false,
-      log: log(),
-    });
-    fence.ready(running);
-    await expect(fence.frozenSessions()).rejects.toThrow(/not confirmed/);
-    await fence.freeze();
-    expect(running.fence).toHaveBeenCalledWith(true, expect.any(Number));
-    expect(fence.wanted).toBe(true);
-    await expect(fence.frozenSessions()).resolves.toBe(0);
-
-    // A replacement child that did not start frozen is unknown.
-    const replacement = child(false);
-    const swapped = createLocalRunnerFence({
-      runner: health(0) as never,
-      current: () => replacement,
-      frozen: true,
-      log: log(),
-    });
-    swapped.ready(replacement);
-    await expect(swapped.frozenSessions()).rejects.toThrow(/not confirmed/);
-    // One that started frozen (probation, or a restart while frozen) is known.
-    const startedFrozen = child(true);
-    const probation = createLocalRunnerFence({
-      runner: health(1) as never,
-      current: () => startedFrozen,
-      frozen: true,
-      log: log(),
-    });
-    probation.ready(startedFrozen);
-    await expect(probation.frozenSessions()).resolves.toBe(1);
-  });
-
-  it("a freeze without the child's answer, or with no child, rejects and keeps restarts frozen", async () => {
-    const silent = child(
-      false,
-      vi.fn(async () => {
-        throw new Error("did not answer");
-      })
-    );
-    const fence = createLocalRunnerFence({
-      runner: health(0) as never,
-      current: () => silent,
-      frozen: false,
-      log: log(),
-    });
-    fence.ready(silent);
-    await expect(fence.freeze()).rejects.toThrow(/did not answer/);
-    await expect(fence.frozenSessions()).rejects.toThrow(/not confirmed/);
-    expect(fence.wanted).toBe(true);
-
-    const down = createLocalRunnerFence({
-      runner: health(0) as never,
-      current: () => null,
-      frozen: false,
-      log: log(),
-    });
-    await expect(down.freeze()).rejects.toThrow(/unavailable/);
-    expect(down.wanted).toBe(true);
-    await down.thaw();
-    expect(down.wanted).toBe(false);
-  });
-
-  it("counts a session that cannot answer as unavailable, never idle", async () => {
-    const unavailable = session();
-    const fence = createLocalRunnerFence({
-      runner: unavailable,
-      current: () => null,
-      frozen: false,
-      log: log(),
-    });
-    expect(await fence.activity()).toBe("unavailable");
-    const failing = {
-      call: vi.fn(async () => {
-        throw new RunnerCallError({ code: "timeout", message: "slow" });
-      }),
-    };
-    expect(
-      await createLocalRunnerFence({
-        runner: failing as never,
-        current: () => null,
-        frozen: false,
-        log: log(),
-      }).activity()
-    ).toBe("unavailable");
-    expect(
-      await createLocalRunnerFence({
-        runner: health(0, 1) as never,
-        current: () => null,
-        frozen: false,
-        log: log(),
-      }).activity()
-    ).toBe("busy");
-    unavailable.close();
   });
 });

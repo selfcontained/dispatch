@@ -281,7 +281,7 @@ export async function ownedCheckoutFixture(
 
 /** Decode only the fixture's sentinel labels, not the application's ownership projection. */
 export function decodeFixtureOwners(
-  reply: Res<"checkout.read"> | null
+  reply: Pick<NonNullable<Res<"checkout.read">>, "data"> | null
 ): string[] {
   return reply
     ? JSON.parse(reply.data).rules.flatMap(

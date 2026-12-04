@@ -26,18 +26,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { embeddedBuild } from "../src/agents/build-identity.js";
+const embeddedBuild = { version: "1.0.0-fixture", revision: "a".repeat(40) };
 import {
   sessionFilesWorkload,
   workspaceWorkload,
-} from "../../../packages/runner/src/workload/agents/checkout-worker.js";
-import { putSessionFile } from "../src/files/session-file.js";
-import { runnerDirectory } from "./helpers/runner-host-public.js";
+} from "../../runner/src/workload/agents/checkout-worker.js";
+import { withSessionFileBlob } from "../../runner-client/src/session-files.js";
+import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
 import {
   startLocalRunnerProcess,
   type LocalRunnerProcess,
-} from "../../../packages/runner-host/src/runners/local.js";
-import { controllerPlacement } from "./helpers/runner-host-public.js";
+} from "../../runner-host/src/runners/local.js";
+import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 
 const entry = fileURLToPath(
   new URL("./fixtures/local-runner-entry.ts", import.meta.url)
@@ -131,12 +131,28 @@ const mutations = (digest: string, identity: string) => ({
       originalBranch: null,
     }),
   "files.put": () =>
-    putSessionFile(
-      adapter(),
-      session,
-      join(root, "upload.txt"),
-      "upload.txt",
-      "prompt"
+    withSessionFileBlob(
+      {
+        path: join(root, "upload.txt"),
+        purpose: "prompt",
+        // A local transfer hands over the path; it never reads these ports.
+        async digest() {
+          throw new Error("Unexpected fixture digest read");
+        },
+        async source() {
+          throw new Error("Unexpected fixture source read");
+        },
+      },
+      (blob) =>
+        adapter()
+          .call("files.put", {
+            session,
+            name: "upload.txt",
+            size: 0,
+            digest: "",
+            blob,
+          })
+          .then(applied)
     ),
 });
 
@@ -152,7 +168,7 @@ beforeAll(async () => {
   await writeFile(join(root, "upload.txt"), "u");
   await mkdir(join(root, "state"));
   const ready = new Promise<void>((resolve) => {
-    local = startLocalRunnerProcess({
+    const started = startLocalRunnerProcess({
       stateRoot: join(root, "state"),
       filesRoot: join(root, "state"),
       build: {
@@ -166,6 +182,9 @@ beforeAll(async () => {
         resolve();
       },
     });
+    if (!started)
+      throw new Error("Local runner fixture requires a built-in registration");
+    local = started;
   });
   await ready;
   applied(
