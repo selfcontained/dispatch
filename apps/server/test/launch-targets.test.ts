@@ -1,4 +1,9 @@
-import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
+import {
+  SEEDED_RUNNER_IDENTITIES,
+  type RunnerIdentityFixture as RunnerIdentitySnapshot,
+} from "./setup-runner-identity.js";
+import { loadRunnerDirectory } from "./helpers/runner-host-public.js";
+
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import {
   controllerPlacement,
@@ -340,9 +345,9 @@ describe("launch target adapter", () => {
   it.each(["fixture", null])(
     "keeps folder persona URLs selected when the default is %s",
     async (defaultRunnerId) => {
-      const original = runnerIdentities.current;
+      const original = SEEDED_RUNNER_IDENTITIES;
       async function selectDefault(id: string | null) {
-        await runnerIdentities.load({
+        await loadRunnerDirectory({
           query: async () => ({
             rows: original.runners.map((row) => ({
               id: row.id,

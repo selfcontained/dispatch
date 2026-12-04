@@ -1,3 +1,4 @@
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { expect, it, vi } from "vitest";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { runnerPluginChecker } from "../src/routes/plugin.js";
@@ -38,13 +39,12 @@ it("keeps plugin completion uncertain when its retained result is unavailable", 
   expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 });
 
-import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { terminalBackendFor } from "./helpers/runner-host-public.js";
 it("reads the same login submission receipt after a lost acknowledgement", async () => {
   const login = { id: "login", status: "succeeded", needsCode: false };
   const call = vi.fn().mockRejectedValueOnce(lost).mockResolvedValueOnce(login);
-  const manager = new EngineManager({
+  const manager = createTestEngineManager({
     engineActions: { calls: () => ({ call }) },
   } as never);
   const result = await manager["sessionLogin"](
@@ -138,7 +138,7 @@ it.each(["waiting", "unavailable"])(
       call.mockRejectedValueOnce(
         new RunnerCallError({ code: "unavailable", message: "offline" })
       );
-    const manager = new EngineManager({
+    const manager = createTestEngineManager({
       engineActions: { calls: () => ({ call }) },
     } as never);
     const result = await manager["sessionLogin"](

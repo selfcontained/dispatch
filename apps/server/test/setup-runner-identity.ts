@@ -24,3 +24,18 @@ await loadRunnerDirectory({
     ],
   }),
 } as never);
+
+/** App-owned registration facts seeded by this fixture, independent of host implementation state. */
+export type RunnerIdentityFixture = {
+  runners: Array<{
+    id: string;
+    name: string;
+    builtIn: boolean;
+    revoked: boolean;
+  }>;
+  defaultRunnerId: string | null;
+};
+export const SEEDED_RUNNER_IDENTITIES: RunnerIdentityFixture = {
+  runners: [{ id: "local", name: "Local", builtIn: true, revoked: false }],
+  defaultRunnerId: "local",
+};

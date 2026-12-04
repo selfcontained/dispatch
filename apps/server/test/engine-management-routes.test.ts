@@ -1,3 +1,4 @@
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import {
   fixtureEngineActions,
@@ -8,17 +9,14 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
-import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
-class EngineManager extends ActualEngineManager {
-  constructor(deps: FixtureEngineDeps) {
-    super({
-      ...hostEnginePorts,
-      ...deps,
-      engineActions: fixtureEngineActions(deps),
-    });
-  }
+function EngineManager(deps: FixtureEngineDeps) {
+  return createTestEngineManager({
+    ...hostEnginePorts,
+    ...deps,
+    engineActions: fixtureEngineActions(deps),
+  });
 }
 import type { EngineCalls } from "@dispatch/runner-host";
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
@@ -61,7 +59,7 @@ describe("engine-management routes", () => {
   afterEach(() => vi.clearAllMocks());
 
   it("reads local inventory and rejects a missing scope", async () => {
-    const manager = new EngineManager({
+    const manager = EngineManager({
       ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send: vi.fn() },
@@ -91,7 +89,7 @@ describe("engine-management routes", () => {
     const send = vi.fn<RunnerEngineTransport["send"]>(async () => ({
       ok: true,
     }));
-    const manager = new EngineManager({
+    const manager = EngineManager({
       ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send },
@@ -152,7 +150,7 @@ describe("engine-management routes", () => {
     const send = vi.fn<RunnerEngineTransport["send"]>(async (_id, operation) =>
       operation.type === "status" ? { ok: true } : { ok: true, login }
     );
-    const manager = new EngineManager({
+    const manager = EngineManager({
       ...hostEnginePorts,
       local: { engines, updates: fakeUpdates() },
       remote: { send },
@@ -209,7 +207,7 @@ describe("engine-management routes", () => {
   });
 
   it("rejects a malformed operation body", async () => {
-    const manager = new EngineManager({
+    const manager = EngineManager({
       ...hostEnginePorts,
       local: { engines: fakeEngines(), updates: fakeUpdates() },
       remote: { send: vi.fn() },

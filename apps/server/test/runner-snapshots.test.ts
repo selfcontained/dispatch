@@ -1,3 +1,6 @@
+import type { RunnerSnapshotsService as RunnerSnapshots } from "@dispatch/runner-host";
+import { createTestSnapshots } from "./helpers/runner-host-public.js";
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import type { Pool } from "pg";
@@ -5,13 +8,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 
-import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 import {
   registerRunnerGitHub,
   RunnerGitHubAccounts,
 } from "../src/routes/runner-github.js";
 import { registerRunnerRoutes } from "../src/routes/runners.js";
-import { RunnerSnapshots } from "../../../packages/runner-host/src/runners/snapshots.js";
+
 import { runnerReports } from "./helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
@@ -99,7 +101,7 @@ function manager(
   operations: Record<string, unknown> = {}
 ) {
   const updates = { read: async () => operations };
-  return new EngineManager({
+  return createTestEngineManager({
     ...hostEnginePorts,
     snapshots,
     local: { engines: runner, updates } as never,
@@ -125,7 +127,7 @@ describe("runner snapshots", () => {
   describe.each(SCOPES)("on %s", (_name, scope, runnerId) => {
     it("answers engine reads from the snapshot without asking the runner", async () => {
       const runner = countingRunner();
-      const snapshots = new RunnerSnapshots(pool);
+      const snapshots = createTestSnapshots(pool);
       const engines = manager(runner, snapshots);
       await engines.refresh(scope);
       runner.calls.length = 0;
@@ -145,7 +147,7 @@ describe("runner snapshots", () => {
 
     it("keeps the last-known details after the runner disconnects and the server restarts", async () => {
       const runner = countingRunner();
-      const before = new RunnerSnapshots(pool);
+      const before = createTestSnapshots(pool);
       await manager(runner, before).refresh(scope);
       before.set(runnerId, "github", { status: "signed-in", login: "octocat" });
       await before.flush();
@@ -153,7 +155,7 @@ describe("runner snapshots", () => {
       // A new process: memory is gone, and the runner has not reconnected.
       runner.goOffline();
       runner.calls.length = 0;
-      const after = new RunnerSnapshots(pool);
+      const after = createTestSnapshots(pool);
       await after.load();
       const engines = manager(runner, after);
       expect(await engines.inventory(scope)).toEqual([ENTRY]);
@@ -212,7 +214,7 @@ describe("runner snapshots", () => {
       "corrects the stored engine when a launch proves it stale (%s)",
       async (kind, expected) => {
         const runner = countingRunner();
-        const snapshots = new RunnerSnapshots(null);
+        const snapshots = createTestSnapshots(null);
         await manager(runner, snapshots).refresh(scope);
         runner.calls.length = 0;
         const reports = runnerReports(snapshots, async () => [
@@ -240,7 +242,7 @@ describe("runner snapshots", () => {
 
     it("keeps the stored status when a finished operation can't be re-read offline", async () => {
       const runner = countingRunner();
-      const snapshots = new RunnerSnapshots(null);
+      const snapshots = createTestSnapshots(null);
       await manager(runner, snapshots).refresh(scope);
       runner.goOffline();
       const later = new Date(Date.now() + 60_000).toISOString();
@@ -254,7 +256,7 @@ describe("runner snapshots", () => {
 
     it("re-reads the engines once an install or update finishes", async () => {
       const runner = countingRunner();
-      const snapshots = new RunnerSnapshots(null);
+      const snapshots = createTestSnapshots(null);
       await manager(runner, snapshots).refresh(scope);
       runner.now.version = "2.2.0";
       const later = new Date(Date.now() + 60_000).toISOString();
@@ -270,7 +272,7 @@ describe("runner snapshots", () => {
     it("re-reads the snapshot when a sign-in succeeds, before answering", async () => {
       const runner = countingRunner();
       runner.now.signedIn = false;
-      const snapshots = new RunnerSnapshots(null);
+      const snapshots = createTestSnapshots(null);
       const engines = manager(runner, snapshots);
       await engines.refresh(scope);
       expect((await engines.inventory(scope))?.[0]?.signedIn).toBe(false);
@@ -288,7 +290,7 @@ describe("runner snapshots", () => {
       try {
         const runner = countingRunner();
         runner.now.latestPending = true;
-        const snapshots = new RunnerSnapshots(null);
+        const snapshots = createTestSnapshots(null);
         const engines = manager(runner, snapshots);
         await engines.refresh(scope);
         expect((await engines.presentation(scope))[0]?.update).toMatchObject({
@@ -308,7 +310,7 @@ describe("runner snapshots", () => {
 
     it("refreshes the snapshot when the runner reports, and keeps it when the runner can't be reached", async () => {
       const runner = countingRunner();
-      const snapshots = new RunnerSnapshots(pool);
+      const snapshots = createTestSnapshots(pool);
       const engines = manager(runner, snapshots);
       await engines.refresh(scope);
       runner.goOffline();
@@ -324,7 +326,7 @@ describe("runner snapshots", () => {
     it("notices an account change a background read finds", async () => {
       const changed = vi.fn();
       const accounts = new RunnerGitHubAccounts(
-        new RunnerSnapshots(null),
+        createTestSnapshots(null),
         changed
       );
       await accounts.background("rnr_ubu", async () => signedIn("octocat"));
@@ -337,7 +339,7 @@ describe("runner snapshots", () => {
     });
 
     it("drops a background read begun while a sign-out was running", async () => {
-      const accounts = new RunnerGitHubAccounts(new RunnerSnapshots(null));
+      const accounts = new RunnerGitHubAccounts(createTestSnapshots(null));
       accounts.record("rnr_ubu", signedIn("octocat"));
       accounts.act("rnr_ubu"); // logout sent
       let finish!: (status: ReturnType<typeof signedIn>) => void;
@@ -355,7 +357,7 @@ describe("runner snapshots", () => {
     it("lets a background read settle a sign-in nobody is watching", async () => {
       const changed = vi.fn();
       const accounts = new RunnerGitHubAccounts(
-        new RunnerSnapshots(null),
+        createTestSnapshots(null),
         changed
       );
       accounts.record("rnr_ubu", { status: "signed-out" });
@@ -375,7 +377,7 @@ describe("runner snapshots", () => {
     });
 
     it("drops a background read that a sign-out overtook", async () => {
-      const accounts = new RunnerGitHubAccounts(new RunnerSnapshots(null));
+      const accounts = new RunnerGitHubAccounts(createTestSnapshots(null));
       accounts.record("rnr_ubu", signedIn("octocat"));
       let finish!: (status: ReturnType<typeof signedIn>) => void;
       const slow = accounts.background(

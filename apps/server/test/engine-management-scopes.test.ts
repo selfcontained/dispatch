@@ -1,8 +1,9 @@
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
-import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
+
 import { registerEngineManagementRoutes } from "../src/routes/engine-management.js";
 import type { EngineCalls } from "@dispatch/runner-host";
 import type { EngineUpdateOperations } from "../src/agents/engine-update-operations.js";
@@ -70,7 +71,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
       expect(actual).toEqual(scope);
       return { call } as unknown as EngineCalls;
     });
-    const manager = new EngineManager({
+    const manager = createTestEngineManager({
       ...hostEnginePorts,
       local: {
         engines: { call } as unknown as EngineCalls,

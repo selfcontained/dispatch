@@ -1,3 +1,4 @@
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import { engineRunner } from "./helpers/engine-runner.js";
 import {
@@ -30,17 +31,14 @@ import {
   parseLoginOutput,
 } from "../../../packages/runner/src/workload/agents/engine-login.js";
 import { registerEngineLoginRoutes } from "../src/routes/engine-login.js";
-import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
-class EngineManager extends ActualEngineManager {
-  constructor(deps: FixtureEngineDeps) {
-    super({
-      ...hostEnginePorts,
-      ...deps,
-      engineActions: fixtureEngineActions(deps),
-    });
-  }
+function EngineManager(deps: FixtureEngineDeps) {
+  return createTestEngineManager({
+    ...hostEnginePorts,
+    ...deps,
+    engineActions: fixtureEngineActions(deps),
+  });
 }
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
 import { localEngineCalls } from "./helpers/runner-host-public.js";
@@ -507,7 +505,7 @@ describe("engine login routes", () => {
   beforeAll(async () => {
     await registerEngineLoginRoutes(
       app,
-      new EngineManager({
+      EngineManager({
         ...hostEnginePorts,
         local: {
           engines: localEngineCalls(() =>

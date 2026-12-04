@@ -1,4 +1,5 @@
-import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
+
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import {
   describe,
@@ -811,8 +812,10 @@ describe("JobService", () => {
   ] as const)(
     "preserves the saved folder runner on settings save with default %s and project %s",
     async (nextDefault, hasProject) => {
-      const builtin = runnerIdentities.builtIn()!.id;
-      const original = runnerIdentities.current;
+      const { rows: original } = await pool.query(
+        "SELECT id,name,built_in,revoked_at FROM runner_registrations"
+      );
+      const builtin = original.find((row) => row.built_in)!.id;
       const service = new JobService(
         pool,
         mockAgentManager,
@@ -831,13 +834,10 @@ describe("JobService", () => {
           runner: builtin,
           prompt: "Keep the saved placement",
         });
-        await runnerIdentities.load({
+        await loadRunnerDirectory({
           query: async () => ({
-            rows: original.runners.map((row) => ({
-              id: row.id,
-              name: row.name,
-              built_in: row.builtIn,
-              revoked_at: null,
+            rows: original.map((row) => ({
+              ...row,
               default_runner_id: nextDefault,
             })),
           }),
@@ -862,7 +862,7 @@ describe("JobService", () => {
           });
         }
       } finally {
-        await runnerIdentities.load(pool);
+        await loadRunnerDirectory(pool);
         await service.shutdown();
       }
     }

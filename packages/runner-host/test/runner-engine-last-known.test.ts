@@ -1,18 +1,20 @@
+import { EngineManager as ActualEngineManager } from "../src/agents/remote/engine-manager.js";
+const createTestEngineManager = (
+  options: ConstructorParameters<typeof ActualEngineManager>[0]
+) => new ActualEngineManager(options);
 import {
   applied,
   mutationOutcome,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { hostEnginePorts } from "./helpers/runner-host-ports.js";
-import { localRunnerSettings } from "./helpers/runner-host-public.js";
-import { scopedEngineCalls } from "../../../packages/runner-host/src/runners/local.js";
+import { hostEnginePorts } from "./helpers/engine-ports.js";
+import { localRunnerSettings } from "../src/runners/settings-namespace.js";
+import { scopedEngineCalls } from "../src/runners/local.js";
 import { Duplex } from "node:stream";
 import type { EngineInventoryEntry } from "@dispatch/runner-protocol/engine-management";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
-
-import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
+import { RemoteRunnerService } from "../src/runners/enrolled/service.js";
 
 const scope = { runnerId: "rnr_one" } as const;
 const claude: EngineInventoryEntry = {
@@ -120,7 +122,7 @@ function world() {
       drop: () => socket.destroy(),
     };
   }
-  const manager = new EngineManager({
+  const manager = createTestEngineManager({
     ...hostEnginePorts,
     engineActions: {
       inventoryRevision: () =>
@@ -140,7 +142,6 @@ function world() {
         ),
       updates: () => ({}) as never,
     },
-    local: { engines: {} as never, updates: {} as never },
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
   const read = async () => {

@@ -4,7 +4,7 @@ import { engineScopeKey } from "@dispatch/runner-protocol/engine-management";
 /** Legacy wire fixtures projected into the current engine-call dependency. */
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import type { EngineCalls } from "@dispatch/runner-host";
-import type { EngineManager } from "../../../../packages/runner-host/src/agents/remote/engine-manager.js";
+import type { EngineManagerOptions } from "./runner-host-public.js";
 
 import type {
   EngineOperation,
@@ -40,7 +40,7 @@ export interface RunnerEngineTransport {
 }
 
 export type FixtureEngineDeps = Omit<
-  ConstructorParameters<typeof EngineManager>[0],
+  EngineManagerOptions,
   "engineActions" | "runnerPluginChecker" | "engineStatusPresentation"
 > & {
   remote: RunnerEngineTransport;
@@ -53,11 +53,9 @@ export type FixtureEngineDeps = Omit<
 
 export function fixtureEngineActions(
   deps: FixtureEngineDeps
-): ConstructorParameters<typeof EngineManager>[0]["engineActions"] {
+): EngineManagerOptions["engineActions"] {
   const coordinators = new Map<string, ReturnType<typeof createRunnerUsage>>();
-  const actions: ConstructorParameters<
-    typeof EngineManager
-  >[0]["engineActions"] = {
+  const actions: EngineManagerOptions["engineActions"] = {
     models: (scope, engine, model) =>
       readStoredModelCatalog(scope.runnerId, engine, model),
     usage(scope) {

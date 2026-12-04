@@ -1,4 +1,9 @@
-import { runnerIdentities } from "../../../../packages/runner-host/src/runners/identity.js";
+import {
+  SEEDED_RUNNER_IDENTITIES,
+  type RunnerIdentityFixture as RunnerIdentitySnapshot,
+} from "../setup-runner-identity.js";
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
+
 import { storedLocation } from "../helpers/runner-host-public.js";
 import { testCheckoutRunners } from "../helpers/checkout-runner.js";
 import { teachKnownSeedCatalogs } from "../helpers/model-catalog-validation.js";
@@ -604,8 +609,10 @@ it("retains the saved access setting on a same-engine Antigravity template launc
 it.each([null, "another-runner"])(
   "retains an existing folder template placement with default %s",
   async (nextDefault) => {
-    const original = runnerIdentities.current;
-    const builtin = runnerIdentities.builtIn()!.id;
+    const original = SEEDED_RUNNER_IDENTITIES;
+    const builtin = SEEDED_RUNNER_IDENTITIES.runners.find(
+      (row) => row.builtIn
+    )!.id;
     const existing = buildTemplate(
       resolveSavedTarget("/tmp/repo", { runner: builtin })
     );
@@ -622,7 +629,7 @@ it.each([null, "another-runner"])(
         ...changes,
       }));
     const load = async (selected: string | null) =>
-      runnerIdentities.load({
+      loadRunnerDirectory({
         query: async () => ({
           rows: original.runners.map((row) => ({
             id: row.id,

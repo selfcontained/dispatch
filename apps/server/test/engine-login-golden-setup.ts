@@ -1,3 +1,4 @@
+import { createTestEngineManager } from "./helpers/runner-host-public.js";
 import { hostEnginePorts } from "./helpers/runner-host-ports.js";
 import {
   fixtureEngineActions,
@@ -17,17 +18,14 @@ import { engineHandlers } from "../../../packages/runner/src/core/engines.js";
 import type { Platform } from "../../../packages/runner/src/platform/types.js";
 
 import { localEngineWorkload } from "../../../packages/runner/src/workload/agents/remote/engine-runner-executor.js";
-import { EngineManager as ActualEngineManager } from "../../../packages/runner-host/src/agents/remote/engine-manager.js";
 
 // T29 actions are supplied separately from legacy inventory/sign-in fixture transport.
-class EngineManager extends ActualEngineManager {
-  constructor(deps: FixtureEngineDeps) {
-    super({
-      ...hostEnginePorts,
-      ...deps,
-      engineActions: fixtureEngineActions(deps),
-    });
-  }
+function EngineManager(deps: FixtureEngineDeps) {
+  return createTestEngineManager({
+    ...hostEnginePorts,
+    ...deps,
+    engineActions: fixtureEngineActions(deps),
+  });
 }
 import type { EngineUpdateOperations } from "./helpers/native-engine-updates.js";
 import { localEngineCalls } from "./helpers/runner-host-public.js";
@@ -94,7 +92,7 @@ export async function buildEngineLoginApp(
       rmSync(runtime, { recursive: true, force: true });
     };
   }
-  const manager = new EngineManager({
+  const manager = EngineManager({
     ...hostEnginePorts,
     local: {
       // Through the child, nothing may reach the in-process port.

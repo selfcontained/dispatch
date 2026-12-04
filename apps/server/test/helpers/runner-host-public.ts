@@ -115,3 +115,25 @@ export const createTestRunnerHolds = (
     engines: hostEnginePorts,
     holds,
   }).holds!;
+
+export type EngineManagerOptions = NonNullable<
+  RunnerHostPorts["engineManager"]
+> &
+  RunnerHostPorts["engines"];
+export const createTestEngineManager = (
+  engineManager: NonNullable<RunnerHostPorts["engineManager"]>
+) =>
+  createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    engineManager,
+  }).engines!;
+export const createTestSnapshots = (
+  pool: NonNullable<RunnerHostPorts["snapshots"]>["pool"],
+  logger?: NonNullable<RunnerHostPorts["snapshots"]>["logger"]
+) =>
+  createRunnerDirectory({
+    privateState: hostPrivateState,
+    engines: hostEnginePorts,
+    snapshots: { pool, logger },
+  }).snapshots!;

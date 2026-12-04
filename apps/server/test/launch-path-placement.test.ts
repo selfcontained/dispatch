@@ -1,11 +1,16 @@
+import {
+  SEEDED_RUNNER_IDENTITIES,
+  type RunnerIdentityFixture as RunnerIdentitySnapshot,
+} from "./setup-runner-identity.js";
+import { loadRunnerDirectory } from "./helpers/runner-host-public.js";
 import Fastify from "fastify";
 import { afterEach, expect, it } from "vitest";
 import { registerSystemRoutes } from "../src/routes/system.js";
-import { runnerIdentities } from "../../../packages/runner-host/src/runners/identity.js";
+
 import { runnerIdForPlacement } from "./helpers/runner-host-public.js";
-const original = runnerIdentities.current;
+const original = SEEDED_RUNNER_IDENTITIES;
 async function selectDefault(defaultRunnerId: string | null) {
-  await runnerIdentities.load({
+  await loadRunnerDirectory({
     query: async () => ({
       rows: original.runners.map((row) => ({
         id: row.id,
