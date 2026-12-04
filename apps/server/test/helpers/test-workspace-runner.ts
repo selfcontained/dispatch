@@ -1,246 +1,271 @@
+/** App manager fixtures cross the public host facade; synthetic ownership is explicit fixture data. */
+import { afterEach } from "vitest";
+import type { CheckoutSession, CheckoutDirectory } from "@dispatch/runner-host";
 import {
   operationOutcome,
-  type CallResult,
-  RunnerCallError,
+  applied,
   displayPath,
+  pathFromWire,
+  placementOf,
   type CallName,
   type CallOptions,
+  type CallResult,
   type Req,
   type Res,
   type Runner,
+  RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
-import { checkoutHandlers } from "../../../../packages/runner/src/core/checkout.js";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-
-import { workspaceHandlers } from "../../../../packages/runner/src/core/workspace.js";
-import { BindingStore } from "../../../../packages/runner/src/local/bindings.js";
+import type { CheckoutState } from "@dispatch/runner-protocol";
 import type { AgentManager } from "./agent-manager.js";
-import { checkoutWorkload } from "./checkout-workload.js";
-import { workspaceWorkload } from "../../../../packages/runner/src/workload/agents/checkout-worker.js";
 import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
-import { readLocalBindings } from "../../../../packages/runner-host/src/runners/local-bindings.js";
-import { localRunnerIn } from "./local-runner-child.js";
-
-/** Direct manager tests keep their Git mocks in this process. The app
- * integration harness exercises the same handlers over the real socket.
- * Sessions (hosts) go to the child's own session family, run in process. */
+import {
+  publicSessionRunnerFor,
+  stopPublicSessionRunners,
+} from "./public-session-runner.js";
+import { runnerDirectory } from "./runner-host-public.js";
+const preparationReceipts = new Map<
+  string,
+  Map<string, Res<"workspace.prepare">>
+>();
+afterEach(async () => {
+  await stopPublicSessionRunners();
+  preparationReceipts.clear();
+});
+export type ManagerWorkspaceFixtureOptions = {
+  recordedArchiveFixture?: boolean;
+  prepareWorktree?(
+    request: Req<"workspace.prepare">
+  ): Promise<Res<"workspace.prepare">>;
+  observeCheckout?(directory: string): Promise<CheckoutState | null>;
+  releaseCheckout?(
+    request: Req<"workspace.release">
+  ): Promise<Res<"workspace.release">>;
+};
 export function withTestWorkspaceRunner(
   Manager: typeof AgentManager,
-  fixtureOptions: {
-    /** DB decision tests use synthetic Git directories. Ownership is fixture data;
-     * real import/identity checks are exercised by the real-child suites. */
-    recordedArchiveFixture?: boolean;
-  } = {}
+  fixtureOptions: ManagerWorkspaceFixtureOptions = {}
 ) {
   return class extends Manager {
     constructor(
       ...[pool, log, config, options]: ConstructorParameters<typeof Manager>
     ) {
       super(pool, log, config, options);
-      const directory = config.agentStateRoot;
-      const store = new BindingStore(directory);
-      const workspace = workspaceHandlers(directory, store, {
-        ...workspaceWorkload,
-        // These manager fixtures model a main-default repository.
-        defaultBranch: async () => "main",
-        async plan(spec) {
-          return {
-            path: join(directory, "mock-worktree"),
-            branch: spec.branch,
-            taken: false,
-          };
-        },
-      });
-      const handlers = {
-        ...checkoutHandlers(store, {
-          workload: checkoutWorkload,
-          workspace: workspaceWorkload,
-        }),
-        ...workspace,
+      let prepared = preparationReceipts.get(config.agentStateRoot);
+      if (!prepared)
+        preparationReceipts.set(config.agentStateRoot, (prepared = new Map()));
+      const child = () =>
+        publicSessionRunnerFor(
+          config.agentStateRoot,
+          localLaunchSettings(config),
+          pool
+        );
+      const peerFor = async (request: unknown) => {
+        const connection = await child().connection();
+        const input = request as {
+          session?: string;
+          target?: { session?: string };
+        };
+        const id = input.session ?? input.target?.session;
+        const row = id
+          ? (
+              await pool.query<CheckoutSession>(
+                `SELECT id, cwd, worktree_path AS "worktreePath", worktree_branch AS "worktreeBranch", base_branch AS "baseBranch", workspace_path AS "workspacePath", launch_cwd AS "launchCwd", git_context AS "gitContext" FROM agents WHERE id=$1`,
+                [String(id)]
+              )
+            ).rows[0]
+          : undefined;
+        const directory = runnerDirectory({ child: () => connection });
+        const selected = placementOf(connection.describe().runnerId);
+        return (
+          row ? directory.bind({ ...row, placement: selected }) : directory
+        ).for(selected);
       };
-      type FilePath = { path: string; mustExist: boolean };
-      const blobs = new Map<string, FilePath>();
-      const takes = new Map<string, (file: FilePath) => void>();
-      const unsupported = () =>
-        new RunnerCallError({
-          code: "unsupported",
-          message: "Operation is outside the workspace fixture.",
-        });
-      const sessions = localRunnerIn(directory, localLaunchSettings(config));
-      const runner: Runner & Pick<ReturnType<typeof sessions>, "openStream"> = {
-        connection: { state: "ready", epoch: 0, onChange: () => () => {} },
-        describe() {
-          throw unsupported();
+      const runner = {
+        connection: {
+          get state() {
+            return "ready" as const;
+          },
+          epoch: 1,
+          onChange: () => () => {},
         },
-        async open() {
-          throw unsupported();
-        },
-        openStream: (op, request, opts) =>
-          sessions().openStream(op, request, opts),
+        describe: () => child().session.describe(),
+        open: async (...args: Parameters<Runner["open"]>) =>
+          (await peerFor(args[1])).open(...args),
+        openStream: async (
+          ...args: Parameters<ReturnType<typeof child>["session"]["openStream"]>
+        ) => child().session.openStream(...args),
         async call<K extends CallName>(
           op: K,
           request: Req<K>,
           opts?: CallOptions<K>
         ): Promise<CallResult<K>> {
-          return operationOutcome(op, async () => {
-            if (
-              fixtureOptions.recordedArchiveFixture &&
-              (op === "workspace.observe" || op === "workspace.release")
-            ) {
+          if (
+            fixtureOptions.recordedArchiveFixture &&
+            (op === "workspace.observe" || op === "workspace.release")
+          ) {
+            return operationOutcome(op, async () => {
               const id = String((request as Req<"workspace.observe">).session);
               const { rows } = await pool.query<{
                 id: string;
+                cwd: string;
                 worktree_path: string | null;
                 worktree_branch: string | null;
-                cwd: string;
               }>(
-                "SELECT id, cwd, worktree_path, worktree_branch FROM agents WHERE id=$1",
+                "SELECT id,cwd,worktree_path,worktree_branch FROM agents WHERE id=$1",
                 [id]
               );
               const row = rows[0];
-              if (op === "workspace.observe") {
-                const owner = row?.worktree_path
-                  ? row
-                  : (
-                      await pool.query<typeof row>(
-                        "SELECT id, cwd, worktree_path, worktree_branch FROM agents WHERE worktree_path=$1 AND (deleted_at IS NULL OR runner_cleanup_pending) ORDER BY id LIMIT 1",
-                        [row?.cwd]
-                      )
-                    ).rows[0];
-                const borrowers = owner?.worktree_path
-                  ? (
-                      await pool.query<{ id: string }>(
-                        `SELECT id FROM agents WHERE id <> $1 AND deleted_at IS NULL AND (cwd=$2 OR workspace_path=$2 OR worktree_path=$2) AND (worktree_path IS NOT NULL OR workspace_path=$2 OR NOT COALESCE(runner_preparation->'source' ? 'directory', false)) ORDER BY id`,
-                        [owner.id, owner.worktree_path]
-                      )
-                    ).rows.map((r) => r.id)
-                  : [];
-                return {
-                  ownership: !owner?.worktree_path
-                    ? "external"
-                    : owner.id === id
-                      ? "owned"
-                      : "borrowed",
-                  owner: owner?.worktree_path ? owner.id : null,
-                  borrowers,
-                  checkout:
-                    owner?.worktree_path &&
-                    !(request as Req<"workspace.observe">).policy
-                      ? await workspaceWorkload.observe(owner.worktree_path)
-                      : null,
-                } as Res<K>;
+              if (op === "workspace.release") {
+                if (!row?.worktree_path) return { removed: true } as Res<K>;
+                if (!fixtureOptions.releaseCheckout)
+                  throw new Error(
+                    "Declare the runner's release observation in this app fixture"
+                  );
+                return (await fixtureOptions.releaseCheckout(
+                  request as Req<"workspace.release">
+                )) as Res<K>;
               }
-              return {
-                removed:
-                  !row?.worktree_path ||
-                  (await workspaceWorkload.release(
-                    id,
-                    { path: row.worktree_path },
-                    request as Req<"workspace.release">
-                  )),
-              } as Res<K>;
-            }
-            if (op.startsWith("session.")) {
-              const result = await sessions().call(op, request, opts);
+              const owner = row?.worktree_path
+                ? row
+                : (
+                    await pool.query<typeof row>(
+                      "SELECT id,cwd,worktree_path,worktree_branch FROM agents WHERE worktree_path=$1 AND (deleted_at IS NULL OR runner_cleanup_pending) ORDER BY id LIMIT 1",
+                      [row?.cwd]
+                    )
+                  ).rows[0];
+              const borrowers = owner?.worktree_path
+                ? (
+                    await pool.query<{ id: string }>(
+                      `SELECT id FROM agents WHERE id <> $1 AND deleted_at IS NULL AND (cwd=$2 OR workspace_path=$2 OR worktree_path=$2) AND (worktree_path IS NOT NULL OR workspace_path=$2 OR NOT COALESCE(runner_preparation->'source' ? 'directory',false)) ORDER BY id`,
+                      [owner.id, owner.worktree_path]
+                    )
+                  ).rows.map((r) => r.id)
+                : [];
               if (
-                op === "session.retire" &&
-                !(request as Req<"session.retire">).checkoutPending
+                owner?.worktree_path &&
+                !(request as Req<"workspace.observe">).policy &&
+                !fixtureOptions.observeCheckout
               )
-                await store.retire(
-                  String((request as Req<"session.retire">).session)
+                throw new Error(
+                  "Declare the runner's checkout observation in this app fixture"
                 );
-              return result;
-            }
-            if (op === "workspace.observe" || op === "workspace.release")
-              await store.import(await readLocalBindings(pool));
-            // Persona fixture files use the same native workload as production.
-            if (op === "checkout.list" || op === "checkout.read") {
-              const read = request as
-                | Req<"checkout.list">
-                | Req<"checkout.read">;
-              if (read.mode === "native" && "path" in read.target) {
-                const { target, ...input } = read;
-                return (await checkoutWorkload.run(
-                  op,
-                  {
-                    directory: displayPath(target.path),
-                    request: input,
-                  } as never,
-                  { signal: opts?.signal }
-                )) as Res<K>;
-              }
-            }
-            // Fixture Git mocks stay in process; production calls the runner port.
-            if (op === "git.roots" || op === "checkout.defaultFiles") {
-              const read = request as
-                | Req<"git.roots">
-                | Req<"checkout.defaultFiles">;
-              if ("path" in read.target) {
-                const { target, ...input } = read;
-                return (await checkoutWorkload.run(
-                  op,
-                  {
-                    directory: displayPath(target.path),
-                    request: input,
-                  } as never,
-                  { signal: opts?.signal }
-                )) as Res<K>;
-              }
-            }
-            if (op === "git.defaultBranch")
-              return { branch: "main", currentBranch: "main" } as Res<K>;
-            if (
-              op.startsWith("checkout.") ||
-              op.startsWith("files.") ||
-              op === "git.context" ||
-              op === "git.roots" ||
-              op === "workspace.describe" ||
-              op === "workspace.select"
-            )
-              await store.import(await readLocalBindings(pool));
-            const handle = handlers[op];
-            if (!handle) throw unsupported();
-            await mkdir(directory, { recursive: true });
-            return (await handle(request as never, {
-              receiveBlobPath: (id: string) =>
-                blobs.has(id)
-                  ? Promise.resolve(blobs.get(id)!)
-                  : new Promise<FilePath>((resolve) => takes.set(id, resolve)),
-              receiveBlob: async () => {
-                throw unsupported();
-              },
-              emit: (event) => opts?.onEvent?.(event as never),
-            })) as Res<K>;
-          }) as Promise<CallResult<K>>;
-        },
-      };
-      Object.assign(runner, {
-        async getFile(input: Req<"files.get">) {
-          const file = await workspaceWorkload.readFileStream(input.path);
-          try {
-            const chunks: Buffer[] = [];
-            for await (const chunk of file.source)
-              chunks.push(Buffer.from(chunk));
-            return Buffer.concat(chunks);
-          } finally {
-            await file.close();
+              return {
+                ownership: !owner?.worktree_path
+                  ? "external"
+                  : owner.id === id
+                    ? "owned"
+                    : "borrowed",
+                owner: owner?.worktree_path ? owner.id : null,
+                borrowers,
+                checkout:
+                  owner?.worktree_path &&
+                  !(request as Req<"workspace.observe">).policy
+                    ? await fixtureOptions.observeCheckout!(owner.worktree_path)
+                    : null,
+              } as Res<K>;
+            }) as Promise<CallResult<K>>;
           }
+          if (op === "git.defaultBranch")
+            return { branch: "main", currentBranch: "main" } as CallResult<K>;
+          if (op === "workspace.prepare") {
+            const input = request as Req<"workspace.prepare">;
+            if (input.worktree && fixtureOptions.prepareWorktree) {
+              return operationOutcome(op, async () => {
+                opts?.onEvent?.({ phase: "workspace" } as never);
+                const observation =
+                  await fixtureOptions.prepareWorktree!(input);
+                const peer = await peerFor(request);
+                const native = applied(
+                  await peer.call(
+                    "workspace.prepare",
+                    {
+                      ...input,
+                      source: { directory: observation.path },
+                      worktree: undefined,
+                      installDependencies: false,
+                    },
+                    opts as never
+                  )
+                );
+                const result = { ...native, ...observation };
+                prepared.set(String(input.session), result);
+                return result as Res<K>;
+              }) as Promise<CallResult<K>>;
+            }
+            const peer = await peerFor(request);
+            return peer.call(
+              op,
+              { ...input, installDependencies: false } as Req<K>,
+              opts
+            );
+          }
+          if (
+            (op === "workspace.resume" || op === "workspace.describe") &&
+            prepared.has(String((request as Req<"workspace.resume">).session))
+          ) {
+            return operationOutcome(
+              op,
+              async () =>
+                prepared.get(
+                  String((request as Req<"workspace.resume">).session)
+                )! as Res<K>
+            ) as Promise<CallResult<K>>;
+          }
+          const peer = await peerFor(request);
+          // A failed preparation can leave an app row with no runner binding. This
+          // fixture imports that row through the public preparation operation.
+          if (op === "workspace.select") {
+            const session = (request as Req<"workspace.select">).session;
+            try {
+              await peer.call("workspace.describe", { session });
+            } catch (error) {
+              if (
+                !(error instanceof RunnerCallError) ||
+                error.code !== "not_found"
+              )
+                throw error;
+              const { rows } = await pool.query<{ cwd: string }>(
+                "SELECT cwd FROM agents WHERE id=$1",
+                [String(session)]
+              );
+              if (!rows[0]?.cwd) throw error;
+              await peer.call("workspace.prepare", {
+                session,
+                source: { directory: pathFromWire(rows[0].cwd) },
+                copyIgnored: [],
+                installDependencies: false,
+              });
+            }
+          }
+          const result = await peer.call(op, request, opts);
+          if (
+            op === "session.retire" &&
+            !(request as Req<"session.retire">).checkoutPending
+          )
+            prepared.delete(String((request as Req<"session.retire">).session));
+          return result;
         },
-        async sendBlob(
-          id: string,
-          source: { path: string; inPlace: { mustExist: boolean } }
-        ) {
-          const file = {
-            path: source.path,
-            mustExist: source.inPlace.mustExist,
+      } as Runner;
+      this.attachLocalRunner(() => runner);
+      // App unit-test composition replaces its own directory, keeping the fully
+      // normalized public Runner result. Wrapping that result in another local
+      // file carrier would decode its already-materialized blob a second time.
+      const wrap = (directory: CheckoutDirectory): CheckoutDirectory => ({
+        ...directory,
+        bind: (agent) => wrap(directory.bind(agent)),
+        for: (selected) => {
+          const peer = directory.for(selected);
+          if (this.localRunnerChild() !== runner || !peer.describe().builtIn)
+            return peer;
+          return {
+            ...peer,
+            connection: runner.connection,
+            call: runner.call.bind(runner),
+            open: runner.open.bind(runner),
           };
-          blobs.set(id, file);
-          takes.get(id)?.(file);
-          takes.delete(id);
         },
       });
-      this.attachLocalRunner(() => runner);
+      Object.assign(this, { directory: wrap(this.checkoutReadRunners()) });
     }
   };
 }

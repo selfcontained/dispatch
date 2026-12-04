@@ -1,0 +1,38 @@
+{
+  "clean": {
+    "checkout": {
+      "path": "<checkout>",
+      "branch": "main",
+      "stateId": "<state>",
+      "unmerged": false,
+      "changedFiles": [],
+      "uncommittedFiles": []
+    }
+  },
+  "dirty": {
+    "checkout": {
+      "path": "<checkout>",
+      "branch": "main",
+      "stateId": "<state>",
+      "unmerged": false,
+      "changedFiles": [],
+      "uncommittedFiles": ["?? dirty.txt"]
+    }
+  },
+  "committed": {
+    "checkout": {
+      "path": "<checkout>",
+      "branch": "main",
+      "stateId": "<state>",
+      "unmerged": false,
+      "changedFiles": [],
+      "uncommittedFiles": []
+    }
+  },
+  "gone": {
+    "checkout": null
+  },
+  "unreadable": {
+    "error": "Error: Checkout inspection git failed: fatal: .git/index: index file smaller than expected"
+  }
+}
