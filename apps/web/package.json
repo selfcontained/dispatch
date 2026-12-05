@@ -1,6 +1,6 @@
 {
   "name": "@dispatch/web",
-  "version": "1.8.2",
+  "version": "2.0.0-beta.1",
   "private": true,
   "type": "module",
   "scripts": {
