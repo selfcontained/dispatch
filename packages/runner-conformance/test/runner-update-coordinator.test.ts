@@ -739,6 +739,17 @@ describe("requests", () => {
     );
   });
 
+  it("rechecks a failing gh when an operator presses Update", async () => {
+    await online();
+    let fixed = false;
+    world.artifacts.downloadsUnverifiable.mockImplementation(() => !fixed);
+    world.artifacts.recheckDownloads.mockImplementation(async () => {
+      fixed = true;
+    });
+    await expect(update()).resolves.toBeDefined();
+    expect(world.artifacts.recheckDownloads).toHaveBeenCalledOnce();
+  });
+
   it("says when a runner build failed verification, without blaming gh", async () => {
     await online();
     world.artifacts.getUpdate.mockRejectedValueOnce(

@@ -398,7 +398,8 @@ mkdir -p "$deps/rootbin" "$deps/installer home/tools/bin"
 for tool in curl tar ps find grep tail env sed sort; do
   ln -s "$(command -v "$tool")" "$deps/rootbin/$tool"
 done
-printf '#!/bin/sh\n[ "$1" = --version ] && echo "gh version 2.60.0 (2024-10-24)"\n' > "$deps/rootbin/gh"
+# A login profile that prints first must not hide the version line.
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "Welcome to the build host" && echo "gh version 2.60.0 (2024-10-24)"\n' > "$deps/rootbin/gh"
 cp "$deps/rootbin/gh" "$deps/installer home/tools/bin/gh"
 ln -s "$(command -v git)" "$deps/installer home/tools/bin/git"
 chmod 0755 "$deps/rootbin/gh" "$deps/installer home/tools/bin/gh"

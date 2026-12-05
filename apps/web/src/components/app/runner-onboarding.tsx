@@ -198,19 +198,15 @@ const GITHUB_CLI_INSTALL_URL = "https://github.com/cli/cli#installation";
 /** Why Dispatch won't serve a runner download, with the one thing to do. */
 export function RunnerDownloadsBlocked({
   blocked,
-  onRetry,
-  retrying,
 }: {
   blocked: RunnerDownloadsBlockedReason;
-  onRetry: () => void;
-  retrying?: boolean;
 }) {
+  // Clears by itself: the installer query polls while it is blocked.
   if (blocked.reason === "verification_failed")
     return (
       <Alert
         tone="danger"
-        title="Runner download didn’t verify"
-        action={{ label: "Try again", onClick: onRetry, pending: retrying }}
+        title="Couldn’t get a verified download"
         data-testid="runner-downloads-blocked"
       >
         <p>Dispatch serves only verified downloads.</p>
@@ -245,7 +241,10 @@ export function useRunnerInstaller(enabled: boolean) {
     queryKey: runnerInstallerQueryKey,
     queryFn: () => api<RunnerInstaller>("/api/v1/runners/installer"),
     enabled,
-    staleTime: 300_000,
+    // While blocked, look again soon: the fix happens off-screen (a gh
+    // update, a retried download), and the server's check follows it.
+    staleTime: (query) => (query.state.data?.blocked ? 0 : 300_000),
+    refetchInterval: (query) => (query.state.data?.blocked ? 15_000 : false),
     retry: false,
   });
 }
@@ -335,11 +334,7 @@ export function RunnerOnboarding() {
                 Preparing command…
               </p>
             ) : installer.data?.blocked ? (
-              <RunnerDownloadsBlocked
-                blocked={installer.data.blocked}
-                onRetry={() => void installer.refetch()}
-                retrying={installer.isFetching}
-              />
+              <RunnerDownloadsBlocked blocked={installer.data.blocked} />
             ) : installer.data?.command ? (
               <RunnerCommand value={installer.data.command} label="Install" />
             ) : (

@@ -131,6 +131,13 @@ type SystemRouteDeps = {
   /** Update recovery helper protocol; omitted in tests that don't need it. */
 };
 
+/** For the public health route: whether and why, never versions or times. */
+export function publicRunnerDownloads(check: RunnerDownloadCheck) {
+  return check.verifiable
+    ? { verifiable: true as const }
+    : { verifiable: false as const, reason: check.reason };
+}
+
 export async function registerSystemRoutes(
   app: FastifyInstance,
   deps: SystemRouteDeps
@@ -174,10 +181,7 @@ export async function registerSystemRoutes(
       // Not a readiness signal: the helper uses the signed readiness route.
       ...(maintenance !== "normal" ? { maintenance } : {}),
       ...(runnerDownloads && {
-        // Public: whether and why, never the tool versions.
-        runnerDownloads: runnerDownloads.verifiable
-          ? { verifiable: true }
-          : { verifiable: false, reason: runnerDownloads.reason },
+        runnerDownloads: publicRunnerDownloads(runnerDownloads),
       }),
       ...(process.env.DISPATCH_UPDATE_OWNER === "macos-app"
         ? {

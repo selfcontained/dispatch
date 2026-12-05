@@ -403,6 +403,7 @@ export class RunnerUpdateCoordinator {
             | "updateEnabled"
             | "updateUnavailable"
             | "downloadsUnverifiable"
+            | "recheckDownloads"
           >
         | undefined;
       /** This controller's own build, the only one it offers or confirms. */
@@ -733,6 +734,9 @@ export class RunnerUpdateCoordinator {
     if (!service.isRegistered(runnerId))
       throw new RunnerUpdateIneligible("not_found");
     if (!this.started) throw new RunnerUpdateIneligible("not_ready");
+    // An operator's Update looks at a failing gh again, so a fixed one
+    // counts at once rather than at the next timed check.
+    if (action !== "automatic") await artifacts()?.recheckDownloads?.();
     const { arch } = this.eligible(runnerId, action).advert;
     let sha256: string;
     let signedVersion: string;

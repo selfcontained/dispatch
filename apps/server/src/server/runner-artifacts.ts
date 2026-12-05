@@ -682,6 +682,9 @@ export function createRunnerArtifactSource(
     unverifiable,
     blocked,
     downloadsUnverifiable: () => unverifiable() !== undefined,
+    async recheckDownloads() {
+      if (unverifiable()) await verifier.check();
+    },
     /** The standing check, for a release build that serves runners. */
     downloadCheck: () =>
       source === "release" && compiled && tag ? verifier.current() : undefined,

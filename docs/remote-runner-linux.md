@@ -6,7 +6,7 @@ Install Git, GNU grep, procps (ps), findutils, Bash, curl, tar, util-linux (incl
 `useradd`, GNU coreutils, and GitHub CLI 2.57.0 or newer (Ubuntu's own `gh` package
 is older; use [GitHub's apt repository](../README.md#github-cli-on-linux)).
 The controller needs the same GitHub CLI: it verifies each runner download
-before serving it, and Settings → Runners says when its `gh` cannot.
+before serving it, and Add runner (Settings → Runners) says when its `gh` cannot.
 The installer uses the tools already there and installs nothing; it lists
 what it found and names anything missing. The runner uses the workload
 account's own `gh` and `git` from its login shell PATH.

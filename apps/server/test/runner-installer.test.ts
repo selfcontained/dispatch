@@ -79,6 +79,7 @@ cp "$SERVED/$name" "$arg"`,
     // The version check is answered, not logged.
     gh: `#!/bin/sh
 if [ "$*" = "--version" ]; then
+  [ ! -e "$SERVED/noisy-profile" ] || echo "Welcome to the build host"
   [ -e "$SERVED/old-gh" ] && echo "gh version 2.52.0 (2024-06-17)" || echo "gh version 2.60.0 (2024-10-24)"
   exit 0
 fi
@@ -211,6 +212,18 @@ describe.each(["sh", "bash", "dash"])(
         expect.stringMatching(/^gh attestation verify /),
         expect.stringMatching(/^installer install /),
       ]);
+    });
+
+    it("finds the gh version behind a login profile that prints first", async () => {
+      await writeFile(path.join(temp, "served/noisy-profile"), "");
+      for (const env of [{}, { SUDO_USER: "build" }]) {
+        const { code, log } = await pipe(runnerInstallScript(release), [], {
+          shell,
+          env,
+        });
+        expect(code).toBe(0);
+        expect(log.some((line) => line.startsWith("installer"))).toBe(true);
+      }
     });
 
     it("names a gh too old to verify before trying", async () => {

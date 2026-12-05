@@ -95,7 +95,7 @@ fi
 # >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
 dispatch_gh_min_version=2.57.0
 dispatch_gh_version_ok() {
-  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n '1s/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p') || dispatch_gh_found=
+  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n 's/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p) || dispatch_gh_found=
   printf '%s\n' "$dispatch_gh_found"
   [ -n "$dispatch_gh_found" ] || return 1
   printf '%s\n%s\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C

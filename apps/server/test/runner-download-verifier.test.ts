@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runnerInstallScript } from "../src/routes/runner-installer.js";
+import { publicRunnerDownloads } from "../src/routes/system.js";
 import {
   embeddedGhVersionCheck,
   GH_VERSION_CHECK_SH,
@@ -100,6 +101,18 @@ describe("probeGhAttestation", () => {
       });
     }
   );
+
+  it("finds the version line after other output", async () => {
+    await writeFile(
+      path.join(bin, "gh"),
+      '#!/bin/sh\necho "Welcome to the build host"\necho "gh version 2.60.0 (2024-10-24)"\necho "https://github.com/cli/cli/releases/tag/v2.60.0"\n'
+    );
+    await chmod(path.join(bin, "gh"), 0o755);
+    await expect(probeGhAttestation(undefined, at)).resolves.toMatchObject({
+      verifiable: true,
+      ghVersion: "2.60.0",
+    });
+  });
 
   it("treats a gh that reports no version as too old", async () => {
     await fakeGh(null, 1);
@@ -253,5 +266,26 @@ describe("createRunnerDownloadVerifier", () => {
     expect(await verifier.forAttempt()).toEqual(ready);
     expect(await verifier.forAttempt()).toEqual(ready);
     expect(probe).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("public health", () => {
+  it("says only whether and why, never versions or times", () => {
+    expect(
+      publicRunnerDownloads({
+        verifiable: false,
+        reason: "gh_too_old",
+        ghVersion: "2.45.0",
+        minimum: "2.57.0",
+        checkedAt,
+      })
+    ).toStrictEqual({ verifiable: false, reason: "gh_too_old" });
+    expect(
+      publicRunnerDownloads({
+        verifiable: true,
+        ghVersion: "2.60.0",
+        checkedAt,
+      })
+    ).toStrictEqual({ verifiable: true });
   });
 });

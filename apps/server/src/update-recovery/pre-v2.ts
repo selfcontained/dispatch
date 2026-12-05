@@ -633,10 +633,20 @@ owner accepts the result; then remove them.
 ${tx.previous.version} has no runner listener, and the restored database has no record
 of runners paired after the update, so a paired runner keeps retrying its
 connection. Agents that ran on it are lost with the rest of the v2 data; their
-worktrees stay on the runner. On each runner machine, stop it:
+worktrees stay on the runner. Its agent hosts outlive the service
+(\`KillMode=process\`) and nothing can stop them from Dispatch any more, so end
+them with a reboot. On each runner machine:
 
 \`\`\`sh
 sudo systemctl disable --now dispatch-runner.service
+sudo reboot
+\`\`\`
+
+After it is back up, nothing of the runner may be running:
+
+\`\`\`sh
+systemctl is-enabled dispatch-runner.service   # must print: disabled
+systemctl is-active dispatch-runner.service    # must print: inactive
 \`\`\`
 
 To use it again once this install is on v2, run the connect command from

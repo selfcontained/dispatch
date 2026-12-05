@@ -106,6 +106,7 @@ export async function updateWorld(
   const artifacts = {
     updateEnabled: true,
     downloadsUnverifiable: vi.fn(() => false),
+    recheckDownloads: vi.fn(async () => {}),
     getUpdate: vi.fn(async (arch: "x64" | "arm64") => ({
       manifest: {
         version: controllerBuild.version,

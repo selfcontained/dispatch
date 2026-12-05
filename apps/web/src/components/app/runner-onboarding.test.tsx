@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
@@ -72,28 +66,54 @@ it("asks to install a missing GitHub CLI", async () => {
   expect(screen.getByRole("link", { name: "Install GitHub CLI" })).toBeTruthy();
 });
 
-it("says a failed verification without blaming gh, and asks again on Try again", async () => {
+it("says a failed verification without blaming gh", async () => {
   open({
     ...build,
     command: null,
     blocked: { reason: "verification_failed" },
   });
   const blocked = await screen.findByTestId("runner-downloads-blocked");
-  expect(blocked.textContent).toContain("Runner download didn’t verify");
+  expect(blocked.textContent).toContain("Couldn’t get a verified download");
   expect(blocked.textContent).not.toContain("GitHub CLI");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(screen.queryByTestId("runner-install-command")).toBeNull();
-  const asked = vi
-    .mocked(api)
-    .mock.calls.filter(([url]) => url === "/api/v1/runners/installer").length;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() =>
-    expect(
-      vi
-        .mocked(api)
-        .mock.calls.filter(([url]) => url === "/api/v1/runners/installer")
-        .length
-    ).toBe(asked + 1)
-  );
+});
+
+it("looks again while blocked and offers the command once gh is fixed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const answers: RunnerInstaller[] = [
+      {
+        ...build,
+        command: null,
+        blocked: {
+          reason: "gh_too_old",
+          ghVersion: "2.45.0",
+          minimum: "2.57.0",
+        },
+      },
+      { ...build, source: "release", command: "curl -fsSL x | sudo bash" },
+    ];
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/v1/runners/installer"
+        ? answers.length > 1
+          ? answers.shift()
+          : answers[0]
+        : { command: "sudo dispatch-runner connect 'https://x/#sha256=y'" }
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RunnerOnboarding />
+      </QueryClientProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+    await screen.findByTestId("runner-downloads-blocked");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
+    expect(screen.queryByTestId("runner-downloads-blocked")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("shows the install command when downloads can be verified", async () => {

@@ -210,8 +210,9 @@ describe("pre-v2 recovery point", () => {
       'sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)"'
     );
     expect(guide).toContain("press\n**Reload**");
+    // The runner's hosts outlive its unit; the guide ends them.
     expect(guide).toContain(
-      "sudo systemctl disable --now dispatch-runner.service"
+      "sudo systemctl disable --now dispatch-runner.service\nsudo reboot\n"
     );
     expect(await readFile(path.join(kept, "SHA256SUMS"), "utf8")).toContain(
       `${dump.sha256}  point/${dump.slot}`
