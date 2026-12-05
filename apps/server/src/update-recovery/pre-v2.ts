@@ -424,9 +424,10 @@ The update migrated the database, so ${tx.previous.version} cannot run against t
 current database. Restoring puts back the database, the state directory and the
 ${tx.previous.version} executable exactly as they were before the update.
 
-**Everything done after the update is lost**: projects, agents, tasks, chat and
-settings changed since then. Files uploaded after the update can be carried
-across (step 6). Get the owner's explicit approval for that loss first.
+**Everything done after the update is lost**: projects, agents, tasks, chat,
+uploaded files and settings changed since then, and the pairing of any remote
+runner. Files uploaded after the update stay on disk but ${tx.previous.version} cannot show
+them (step 6). Get the owner's explicit approval for that loss first.
 
 Dispatch keeps this folder for 30 days after the update committed, then deletes
 it. Copy it elsewhere first if you need more time.
@@ -451,7 +452,8 @@ Not included: ${linuxNotIncluded(layout.stateRoot).join("; ")}.
 
 ## Procedure
 
-Run every step as the user that runs the Dispatch service. Stop on any error.
+Run steps 1–7 in one shell, as the user that runs the Dispatch service; step 8
+runs on each remote runner. Stop on any error.
 
 \`\`\`sh
 DIR=${dir}
@@ -467,11 +469,27 @@ STAMP=$(date +%Y%m%d%H%M%S)
 \`\`\`sh
 systemctl --user stop "$SERVICE"
 systemctl --user is-active "$SERVICE"   # must print: inactive
-pgrep -u "$(id -u)" -fa "$RUNTIME"       # must print nothing
 \`\`\`
 
-Stop any other client that writes to the database. Agent host processes that
-are still running belong to the v2 install; stop them too.
+Agent hosts outlive the service by design (\`KillMode=process\`), and they belong
+to the v2 install. List every process still running from this install:
+
+\`\`\`sh
+pgrep -u "$(id -u)" -fa -- "$RUNTIME"
+\`\`\`
+
+Each line is an agent host (\`… agent-host --state …\`), the login shell that
+started one (\`… runner-agent-host …\`), or the built-in runner
+(\`… local-runner\`). If it printed anything, stop them and check again:
+
+\`\`\`sh
+pkill -TERM -u "$(id -u)" -f -- "$RUNTIME"
+sleep 10
+pgrep -u "$(id -u)" -fa -- "$RUNTIME"   # must print nothing
+\`\`\`
+
+If a process is still listed, end it with \`pkill -KILL -u "$(id -u)" -f -- "$RUNTIME"\`
+and check again. Stop any other client that writes to the database.
 
 ### 2. Verify this backup
 
@@ -495,7 +513,7 @@ in command arguments, so the password is not visible in the process list:
 export PGHOST=${shell(layout.databaseHost)} PGPORT=${layout.databasePort} PGUSER=${shell(layout.databaseOwner)}
 export PGPASSWORD="$(sed -n 's/^DATABASE_URL=//p' ${shell(layout.envFile)} | sed 's/^"//; s/"$//' |
   python3 -c 'import sys, urllib.parse as u; print(u.unquote(u.urlsplit(sys.stdin.read().strip()).password or ""))')"
-cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"   # note serverMajor and toolMajor
+cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"; echo   # note serverMajor and toolMajor
 pg_restore --version                     # major must equal toolMajor
 psql -d postgres -v ON_ERROR_STOP=1 \\
   -c "ALTER DATABASE \\"${db}\\" RENAME TO \\"${db}_v2_$STAMP\\"" \\
@@ -504,10 +522,23 @@ psql -d postgres -v ON_ERROR_STOP=1 \\
 pg_restore --format=custom --exit-on-error --single-transaction \\
   --dbname=${shell(db)} "$DIR/point/${dumpSlot ?? "<dump slot>"}"
 psql -d ${shell(db)} -c 'select count(*) from pgmigrations'
-unset PGPASSWORD
 \`\`\`
 
 Use the PostgreSQL client tools whose major version matches \`toolMajor\`.
+
+The backup holds the release channel \`v2\`: choosing it is what offered this
+update, and no earlier choice is recorded. Set it back to Stable, or the
+restored install offers ${tx.target.version} again at once. It prints \`UPDATE 1\`
+(\`UPDATE 0\` if the channel was not \`v2\`):
+
+\`\`\`sh
+psql -d ${shell(db)} -v ON_ERROR_STOP=1 \\
+  -c "UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'"
+unset PGPASSWORD
+\`\`\`
+
+If the install followed Preview before, pick it again in Settings → Updates
+after step 7.
 
 ### 4. Put the state directory back
 
@@ -540,38 +571,77 @@ sha256sum "$RUNTIME"                     # must equal ${tx.previous.sha256}
 \`\`\`
 
 A later update that rolled back can have pointed the enrollment at another
-database. Make it name \`${db}\` again:
+database. Check which one it names:
 
 \`\`\`sh
-grep -o '"database":"[^"]*"' "$RECOVERY/installation.json"   # must print "database":"${db}"
-python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["policy"]["database"] = sys.argv[2]; open(p, "w").write(json.dumps(d))' "$RECOVERY/installation.json" ${shell(db)}
+grep -o '"database":"[^"]*"' "$RECOVERY/installation.json"   # expected: "database":"${db}"
 \`\`\`
 
-The second line is only needed when the first printed another name; that other
+**Only if it printed another name**, make it name \`${db}\` again. That other
 database is the v2 one in use before this restore, so keep or drop it
-deliberately. Otherwise leave \`$RECOVERY\` (the helper, journals and
-\`installation.json\`) and the systemd unit as they are.
-
-### 6. Carry uploaded files across (optional)
+deliberately:
 
 \`\`\`sh
-cp -an "$STATE.v2-$STAMP/files/." "$STATE/files/" 2>/dev/null || true
+python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["policy"]["database"] = sys.argv[2]; open(p, "w").write(json.dumps(d, separators=(",", ":")))' "$RECOVERY/installation.json" ${shell(db)}
+grep -o '"database":"[^"]*"' "$RECOVERY/installation.json"   # must print "database":"${db}"
 \`\`\`
 
-\`-n\` never overwrites a restored file.
+Otherwise leave \`$RECOVERY\` (the helper, journals and \`installation.json\`) and
+the systemd unit as they are.
+
+### 6. Files uploaded after the update
+
+The restored database has no record of them, so ${tx.previous.version} neither lists nor
+serves them, even if they are copied into \`$STATE/files\`. They stay in the
+moved-aside v2 tree. List them:
+
+\`\`\`sh
+find "$STATE.v2-$STAMP/files" -type f -newer "$DIR/point/manifest.json"
+\`\`\`
+
+Copy out what the owner wants to keep, and upload again whatever an agent needs.
 
 ### 7. Start and check
 
 \`\`\`sh
 systemctl --user start "$SERVICE"
+systemctl --user is-active "$SERVICE"   # must print: active
 journalctl --user -u "$SERVICE" -n 50 --no-pager
 \`\`\`
 
-Open Dispatch and confirm Settings shows ${tx.previous.version}, then spot-check
-projects, agents and files. Do not apply the ${tx.target.version} update again until
-the reason for going back is fixed. Keep \`$STATE.v2-$STAMP\` and the
-\`${db}_v2_$STAMP\` database until the owner accepts the result; then
-remove them.
+If \`journalctl\` prints \`No journal files were opened due to insufficient
+permissions\` (stock Ubuntu, unless the user is in \`adm\` or \`systemd-journal\`),
+read the same lines as root:
+
+\`\`\`sh
+sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)" -n 50 --no-pager
+\`\`\`
+
+Every open Dispatch tab and installed app window still runs the cached v2 app,
+which calls v2-only APIs that ${tx.previous.version} answers with 404, and can show the
+right version number anyway. In each one, open Settings → Updates and press
+**Reload**, or reload with the cache bypassed (Ctrl+Shift+R, or Cmd+Shift+R on
+a Mac). Then confirm Settings shows ${tx.previous.version}, the channel is Stable and no
+update is offered, and spot-check projects, agents and files.
+
+Do not apply the ${tx.target.version} update again until the reason for going back is
+fixed. Keep \`$STATE.v2-$STAMP\` and the \`${db}_v2_$STAMP\` database until the
+owner accepts the result; then remove them.
+
+### 8. Remote runners
+
+${tx.previous.version} has no runner listener, and the restored database has no record
+of runners paired after the update, so a paired runner keeps retrying its
+connection. Agents that ran on it are lost with the rest of the v2 data; their
+worktrees stay on the runner. On each runner machine, stop it:
+
+\`\`\`sh
+sudo systemctl disable --now dispatch-runner.service
+\`\`\`
+
+To use it again once this install is on v2, run the connect command from
+Settings → Runners on it (this replaces its old credentials), approve it, then
+\`sudo systemctl enable --now dispatch-runner.service\`.
 `;
   await writeAtomic(path.join(directory, "RESTORE.md"), guide);
 }

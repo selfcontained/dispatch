@@ -163,8 +163,56 @@ describe("pre-v2 recovery point", () => {
       /(psql|pg_restore)[^\n]*(DATABASE_URL|ADMIN_URL)/
     );
     // Every shell block parses.
-    for (const [, block] of guide.matchAll(/```sh\n([\s\S]*?)```/g))
-      execFileSync("sh", ["-n"], { input: block });
+    const blocks = [...guide.matchAll(/```sh\n([\s\S]*?)```/g)].map(
+      ([, block]) => block!
+    );
+    for (const block of blocks) execFileSync("sh", ["-n"], { input: block });
+    expect(guide.endsWith("\n")).toBe(true);
+    // The restored install leaves the v2 channel that offered the crossing.
+    expect(blocks.find((b) => b.includes("release_channel"))).toContain(
+      "UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'"
+    );
+    // Output that a block prints must end its line.
+    expect(guide).toMatch(/cat "\$DIR\/point\/\d+"; echo /);
+    // Agent hosts are found and stopped by the runtime they run from.
+    expect(guide).toContain('pkill -TERM -u "$(id -u)" -f -- "$RUNTIME"');
+    // The conditional enrollment rewrite is its own block, never run with
+    // the check, and keeps the file in the format the check reads.
+    const check = blocks.find(
+      (b) =>
+        b.trimEnd().split("\n").length === 1 && b.includes("installation.json")
+    );
+    expect(check).toMatch(/^grep -o/);
+    const rewrite = blocks.find((b) => b.includes('d["policy"]'))!;
+    expect(rewrite).not.toContain("PGPASSWORD");
+    const recoveryDir = await mkdtemp(path.join(os.tmpdir(), "restore-guide-"));
+    try {
+      const installation = path.join(recoveryDir, "installation.json");
+      await writeFile(
+        installation,
+        JSON.stringify({ policy: { database: "dispatch_v2_other" }, x: [1] })
+      );
+      execFileSync("sh", ["-e"], {
+        input: `RECOVERY='${recoveryDir}'\n${rewrite}`,
+      });
+      expect(await readFile(installation, "utf8")).toBe(
+        JSON.stringify({ policy: { database: "dispatch" }, x: [1] })
+      );
+    } finally {
+      await rm(recoveryDir, { recursive: true, force: true });
+    }
+    // Files from after the update are listed, not copied where nothing reads them.
+    expect(guide).not.toContain("cp -an");
+    expect(guide).toContain(
+      'find "$STATE.v2-$STAMP/files" -type f -newer "$DIR/point/manifest.json"'
+    );
+    expect(guide).toContain(
+      'sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)"'
+    );
+    expect(guide).toContain("press\n**Reload**");
+    expect(guide).toContain(
+      "sudo systemctl disable --now dispatch-runner.service"
+    );
     expect(await readFile(path.join(kept, "SHA256SUMS"), "utf8")).toContain(
       `${dump.sha256}  point/${dump.slot}`
     );
