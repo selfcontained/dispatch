@@ -398,6 +398,39 @@ describe("release metadata route handling", () => {
     expect(kept.json()).toEqual({ channel: "preview" });
   });
 
+  it.each([
+    { version: "1.8.2", allowsV2: false },
+    { version: "2.0.0-beta.1", allowsV2: true },
+    { version: "2.0.0-beta.12", allowsV2: true },
+    { version: "2.0.0", allowsV2: false },
+  ])(
+    "gates the v2 channel for build $version",
+    async ({ version, allowsV2 }) => {
+      buildVersion.value = version;
+      const headers = { cookie: sessionCookie };
+      await ctx.app.inject({
+        method: "POST",
+        url: "/api/v1/release/channel",
+        headers,
+        payload: { channel: "preview" },
+      });
+      const saved = await ctx.app.inject({
+        method: "POST",
+        url: "/api/v1/release/channel",
+        headers,
+        payload: { channel: "v2" },
+      });
+      expect(saved.statusCode).toBe(allowsV2 ? 200 : 400);
+      if (!allowsV2) expect(saved.json().error).toContain("v2 beta build");
+      const channel = await ctx.app.inject({
+        method: "GET",
+        url: "/api/v1/release/channel",
+        headers,
+      });
+      expect(channel.json()).toEqual({ channel: allowsV2 ? "v2" : "preview" });
+    }
+  );
+
   it.each(["stable", "preview", "v2"])(
     "rejects beta targets on a plain build regardless of the saved channel (%s)",
     async (channel) => {
