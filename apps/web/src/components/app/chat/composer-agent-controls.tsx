@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Sheet, SheetHeader } from "@/components/ui/sheet";
+import { Hint } from "@/components/ui/tooltip";
 import { useTouchPhone } from "@/hooks/use-coarse-pointer";
 import {
   agentModelLabel,
@@ -398,35 +399,30 @@ export function ComposerModelControl({
         if (!open) controls.reset();
       }}
       trigger={(openSheet, phone, open) => (
-        <Button
-          type="button"
-          variant="ghost"
-          size="pill"
-          disabled={!controls.running}
-          onClick={phone ? openSheet : undefined}
-          // The phone sheet is portalled; an open trigger keeps the collapsed
-          // mobile footer (and so this chip, for focus return) on screen.
-          {...(phone && {
-            "data-state": open ? "open" : "closed",
-            "aria-haspopup": "dialog" as const,
-            "aria-expanded": open,
-          })}
-          aria-label={`Model ${controls.label}, effort ${controls.effortName ?? "not available"}`}
-          aria-description={controls.running ? undefined : NOT_RUNNING}
-          title={
-            !controls.running
-              ? NOT_RUNNING
-              : controls.shortLabel === controls.label
-                ? undefined
-                : controls.label
-          }
-          data-testid="composer-model-chip"
-          className={cn(QUIET, "min-w-0 max-w-full shrink")}
-        >
-          <EngineGlyph type={controls.engine} mono />
-          <span className="min-w-0 truncate">{controls.shortLabel}</span>
-          <EffortMark controls={controls} />
-        </Button>
+        <Hint label={controls.running ? controls.label : NOT_RUNNING}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="pill"
+            disabled={!controls.running}
+            onClick={phone ? openSheet : undefined}
+            // The phone sheet is portalled; an open trigger keeps the collapsed
+            // mobile footer (and so this chip, for focus return) on screen.
+            {...(phone && {
+              "data-state": open ? "open" : "closed",
+              "aria-haspopup": "dialog" as const,
+              "aria-expanded": open,
+            })}
+            aria-label={`Model ${controls.label}, effort ${controls.effortName ?? "not available"}`}
+            aria-description={controls.running ? undefined : NOT_RUNNING}
+            data-testid="composer-model-chip"
+            className={cn(QUIET, "min-w-0 max-w-full shrink")}
+          >
+            <EngineGlyph type={controls.engine} mono />
+            <span className="min-w-0 truncate">{controls.shortLabel}</span>
+            <EffortMark controls={controls} />
+          </Button>
+        </Hint>
       )}
     >
       <ModelAndEffort controls={controls} />

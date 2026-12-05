@@ -205,7 +205,8 @@ it("falls back to Default model before the session reports a model", async () =>
   const chip = await screen.findByTestId("composer-model-chip");
   expect(chip.textContent).toContain("Default model");
   expect((chip as HTMLButtonElement).disabled).toBe(true);
-  expect(chip.getAttribute("title")).toBe(
+  expect(chip.getAttribute("title")).toBeNull();
+  expect(chip.getAttribute("aria-description")).toBe(
     "Start the agent to change its model"
   );
 });
