@@ -1034,7 +1034,7 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
   const { text } = await import("node:stream/consumers");
   const { enrolledCheckouts, enrolledCommand } =
     await import("../src/workload/agents/remote/checkout-operations.js");
-  const { streamCommandOutput } =
+  const { streamCheckoutRead, streamCommandOutput } =
     await import("../src/workload/agents/remote/runner.js");
   const base = await mkdtemp(join(tmpdir(), "enrolled-guard-"));
   const bound = join(base, "binding");
@@ -1057,15 +1057,25 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
     withCommandCheckout: async (_id, selector, _signal, work) =>
       work(selector === "launch" ? bound : moved),
   };
-  const worker = (
-    entry: string,
+  // A worker that exits without a reply must fail with its status and stderr,
+  // as the runner's own worker wrappers do, not as an empty transport reply.
+  const manifestWorker = async (
     args: string[],
     input: unknown,
     signal: AbortSignal
   ) => {
-    const child = spawn("bun", ["-e", entry, ...args], { signal });
+    const child = spawn("bun", ["-e", commandEntry, ...args], { signal });
     child.stdin.end(JSON.stringify(input));
-    return child.stdout;
+    const [stdout, stderr, [status, killed]] = await Promise.all([
+      text(child.stdout),
+      text(child.stderr),
+      once(child, "close"),
+    ]);
+    if (status !== 0)
+      throw new Error(
+        `Checkout command worker failed (status ${status ?? killed}). ${stderr}`
+      );
+    return stdout;
   };
   try {
     await mkdir(moved);
@@ -1078,9 +1088,15 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
         run: async () => {
           throw new Error("Unexpected query");
         },
-        read: (cwd, input, signal) => worker(readEntry, [cwd], input, signal),
+        read: (cwd, input, signal) =>
+          streamCheckoutRead(
+            ["bun", "-e", readEntry, cwd],
+            process.env,
+            JSON.stringify(input),
+            signal
+          ),
         manifest: (cwd, id, input, signal) =>
-          text(worker(commandEntry, [cwd, id], input, signal)),
+          manifestWorker([cwd, id], input, signal),
       },
       new AbortController().signal
     );
