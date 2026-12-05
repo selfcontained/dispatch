@@ -1,0 +1,1 @@
+- Updating from 1.8.x to v2 now asks first, from Settings, the update notification, the Mac app card and the Mac app's own updater. The Mac app never installs v2 automatically. The confirmation lists what changes: it migrates your database, merges projects that share a repository, and rolling back requires the backup, which is kept for 30 days.

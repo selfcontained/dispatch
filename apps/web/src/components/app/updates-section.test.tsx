@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
@@ -250,7 +256,46 @@ describe("installing an available update", () => {
     renderSection();
 
     fireEvent.click(screen.getByTestId("update-button"));
+    expect(screen.queryByTestId("v2-update-confirm")).toBeNull();
     expect(handlers.handleUpdate).toHaveBeenCalledWith("v1.1.0");
+  });
+
+  it("asks before updating from 1.x onto v2, and only then updates", async () => {
+    stubHook({
+      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+    });
+    renderSection();
+
+    fireEvent.click(screen.getByTestId("update-button"));
+    expect(handlers.handleUpdate).not.toHaveBeenCalled();
+    screen.getByRole("alertdialog", { description: /Migrates your database/ });
+    const dialog = screen.getByTestId("v2-update-confirm");
+    expect(dialog.textContent).toContain("Migrates your database");
+    expect(dialog.textContent).toContain(
+      "Rolling back requires the backup, kept 30 days"
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })
+    );
+    expect(handlers.handleUpdate).toHaveBeenCalledWith("v2.0.0-beta.1");
+    await waitFor(() =>
+      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
+    );
+  });
+
+  it("does nothing when the v2 confirmation is cancelled", async () => {
+    stubHook({
+      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+    });
+    renderSection();
+
+    fireEvent.click(screen.getByTestId("update-button"));
+    fireEvent.click(screen.getByTestId("v2-update-cancel-button"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
+    );
+    expect(handlers.handleUpdate).not.toHaveBeenCalled();
   });
 
   it("offers nothing to install when the install is current", () => {

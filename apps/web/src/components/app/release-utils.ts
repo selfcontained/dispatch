@@ -158,8 +158,38 @@ export function progressPercent(
   return Math.min(100, (progress.bytesReceived / progress.totalBytes) * 100);
 }
 
+/** One line where v2 is chosen but not yet confirmed (the channel picker). */
 export const v2UpdateWarning =
-  "Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.";
+  "Migrates your database. Rolling back requires a backup.";
+
+/** The confirmation's facts, one short row each. */
+export const v2UpdateFacts = {
+  database: "Migrates your database",
+  projects: "Merges projects that share a repository",
+  backup: "Rolling back requires the backup, kept 30 days",
+} as const;
+
+function majorVersion(tag: string | null | undefined): number | null {
+  const match = /^v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.exec(
+    tag?.trim() ?? ""
+  );
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Whether installing `targetTag` moves this install from 1.x onto v2 — the
+ * one update that migrates the database and can't be undone without a
+ * backup. A running version we can't read is treated as 1.x: only 1.x
+ * builds carry this code.
+ */
+export function isV2Crossing(
+  currentTag: string | null | undefined,
+  targetTag: string | null | undefined
+): boolean {
+  if (majorVersion(targetTag) !== 2) return false;
+  const current = majorVersion(currentTag);
+  return current === null || current === 1;
+}
 
 // Beta builds always follow v2, regardless of the saved preference.
 export function effectiveReleaseChannel(

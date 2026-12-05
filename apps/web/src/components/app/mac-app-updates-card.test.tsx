@@ -77,6 +77,21 @@ it("installs an available update only after confirmation", async () => {
   await waitFor(() => expect(posted).toEqual(["install"]));
 });
 
+it("names what moving onto v2 changes before installing it", async () => {
+  serve({
+    connected: true,
+    state: { ...IDLE, version: "1.8.2", availableVersion: "2.0.0-beta.1" },
+  });
+  fireEvent.click(await screen.findByTestId("mac-app-install-button"));
+  const dialog = await screen.findByRole("alertdialog", {
+    description: /Merges projects that share a repository/,
+  });
+  expect(dialog.textContent).toContain(
+    "Merges projects that share a repository"
+  );
+  expect(dialog.textContent).toContain("30 days");
+});
+
 it("shows up to date after a check finds nothing", async () => {
   serve({
     connected: true,

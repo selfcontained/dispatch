@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -11,22 +18,29 @@ vi.mock("@/components/ui/toast", () => ({
   toast: { info: vi.fn(), dismiss: vi.fn() },
 }));
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
-const cached = vi.hoisted(() => ({ channel: "stable" }));
+const snapshot = vi.hoisted(() => ({
+  current: {
+    updateAvailable: true,
+    latestTag: "v99.0.0",
+    channel: "stable",
+  } as {
+    updateAvailable: boolean;
+    latestTag: string;
+    currentTag?: string;
+    channel: string;
+  },
+}));
 vi.mock("@/hooks/use-cached-release-info", () => ({
-  useCachedReleaseInfo: () => ({
-    data: {
-      snapshot: {
-        channel: cached.channel,
-        updateAvailable: true,
-        latestTag: "v99.0.0",
-      },
-    },
-  }),
+  useCachedReleaseInfo: () => ({ data: { snapshot: snapshot.current } }),
 }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  cached.channel = "stable";
+  snapshot.current = {
+    updateAvailable: true,
+    latestTag: "v99.0.0",
+    channel: "stable",
+  };
 });
 
 function mount(version?: object) {
@@ -71,8 +85,97 @@ describe("release toast ownership", () => {
   });
 });
 
+async function clickUpdateNow() {
+  await waitFor(() => expect(toast.info).toHaveBeenCalled());
+  const options = vi.mocked(toast.info).mock.calls.at(-1)![1]!;
+  const preventDefault = vi.fn();
+  await act(async () => {
+    await options.action!.onClick({ preventDefault } as never);
+  });
+  return { options, preventDefault };
+}
+
+describe("updating from 1.x onto v2", () => {
+  it("asks first and posts nothing until confirmed", async () => {
+    snapshot.current = {
+      updateAvailable: true,
+      latestTag: "v2.0.0-beta.1",
+      currentTag: "v1.8.4",
+      channel: "stable",
+    };
+    vi.mocked(api).mockResolvedValue({});
+    mount({});
+    const { options, preventDefault } = await clickUpdateNow();
+
+    expect(options.description).toBeUndefined();
+    expect(preventDefault).toHaveBeenCalled();
+    expect(api).not.toHaveBeenCalledWith(
+      "/api/v1/release/update",
+      expect.anything()
+    );
+    screen.getByRole("alertdialog", { description: /kept 30 days/ });
+    expect(screen.getByTestId("v2-update-confirm").textContent).toContain(
+      "Merges projects that share a repository"
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })
+    );
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith("/api/v1/release/update", {
+        method: "POST",
+        body: JSON.stringify({ tag: "v2.0.0-beta.1" }),
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
+    );
+  });
+
+  it("posts nothing when the confirmation is cancelled", async () => {
+    snapshot.current = {
+      updateAvailable: true,
+      latestTag: "v2.0.0-beta.1",
+      currentTag: "v1.8.4",
+      channel: "stable",
+    };
+    vi.mocked(api).mockResolvedValue({});
+    mount({});
+    await clickUpdateNow();
+
+    fireEvent.click(screen.getByTestId("v2-update-cancel-button"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
+    );
+    expect(api).not.toHaveBeenCalledWith(
+      "/api/v1/release/update",
+      expect.anything()
+    );
+  });
+
+  it("updates within 1.x at once, without asking", async () => {
+    snapshot.current = {
+      updateAvailable: true,
+      latestTag: "v1.8.5",
+      currentTag: "v1.8.4",
+      channel: "stable",
+    };
+    vi.mocked(api).mockResolvedValue({});
+    mount({});
+    const { options, preventDefault } = await clickUpdateNow();
+
+    expect(options.description).toBeUndefined();
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("v2-update-confirm")).toBeNull();
+    expect(api).toHaveBeenCalledWith("/api/v1/release/update", {
+      method: "POST",
+      body: JSON.stringify({ tag: "v1.8.5" }),
+    });
+  });
+});
+
 it("accepts the effective v2 background channel on beta builds", async () => {
-  cached.channel = "v2";
+  snapshot.current.channel = "v2";
   mount({ version: "2.0.0-beta.3" });
   await waitFor(() => expect(toast.info).toHaveBeenCalled());
 });

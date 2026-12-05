@@ -17,6 +17,8 @@ import {
   useMacAppUpdateAction,
 } from "@/hooks/use-mac-app-update";
 import { formatRelativeTime } from "@/lib/format";
+import { isV2Crossing } from "./release-utils";
+import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
 const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
   checking: "Checking for updates",
@@ -57,6 +59,7 @@ export function MacAppUpdatesCard(): JSX.Element {
   }
 
   const progress = PROGRESS[state.phase];
+  const crossing = isV2Crossing(state.version, state.availableVersion);
   const idle = state.phase === "idle" || state.phase === "error";
 
   return (
@@ -149,7 +152,13 @@ export function MacAppUpdatesCard(): JSX.Element {
             <span className="font-mono">{state.availableVersion}</span>?
           </>
         }
-        description="The Mac app downloads the update, stops this server, installs it and starts it again. Dispatch is unavailable for about a minute."
+        description={
+          crossing ? (
+            <V2UpdateFacts />
+          ) : (
+            "The Mac app downloads the update, stops this server, installs it and starts it again. Dispatch is unavailable for about a minute."
+          )
+        }
         confirmLabel="Install and restart"
         errorTitle="Couldn’t start the update."
         onConfirm={() => action.mutateAsync("install")}

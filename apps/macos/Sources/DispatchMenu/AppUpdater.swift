@@ -15,6 +15,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private let build: String
     private var recovery: UpdateRecovery?
     private let handoff = UpdateHandoff()
+    private let crossingGate = V2CrossingGate()
+    /// A background check found a v2 update and declined it; ask once when its cycle ends.
+    private var pendingCrossingOffer: String?
     private var nativeStore: NativeRecoveryStore { NativeRecoveryStore(root: root) }
     private var started = false
     private var wakeObservers = [NSObjectProtocol]()
@@ -40,6 +43,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var checking = false
     private var installing = false
     private var remoteInstallRequest = false
+    /// The version the web app's install confirmation named.
+    private var remoteInstallTarget: String?
     private var availableVersion: String?
     private var checkedAt: Date?
     private var remoteError: String?
@@ -327,6 +332,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             updater.checkForUpdateInformation()
         case "install":
             installing = true
+            remoteInstallTarget = availableVersion
             // Sparkle downloads and installs silently only with automatic updates on.
             if !automatic {
                 UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
@@ -711,6 +717,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// and submits its installer job. Information-only checks never stage anything.
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
         guard updateCheck != .updateInformation else { return }
+        try gateV2Crossing(item, updateCheck: updateCheck)
         do { try stageProtection(item) } catch let refusal as RecoveryRefusal {
             remoteError = refusal.message
             if refusal.disablesAutomatic {
@@ -718,6 +725,41 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                 updater.automaticallyDownloadsUpdates = false
             }
             onChange?(); throw refusal
+        }
+    }
+    static let crossingDeclinedDomain = "DispatchV2Crossing"
+    static func isCrossingDecline(_ error: Error?) -> Bool { (error as NSError?)?.domain == crossingDeclinedDomain }
+    /// 1.x onto v2 installs only after an explicit yes: asked now on a manual check,
+    /// asked once per version after a background check, or given in the web app.
+    private func gateV2Crossing(_ item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
+        let target = item.displayVersionString
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let check: V2CrossingGate.Check = installing ? .remoteInstall(requested: remoteInstallTarget)
+            : updateCheck == .updates ? .manual : .background
+        switch crossingGate.decide(current: current, target: target, check: check) {
+        case .proceed:
+            if case .remoteInstall = check, V2Crossing.isCrossing(current: current, target: target) { crossingGate.confirm(target) }
+            return
+        case .ask:
+            if V2CrossingAlert.confirm(target: target) {
+                crossingGate.confirm(target)
+                log("v2 update \(target) confirmed")
+                return
+            }
+        case .decline(let offer):
+            if offer { crossingGate.markOffered(target); pendingCrossingOffer = target }
+        }
+        // Sparkle skips didFindValidUpdate after a veto; show the web card what was found.
+        availableVersion = target; checkedAt = Date(); onChange?()
+        log("v2 update \(target) not confirmed; staying on this version")
+        throw NSError(domain: Self.crossingDeclinedDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "Dispatch \(target) was not installed."])
+    }
+    private func offerCrossing(_ target: String) {
+        Task { @MainActor [weak self] in
+            guard V2CrossingAlert.confirm(target: target), let self else { return }
+            self.crossingGate.confirm(target)
+            self.log("v2 update \(target) confirmed after a background check")
+            self.check()
         }
     }
     /// Synchronous, immediately before Sparkle launches its installer. This hook cannot
@@ -751,7 +793,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         attemptPolicy.end(); remoteInstallRequest = false
         if Self.isSleepVeto(error) { restoreAutomatic(); checkAfterWake(); return }
         let wasRemote = checking || installing
-        checking = false; installing = false
+        checking = false; installing = false; remoteInstallTarget = nil
         // Sparkle has handed off (or given up on) any install by now.
         restoreAutomatic()
         if wasRemote, !needsRecovery, let error = error as NSError?, error.code != Int(SUError.noUpdateError.rawValue) {
@@ -765,6 +807,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         scheduleArtifactMaintenance()
         onChange?()
         checkAfterWake()
+        if let target = pendingCrossingOffer { pendingCrossingOffer = nil; offerCrossing(target) }
     }
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock handler: @escaping () -> Void) -> Bool {
         install(item, handler: handler); return true
