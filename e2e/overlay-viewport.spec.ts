@@ -18,6 +18,20 @@ async function expectInsideViewport(
     .toBe(true);
 }
 
+// Attention toasts reach every open page, so another spec's agent can toast
+// over the phone sidebar's controls. A toast under the resting pointer stays
+// up past the click timeout because hover pauses it. These tests measure
+// picker geometry, not toasts.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = ".dispatch-toaster { display: none !important; }";
+      document.head.append(style);
+    });
+  });
+});
+
 for (const viewport of [
   { width: 390, height: 500 },
   { width: 1440, height: 900 },
