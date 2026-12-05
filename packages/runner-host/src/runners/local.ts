@@ -389,7 +389,7 @@ export function startLocalRunnerProcess(options: {
       await fence.thaw();
       const child =
         supervisor.state.state === "ready" ? supervisor.state.runner : null;
-      if (child) void importBindings(child);
+      if (child) await importBindings(child);
     },
     frozenSessions: fence.frozenSessions,
     async stop(graceMs = 3_000) {

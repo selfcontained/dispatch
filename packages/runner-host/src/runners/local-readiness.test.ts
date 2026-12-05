@@ -5,7 +5,7 @@ import { runnerIdentities } from "./identity.js";
 import { startLocalRunnerProcess } from "./local.js";
 
 afterEach(() => vi.restoreAllMocks());
-it("keeps the endpoint unavailable until the initial binding import completes", async () => {
+it("awaits binding import before initial readiness and before thaw returns", async () => {
   vi.spyOn(runnerIdentities, "builtIn").mockReturnValue({
     id: "local",
     name: "Local",
@@ -24,6 +24,7 @@ it("keeps the endpoint unavailable until the initial binding import completes", 
       return { added: 1, kept: 0, invalid: 0, frozen: false };
     }),
     close: vi.fn(),
+    fence: vi.fn().mockResolvedValue(undefined),
   };
   const state = { state: "ready", runner: child } as unknown as Extract<
     launcher.SupervisorState,
@@ -68,6 +69,32 @@ it("keeps the endpoint unavailable until the initial binding import completes", 
       socket: "/tmp/unused",
       nonce: "fixture",
     });
+    let finishThawImport!: () => void;
+    let notifyThawImport!: () => void;
+    const thawImport = new Promise<void>((resolve) => {
+      finishThawImport = resolve;
+    });
+    const thawImportStarted = new Promise<void>((resolve) => {
+      notifyThawImport = resolve;
+    });
+    child.importBindings.mockImplementationOnce(async () => {
+      notifyThawImport();
+      await thawImport;
+      return { added: 1, kept: 0, invalid: 0, frozen: false };
+    });
+    let thawed = false;
+    const thaw = local!.thaw().then(() => {
+      thawed = true;
+    });
+    try {
+      await thawImportStarted;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(thawed).toBe(false);
+    } finally {
+      finishThawImport();
+      await thaw;
+    }
+    expect(thawed).toBe(true);
   } finally {
     finishImport();
     await local?.stop();

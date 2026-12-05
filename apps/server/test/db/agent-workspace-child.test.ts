@@ -160,9 +160,7 @@ async function launch(id: string, worktreePath = launchWorktree) {
     workspacePath: null,
   });
   await publicRunner.lifecycle.writers.thaw();
-  await vi.waitFor(async () => {
-    await session.call("workspace.describe", { session: sessionFromWire(id) });
-  });
+  await session.call("workspace.describe", { session: sessionFromWire(id) });
   await manager.populateGitContext(id);
 }
 
