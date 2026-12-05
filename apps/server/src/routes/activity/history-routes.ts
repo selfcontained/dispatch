@@ -58,7 +58,8 @@ async function handleHistoryProjects(
          WHERE ${where.join(" AND ")}
        ) project_agents
        GROUP BY project
-       ORDER BY usage_count DESC, latest_created_at DESC, project ASC
+       -- Byte order, not the database's default collation: the same on every install.
+       ORDER BY usage_count DESC, latest_created_at DESC, project COLLATE "C" ASC
        LIMIT $${params.length}`,
     params
   );

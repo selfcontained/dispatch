@@ -25,6 +25,8 @@ import {
   type EnrolledRunnerOptions,
 } from "./inject-runner.js";
 import { launchBlockId } from "../../src/chat/service.js";
+import { stateDir, statePath } from "../../src/state-dir.js";
+import { assertNoInstallPaths } from "../../../../scripts/test-support/isolated-state.js";
 
 import {
   setupTestDb,
@@ -129,6 +131,11 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     for (const [k, v] of Object.entries(extraEnv)) {
       process.env[k] = v;
     }
+    // Every location the app resolves stays out of real installations.
+    assertNoInstallPaths(process.env, {
+      stateDir: stateDir(),
+      filesRoot: process.env.DISPATCH_FILES_ROOT ?? statePath("files"),
+    });
     if (!process.env.DISPATCH_AGENT_STATE_ROOT) {
       agentStateRoot = realpathSync(
         mkdtempSync(path.join(os.tmpdir(), "dispatch-test-agents-"))

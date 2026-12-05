@@ -3,6 +3,7 @@ import type { RunnerSessionConnection } from "./session.js";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { runnerIdentities } from "./identity.js";
+import { openRunnerStartupWindow } from "./startup-window.js";
 import type { Pool } from "pg";
 import {
   startLocalRunnerProcess,
@@ -126,6 +127,8 @@ export function createRunnerLifecycle(options: {
     start(input: { command?: string[]; frozen: boolean; onReady(): void }) {
       const identity = runnerIdentities.builtIn();
       if (process || !identity) return;
+      // Server startup: calls to runners still coming up wait briefly for them.
+      openRunnerStartupWindow();
       process = startLocalRunnerProcess({
         ...options,
         ...input,

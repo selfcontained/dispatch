@@ -1,3 +1,5 @@
+import { isolateTestState } from "../../../scripts/test-support/isolated-state.js";
+isolateTestState();
 /** Unit adapters use an explicit synthetic registration; production has no sentinel fallback. */
 import { runnerIdentities } from "../src/runners/identity.js";
 await runnerIdentities.load({
