@@ -1,4 +1,6 @@
-import { v2UpdateWarning } from "./release-utils";
+import { useState } from "react";
+import { isV2Crossing } from "./release-utils";
+import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
@@ -19,7 +21,7 @@ type UpdatesCheckPanelProps = {
   displayInfo: ReleaseInfo | ReleaseInfoSnapshot | null;
   updateError: string | null;
   onCheckForUpdates: () => void;
-  onUpdate: (tag: string) => void;
+  onUpdate: (tag: string) => void | Promise<void>;
 };
 
 /**
@@ -36,6 +38,11 @@ export function UpdatesCheckPanel({
   onCheckForUpdates,
   onUpdate,
 }: UpdatesCheckPanelProps): JSX.Element {
+  const [confirmTag, setConfirmTag] = useState<string | null>(null);
+  const crossing = isV2Crossing(
+    displayInfo?.currentTag,
+    displayInfo?.latestTag
+  );
   return (
     <SettingsGroup title="Dispatch update">
       <Panel className="flex flex-col gap-4">
@@ -118,9 +125,6 @@ export function UpdatesCheckPanel({
                   </a>
                 )}
 
-                {displayInfo.latestTag.includes("-beta.") && (
-                  <Alert tone="warning" title={v2UpdateWarning} />
-                )}
                 {updateError && (
                   <Alert
                     title="Couldn’t start the update."
@@ -131,7 +135,11 @@ export function UpdatesCheckPanel({
                 <Button
                   variant="primary"
                   className="self-start"
-                  onClick={() => onUpdate(displayInfo.latestTag!)}
+                  onClick={() => {
+                    const tag = displayInfo.latestTag!;
+                    if (crossing) setConfirmTag(tag);
+                    else void onUpdate(tag);
+                  }}
                   data-testid="update-button"
                 >
                   Update to {displayInfo.latestTag}
@@ -141,6 +149,11 @@ export function UpdatesCheckPanel({
           </>
         )}
       </Panel>
+      <V2UpdateConfirmDialog
+        tag={confirmTag}
+        onClose={() => setConfirmTag(null)}
+        onConfirm={onUpdate}
+      />
     </SettingsGroup>
   );
 }

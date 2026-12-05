@@ -146,9 +146,16 @@ final class SettingsWindowTests: XCTestCase {
         func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
         let picker = try XCTUnwrap(descendants(view).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Update channel" })
         XCTAssertEqual(picker.titleOfSelectedItem, "Preview")
+        let v2Note = { descendants(view).compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains(V2Crossing.channelNote) } }
+        XCTAssertFalse(v2Note())
+        picker.selectItem(withTitle: "v2 beta")
+        _ = picker.target?.perform(picker.action, with: picker)
+        XCTAssertEqual(stored, .v2)
+        XCTAssertTrue(v2Note(), "v2 shows its one-line note")
         picker.selectItem(withTitle: "Stable")
         _ = picker.target?.perform(picker.action, with: picker)
         XCTAssertEqual(stored, .stable)
+        XCTAssertFalse(v2Note())
     }
 
     @MainActor func testStatusHeaderApprovalAndSaveFeedbackStayVisibleWhereTheyApply() throws {

@@ -22,7 +22,7 @@ export interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Names the object: "Delete “Docs”?" */
   title: React.ReactNode;
-  /** States the consequence. */
+  /** States the consequence. Block content (e.g. a list) is allowed. */
   description?: React.ReactNode;
   children?: React.ReactNode;
   /** Repeats the verb: "Delete column". */
@@ -169,8 +169,13 @@ function ConfirmContent({
     >
       <DialogHeader className="pr-0 pointer-coarse:pr-0">
         <AlertDialogTitle>{title}</AlertDialogTitle>
-        {description ? (
+        {typeof description === "string" ? (
           <AlertDialogDescription>{description}</AlertDialogDescription>
+        ) : description ? (
+          // Block content (a list) can't sit in a <p>; it stays the description.
+          <AlertDialogDescription asChild>
+            <div>{description}</div>
+          </AlertDialogDescription>
         ) : null}
       </DialogHeader>
       {children ? (
