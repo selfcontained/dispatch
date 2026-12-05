@@ -168,7 +168,7 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
             className="size-3.5 shrink-0 text-muted-foreground"
           />
           <span>
-            To go back, open{" "}
+            To roll back, open{" "}
             <code className="font-mono text-label-sm">RESTORE.md</code> in this
             folder.
           </span>

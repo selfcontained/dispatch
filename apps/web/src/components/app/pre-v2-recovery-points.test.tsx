@@ -65,7 +65,7 @@ it("counts whole days left and stops once the backup is due", () => {
   expect(daysLeft("not a date", NOW)).toBeNull();
 });
 
-it("shows a kept backup as labelled facts, the days left, and how to go back", async () => {
+it("shows a kept backup as labelled facts, the days left, and how to roll back", async () => {
   renderPoints([kept]);
   const point = await screen.findByTestId("pre-v2-recovery-point");
   expect(within(point).getByText("Kept")).toBeTruthy();
@@ -82,7 +82,7 @@ it("shows a kept backup as labelled facts, the days left, and how to go back", a
   expect(within(point).getByText(kept.path!)).toBeTruthy();
   const restore = within(point).getByTestId("pre-v2-restore");
   expect(restore.textContent).toContain(
-    "To go back, open RESTORE.md in this folder."
+    "To roll back, open RESTORE.md in this folder."
   );
   expect(restore.textContent).toContain("Work since the update is lost");
 });
