@@ -26,6 +26,7 @@ import {
   type LauncherBinding,
 } from "@dispatch/runner-client/launcher";
 import { LocalRunnerSession } from "@dispatch/runner-client/session";
+import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 export { operationChannel } from "@dispatch/runner-client/session";
 import { childProcessEnv } from "@dispatch/runner-utils/shared/process/child-environment";
 import { LOCAL_RUNNER_ID } from "./placement.js";
@@ -154,6 +155,8 @@ type FenceChild = Pick<LaunchedRunner, "pid" | "fence"> & {
  */
 export function createLocalRunnerFence(input: {
   runner: Pick<LocalRunnerSession, "call">;
+  /** Owned-child health remains available during frozen probation. */
+  probeHealth?: () => Promise<Res<"runner.health">>;
   /** The child running now, or null while it is down. */
   current: () => FenceChild | null;
   frozen: boolean;
@@ -167,6 +170,7 @@ export function createLocalRunnerFence(input: {
   // The running child that confirmed it is frozen, by `fence` or `ready`.
   let confirmed: FenceChild | null = null;
   const health = () =>
+    input.probeHealth?.() ??
     runner.call(
       "runner.health",
       {},
@@ -252,22 +256,17 @@ export function startLocalRunnerProcess(options: {
         await options.bindings(),
         IMPORT_ANSWER_MS
       );
-      if (answer.error || answer.invalid)
-        log.warn(
-          { pid: child.pid, ...answer },
-          "Local runner did not store every binding"
-        );
-      else if (!answer.frozen)
-        log.info(
-          {
-            pid: child.pid,
-            added: answer.added,
-            kept: answer.kept,
-          },
-          "Local runner bindings imported"
-        );
+      if (answer.error || answer.invalid || answer.frozen)
+        throw new Error("Local runner did not store every binding", {
+          cause: answer,
+        });
+      log.info(
+        { pid: child.pid, added: answer.added, kept: answer.kept },
+        "Local runner bindings imported"
+      );
     } catch (err) {
       log.warn({ pid: child.pid, err }, "Local runner binding import failed");
+      throw err;
     }
   };
   const runnerId = runnerIdToWire(LOCAL_RUNNER_ID());
@@ -284,10 +283,81 @@ export function startLocalRunnerProcess(options: {
       capabilities: {},
     },
   });
+  const currentChild = () =>
+    supervisor.state.state === "ready" ? supervisor.state.runner : null;
+  const probeHealth = async (
+    signal: AbortSignal
+  ): Promise<Res<"runner.health">> => {
+    if (runner.connection.state === "ready")
+      return runner.call("runner.health", {}, { wait: false, signal });
+    const child = currentChild();
+    if (!child)
+      throw new RunnerCallError({
+        code: "unavailable",
+        message: "The local runner is unavailable",
+      });
+    // Probe the owned child without making it available to application callers.
+    const connection = await LocalSocketConnection.connect(
+      child.ready,
+      READ_MS
+    );
+    try {
+      if (currentChild() !== child)
+        throw new RunnerCallError({
+          code: "unavailable",
+          message: "The local runner changed",
+        });
+      return await connection.call(
+        "runner.health",
+        {},
+        { signal, timeoutMs: READ_MS }
+      );
+    } finally {
+      connection.close();
+    }
+  };
+  const exposeReady = async (child: LaunchedRunner) => {
+    if (currentChild() !== child || fence.wanted) return;
+    runner.setEndpoint({
+      socket: child.ready.socket,
+      nonce: child.ready.nonce,
+    });
+    const signal = AbortSignal.timeout(10_000);
+    const [description, health] = await Promise.all([
+      runner.call("runner.describe", {}, { wait: true, signal }),
+      runner.call("runner.health", {}, { wait: true, signal }),
+    ]);
+    if (currentChild() !== child) return;
+    options.onReady?.();
+    log.info(
+      {
+        pid: child.pid,
+        build: description.build,
+        sessions: health.sessions,
+        memoryUsed: health.memoryUsed,
+      },
+      "Local runner answered describe and health"
+    );
+  };
+  const startChild = async (child: LaunchedRunner) => {
+    try {
+      await importBindings(child);
+      await exposeReady(child);
+    } catch (err) {
+      log.warn({ pid: child.pid, err }, "Local runner startup failed");
+      if (currentChild() === child) {
+        runner.setEndpoint(null);
+        void child.close(0);
+      }
+      throw err;
+    }
+  };
+  // A frozen child's existing startup resumes when probation permits writes.
+  let resumeFrozenStartup: (() => Promise<void>) | undefined;
   const fence = createLocalRunnerFence({
     runner,
-    current: () =>
-      supervisor.state.state === "ready" ? supervisor.state.runner : null,
+    probeHealth: () => probeHealth(AbortSignal.timeout(READ_MS)),
+    current: currentChild,
     frozen: options.frozen === true,
     log,
   });
@@ -314,57 +384,19 @@ export function startLocalRunnerProcess(options: {
     },
     frozen: () => fence.wanted,
     health: {
-      probe: (signal) =>
-        runner.call("runner.health", {}, { wait: false, signal }),
+      probe: probeHealth,
     },
     onStderr: (line) => log.info({ localRunner: line }, "Local runner output"),
     onState(state) {
+      if (state.state !== "ready") resumeFrozenStartup = undefined;
       fence.ready(state.state === "ready" ? state.runner : null);
       if (state.state === "ready") {
-        const { pid, ready } = state.runner;
-        log.info({ pid }, "Local runner ready");
-        void (async () => {
-          // Existing checkouts must be imported before callers can use this endpoint.
-          // A frozen child stores nothing; `thaw` sends the import instead.
-          if (!ready.frozen) await importBindings(state.runner);
-          if (
-            supervisor.state.state !== "ready" ||
-            supervisor.state.runner !== state.runner
-          )
-            return;
-          runner.setEndpoint({ socket: ready.socket, nonce: ready.nonce });
-          // A start-up self-check over the same operation socket.
-          const signal = AbortSignal.timeout(10_000);
-          void Promise.all([
-            runner.call("runner.describe", {}, { wait: true, signal }),
-            runner.call("runner.health", {}, { wait: true, signal }),
-          ])
-            .then(([description, health]) => {
-              if (
-                supervisor.state.state !== "ready" ||
-                supervisor.state.runner !== state.runner
-              )
-                return;
-              options.onReady?.();
-              log.info(
-                {
-                  pid,
-                  build: description.build,
-                  sessions: health.sessions,
-                  memoryUsed: health.memoryUsed,
-                },
-                "Local runner answered describe and health"
-              );
-            })
-            .catch((err: unknown) =>
-              log.warn(
-                { pid, err },
-                "Local runner did not answer describe and health"
-              )
-            );
-        })().catch((err: unknown) =>
-          log.warn({ pid, err }, "Local runner startup failed")
-        );
+        const child = state.runner;
+        log.info({ pid: child.pid }, "Local runner started");
+        // A frozen child cannot import until thaw. Health/fencing use the owned
+        // channel; application readiness is published only after the import.
+        if (child.ready.frozen) resumeFrozenStartup = () => startChild(child);
+        else void startChild(child).catch(() => {});
       } else if (state.state === "waiting") {
         runner.setEndpoint(null);
         log.warn(
@@ -387,12 +419,18 @@ export function startLocalRunnerProcess(options: {
     freeze: fence.freeze,
     async thaw() {
       await fence.thaw();
-      const child =
-        supervisor.state.state === "ready" ? supervisor.state.runner : null;
-      if (child) await importBindings(child);
+      const resume = resumeFrozenStartup;
+      if (resume) {
+        resumeFrozenStartup = undefined;
+        await resume();
+      } else {
+        const child = currentChild();
+        if (child) await importBindings(child);
+      }
     },
     frozenSessions: fence.frozenSessions,
     async stop(graceMs = 3_000) {
+      resumeFrozenStartup = undefined;
       runner.close();
       await supervisor.stop(graceMs);
     },
