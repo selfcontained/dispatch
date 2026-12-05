@@ -97,6 +97,19 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         XCTAssertTrue(guide.contains(keptPoint(store, crossing).path))
         XCTAssertTrue(guide.contains(store.root.path + "/files"))
         XCTAssertTrue(guide.contains("APP='\(crossing.appPath)'"))
+        for required in ["DispatchUpdateChannel -string stable", "CFBundleIdentifier",
+                         "local-database.json", "Postgres/bin/psql", "ON_ERROR_STOP=1",
+                         "WHERE key = 'release_channel' AND value = 'v2'", "UPDATE 0",
+                         "Settings → Updates → **Reload**", "Cmd+Shift+R",
+                         "pgrep -fl", "kill -TERM <PID>", "kill -KILL <PID>",
+                         "PG_VERSION\"; echo", "find \"$DATA/files\" -type f -newer",
+                         "has no record of files uploaded", "dispatch-runner.service",
+                         "Settings → Runners", "reason for rolling back"] {
+            XCTAssertTrue(guide.contains(required), "Missing restore instruction: \(required)")
+        }
+        XCTAssertFalse(guide.contains("going back"))
+        XCTAssertFalse(guide.contains("installation.json"))
+        XCTAssertFalse(guide.contains("journalctl"))
     }
     func testCrossingKeptByPruneWhenHandoffCouldNotMoveIt() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }

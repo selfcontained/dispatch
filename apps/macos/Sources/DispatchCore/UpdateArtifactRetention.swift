@@ -143,17 +143,19 @@ extension NativeRecoveryStore {
         # Restore Dispatch \(r.previousVersion) from before the \(r.targetVersion) update
 
         This folder is the verified backup the Dispatch Mac app took immediately before
-        updating from \(r.previousVersion) to \(r.targetVersion) (update transaction
-        `\(r.transactionId)`, created \(date.string(from: r.createdAt)), committed \(date.string(from: r.committedAt))).
+        updating from \(r.previousVersion) to \(r.targetVersion).
+        Transaction: `\(r.transactionId)`.
+        Created: \(date.string(from: r.createdAt)). Committed: \(date.string(from: r.committedAt)).
         The update migrated the database, so \(r.previousVersion) cannot run against the current
         data. Restoring puts back the \(r.previousVersion) app and its data folder, including the
         PostgreSQL cluster, exactly as they were before the update.
 
-        **Everything done after the update is lost**: projects, agents, tasks, chat and
-        settings changed since then. Get the owner's explicit approval for that loss first.
+        **Everything done after the update is lost**: projects, agents, tasks, chat,
+        uploaded files, settings and remote runner pairings changed since then.
+        Get the owner's explicit approval for that loss first.
 
-        Dispatch deletes `point/` on \(date.string(from: r.expiresAt)) (30 days after the
-        update). Copy this folder elsewhere first if you need more time.
+        Dispatch deletes `point/` on \(date.string(from: r.expiresAt)), 30 days after the
+        update. Copy this folder elsewhere first if you need more time.
 
         ## What is here
 
@@ -164,13 +166,13 @@ extension NativeRecoveryStore {
         | `point/manifest.json` | The update journal for this backup |
         | `retention.json` | Versions, dates and original paths |
 
-        Not included: `\(r.stateRoot)/files` (agent media, which updates never change).
-        Carry it across from the current install (step 5). Project repositories and
+        Not included: `\(r.stateRoot)/files`, the agent media directory.
+        Carry it across from the current install in step 5. Project repositories and
         worktrees outside the data folder are not part of the backup.
 
         ## Procedure
 
-        Stop on any error.
+        Run steps 1–6 in one shell. Step 7 runs on each remote runner. Stop on any error.
 
         ```sh
         POINT=\(q(kept.appendingPathComponent("point").path))
@@ -189,12 +191,24 @@ extension NativeRecoveryStore {
         test ! -e "$DATA/postgres/postmaster.pid" && echo database-stopped
         ```
 
+        Agent hosts have separate sessions and can outlive the server. List processes
+        from this app:
+
+        ```sh
+        pgrep -fl "$APP/Contents/Helpers/dispatch"
+        ```
+
+        Each line is an agent host, its launcher shell, or the built-in runner.
+        Stop the listed PIDs with `kill -TERM <PID>`, then repeat the check.
+        If any remain after ten seconds, use `kill -KILL <PID>` and check again.
+        Stop any other client that writes to this database.
+
         ### 2. Verify this backup
 
         ```sh
         codesign --verify --deep --strict "$POINT/previous.app" && echo app-ok
         defaults read "$POINT/previous.app/Contents/Info" CFBundleShortVersionString   # \(r.previousVersion)
-        cat "$POINT/state/postgres/PG_VERSION"       # the cluster's major version
+        cat "$POINT/state/postgres/PG_VERSION"; echo # the cluster's major version
         grep -o '"phase":"[a-zA-Z]*"' "$POINT/manifest.json"   # "phase":"committed"
         ```
 
@@ -216,10 +230,28 @@ extension NativeRecoveryStore {
         chmod 700 "$DATA"
         ```
 
+        Sparkle's channel lives outside the data folder in UserDefaults. Reset it
+        before opening the restored app. The bundle identifier selects this app's domain:
+
+        ```sh
+        BUNDLE_ID=$(defaults read "$APP/Contents/Info" CFBundleIdentifier)
+        defaults write "$BUNDLE_ID" DispatchUpdateChannel -string stable
+        defaults read "$BUNDLE_ID" DispatchUpdateChannel   # must print stable
+        ```
+
         ### 5. Carry agent media across
 
         ```sh
         mv "$DATA.v2-$STAMP/files" "$DATA/files"
+        ```
+
+        The restored database has no record of files uploaded after the update.
+        Carrying media across preserves older attachments but does not make new ones
+        visible. List newer files, copy out what the owner wants to keep, and upload
+        again whatever an agent needs:
+
+        ```sh
+        find "$DATA/files" -type f -newer "$POINT/manifest.json"
         ```
 
         ### 6. Start and check
@@ -228,11 +260,56 @@ extension NativeRecoveryStore {
         open "$APP"
         ```
 
-        Choose **Start Server** if it is not running. Settings → Support must show
-        \(r.previousVersion). Keep **Install Updates Automatically** off until the reason for
-        going back is fixed. Spot-check projects, agents and files. Keep
-        `$DATA.v2-$STAMP` and `$APP.v2-$STAMP` until the owner accepts the result;
-        then remove them.
+        Choose **Start Server** if it is not running. The database can also hold a
+        `release_channel` setting of `v2`. Reset it using the restored app's client
+        and its current managed database credentials:
+
+        ```sh
+        python3 - "$APP" "$DATA" <<'PYTHON'
+        import json, os, subprocess, sys, urllib.parse
+        app, data = sys.argv[1:]
+        with open(data + "/local-database.json") as f:
+            url = urllib.parse.urlsplit(json.load(f)["databaseURL"])
+        env = dict(os.environ, PGHOST=url.hostname, PGPORT=str(url.port),
+                   PGUSER=urllib.parse.unquote(url.username),
+                   PGPASSWORD=urllib.parse.unquote(url.password),
+                   PGDATABASE=urllib.parse.unquote(url.path[1:]), PGCONNECT_TIMEOUT="5")
+        subprocess.run([app + "/Contents/Helpers/Postgres/bin/psql", "-X",
+                        "-v", "ON_ERROR_STOP=1", "-c",
+                        "UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'"],
+                       env=env, check=True)
+        PYTHON
+        ```
+
+        Expect `UPDATE 1`, or `UPDATE 0` if the setting was not `v2`.
+        The Mac app opens your default browser. In every open Dispatch tab and
+        installed web app window, choose Settings → Updates → **Reload**, or reload
+        with the cache bypassed using Cmd+Shift+R. This replaces the cached v2 bundle.
+        Settings → Support must show \(r.previousVersion). Confirm the native app's
+        Settings → Updates channel is Stable. If you previously used Preview, select
+        it again there. Spot-check projects, agents and files.
+
+        Keep **Install Updates Automatically** off until the reason for rolling back
+        is fixed. Keep `$DATA.v2-$STAMP` and `$APP.v2-$STAMP` until the owner accepts
+        the result; then remove them.
+
+        ### 7. Remote runners
+
+        \(r.previousVersion) has no runner listener. Paired runners keep retrying and
+        their agents are lost with the v2 data. Their worktrees stay on the runner.
+        On each Linux runner machine, stop its service:
+
+        ```sh
+        sudo systemctl disable --now dispatch-runner.service
+        ```
+
+        Stop manually launched runners in their terminal instead. Once this install
+        runs v2 again, run the connect command from Settings → Runners on each runner,
+        approve it, then restart its service:
+
+        ```sh
+        sudo systemctl enable --now dispatch-runner.service
+        ```
 
         """
     }
