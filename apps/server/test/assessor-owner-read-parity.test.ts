@@ -36,11 +36,9 @@ beforeAll(async () => {
     agents: fixture.rows,
   });
   for (const row of fixture.rows)
-    await vi.waitFor(() =>
-      child.lifecycle
-        .connection()!
-        .call("workspace.describe", { session: sessionFromWire(row.id) })
-    );
+    await child.lifecycle
+      .connection()!
+      .call("workspace.describe", { session: sessionFromWire(row.id) });
   await fixture.finalizeGone();
 });
 afterAll(async () => {

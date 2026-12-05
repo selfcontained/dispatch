@@ -1,10 +1,6 @@
 import { afterEach } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
-import {
-  RunnerCallError,
-  sessionFromWire,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+import { type Runner } from "@dispatch/runner-protocol/contract";
 import type {
   CheckoutCommandRunners,
   CheckoutSession,
@@ -13,7 +9,9 @@ import { startPublicRunner } from "./public-runner.js";
 const active = new Set<
   Promise<Awaited<ReturnType<typeof startPublicRunner>>>
 >();
+let unbound: { child: () => Runner } | undefined;
 afterEach(async () => {
+  unbound = undefined;
   const pending = [...active];
   active.clear();
   await Promise.all(
@@ -29,6 +27,8 @@ export function testCheckoutRunners(
     | Partial<CheckoutSession>
     | ((id: string) => Partial<CheckoutSession> | undefined)
 ): { child: () => Runner } {
+  // Folder reads have no session binding; share one real runner per test.
+  if (!agent && unbound) return unbound;
   const runners = new Map<
     string,
     Promise<Awaited<ReturnType<typeof startPublicRunner>>>
@@ -57,25 +57,6 @@ export function testCheckoutRunners(
             await stop();
             await rm(home, { recursive: true, force: true });
           };
-          if (row?.id === id && row.cwd) {
-            const deadline = Date.now() + 5000;
-            while (true) {
-              try {
-                await runner.lifecycle
-                  .connection()!
-                  .call("workspace.describe", { session: sessionFromWire(id) });
-                break;
-              } catch (error) {
-                if (
-                  !(error instanceof RunnerCallError) ||
-                  error.code !== "not_found" ||
-                  Date.now() >= deadline
-                )
-                  throw error;
-                await new Promise((resolve) => setTimeout(resolve, 5));
-              }
-            }
-          }
           return runner;
         } catch (error) {
           await runner?.stop();
@@ -105,6 +86,8 @@ export function testCheckoutRunners(
     open: async (op, input, options) =>
       (await get(input)).open(op, input, options),
   };
-  return { child: () => peer } satisfies CheckoutCommandRunners;
+  const result = { child: () => peer } satisfies CheckoutCommandRunners;
+  if (!agent) unbound = result;
+  return result;
 }
 export * from "./checkout-reads.js";

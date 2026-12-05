@@ -1,3 +1,5 @@
+import { setTimeout, clearTimeout } from "node:timers";
+import { preparePublicRunnerEnvironment } from "../fixtures/public-runner-environment.js";
 import { execFileSync } from "node:child_process";
 /** Real runner for app integration tests, through public host composition only. */
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -26,12 +28,12 @@ export async function startPublicRunner(
   // Keep the Unix socket name below macOS's path limit.
   const root = await mkdtemp("/tmp/app-public-runner-");
   const configuration = join(root, "fixture.json");
-  const launchEnv = {
+  const launchEnv = await preparePublicRunnerEnvironment({
     ...options.env,
     ...(options.launchEnvironment && {
       RUNNER_LOCAL_LAUNCH: options.launchEnvironment,
     }),
-  };
+  });
   await writeFile(
     configuration,
     JSON.stringify({
@@ -64,7 +66,7 @@ export async function startPublicRunner(
       stateRoot: options.stateRoot ?? root,
       filesRoot: options.stateRoot ?? root,
       build: options.build ?? fixtureAssets.build,
-      launchEnvironment: options.launchEnvironment,
+      launchEnvironment: launchEnv.RUNNER_LOCAL_LAUNCH,
       log: { info() {}, warn() {} },
       databaseReady: async () => {},
     },

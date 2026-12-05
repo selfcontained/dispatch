@@ -174,11 +174,9 @@ async function insertWorktreeAgent(
     workspacePath: null,
   });
   await publicRunner.lifecycle.writers.thaw();
-  await vi.waitFor(async () => {
-    await publicRunner.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: sessionFromWire(id) });
-  });
+  await publicRunner.lifecycle
+    .connection()!
+    .call("workspace.describe", { session: sessionFromWire(id) });
   await manager.populateGitContext(id);
 }
 

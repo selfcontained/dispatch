@@ -73,11 +73,9 @@ beforeEach(async () => {
       },
     ],
   });
-  await vi.waitFor(() =>
-    publicRunner.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: sessionFromWire("agent-fixture") })
-  );
+  await publicRunner.lifecycle
+    .connection()!
+    .call("workspace.describe", { session: sessionFromWire("agent-fixture") });
 });
 
 afterEach(async () => {
@@ -115,6 +113,10 @@ function fixtureRunner(
     stopped?: boolean;
   } = {}
 ) {
+  let notifyRetirement!: () => void;
+  const retirementStarted = new Promise<void>((resolve) => {
+    notifyRetirement = resolve;
+  });
   const calls: { op: string; input: any }[] = [];
   const call = vi.fn(async (op: string, input: any) => {
     calls.push({ op, input });
@@ -140,6 +142,7 @@ function fixtureRunner(
       };
     }
     if (op === "session.retire") {
+      notifyRetirement();
       if (options.retireHung) return new Promise(() => {});
       if (options.retireError)
         throw new RunnerCallError({
@@ -201,6 +204,7 @@ function fixtureRunner(
     remote,
   } as unknown as ArchiveDeps;
   return {
+    retirementStarted,
     calls,
     call,
     pool,
@@ -328,11 +332,8 @@ describe.each(["local", "runner"] as const)(
         const flight = f.run("force").then((value) => {
           result = value;
         });
-        await vi.waitFor(() =>
-          expect(f.calls.some((call) => call.op === "session.retire")).toBe(
-            true
-          )
-        );
+        // Wait for the real runner I/O before advancing the retirement deadline.
+        await f.retirementStarted;
         await vi.advanceTimersByTimeAsync(60_001);
         expect(result).toBe(true);
         await flight;

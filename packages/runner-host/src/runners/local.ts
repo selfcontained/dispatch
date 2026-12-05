@@ -323,33 +323,48 @@ export function startLocalRunnerProcess(options: {
       if (state.state === "ready") {
         const { pid, ready } = state.runner;
         log.info({ pid }, "Local runner ready");
-        runner.setEndpoint({ socket: ready.socket, nonce: ready.nonce });
-        // A frozen child stores nothing; `thaw` sends the import instead.
-        if (!ready.frozen) void importBindings(state.runner);
-        // A start-up self-check over the same operation socket.
-        const signal = AbortSignal.timeout(10_000);
-        void Promise.all([
-          runner.call("runner.describe", {}, { wait: true, signal }),
-          runner.call("runner.health", {}, { wait: true, signal }),
-        ])
-          .then(([description, health]) => {
-            options.onReady?.();
-            log.info(
-              {
-                pid,
-                build: description.build,
-                sessions: health.sessions,
-                memoryUsed: health.memoryUsed,
-              },
-              "Local runner answered describe and health"
+        void (async () => {
+          // Existing checkouts must be imported before callers can use this endpoint.
+          // A frozen child stores nothing; `thaw` sends the import instead.
+          if (!ready.frozen) await importBindings(state.runner);
+          if (
+            supervisor.state.state !== "ready" ||
+            supervisor.state.runner !== state.runner
+          )
+            return;
+          runner.setEndpoint({ socket: ready.socket, nonce: ready.nonce });
+          // A start-up self-check over the same operation socket.
+          const signal = AbortSignal.timeout(10_000);
+          void Promise.all([
+            runner.call("runner.describe", {}, { wait: true, signal }),
+            runner.call("runner.health", {}, { wait: true, signal }),
+          ])
+            .then(([description, health]) => {
+              if (
+                supervisor.state.state !== "ready" ||
+                supervisor.state.runner !== state.runner
+              )
+                return;
+              options.onReady?.();
+              log.info(
+                {
+                  pid,
+                  build: description.build,
+                  sessions: health.sessions,
+                  memoryUsed: health.memoryUsed,
+                },
+                "Local runner answered describe and health"
+              );
+            })
+            .catch((err: unknown) =>
+              log.warn(
+                { pid, err },
+                "Local runner did not answer describe and health"
+              )
             );
-          })
-          .catch((err: unknown) =>
-            log.warn(
-              { pid, err },
-              "Local runner did not answer describe and health"
-            )
-          );
+        })().catch((err: unknown) =>
+          log.warn({ pid, err }, "Local runner startup failed")
+        );
       } else if (state.state === "waiting") {
         runner.setEndpoint(null);
         log.warn(
@@ -374,7 +389,7 @@ export function startLocalRunnerProcess(options: {
       await fence.thaw();
       const child =
         supervisor.state.state === "ready" ? supervisor.state.runner : null;
-      if (child) void importBindings(child);
+      if (child) await importBindings(child);
     },
     frozenSessions: fence.frozenSessions,
     async stop(graceMs = 3_000) {

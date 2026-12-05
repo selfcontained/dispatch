@@ -1,4 +1,5 @@
 /** Black-box fixture: configure its environment, then use the production public entry. */
+import { preparePublicRunnerEnvironment } from "./public-runner-environment.js";
 import { readFile } from "node:fs/promises";
 import {
   fixtureAssets,
@@ -8,7 +9,18 @@ const [configurationPath, ...argv] = process.argv.slice(2);
 const configuration = JSON.parse(
   await readFile(configurationPath!, "utf8")
 ) as PublicRunnerConfiguration;
-Object.assign(process.env, configuration.env);
+Object.assign(
+  process.env,
+  configuration.env.DISPATCH_TEST_RUNNER_ENVIRONMENT === "1"
+    ? configuration.env
+    : await preparePublicRunnerEnvironment({
+        ...configuration.env,
+        ...(process.env.RUNNER_LOCAL_LAUNCH &&
+          !configuration.env.RUNNER_LOCAL_LAUNCH && {
+            RUNNER_LOCAL_LAUNCH: process.env.RUNNER_LOCAL_LAUNCH,
+          }),
+      })
+);
 if (configuration.cwd) process.chdir(configuration.cwd);
 if (configuration.providerOrigin) {
   const original = globalThis.fetch.bind(globalThis);
