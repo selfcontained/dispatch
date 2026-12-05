@@ -1,3 +1,5 @@
+import { setTimeout, clearTimeout } from "node:timers";
+import { preparePublicRunnerEnvironment } from "../fixtures/public-runner-environment.js";
 import { execFileSync } from "node:child_process";
 /** Real runner for app integration tests, through public host composition only. */
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -26,12 +28,12 @@ export async function startPublicRunner(
   // Keep the Unix socket name below macOS's path limit.
   const root = await mkdtemp("/tmp/app-public-runner-");
   const configuration = join(root, "fixture.json");
-  const launchEnv = {
+  const launchEnv = await preparePublicRunnerEnvironment({
     ...options.env,
     ...(options.launchEnvironment && {
       RUNNER_LOCAL_LAUNCH: options.launchEnvironment,
     }),
-  };
+  });
   await writeFile(
     configuration,
     JSON.stringify({
@@ -45,6 +47,12 @@ export async function startPublicRunner(
     }),
     { mode: 0o600 }
   );
+  let selfChecked = false;
+  let bindingsImported = false;
+  let ready: (() => void) | undefined;
+  const notifyReady = () => {
+    if (selfChecked && bindingsImported) ready?.();
+  };
   const host = createRunnerDirectory({
     privateState: hostPrivateState,
     engines: hostEnginePorts,
@@ -64,8 +72,17 @@ export async function startPublicRunner(
       stateRoot: options.stateRoot ?? root,
       filesRoot: options.stateRoot ?? root,
       build: options.build ?? fixtureAssets.build,
-      launchEnvironment: options.launchEnvironment,
-      log: { info() {}, warn() {} },
+      launchEnvironment: launchEnv.RUNNER_LOCAL_LAUNCH,
+      log: {
+        info(_data, message) {
+          // The public lifecycle imports initial checkouts asynchronously after handshake.
+          if (message === "Local runner bindings imported") {
+            bindingsImported = true;
+            notifyReady();
+          }
+        },
+        warn() {},
+      },
       databaseReady: async () => {},
     },
   });
@@ -77,6 +94,7 @@ export async function startPublicRunner(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
+      ready = resolve;
       timer = setTimeout(
         () => reject(new Error("Public runner fixture did not become ready")),
         15_000
@@ -97,7 +115,10 @@ export async function startPublicRunner(
           "local-runner",
         ],
         frozen: false,
-        onReady: resolve,
+        onReady: () => {
+          selfChecked = true;
+          notifyReady();
+        },
       });
       if (!lifecycle.connection())
         reject(

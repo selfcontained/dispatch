@@ -13,7 +13,9 @@ import { startPublicRunner } from "./public-runner.js";
 const active = new Set<
   Promise<Awaited<ReturnType<typeof startPublicRunner>>>
 >();
+let unbound: { child: () => Runner } | undefined;
 afterEach(async () => {
+  unbound = undefined;
   const pending = [...active];
   active.clear();
   await Promise.all(
@@ -29,6 +31,8 @@ export function testCheckoutRunners(
     | Partial<CheckoutSession>
     | ((id: string) => Partial<CheckoutSession> | undefined)
 ): { child: () => Runner } {
+  // Folder reads have no session binding; share one real runner per test.
+  if (!agent && unbound) return unbound;
   const runners = new Map<
     string,
     Promise<Awaited<ReturnType<typeof startPublicRunner>>>
@@ -105,6 +109,8 @@ export function testCheckoutRunners(
     open: async (op, input, options) =>
       (await get(input)).open(op, input, options),
   };
-  return { child: () => peer } satisfies CheckoutCommandRunners;
+  const result = { child: () => peer } satisfies CheckoutCommandRunners;
+  if (!agent) unbound = result;
+  return result;
 }
 export * from "./checkout-reads.js";
