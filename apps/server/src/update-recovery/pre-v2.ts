@@ -468,7 +468,7 @@ STAMP=$(date +%Y%m%d%H%M%S)
 
 \`\`\`sh
 systemctl --user stop "$SERVICE"
-test "$(systemctl --user is-active "$SERVICE")" = inactive
+case "$(systemctl --user is-active "$SERVICE")" in inactive|failed) ;; *) exit 1 ;; esac
 \`\`\`
 
 Agent hosts outlive the service by design (\`KillMode=process\`), and they belong
@@ -646,7 +646,7 @@ On each runner machine:
 \`\`\`sh
 sudo systemctl disable --now dispatch-runner.service
 test "$(systemctl is-enabled dispatch-runner.service)" = disabled
-test "$(systemctl is-active dispatch-runner.service)" = inactive
+case "$(systemctl is-active dispatch-runner.service)" in inactive|failed) ;; *) exit 1 ;; esac
 RUNNER_HOSTS='[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/'
 sudo pgrep -fa -- "$RUNNER_HOSTS" || test "$?" -eq 1
 if sudo pgrep -f -- "$RUNNER_HOSTS" > /dev/null; then

@@ -77,12 +77,12 @@ export async function stopEngineProbes(): Promise<void> {
   await Promise.allSettled([...pending]);
 }
 
-/** Preserve the signal's exit status after bounded probe cleanup. */
+/** A handled stop exits cleanly after bounded probe cleanup, like the controller. */
 export function installEngineProbeShutdown(close: () => void): () => void {
   const handlers = (
     [
-      ["SIGTERM", 143],
-      ["SIGINT", 130],
+      ["SIGTERM", 0],
+      ["SIGINT", 0],
       ["SIGHUP", 129],
     ] as const
   ).map(

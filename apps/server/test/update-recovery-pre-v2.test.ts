@@ -189,8 +189,10 @@ sleep() { :; }
 `;
     for (const [block, active] of [
       [stop, "inactive"],
+      [stop, "failed"],
       [start, "active"],
       [runner, "inactive"],
+      [runner, "failed"],
     ]) {
       execFileSync("sh", ["-e"], {
         input: mocks + `\nACTIVE=${active}\n` + block,

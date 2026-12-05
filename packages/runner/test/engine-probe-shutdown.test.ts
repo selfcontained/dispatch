@@ -92,3 +92,46 @@ it("kills local and enrolled inventory probes and their descendants before the r
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  ["SIGTERM", 0],
+  ["SIGINT", 0],
+  ["SIGHUP", 129],
+] as const)(
+  "exits with %s status %i after closing transport",
+  async (signal, status) => {
+    const module = fileURLToPath(
+      new URL(
+        "../src/workload/shared/process/engine-probes.ts",
+        import.meta.url
+      )
+    );
+    const child = spawn(
+      process.env.BUN_BINARY ?? "bun",
+      [
+        "-e",
+        `import { installEngineProbeShutdown } from ${JSON.stringify(module)};
+installEngineProbeShutdown(() => console.log('closed'));
+setInterval(() => {}, 1000);
+console.log('ready');`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let output = "";
+    const exited = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+    try {
+      child.stdout.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      await expect.poll(() => output, { timeout: 5000 }).toContain("ready");
+      child.kill(signal);
+      expect(await exited).toBe(status);
+      expect(output).toContain("closed");
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+    }
+  }
+);
