@@ -546,6 +546,7 @@
         "apps/server/src/routes/runner-installer.ts",
         "apps/server/src/server/runner-artifacts.ts",
         "apps/server/src/server/runner-download-verifier.ts",
+        "apps/server/src/server/gh-version-check.ts",
         "apps/server/src/server/update-trust.ts",
         "apps/server/test/runner-update-trust-vectors.test.ts",
         "apps/server/src/server/runner-dev-key.ts",
