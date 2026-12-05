@@ -298,6 +298,30 @@ pkill() { case "$1" in -TERM) ${stubborn ? ":" : "alive=0"};; -KILL) alive=0;; e
     } finally {
       await rm(recoveryDir, { recursive: true, force: true });
     }
+    const mediaBlock = blocks.find((b) =>
+      b.includes('find "$STATE.v2-$STAMP/files"')
+    )!;
+    const mediaRoot = await mkdtemp(path.join(os.tmpdir(), "restore-media-"));
+    try {
+      const env = {
+        ...process.env,
+        STATE: path.join(mediaRoot, "state"),
+        STAMP: "test",
+        DIR: mediaRoot,
+      };
+      expect(() =>
+        execFileSync("sh", ["-ec", mediaBlock], { env })
+      ).not.toThrow();
+      await mkdir(path.join(mediaRoot, "point"));
+      await writeFile(path.join(mediaRoot, "point/manifest.json"), "");
+      await mkdir(env.STATE + ".v2-test/files", { recursive: true });
+      await writeFile(env.STATE + ".v2-test/files/attachment", "media");
+      expect(
+        execFileSync("sh", ["-ec", mediaBlock], { env, encoding: "utf8" })
+      ).toContain("/files/attachment");
+    } finally {
+      await rm(mediaRoot, { recursive: true, force: true });
+    }
     // Files from after the update are listed, not copied where nothing reads them.
     expect(guide).not.toContain("cp -an");
     expect(guide).toContain(

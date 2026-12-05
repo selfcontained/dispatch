@@ -97,7 +97,7 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         XCTAssertTrue(guide.contains(keptPoint(store, crossing).path))
         XCTAssertTrue(guide.contains(store.root.path + "/files"))
         XCTAssertTrue(guide.contains("APP='\(crossing.appPath)'"))
-        for required in ["DispatchUpdateChannel -string stable", "CFBundleIdentifier",
+        for required in ["Settings → About → Updates channel is Stable", "DispatchUpdateChannel -string stable", "CFBundleIdentifier",
                          "local-database.json", "Postgres/bin/psql", "ON_ERROR_STOP=1",
                          "WHERE key = 'release_channel' AND value = 'v2'", "UPDATE 0",
                          "Settings → Updates → **Reload**", "Cmd+Shift+R",
@@ -116,6 +116,28 @@ final class UpdateArtifactRetentionTests: XCTestCase {
             shell.arguments = ["-n", "-c", block]
             try shell.run(); shell.waitUntilExit()
             XCTAssertEqual(shell.terminationStatus, 0)
+        }
+        let mediaBlocks = blocks.filter { $0.contains("mv \"$DATA.v2-$STAMP/files\"") || $0.contains("find \"$DATA/files\"") }
+        XCTAssertEqual(mediaBlocks.count, 2)
+        for hasMedia in [false, true] {
+            let data = base.appendingPathComponent("media-\(hasMedia)")
+            try fm.createDirectory(at: data, withIntermediateDirectories: true)
+            if hasMedia {
+                let files = URL(fileURLWithPath: data.path + ".v2-test/files")
+                try fm.createDirectory(at: files, withIntermediateDirectories: true)
+                try Data("media".utf8).write(to: files.appendingPathComponent("attachment"))
+            }
+            for block in mediaBlocks {
+                let shell = Process()
+                shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+                shell.environment = ProcessInfo.processInfo.environment.merging([
+                    "DATA": data.path, "STAMP": "test", "POINT": keptPoint(store, crossing).path
+                ]) { _, new in new }
+                shell.arguments = ["-ec", block]
+                try shell.run(); shell.waitUntilExit()
+                XCTAssertEqual(shell.terminationStatus, 0, "Media present: \(hasMedia)")
+            }
+            XCTAssertEqual(fm.fileExists(atPath: data.appendingPathComponent("files/attachment").path), hasMedia)
         }
         let absent = blocks.first { $0.contains("Dispatch Worker") }!
         let check = Process()

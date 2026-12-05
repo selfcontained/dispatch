@@ -610,7 +610,9 @@ serves them, even if they are copied into \`$STATE/files\`. They stay in the
 moved-aside v2 tree. List them:
 
 \`\`\`sh
-find "$STATE.v2-$STAMP/files" -type f -newer "$DIR/point/manifest.json"
+if [ -d "$STATE.v2-$STAMP/files" ]; then
+  find "$STATE.v2-$STAMP/files" -type f -newer "$DIR/point/manifest.json"
+fi
 \`\`\`
 
 Copy out what the owner wants to keep, and upload again whatever an agent needs.

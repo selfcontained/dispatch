@@ -249,7 +249,9 @@ extension NativeRecoveryStore {
         ### 5. Carry agent media across
 
         ```sh
-        mv "$DATA.v2-$STAMP/files" "$DATA/files"
+        if [ -d "$DATA.v2-$STAMP/files" ]; then
+          mv "$DATA.v2-$STAMP/files" "$DATA/files"
+        fi
         ```
 
         The restored database has no record of files uploaded after the update.
@@ -258,7 +260,9 @@ extension NativeRecoveryStore {
         again whatever an agent needs:
 
         ```sh
-        find "$DATA/files" -type f -newer "$POINT/manifest.json"
+        if [ -d "$DATA/files" ]; then
+          find "$DATA/files" -type f -newer "$POINT/manifest.json"
+        fi
         ```
 
         ### 6. Start and check
@@ -293,7 +297,7 @@ extension NativeRecoveryStore {
         installed web app window, choose Settings → Updates → **Reload**, or reload
         with the cache bypassed using Cmd+Shift+R. This replaces the cached v2 bundle.
         Settings → Support must show \(r.previousVersion). Confirm the native app's
-        Settings → Updates channel is Stable. If you previously used Preview, select
+        Settings → About → Updates channel is Stable. If you previously used Preview, select
         it again there. Spot-check projects, agents and files.
 
         Keep **Install Updates Automatically** off until the reason for rolling back
