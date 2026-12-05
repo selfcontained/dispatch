@@ -47,12 +47,6 @@ export async function startPublicRunner(
     }),
     { mode: 0o600 }
   );
-  let selfChecked = false;
-  let bindingsImported = false;
-  let ready: (() => void) | undefined;
-  const notifyReady = () => {
-    if (selfChecked && bindingsImported) ready?.();
-  };
   const host = createRunnerDirectory({
     privateState: hostPrivateState,
     engines: hostEnginePorts,
@@ -73,16 +67,7 @@ export async function startPublicRunner(
       filesRoot: options.stateRoot ?? root,
       build: options.build ?? fixtureAssets.build,
       launchEnvironment: launchEnv.RUNNER_LOCAL_LAUNCH,
-      log: {
-        info(_data, message) {
-          // The public lifecycle imports initial checkouts asynchronously after handshake.
-          if (message === "Local runner bindings imported") {
-            bindingsImported = true;
-            notifyReady();
-          }
-        },
-        warn() {},
-      },
+      log: { info() {}, warn() {} },
       databaseReady: async () => {},
     },
   });
@@ -94,7 +79,6 @@ export async function startPublicRunner(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      ready = resolve;
       timer = setTimeout(
         () => reject(new Error("Public runner fixture did not become ready")),
         15_000
@@ -115,10 +99,7 @@ export async function startPublicRunner(
           "local-runner",
         ],
         frozen: false,
-        onReady: () => {
-          selfChecked = true;
-          notifyReady();
-        },
+        onReady: resolve,
       });
       if (!lifecycle.connection())
         reject(
