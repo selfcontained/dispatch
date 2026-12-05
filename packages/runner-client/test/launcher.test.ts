@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { socketRequest } from "../src/transport/local-socket.js";
 import { operations } from "@dispatch/runner-protocol/contract";
 import {
@@ -72,6 +72,62 @@ describe("binding import is launcher-only", () => {
 });
 
 describe("supervisor health", () => {
+  it("counts misses only once the child is exposed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let exposed = false;
+    let probes = 0;
+    const states: string[] = [];
+    let ready!: () => void;
+    const isReady = new Promise<void>((resolve) => (ready = resolve));
+    const supervisor = superviseRunner({
+      command: [
+        process.execPath,
+        "-e",
+        `process.stdin.once('data', data => { const start = JSON.parse(data); console.log(JSON.stringify({type:'ready', protocol:start.protocol, nonce:start.nonce, build:start.build, socket:'/tmp/fake-runner-health', frozen:false})); }); setInterval(() => {}, 1000);`,
+      ],
+      env: {},
+      start: {
+        build: { version: "test" },
+        roots: { state: "/tmp", files: "/tmp" },
+        config: { runnerId: "test", displayName: "test", engines: [] },
+      },
+      health: {
+        intervalMs: 1_000,
+        timeoutMs: 500,
+        misses: 2,
+        exposed: () => exposed,
+        probe: async () => {
+          probes++;
+          await new Promise(() => {});
+        },
+      },
+      backoff: { initialMs: 10_000 },
+      onState: (state) => {
+        states.push(state.state);
+        if (state.state === "ready") ready();
+      },
+    });
+    try {
+      await isReady;
+      // Still importing: never probed, never restarted however long it takes.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probes).toBe(0);
+      expect(states).toEqual(["starting", "ready"]);
+
+      // Exposed, then stops answering: restarted as before.
+      exposed = true;
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(probes).toBe(1);
+      expect(states).toEqual(["starting", "ready"]);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(probes).toBe(2);
+      await vi.waitFor(() => expect(states).toContain("waiting"));
+    } finally {
+      await supervisor.stop(0);
+      vi.useRealTimers();
+    }
+  });
+
   it("restarts an unresponsive child with increasing backoff and stops probing on shutdown", async () => {
     const waits: number[] = [];
     let probes = 0;

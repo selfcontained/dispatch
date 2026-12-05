@@ -333,6 +333,12 @@ export type SupervisorOptions = LaunchSpec & {
   frozen?: () => boolean;
   health?: {
     probe(signal: AbortSignal): Promise<unknown>;
+    /**
+     * Whether callers can reach `runner` yet. Until then it is not probed and
+     * no miss counts, so a runner still finishing its start is never
+     * restarted as hung. Absent means from ready.
+     */
+    exposed?(runner: LaunchedRunner): boolean;
     intervalMs?: number;
     timeoutMs?: number;
     misses?: number;
@@ -406,6 +412,13 @@ export function superviseRunner(options: SupervisorOptions): RunnerSupervisor {
             state.runner !== runner
           )
             return;
+          if (health.exposed && !health.exposed(runner)) {
+            healthTimer = setTimeout(
+              () => void probe(),
+              health.intervalMs ?? 30_000
+            );
+            return;
+          }
           controller = new AbortController();
           const signal = controller.signal;
           let deadline: ReturnType<typeof setTimeout> | undefined;

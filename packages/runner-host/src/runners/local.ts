@@ -247,10 +247,24 @@ export function startLocalRunnerProcess(options: {
   const { log } = options;
   const importBindings = async (child: LaunchedRunner) => {
     if (!options.bindings) return;
+    // The database read and the child's answer share one deadline, so a
+    // stuck read cannot hold the endpoint back forever.
+    const deadline = Date.now() + IMPORT_ANSWER_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const bindings = await Promise.race([
+        options.bindings(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(new Error("Reading the local runner bindings timed out")),
+            IMPORT_ANSWER_MS
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       const answer = await child.importBindings(
-        await options.bindings(),
-        IMPORT_ANSWER_MS
+        bindings,
+        Math.max(1, deadline - Date.now())
       );
       if (answer.error || answer.invalid)
         log.warn(
@@ -270,6 +284,8 @@ export function startLocalRunnerProcess(options: {
       log.warn({ pid: child.pid, err }, "Local runner binding import failed");
     }
   };
+  // The child callers can reach now; the health watchdog counts from here.
+  let exposed: LaunchedRunner | null = null;
   const runnerId = runnerIdToWire(LOCAL_RUNNER_ID());
   const runner = new LocalRunnerSession({
     description: {
@@ -316,6 +332,8 @@ export function startLocalRunnerProcess(options: {
     health: {
       probe: (signal) =>
         runner.call("runner.health", {}, { wait: false, signal }),
+      // A child still importing bindings has no endpoint yet; it is not hung.
+      exposed: (child) => exposed === child,
     },
     onStderr: (line) => log.info({ localRunner: line }, "Local runner output"),
     onState(state) {
@@ -333,6 +351,7 @@ export function startLocalRunnerProcess(options: {
           )
             return;
           runner.setEndpoint({ socket: ready.socket, nonce: ready.nonce });
+          exposed = state.runner;
           // A start-up self-check over the same operation socket.
           const signal = AbortSignal.timeout(10_000);
           void Promise.all([
@@ -366,6 +385,7 @@ export function startLocalRunnerProcess(options: {
           log.warn({ pid, err }, "Local runner startup failed")
         );
       } else if (state.state === "waiting") {
+        exposed = null;
         runner.setEndpoint(null);
         log.warn(
           {

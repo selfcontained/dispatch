@@ -60,8 +60,7 @@ it("awaits binding import before initial readiness and before thaw returns", asy
   });
   try {
     options.onState?.(state);
-    await Promise.resolve();
-    expect(child.importBindings).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(child.importBindings).toHaveBeenCalledOnce());
     expect(endpoint).not.toHaveBeenCalled();
     finishImport();
     await ready;
@@ -98,5 +97,119 @@ it("awaits binding import before initial readiness and before thaw returns", asy
   } finally {
     finishImport();
     await local?.stop();
+  }
+});
+
+/** A ready, thawed child and the supervisor options the local runner passed. */
+function startWithChild(bindings: () => Promise<never[]>) {
+  vi.spyOn(runnerIdentities, "builtIn").mockReturnValue({
+    id: "local",
+    name: "Local",
+    builtIn: true,
+    revoked: false,
+  });
+  const child = {
+    pid: 123,
+    ready: { socket: "/tmp/unused", nonce: "fixture", frozen: false },
+    importBindings: vi.fn(async () => ({
+      added: 0,
+      kept: 0,
+      invalid: 0,
+      frozen: false,
+    })),
+    close: vi.fn(),
+    fence: vi.fn().mockResolvedValue(undefined),
+  };
+  const state = { state: "ready", runner: child } as unknown as Extract<
+    launcher.SupervisorState,
+    { state: "ready" }
+  >;
+  let options!: Parameters<typeof launcher.superviseRunner>[0];
+  vi.spyOn(launcher, "superviseRunner").mockImplementation((input) => {
+    options = input;
+    return { state, stop: vi.fn() } as unknown as ReturnType<
+      typeof launcher.superviseRunner
+    >;
+  });
+  const endpoint = vi
+    .spyOn(LocalRunnerSession.prototype, "setEndpoint")
+    .mockImplementation(() => {});
+  vi.spyOn(LocalRunnerSession.prototype, "call").mockResolvedValue({
+    build: { version: "test" },
+    sessions: 0,
+    memoryUsed: 0,
+  } as never);
+  const warn = vi.fn();
+  const local = startLocalRunnerProcess({
+    stateRoot: "/tmp/unused",
+    filesRoot: "/tmp/unused",
+    build: { version: "test", revision: null },
+    bindings,
+    log: { info() {}, warn },
+  });
+  options.onState?.(state);
+  return { child, endpoint, warn, local, options, state };
+}
+
+it("gives up on a stuck bindings read at the import deadline, then exposes the child", async () => {
+  vi.useFakeTimers();
+  try {
+    const { child, endpoint, warn, local } = startWithChild(
+      () => new Promise<never[]>(() => {})
+    );
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(endpoint).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(child.importBindings).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ pid: 123 }),
+      "Local runner binding import failed"
+    );
+    expect(endpoint).toHaveBeenCalledWith({
+      socket: "/tmp/unused",
+      nonce: "fixture",
+    });
+    await local?.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("leaves the import only what is left of the shared deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const { child, local } = startWithChild(
+      () => new Promise<never[]>((resolve) => setTimeout(resolve, 40_000, []))
+    );
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(child.importBindings).toHaveBeenCalledWith([], 20_000);
+    await local?.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("tells the watchdog a child counts only once it is exposed", async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: never[]) => void;
+    const { endpoint, options, child, local } = startWithChild(
+      () => new Promise<never[]>((resolve) => (finish = resolve))
+    );
+    const exposed = options.health!.exposed!;
+    expect(exposed(child as never)).toBe(false);
+    finish([]);
+    await vi.waitFor(() => expect(endpoint).toHaveBeenCalled());
+    expect(exposed(child as never)).toBe(true);
+    // A new child after a restart starts unexposed again.
+    options.onState?.({
+      state: "waiting",
+      error: new Error("exited"),
+      retryInMs: 1,
+    });
+    expect(exposed(child as never)).toBe(false);
+    await local?.stop();
+  } finally {
+    vi.useRealTimers();
   }
 });
