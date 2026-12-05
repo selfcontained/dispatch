@@ -17,6 +17,12 @@ afterEach(cleanup);
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
+// Radix positions the tooltip with a ResizeObserver, which jsdom lacks.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 it("edits engine-reported effort independently of model and follows updated capabilities", async () => {
   const options = [
     {
@@ -207,6 +213,11 @@ it("falls back to Default model before the session reports a model", async () =>
   expect((chip as HTMLButtonElement).disabled).toBe(true);
   expect(chip.getAttribute("title")).toBeNull();
   expect(chip.getAttribute("aria-description")).toBe(
+    "Start the agent to change its model"
+  );
+  // The same hint shows on hover.
+  fireEvent.pointerMove(chip, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
     "Start the agent to change its model"
   );
 });
