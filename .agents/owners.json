@@ -56,6 +56,30 @@
     {
       "paths": [
         "apps/server/src/agents/**",
+        "apps/server/test/app-runner-import-boundary.test.ts",
+        "apps/server/test/db/runner-*.test.ts",
+        "apps/server/test/fixtures/host-launch-contract-*.json",
+        "apps/server/test/fixtures/manager-checkout-observations.*",
+        "apps/server/test/fixtures/project-root-public-entry.ts",
+        "apps/server/test/fixtures/provider-compaction-*.json",
+        "apps/server/test/fixtures/public-*.ts",
+        "apps/server/test/fixtures/runner-installer-*.ts",
+        "apps/server/test/git-roots-routing.test.ts",
+        "apps/server/test/helpers/acp-runtime.ts",
+        "apps/server/test/helpers/agent-manager.ts",
+        "apps/server/test/helpers/archive*.ts",
+        "apps/server/test/helpers/checkout-*.ts",
+        "apps/server/test/helpers/engine-*.ts",
+        "apps/server/test/helpers/manager-*.ts",
+        "apps/server/test/helpers/public-*.ts",
+        "apps/server/test/helpers/runner-host-*.ts",
+        "apps/server/test/helpers/scripted-session-runner.ts",
+        "apps/server/test/host-client-construction.test.ts",
+        "apps/server/test/launch-path-placement.test.ts",
+        "apps/server/test/provider-plans-runner-settle.test.ts",
+        "apps/server/test/setup-runner-*.ts",
+        "docs/design/acp-runtime.md",
+        "packages/shared/src/runner-view.ts",
         "apps/server/src/shared/icon-scan.ts",
         "apps/server/src/shared/directory-icon-cache.ts",
         "apps/server/test/checkout-icon.test.ts",
@@ -768,7 +792,12 @@
       "personas": ["auth-trust-owner"]
     },
     {
-      "paths": ["AGENTS.md", "CLAUDE.md", ".dispatch/tools.json"],
+      "paths": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".dispatch/tools.json",
+        "apps/server/test/manifest-limit.test.ts"
+      ],
       "personas": ["mcp-contract-owner"]
     },
     {
@@ -824,7 +853,12 @@
         "apps/server/vitest.unit.config.ts",
         "apps/server/tsconfig.test-support.json",
         "apps/web/vitest.config.ts",
-        "docs/testing-strategy.md"
+        "docs/testing-strategy.md",
+        ".npmrc",
+        "apps/server/test/db/setup.ts",
+        "apps/server/test/setup-isolated-state.ts",
+        "apps/server/test/test-isolated-state.test.ts",
+        "scripts/test-support/**"
       ],
       "personas": ["code-review"]
     },

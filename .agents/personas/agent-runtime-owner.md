@@ -30,6 +30,8 @@ Read `apps/server/src/agents/manager.ts`, `agents/acp/`, `shared/git/`, and the 
 
 - Background visibility is a current-session host-memory snapshot, never a database or journal/history projection. Negotiate only the pinned asyncTasks extension and retain ordinary SDK validation. Gate reports and snapshot replies to the owning connection/session; old hosts without the snapshot RPC must remain unsupported. Show only reported commands/monitors, remove terminal work, and bound transient bookkeeping without inferring running for lost identities. Idle or absent output never proves termination. Never read outputFilePath metadata or add process controls as a fallback.
 
+- The server may reach runner behavior only through `@dispatch/runner-host` public exports. Reject deep imports into runner package `src` trees, including test helpers and fixtures. Built-in and remote runners must use the same public contract and execution paths; moved tests retain the assertions of the subsystem they exercise.
+
 ## Findings
 
 Report only concrete defects introduced or worsened by the reviewed changes. Each finding must identify a realistic failure scenario, its impact, a changed location or contract responsible, and the smallest useful fix. Surrounding code is context, not an invitation to audit pre-existing debt. Submit a clean approval when there are no actionable findings.
