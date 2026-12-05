@@ -348,6 +348,8 @@ shared by all browsers connected to this instance.
 
 ## System
 
+The `/health` field `runnerDownloads.verifiable` reports the controller's GitHub CLI capability. It does not report artifact verification results. `GET /api/v1/runners/installer` reports held bootstrap or architecture verification failures as `blocked.reason: "verification_failed"` and returns no command. This read uses stored state and never probes GitHub CLI or artifacts.
+
 | Method | Path                         | Description                                                                     |
 | ------ | ---------------------------- | ------------------------------------------------------------------------------- |
 | GET    | `/health`                    | Database connectivity check                                                     |

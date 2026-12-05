@@ -492,7 +492,7 @@ describe("runner artifact routes", () => {
     await expect(lstat(archive)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("keeps an architecture-specific failure from disabling the shared installer and retries after 60 seconds", async () => {
+  it("blocks the shared installer during an architecture failure and clears after a successful retry", async () => {
     let now = 0;
     await buildFixture();
     await seedRelease();
@@ -535,14 +535,27 @@ describe("runner artifact routes", () => {
     expect((await app.inject(descriptor)).statusCode).toBe(503);
     await expect(lstat(malformed)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await lstat(outside)).isFile()).toBe(true);
+    const calls = vi.mocked(commands.runCommand).mock.calls.length;
+    const before = download.mock.calls.length;
     expect(
-      (await app.inject("/api/v1/runners/installer")).json().command
-    ).toBeTruthy();
+      (await app.inject("/api/v1/runners/installer")).json()
+    ).toMatchObject({
+      command: null,
+      blocked: { reason: "verification_failed" },
+    });
+    expect(download.mock.calls).toHaveLength(before);
+    expect(vi.mocked(commands.runCommand).mock.calls).toHaveLength(calls);
+    expect(artifacts.downloadCheck()).toMatchObject({ verifiable: true });
     now = 59_999;
+    expect(artifacts.blocked()).toEqual({ reason: "verification_failed" });
     expect((await app.inject(descriptor)).statusCode).toBe(503);
     expect(download).not.toHaveBeenCalled();
     now = 60_000;
     expect((await app.inject(descriptor)).statusCode).toBe(200);
+    expect(artifacts.blocked()).toBeUndefined();
+    expect(
+      (await app.inject("/api/v1/runners/installer")).json().command
+    ).toBeTruthy();
     expect(download).toHaveBeenCalledOnce();
     expect(download).toHaveBeenCalledWith(
       expect.objectContaining({ destination: malformed })

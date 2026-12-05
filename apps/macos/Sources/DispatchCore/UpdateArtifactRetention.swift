@@ -187,15 +187,20 @@ extension NativeRecoveryStore {
         Automatically**, then choose **Quit Dispatch**. Then:
 
         ```sh
-        pgrep -fl "Dispatch Worker"                  # must print nothing
-        test ! -e "$DATA/postgres/postmaster.pid" && echo database-stopped
+        if pgrep -fl "Dispatch Worker"; then
+          false
+        else
+          test "$?" -eq 1
+        fi
+        test ! -e "$DATA/postgres/postmaster.pid"
+        echo database-stopped
         ```
 
         Agent hosts have separate sessions and can outlive the server. List processes
         from this app:
 
         ```sh
-        pgrep -fl "$APP/Contents/Helpers/dispatch"
+        pgrep -fl "$APP/Contents/Helpers/dispatch" || test "$?" -eq 1
         ```
 
         Each line is an agent host, its launcher shell, or the built-in runner.
@@ -206,9 +211,11 @@ extension NativeRecoveryStore {
         ### 2. Verify this backup
 
         ```sh
-        codesign --verify --deep --strict "$POINT/previous.app" && echo app-ok
+        codesign --verify --deep --strict "$POINT/previous.app"
+        echo app-ok
         defaults read "$POINT/previous.app/Contents/Info" CFBundleShortVersionString   # \(r.previousVersion)
-        cat "$POINT/state/postgres/PG_VERSION"; echo # the cluster's major version
+        cat "$POINT/state/postgres/PG_VERSION"
+        echo # the cluster's major version
         grep -o '"phase":"[a-zA-Z]*"' "$POINT/manifest.json"   # "phase":"committed"
         ```
 
@@ -297,12 +304,34 @@ extension NativeRecoveryStore {
 
         \(r.previousVersion) has no runner listener. Paired runners keep retrying and
         their agents are lost with the v2 data. Their worktrees stay on the runner.
-        On each Linux runner machine, stop its service:
+        On each Linux runner machine, stop its service and remaining agent hosts:
 
         ```sh
         sudo systemctl disable --now dispatch-runner.service
+        test "$(systemctl is-enabled dispatch-runner.service)" = disabled
+        test "$(systemctl is-active dispatch-runner.service)" = inactive
+        RUNNER_HOSTS='[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/'
+        sudo pgrep -fa -- "$RUNNER_HOSTS" || test "$?" -eq 1
+        if sudo pgrep -f -- "$RUNNER_HOSTS" > /dev/null; then
+          sudo pkill -TERM -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+          sleep 10
+          if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+            sudo pkill -KILL -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+            sleep 2
+          else
+            test "$?" -eq 1
+          fi
+        else
+          test "$?" -eq 1
+        fi
+        if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+          false
+        else
+          test "$?" -eq 1
+        fi
         ```
 
+        Reboot only if the hosts cannot be stopped.
         Stop manually launched runners in their terminal instead. Once this install
         runs v2 again, run the connect command from Settings → Runners on each runner,
         approve it, then restart its service:

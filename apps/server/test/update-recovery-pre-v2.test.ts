@@ -168,12 +168,107 @@ describe("pre-v2 recovery point", () => {
     );
     for (const block of blocks) execFileSync("sh", ["-n"], { input: block });
     expect(guide.endsWith("\n")).toBe(true);
+    // Expected absence/inactivity succeeds under errexit; actual faults stop.
+    const stop = blocks.find((b) => b.includes("--user stop"))!;
+    const start = blocks.find((b) => b.includes("--user start"))!;
+    const runner = blocks.find((b) => b.includes("RUNNER_HOSTS="))!;
+    const mocks = `
+SERVICE=dispatch
+RUNTIME=/test/dispatch
+systemctl() {
+  case "$*" in
+    *is-enabled*) echo "\${ENABLED:-disabled}"; return 1 ;;
+    *is-active*) echo "$ACTIVE"; test "$ACTIVE" = active; return ;;
+  esac
+}
+sudo() { "$@"; }
+journalctl() { case "$*" in --user*) return 1;; esac; }
+pgrep() { return 1; }
+pkill() { return 1; }
+sleep() { :; }
+`;
+    for (const [block, active] of [
+      [stop, "inactive"],
+      [start, "active"],
+      [runner, "inactive"],
+    ]) {
+      execFileSync("sh", ["-e"], {
+        input: mocks + `\nACTIVE=${active}\n` + block,
+      });
+    }
+    for (const [block, active] of [
+      [stop, "active"],
+      [start, "inactive"],
+      [runner, "active"],
+    ]) {
+      expect(() =>
+        execFileSync("sh", ["-e"], {
+          input: mocks + `\nACTIVE=${active}\n` + block,
+        })
+      ).toThrow();
+    }
+    // TERM, wait, recheck, KILL fallback, final absence. No real process is touched.
+    for (const stubborn of [false, true]) {
+      const script =
+        mocks +
+        `
+ACTIVE=inactive
+alive=1
+pgrep() { test "$alive" = 1; }
+pkill() { case "$1" in -TERM) ${stubborn ? ":" : "alive=0"};; -KILL) alive=0;; esac; }
+` +
+        runner;
+      execFileSync("sh", ["-e"], { input: script });
+    }
+    expect(runner).toContain(
+      "[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/"
+    );
+    expect(runner).not.toContain("reboot");
+    const installer = await readFile(
+      path.resolve("../../bin/install-dispatch-runner.sh"),
+      "utf8"
+    );
+    expect(installer).toContain("runtime=/opt/dispatch-runner");
+    expect(installer).toContain("state=/var/lib/dispatch-runner");
+    expect(installer).toContain('"state": "$state/runner"');
+
+    for (const exit of [0, 2]) {
+      expect(() =>
+        execFileSync("sh", ["-e"], {
+          input:
+            mocks + `\nACTIVE=inactive\npgrep() { return ${exit}; }\n` + runner,
+        })
+      ).toThrow();
+    }
+
+    // Keep all three remote-runner command copies identical.
+    const swift = await readFile(
+      path.resolve(
+        "../macos/Sources/DispatchCore/UpdateArtifactRetention.swift"
+      ),
+      "utf8"
+    );
+    const macRunner = swift
+      .slice(
+        swift.indexOf("        sudo systemctl disable --now"),
+        swift.indexOf("        Reboot only")
+      )
+      .replace(/^        /gm, "")
+      .replace(/```\s*$/, "")
+      .trim();
+    expect(macRunner).toBe(runner.trim());
+    const runbook = await readFile(
+      path.resolve("../../docs/10-operations-runbook.md"),
+      "utf8"
+    );
+    expect(runbook.replace(/^   /gm, "")).toContain(runner.trim());
+
     // The restored install leaves the v2 channel that offered the crossing.
     expect(blocks.find((b) => b.includes("release_channel"))).toContain(
       "UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'"
     );
     // Output that a block prints must end its line.
-    expect(guide).toMatch(/cat "\$DIR\/point\/\d+"; echo /);
+    expect(guide).toMatch(/cat "\$DIR\/point\/\d+"\necho /);
     // Agent hosts are found and stopped by the runtime they run from.
     expect(guide).toContain('pkill -TERM -u "$(id -u)" -f -- "$RUNTIME"');
     // The conditional enrollment rewrite is its own block, never run with
@@ -212,7 +307,7 @@ describe("pre-v2 recovery point", () => {
     expect(guide).toContain("press\n**Reload**");
     // The runner's hosts outlive its unit; the guide ends them.
     expect(guide).toContain(
-      "sudo systemctl disable --now dispatch-runner.service\nsudo reboot\n"
+      "sudo systemctl disable --now dispatch-runner.service\n"
     );
     expect(await readFile(path.join(kept, "SHA256SUMS"), "utf8")).toContain(
       `${dump.sha256}  point/${dump.slot}`

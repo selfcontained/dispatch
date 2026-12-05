@@ -393,22 +393,23 @@ export function createRunnerArtifactSource(
 
   /**
    * What stops the install command now: this machine's gh, from the stored
-   * check, or a bootstrap that recently failed verification.
+   * check, or any payload that recently failed verification.
    */
   function blocked(): RunnerDownloadProblem | undefined {
     const gh = unverifiable();
     if (gh) return gh;
-    const failure = states.get(undefined)?.failure;
-    if (
-      stillFailed(failure) &&
-      failure!.error instanceof RunnerDownloadsUnverifiable
-    )
-      return failure!.error.problem;
+    for (const [arch, state] of states) {
+      const failure = state.failure;
+      if (
+        stillFailed(failure, arch) &&
+        failure!.error instanceof RunnerDownloadsUnverifiable
+      )
+        return failure!.error.problem;
+    }
   }
 
-  // Only the bootstrap gates the install command: /install cannot know the
-  // host's architecture, so a failing arch payload surfaces as a 503 when the
-  // installer fetches it.
+  // Non-verification preparation failures only gate the shared bootstrap.
+  // Held verification failures for every architecture are covered by blocked().
   function preparationFailed() {
     return stillFailed(states.get(undefined)?.failure);
   }
@@ -685,7 +686,7 @@ export function createRunnerArtifactSource(
     async recheckDownloads() {
       if (unverifiable()) await verifier.check();
     },
-    /** The standing check, for a release build that serves runners. */
+    /** gh capability only; held payload failures are reported by blocked(). */
     downloadCheck: () =>
       source === "release" && compiled && tag ? verifier.current() : undefined,
     /** Check `gh` now and on a timer, so screens can read the answer. */

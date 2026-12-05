@@ -468,14 +468,14 @@ STAMP=$(date +%Y%m%d%H%M%S)
 
 \`\`\`sh
 systemctl --user stop "$SERVICE"
-systemctl --user is-active "$SERVICE"   # must print: inactive
+test "$(systemctl --user is-active "$SERVICE")" = inactive
 \`\`\`
 
 Agent hosts outlive the service by design (\`KillMode=process\`), and they belong
 to the v2 install. List every process still running from this install:
 
 \`\`\`sh
-pgrep -u "$(id -u)" -fa -- "$RUNTIME"
+pgrep -u "$(id -u)" -fa -- "$RUNTIME" || test "$?" -eq 1
 \`\`\`
 
 Each line is an agent host (\`… agent-host --state …\`), the login shell that
@@ -483,19 +483,32 @@ started one (\`… runner-agent-host …\`), or the built-in runner
 (\`… local-runner\`). If it printed anything, stop them and check again:
 
 \`\`\`sh
-pkill -TERM -u "$(id -u)" -f -- "$RUNTIME"
+pkill -TERM -u "$(id -u)" -f -- "$RUNTIME" || test "$?" -eq 1
 sleep 10
-pgrep -u "$(id -u)" -fa -- "$RUNTIME"   # must print nothing
+if pgrep -u "$(id -u)" -fa -- "$RUNTIME"; then
+  pkill -KILL -u "$(id -u)" -f -- "$RUNTIME" || test "$?" -eq 1
+  sleep 2
+else
+  test "$?" -eq 1
+fi
+if pgrep -u "$(id -u)" -fa -- "$RUNTIME"; then
+  false
+else
+  test "$?" -eq 1
+fi
 \`\`\`
 
-If a process is still listed, end it with \`pkill -KILL -u "$(id -u)" -f -- "$RUNTIME"\`
-and check again. Stop any other client that writes to the database.
+Stop any other client that writes to the database.
 
 ### 2. Verify this backup
 
 \`\`\`sh
-cd "$DIR" && sha256sum -c SHA256SUMS     # every line must say OK
-test "$(cat complete)" = "$(sha256sum point/manifest.json | cut -d' ' -f1)" && echo verified
+cd "$DIR"
+sha256sum -c SHA256SUMS     # every line must say OK
+if [ -e complete ]; then
+  test "$(cat complete)" = "$(sha256sum point/manifest.json | cut -d' ' -f1)"
+fi
+echo verified
 cat "$RECOVERY/transactions/${tx.id}"
 # must show "phase":"committed", previous ${tx.previous.version}, target ${tx.target.version}
 \`\`\`
@@ -513,7 +526,8 @@ in command arguments, so the password is not visible in the process list:
 export PGHOST=${shell(layout.databaseHost)} PGPORT=${layout.databasePort} PGUSER=${shell(layout.databaseOwner)}
 export PGPASSWORD="$(sed -n 's/^DATABASE_URL=//p' ${shell(layout.envFile)} | sed 's/^"//; s/"$//' |
   python3 -c 'import sys, urllib.parse as u; print(u.unquote(u.urlsplit(sys.stdin.read().strip()).password or ""))')"
-cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"; echo   # note serverMajor and toolMajor
+cat "$DIR/point/${metadataSlot ?? "<metadata slot>"}"
+echo   # note serverMajor and toolMajor
 pg_restore --version                     # major must equal toolMajor
 psql -d postgres -v ON_ERROR_STOP=1 \\
   -c "ALTER DATABASE \\"${db}\\" RENAME TO \\"${db}_v2_$STAMP\\"" \\
@@ -605,16 +619,9 @@ Copy out what the owner wants to keep, and upload again whatever an agent needs.
 
 \`\`\`sh
 systemctl --user start "$SERVICE"
-systemctl --user is-active "$SERVICE"   # must print: active
-journalctl --user -u "$SERVICE" -n 50 --no-pager
-\`\`\`
-
-If \`journalctl\` prints \`No journal files were opened due to insufficient
-permissions\` (stock Ubuntu, unless the user is in \`adm\` or \`systemd-journal\`),
-read the same lines as root:
-
-\`\`\`sh
-sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)" -n 50 --no-pager
+test "$(systemctl --user is-active "$SERVICE")" = active
+journalctl --user -u "$SERVICE" -n 50 --no-pager ||
+  sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)" -n 50 --no-pager
 \`\`\`
 
 Every open Dispatch tab and installed app window still runs the cached v2 app,
@@ -624,7 +631,7 @@ right version number anyway. In each one, open Settings → Updates and press
 a Mac). Then confirm Settings shows ${tx.previous.version}, the channel is Stable and no
 update is offered, and spot-check projects, agents and files.
 
-Do not apply the ${tx.target.version} update again until the reason for going back is
+Do not apply the ${tx.target.version} update again until the reason for rolling back is
 fixed. Keep \`$STATE.v2-$STAMP\` and the \`${db}_v2_$STAMP\` database until the
 owner accepts the result; then remove them.
 
@@ -633,21 +640,35 @@ owner accepts the result; then remove them.
 ${tx.previous.version} has no runner listener, and the restored database has no record
 of runners paired after the update, so a paired runner keeps retrying its
 connection. Agents that ran on it are lost with the rest of the v2 data; their
-worktrees stay on the runner. Its agent hosts outlive the service
-(\`KillMode=process\`) and nothing can stop them from Dispatch any more, so end
-them with a reboot. On each runner machine:
+worktrees stay on the runner. Its agent hosts outlive the service.
+On each runner machine:
 
 \`\`\`sh
 sudo systemctl disable --now dispatch-runner.service
-sudo reboot
+test "$(systemctl is-enabled dispatch-runner.service)" = disabled
+test "$(systemctl is-active dispatch-runner.service)" = inactive
+RUNNER_HOSTS='[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/'
+sudo pgrep -fa -- "$RUNNER_HOSTS" || test "$?" -eq 1
+if sudo pgrep -f -- "$RUNNER_HOSTS" > /dev/null; then
+  sudo pkill -TERM -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+  sleep 10
+  if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+    sudo pkill -KILL -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+    sleep 2
+  else
+    test "$?" -eq 1
+  fi
+else
+  test "$?" -eq 1
+fi
+if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+  false
+else
+  test "$?" -eq 1
+fi
 \`\`\`
 
-After it is back up, nothing of the runner may be running:
-
-\`\`\`sh
-systemctl is-enabled dispatch-runner.service   # must print: disabled
-systemctl is-active dispatch-runner.service    # must print: inactive
-\`\`\`
+Reboot only if the hosts cannot be stopped.
 
 To use it again once this install is on v2, run the connect command from
 Settings → Runners on it (this replaces its old credentials), approve it, then

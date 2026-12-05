@@ -102,11 +102,35 @@ final class UpdateArtifactRetentionTests: XCTestCase {
                          "WHERE key = 'release_channel' AND value = 'v2'", "UPDATE 0",
                          "Settings → Updates → **Reload**", "Cmd+Shift+R",
                          "pgrep -fl", "kill -TERM <PID>", "kill -KILL <PID>",
-                         "PG_VERSION\"; echo", "find \"$DATA/files\" -type f -newer",
+                         "PG_VERSION\"\necho", "find \"$DATA/files\" -type f -newer",
                          "has no record of files uploaded", "dispatch-runner.service",
                          "Settings → Runners", "reason for rolling back"] {
             XCTAssertTrue(guide.contains(required), "Missing restore instruction: \(required)")
         }
+        let blocks = guide.components(separatedBy: "```sh\n").dropFirst().map {
+            String($0.components(separatedBy: "```")[0])
+        }
+        for block in blocks {
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+            shell.arguments = ["-n", "-c", block]
+            try shell.run(); shell.waitUntilExit()
+            XCTAssertEqual(shell.terminationStatus, 0)
+        }
+        let absent = blocks.first { $0.contains("Dispatch Worker") }!
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/bin/sh")
+        check.arguments = ["-ec", "DATA=/nonexistent\npgrep() { return 1; }\n" + absent]
+        try check.run(); check.waitUntilExit()
+        XCTAssertEqual(check.terminationStatus, 0)
+        let running = Process()
+        running.executableURL = URL(fileURLWithPath: "/bin/sh")
+        running.arguments = ["-ec", "DATA=/nonexistent\npgrep() { return 0; }\n" + absent]
+        try running.run(); running.waitUntilExit()
+        XCTAssertNotEqual(running.terminationStatus, 0)
+        XCTAssertTrue(guide.contains("sudo pkill -TERM -f -- \"$RUNNER_HOSTS\""))
+        XCTAssertTrue(guide.contains("sudo pkill -KILL -f -- \"$RUNNER_HOSTS\""))
+        XCTAssertFalse(guide.contains("sudo reboot"))
         XCTAssertFalse(guide.contains("going back"))
         XCTAssertFalse(guide.contains("installation.json"))
         XCTAssertFalse(guide.contains("journalctl"))

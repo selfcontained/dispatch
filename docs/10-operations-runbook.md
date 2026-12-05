@@ -171,14 +171,41 @@ Treat the crossing as one-way. Running 1.8.x against the migrated database can b
 
 Hand the agent the folder; its `RESTORE.md` has every command below with the real paths, slot numbers and expected hashes. Run as the service user, stop on any error, and get explicit approval for losing post-upgrade work first.
 
-1. **Stop.** `systemctl --user stop <service>`; confirm `systemctl --user is-active <service>` prints `inactive`. Agent hosts outlive the service (`KillMode=process`): `pgrep -u "$(id -u)" -fa -- <runtime>` lists every host (`… agent-host --state …`), its login shell (`… runner-agent-host …`) and the built-in runner (`… local-runner`). Stop them with `pkill -TERM -u "$(id -u)" -f -- <runtime>` until `pgrep` prints nothing. Stop other database clients.
+1. **Stop.** `systemctl --user stop <service>`; check `test "$(systemctl --user is-active <service>)" = inactive`. Agent hosts outlive the service (`KillMode=process`): `pgrep -u "$(id -u)" -fa -- <runtime> || test "$?" -eq 1` lists every host (`… agent-host --state …`), its login shell (`… runner-agent-host …`) and the built-in runner (`… local-runner`). Stop them with `pkill -TERM -u "$(id -u)" -f -- <runtime> || test "$?" -eq 1`, wait ten seconds and re-check. Use KILL for survivors, wait two seconds, then require no remaining matches with an explicit failure branch, as in `RESTORE.md`. Stop other database clients.
 2. **Verify.** In the folder: `sha256sum -c SHA256SUMS` (all `OK`), and `complete` equals `sha256sum point/manifest.json`. `<state-dir>.recovery/transactions/<transaction-id>` shows `"phase":"committed"` and both versions.
 3. **Database.** Note `serverMajor`/`toolMajor` from the metadata slot and use client tools of that major. Put the connection in libpq environment variables (`PGHOST`, `PGPORT`, `PGUSER` from `installation.json`'s `policy`, `PGPASSWORD` decoded from the env file's `DATABASE_URL`), never in command arguments, so the password stays out of the process list. With `psql -d postgres`, rename the migrated database (`ALTER DATABASE "<db>" RENAME TO "<db>_v2_<stamp>"`), create `<db>` again `WITH TEMPLATE template0` and `REVOKE CONNECT … FROM PUBLIC`. Then run `pg_restore --format=custom --exit-on-error --single-transaction --dbname=<db> point/<dump-slot>`. The backup holds release channel `v2` (choosing it is what offered the crossing; no earlier choice is recorded), so set it back: `UPDATE settings SET value = 'stable', updated_at = now() WHERE key = 'release_channel' AND value = 'v2'`. Then `unset PGPASSWORD`. Keeping the original name means `.env` needs no edit. Check `policy.database` in `<state-dir>.recovery/installation.json`: a later update that rolled back can have switched it to another database. Only then set it back to `<db>`, keeping the file's compact JSON, and keep or drop that other database deliberately.
 4. **State.** Build `<state-dir>.pre-v2-<stamp>`: create every directory in `dirs.tsv` as 0700, `install -m <mode>` every `state` row of `files.tsv` whose source lies under `<state-dir>` to its relative path, then apply the `dirs.tsv` modes deepest first. Move the current tree to `<state-dir>.v2-<stamp>` and the new tree into place.
 5. **Runtime.** `install` the `runtime` slot at the enrolled executable path with its recorded mode; its SHA-256 must equal the transaction's `previous.sha256`. Apart from `policy.database` (step 3), leave `<state-dir>.recovery` and the systemd unit untouched.
 6. **Files uploaded after the update.** The restored database has no rows for them, so 1.8.x cannot list or serve them even if copied into `<state-dir>/files`. List them with `find <state-dir>.v2-<stamp>/files -type f -newer point/manifest.json`; copy out what the owner wants and upload again what an agent needs.
 7. **Start and check.** `systemctl --user start <service>`. Logs: `journalctl --user -u <service>`, or on stock Ubuntu (user not in `adm`/`systemd-journal`) `sudo journalctl _SYSTEMD_USER_UNIT=<service>.service _UID=<uid>`. Every open tab still runs the cached v2 app (404s from v2-only APIs, yet the right version number): Settings → Updates → **Reload**, or a cache-bypassing reload, in each. Then Settings shows 1.8.x, channel Stable and no update offered; spot-check projects, agents and files. Do not apply the 2.x update again until the reason is fixed. Remove `<state-dir>.v2-<stamp>` and `<db>_v2_<stamp>` once the owner accepts the result.
-8. **Remote runners.** 1.8.x has no runner listener and no record of runners paired after the update; each keeps retrying. On each runner: `sudo systemctl disable --now dispatch-runner.service`, then `sudo reboot`, since its agent hosts outlive the unit (`KillMode=process`) and Dispatch can no longer stop them; afterwards `is-enabled` prints `disabled` and `is-active` `inactive`. Back on v2, run the connect command from Settings → Runners on it (replaces its credentials), approve it, and `sudo systemctl enable --now dispatch-runner.service`.
+8. **Remote runners.** On each Linux runner, stop the service and its surviving hosts:
+
+   ```sh
+   sudo systemctl disable --now dispatch-runner.service
+   test "$(systemctl is-enabled dispatch-runner.service)" = disabled
+   test "$(systemctl is-active dispatch-runner.service)" = inactive
+   RUNNER_HOSTS='[/]opt/dispatch-runner/dispatch agent-host --state /var/lib/dispatch-runner/runner/hosts/'
+   sudo pgrep -fa -- "$RUNNER_HOSTS" || test "$?" -eq 1
+   if sudo pgrep -f -- "$RUNNER_HOSTS" > /dev/null; then
+     sudo pkill -TERM -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+     sleep 10
+     if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+       sudo pkill -KILL -f -- "$RUNNER_HOSTS" || test "$?" -eq 1
+       sleep 2
+     else
+       test "$?" -eq 1
+     fi
+   else
+     test "$?" -eq 1
+   fi
+   if sudo pgrep -fa -- "$RUNNER_HOSTS"; then
+     false
+   else
+     test "$?" -eq 1
+   fi
+   ```
+
+   Reboot only if the hosts cannot be stopped. Keep the runner worktrees. Once the controller runs v2 again, run its connect command from Settings → Runners, approve it, then `sudo systemctl enable --now dispatch-runner.service`.
 
 #### Restore the Mac app to 1.8.x
 
