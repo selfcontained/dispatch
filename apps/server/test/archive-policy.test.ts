@@ -73,11 +73,9 @@ beforeEach(async () => {
       },
     ],
   });
-  await vi.waitFor(() =>
-    publicRunner.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: sessionFromWire("agent-fixture") })
-  );
+  await publicRunner.lifecycle
+    .connection()!
+    .call("workspace.describe", { session: sessionFromWire("agent-fixture") });
 });
 
 afterEach(async () => {

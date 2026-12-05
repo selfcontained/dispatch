@@ -23,11 +23,9 @@ beforeAll(async () => {
     env: { HOME: root, PATH: process.env.PATH! },
     agents: [{ id, cwd: root, worktreePath: null, workspacePath: null }],
   });
-  await vi.waitFor(() =>
-    fixture.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: handle })
-  );
+  await fixture.lifecycle
+    .connection()!
+    .call("workspace.describe", { session: handle });
 });
 afterAll(async () => {
   await fixture?.stop();

@@ -931,11 +931,9 @@ it("runs a retained launch folder's archive hook only through the real child and
     agents: [agent],
   });
   try {
-    await vi.waitFor(() =>
-      child.lifecycle
-        .connection()!
-        .call("workspace.describe", { session: agent.id as never })
-    );
+    await child.lifecycle
+      .connection()!
+      .call("workspace.describe", { session: agent.id as never });
     const runners = { child: () => child.lifecycle.connection()! };
     await runHook("archive", agent, logger, runners);
     expect(await readFile(path.join(launch, "invoked"), "utf8")).toBe("x");

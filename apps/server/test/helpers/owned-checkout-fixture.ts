@@ -14,7 +14,6 @@ import {
   type Req,
   type Res,
 } from "@dispatch/runner-protocol/contract";
-import { vi } from "vitest";
 import { startPublicRunner } from "./public-runner.js";
 import { buildMergeRiskEvidence } from "../../src/agents/merge-risk/evidence.js";
 import {
@@ -146,11 +145,9 @@ export async function ownedCheckoutFixture(_workload?: unknown) {
       agents: rows.map((row) => ({ ...row, cwd: row.home })),
     });
     for (const row of rows)
-      await vi.waitFor(async () => {
-        await runner.lifecycle
-          .connection()!
-          .call("workspace.describe", { session: sessionFromWire(row.id) });
-      });
+      await runner.lifecycle
+        .connection()!
+        .call("workspace.describe", { session: sessionFromWire(row.id) });
   };
   await start();
   const peer = () => runner.lifecycle.connection()!;

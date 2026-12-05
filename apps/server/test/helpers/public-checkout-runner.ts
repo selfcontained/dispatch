@@ -1,10 +1,6 @@
 import { afterEach } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
-import {
-  RunnerCallError,
-  sessionFromWire,
-  type Runner,
-} from "@dispatch/runner-protocol/contract";
+import { type Runner } from "@dispatch/runner-protocol/contract";
 import type {
   CheckoutCommandRunners,
   CheckoutSession,
@@ -61,25 +57,6 @@ export function testCheckoutRunners(
             await stop();
             await rm(home, { recursive: true, force: true });
           };
-          if (row?.id === id && row.cwd) {
-            const deadline = Date.now() + 5000;
-            while (true) {
-              try {
-                await runner.lifecycle
-                  .connection()!
-                  .call("workspace.describe", { session: sessionFromWire(id) });
-                break;
-              } catch (error) {
-                if (
-                  !(error instanceof RunnerCallError) ||
-                  error.code !== "not_found" ||
-                  Date.now() >= deadline
-                )
-                  throw error;
-                await new Promise((resolve) => setTimeout(resolve, 5));
-              }
-            }
-          }
           return runner;
         } catch (error) {
           await runner?.stop();
