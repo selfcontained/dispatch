@@ -1,0 +1,1 @@
+- Settings → Runners now says when Dispatch can't verify runner downloads because its GitHub CLI is missing or older than 2.57, instead of offering an install command that fails. The runner installer prints the same reason instead of "Check the controller logs", and the Dispatch installer warns about an old `gh`. The README shows how to get a current `gh` on Ubuntu.

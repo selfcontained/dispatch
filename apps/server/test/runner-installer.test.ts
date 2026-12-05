@@ -14,6 +14,7 @@ import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { caPem, pin } from "./fixtures/runner-installer-ca.js";
 import { RunnerRequestError } from "@dispatch/runner-host";
+import type { UnverifiableRunnerDownloads } from "../src/server/runner-download-verifier.js";
 import {
   registerRunnerInstaller,
   runnerInstallCommand,
@@ -72,15 +73,24 @@ name=\${url##*/}
 case "$name" in
   install-dispatch-runner-linux-*.sh*) name=install-dispatch-runner.sh\${name#*.sh} ;;
 esac
+case " $* " in *" -w "*) ;; *) [ -z "\${STUB_BODY:-}" ] || { printf '%s\\n' "$STUB_BODY"; exit 0; } ;; esac
 if [ -n "\${STUB_HTTP:-}" ]; then printf %s "$STUB_HTTP"; exit 22; fi
 cp "$SERVED/$name" "$arg"`,
-    gh: `#!/bin/sh\nprintf 'gh %s\\n' "$*" >> "$LOG"\n[ ! -e "$SERVED/reject" ]`,
+    // The capability check is answered, not logged; an old gh lacks --hostname.
+    gh: `#!/bin/sh
+if [ "$*" = "attestation verify --help" ]; then
+  [ -e "$SERVED/old-gh" ] && echo "--bundle --signer-workflow" || echo "--bundle --hostname --signer-workflow"
+  exit 0
+fi
+printf 'gh %s\\n' "$*" >> "$LOG"
+[ ! -e "$SERVED/reject" ]`,
     uname: `#!/bin/sh\ncase "$1" in -s) echo "\${STUB_OS:-Linux}" ;; -m) echo "\${STUB_ARCH:-x86_64}" ;; esac`,
     id: `#!/bin/sh\necho "\${STUB_UID:-0}"`,
     getent: `#!/bin/sh\nprintf 'build:x:1000:1001::%s:/bin/sh\\n' "$SERVED/../home"`,
     setpriv: `#!/bin/sh
 [ "$1 $2 $3" = '--reuid=1000 --regid=1001 --init-groups' ] || exit 1
 [ "$4 $5" = 'env -i' ] && [ "\${11}" = -lc ] || exit 1
+[ "\${16}" = --help ] && { shift 13; exec "$(dirname "$0")/gh" "$@"; }
 printf 'login gh as %s\\n' "\${7#USER=}" >> "$LOG"
 shift 13
 [ -n "$(find "$(dirname "$3")" -maxdepth 0 -perm 0711 -print)" ] || exit 1
@@ -203,6 +213,23 @@ describe.each(["sh", "bash", "dash"])(
       ]);
     });
 
+    it("names a gh too old to verify before trying", async () => {
+      await writeFile(path.join(temp, "served/old-gh"), "");
+      for (const env of [{}, { SUDO_USER: "build" }]) {
+        const { code, stderr, log } = await pipe(
+          runnerInstallScript(release),
+          [],
+          { shell, env }
+        );
+        expect(code).toBe(1);
+        expect(stderr).toBe(
+          "error: GitHub CLI on this machine is too old to verify this Dispatch release. Update it to 2.57 or newer.\n"
+        );
+        expect(log.some((line) => /^(gh|installer) /.test(line))).toBe(false);
+      }
+      expect(await leftovers()).toEqual([]);
+    });
+
     it("does not run a bootstrap that fails provenance", async () => {
       await writeFile(path.join(temp, "served/reject"), "");
       const { code, log } = await pipe(runnerInstallScript(release), [], {
@@ -232,6 +259,18 @@ describe.each(["sh", "bash", "dash"])(
       );
       expect(failed.stderr).toContain("Check the controller logs.");
       expect(failed.stderr).not.toContain("must publish");
+      const explained = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: {
+          STUB_HTTP: "503",
+          STUB_BODY:
+            '{"error":"GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.","code":"runner_downloads_unverifiable"}',
+        },
+      });
+      expect(explained.code).toBe(1);
+      expect(explained.stderr).toBe(
+        "error: GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.\n"
+      );
       expect(failed.log.some((line) => line.startsWith("installer"))).toBe(
         false
       );
@@ -550,6 +589,7 @@ describe("runner installer routes", () => {
       listener?: { caPem: string; pin: string };
       revision?: string | null;
       preparationFailed?: boolean;
+      unverifiable?: UnverifiableRunnerDownloads;
     },
     request: { url: string; headers?: Record<string, string> }
   ) {
@@ -568,6 +608,7 @@ describe("runner installer routes", () => {
         enabled: options.enabled ?? true,
         kind: options.kind ?? "release",
         preparationFailed: () => options.preparationFailed ?? false,
+        unverifiable: () => options.unverifiable,
         get,
       } as never,
       build: {
@@ -632,6 +673,54 @@ describe("runner installer routes", () => {
     expect(response.json().command).toBeNull();
     expect(get).not.toHaveBeenCalled();
     expect(artifactEndpoint).not.toHaveBeenCalled();
+  });
+
+  const tooOld: UnverifiableRunnerDownloads = {
+    verifiable: false,
+    reason: "gh_too_old",
+    ghVersion: "2.45.0",
+    minimum: "2.57.0",
+    checkedAt: "2026-12-04T00:00:00.000Z",
+  };
+
+  it("names the controller's gh problem instead of offering a command", async () => {
+    const { response, get, artifactEndpoint } = await serve(
+      { unverifiable: tooOld },
+      installer
+    );
+    expect(response.json()).toEqual({
+      revision,
+      version,
+      source: null,
+      command: null,
+      unverifiable: {
+        reason: "gh_too_old",
+        ghVersion: "2.45.0",
+        minimum: "2.57.0",
+      },
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(artifactEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("serves a script that prints the controller's gh problem", async () => {
+    for (const request of [script, relayed]) {
+      const { response } = await serve({ unverifiable: tooOld }, request);
+      const result = await pipe(response.body);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe(
+        "error: GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads. Update it to 2.57.0 or newer.\n"
+      );
+    }
+    const missing = await serve(
+      {
+        unverifiable: { ...tooOld, reason: "gh_missing", ghVersion: null },
+      },
+      script
+    );
+    expect((await pipe(missing.response.body)).stderr).toContain(
+      "has no GitHub CLI to verify runner downloads"
+    );
   });
 
   it("serves the listener script with its CA, and the web script without", async () => {

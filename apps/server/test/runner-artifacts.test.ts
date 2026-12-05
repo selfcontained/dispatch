@@ -126,12 +126,36 @@ async function seedRelease() {
   return companions;
 }
 
+/** What a current gh answers to the controller's capability probe. */
+function ghProbe(args: string[]) {
+  if (args.join(" ") === "--version")
+    return {
+      stdout: "gh version 2.60.0 (2024-10-24)",
+      stderr: "",
+      exitCode: 0,
+    };
+  if (args.join(" ") === "attestation verify --help")
+    return {
+      stdout: "--bundle --hostname --repo --signer-workflow",
+      stderr: "",
+      exitCode: 0,
+    };
+}
+
+/** gh calls that verify an attestation, not the capability probe. */
+const verifications = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.filter(
+    ([cmd, args]) => cmd === "gh" && !ghProbe(args as string[])
+  );
+
 function mockAttestations(verificationError?: string) {
   const original = commands.runCommand;
   return vi
     .spyOn(commands, "runCommand")
     .mockImplementation((cmd, args, options) => {
       if (cmd !== "gh") return original(cmd, args, options);
+      const probe = ghProbe(args);
+      if (probe) return Promise.resolve(probe);
       if (verificationError)
         return Promise.reject(new Error(verificationError));
       return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
@@ -304,9 +328,8 @@ describe("runner artifact routes", () => {
     expect(metadata).not.toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
     expect(companion).not.toHaveBeenCalled();
-    const verifications = gh.mock.calls.filter(([cmd]) => cmd === "gh");
-    expect(verifications).toHaveLength(2);
-    for (const [, args] of verifications)
+    expect(verifications(gh)).toHaveLength(2);
+    for (const [, args] of verifications(gh))
       expect(args).toEqual(
         expect.arrayContaining([
           "--bundle",
@@ -525,7 +548,7 @@ describe("runner artifact routes", () => {
     const attest = mockAttestations("fixture invalid attestation");
     start(true, () => 0);
     expect((await app.inject(descriptor)).statusCode).toBe(503);
-    expect(attest.mock.calls).toEqual([]);
+    expect(verifications(attest)).toEqual([]);
     await expect(lstat(companions)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await lstat(path.join(outside, bootstrapName))).isFile()).toBe(
       true

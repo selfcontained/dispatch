@@ -72,6 +72,8 @@ export interface RunnerArtifactSource {
   updateUnavailable(
     arch: import("@dispatch/runner-protocol/update-format").RunnerArch
   ): boolean;
+  /** Set while the controller's gh cannot verify release downloads. */
+  downloadsUnverifiable?(): boolean;
   getUpdate(
     arch: import("@dispatch/runner-protocol/update-format").RunnerArch
   ): Promise<{ manifest: { sha256: string; version: string } }>;

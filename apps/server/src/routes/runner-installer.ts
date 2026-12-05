@@ -12,6 +12,7 @@ import {
   type RunnerArtifactSource,
 } from "../server/runner-artifacts.js";
 import { hostHint } from "./runners.js";
+import { describeUnverifiable } from "../server/runner-download-verifier.js";
 
 const BOOTSTRAP = "install-dispatch-runner.sh";
 const DEV_FLAG = "--allow-unverified-dev-build";
@@ -158,7 +159,13 @@ export function runnerInstallScript(input: RunnerInstallScript) {
     `  fetch() { http=$(curl -qfsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null); }`,
     // 503: this release has the payload but the controller could not fetch
     // or verify it; anything else keeps the old-release explanation.
-    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP}${dev ? "" : ` || { [ "$http" != 503 ] || { echo ${quote("error: The controller could not fetch or verify the Linux ")}"$arch"${quote(` runner payload for ${build}. Check the controller logs.`)} >&2; exit 1; }; ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; }`}`,
+    // The controller's reason for a 503, from its JSON body.
+    ...(dev
+      ? []
+      : [
+          `  reason() { curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} "$base/$1" < /dev/null 2> /dev/null | sed -n 's/^{"error":"\\([^"\\\\]*\\)".*$/\\1/p'; }`,
+        ]),
+    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP}${dev ? "" : ` || { [ "$http" != 503 ] || { why=$(reason "install-dispatch-runner-linux-$arch.sh") || why=; echo "error: \${why:-The controller could not fetch or verify the Linux $arch runner payload for ${build}. Check the controller logs.}" >&2; exit 1; }; ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; }`}`,
     ...(dev
       ? [
           `  [ "$(sha256sum < "$dir/${BOOTSTRAP}" | cut -c1-64)" = '${dev.bootstrapSha256}' ] || ${fail(
@@ -182,12 +189,14 @@ export function runnerInstallScript(input: RunnerInstallScript) {
           `    chmod 0644 "$dir/${BOOTSTRAP}" "$dir/${BOOTSTRAP}.sigstore.json"`,
           "    run_gh() {",
           '      setpriv --reuid="$uid" --regid="$gid" --init-groups env -i HOME="$home" USER="$account" LOGNAME="$account" PATH=/usr/local/bin:/usr/bin:/bin \\',
-          '        "$shell" -lc \'[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$HOME/.local/bin"; command -v gh > /dev/null || { echo "error: Install GitHub CLI 2.49 or newer to verify this Dispatch release." >&2; exit 1; }; exec gh "$@"\' dispatch-account-command "$@"',
+          '        "$shell" -lc \'[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$HOME/.local/bin"; command -v gh > /dev/null || { echo "error: Install GitHub CLI 2.57 or newer to verify this Dispatch release." >&2; exit 1; }; exec gh "$@"\' dispatch-account-command "$@"',
           "    }",
           "  else",
-          `    command -v gh > /dev/null || ${fail("error: Install GitHub CLI 2.49 or newer to verify this Dispatch release.")}`,
+          `    command -v gh > /dev/null || ${fail("error: Install GitHub CLI 2.57 or newer to verify this Dispatch release.")}`,
           '    run_gh() { gh "$@"; }',
           "  fi",
+          // --signer-workflow arrived in gh 2.51, --hostname in 2.57.
+          `  run_gh attestation verify --help 2> /dev/null | grep -q -- --hostname || ${fail("error: GitHub CLI on this machine is too old to verify this Dispatch release. Update it to 2.57 or newer.")}`,
           `  run_gh attestation verify "$dir/${BOOTSTRAP}" --hostname github.com --bundle "$dir/${BOOTSTRAP}.sigstore.json" --repo selfcontained/dispatch --signer-workflow selfcontained/dispatch/.github/workflows/release.yml < /dev/null`,
         ]),
     `  bash "$dir/${BOOTSTRAP}" install --tag v${version} --source "$base"${cacert}${
@@ -222,7 +231,7 @@ export function registerRunnerInstaller(
     runners: InstallerRunners;
     artifacts: Pick<
       RunnerArtifactSource,
-      "enabled" | "kind" | "get" | "preparationFailed"
+      "enabled" | "kind" | "get" | "preparationFailed" | "unverifiable"
     >;
     build: { revision: string | null; version: string };
   }
@@ -232,8 +241,19 @@ export function registerRunnerInstaller(
   app.get("/api/v1/runners/installer", async (request) => {
     const { revision, version } = build;
     const unavailable = { revision, version, source: null, command: null };
-    if (!revision || !artifacts.enabled || artifacts.preparationFailed())
-      return unavailable;
+    if (!revision || !artifacts.enabled) return unavailable;
+    // The controller's standing check of its `gh`, never a probe of its own.
+    const blocked = artifacts.unverifiable();
+    if (blocked)
+      return {
+        ...unavailable,
+        unverifiable: {
+          reason: blocked.reason,
+          ghVersion: blocked.ghVersion,
+          minimum: blocked.minimum,
+        },
+      };
+    if (artifacts.preparationFailed()) return unavailable;
     // The runner listener by default: its pinned key authenticates the
     // script. Without one, the web origin serves the same script.
     let endpoint: { origin: string; pin?: string };
@@ -272,6 +292,8 @@ export function registerRunnerInstaller(
         return unavailableScript(
           "This Dispatch build does not serve a runner installer."
         );
+      const blocked = artifacts.unverifiable();
+      if (blocked) return unavailableScript(describeUnverifiable(blocked));
       const relayed = request.headers[RUNNER_LISTENER_ORIGIN_HEADER];
       let origin: string;
       let listener: { caPem: string; pin: string } | undefined;

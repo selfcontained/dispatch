@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 
 import {
   RunnerCommand,
+  RunnerDownloadsBlocked,
   useRunnerInstaller,
 } from "@/components/app/runner-onboarding";
 import {
@@ -225,6 +226,9 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             <RunnerCommand value={LOG_COMMAND} label="Update log" />
           </div>
         </Alert>
+      )}
+      {!attempt && build.updateAvailable && build.target?.unverifiable && (
+        <RunnerDownloadsBlocked blocked={build.target.unverifiable} />
       )}
       <RowList data-testid="runner-update">
         <Row

@@ -3,7 +3,10 @@
 Use a supported Dispatch release and a Linux x86-64 or ARM64 host with systemd,
 the unified cgroup v2 hierarchy, and systemd's `freeze` and `thaw` commands.
 Install Git, GNU grep, procps (ps), findutils, Bash, curl, tar, util-linux (including `/usr/bin/setpriv` and `flock`),
-`useradd`, GNU coreutils, and a GitHub CLI with `gh attestation verify --bundle`.
+`useradd`, GNU coreutils, and GitHub CLI 2.57 or newer (Ubuntu's own `gh` package
+is older; use [GitHub's apt repository](../README.md#github-cli-on-linux)).
+The controller needs the same GitHub CLI: it verifies each runner download
+before serving it, and Settings → Runners says when its `gh` cannot.
 The installer uses the tools already there and installs nothing; it lists
 what it found and names anything missing. The runner uses the workload
 account's own `gh` and `git` from its login shell PATH.

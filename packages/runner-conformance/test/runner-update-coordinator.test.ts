@@ -720,6 +720,25 @@ describe("requests", () => {
     await expect(update()).rejects.toEqual(ineligible("no_artifact"));
   });
 
+  it("says when Dispatch's gh cannot verify the runner download", async () => {
+    await online();
+    world.artifacts.downloadsUnverifiable.mockReturnValue(true);
+    await expect(update()).rejects.toEqual(
+      ineligible("downloads_unverifiable")
+    );
+    expect(world.runner.frames).toEqual([]);
+    expect(world.holds.isHeld(RUNNER)).toBe(false);
+
+    // A gh that breaks between the check and the download says so too.
+    world.artifacts.downloadsUnverifiable
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    world.artifacts.getUpdate.mockRejectedValueOnce(new Error("gh failed"));
+    await expect(update()).rejects.toEqual(
+      ineligible("downloads_unverifiable")
+    );
+  });
+
   it("refuses when Dispatch does not know its own revision", async () => {
     await online({ build: { version: target.version, revision: null } });
     await expect(update()).rejects.toEqual(ineligible("no_artifact"));

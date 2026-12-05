@@ -286,6 +286,8 @@ const INELIGIBLE = {
   update_in_progress: "An update is already running on this runner.",
   no_artifact:
     "Dispatch has no signed build for this runner’s architecture. Use the update command on the runner.",
+  downloads_unverifiable:
+    "Dispatch can’t verify runner downloads. Update the GitHub CLI on the Dispatch machine.",
   runner_newer:
     "The runner is newer than Dispatch. Dispatch doesn’t downgrade runners.",
   up_to_date: "The runner is already up to date.",
@@ -375,7 +377,10 @@ export class RunnerUpdateCoordinator {
       artifacts: () =>
         | Pick<
             RunnerArtifactSource,
-            "getUpdate" | "updateEnabled" | "updateUnavailable"
+            | "getUpdate"
+            | "updateEnabled"
+            | "updateUnavailable"
+            | "downloadsUnverifiable"
           >
         | undefined;
       /** This controller's own build, the only one it offers or confirms. */
@@ -718,7 +723,11 @@ export class RunnerUpdateCoordinator {
         { err: error, runnerId, arch },
         "no signed runner update build"
       );
-      throw new RunnerUpdateIneligible("no_artifact");
+      throw new RunnerUpdateIneligible(
+        artifacts()?.downloadsUnverifiable?.()
+          ? "downloads_unverifiable"
+          : "no_artifact"
+      );
     }
     const target: RunnerUpdateTarget = {
       version: build.version,
@@ -800,6 +809,8 @@ export class RunnerUpdateCoordinator {
     if (advert.pendingAttemptId)
       throw refuse("update_in_progress", advert.pendingAttemptId);
     const artifactSource = artifacts();
+    if (artifactSource?.downloadsUnverifiable?.())
+      throw refuse("downloads_unverifiable");
     if (
       !build.revision ||
       !artifactSource?.updateEnabled ||

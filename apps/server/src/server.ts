@@ -1440,6 +1440,7 @@ async function registerRoutes() {
     getCachedIconColor: staticTheme.getCachedIconColor,
     rewriteForColor: (color) => staticTheme.rewriteForColor(color as IconColor),
     maintenanceMode: () => recoveryMaintenance.mode,
+    runnerDownloads: () => runnerUpdateArtifacts?.downloadCheck(),
     engineBins: {
       claude: config.claudeBin,
       codex: config.codexBin,
@@ -1742,6 +1743,9 @@ async function registerRoutes() {
     compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
   });
   runnerUpdateArtifacts = runnerArtifacts;
+  // Know before anyone pairs a runner whether this machine's gh can verify
+  // its downloads; screens read this answer.
+  runnerArtifacts.startDownloadChecks();
   registerRunnerRepositorySearch(
     app,
     runnerDirectory(agentManager.checkoutReadRunners())

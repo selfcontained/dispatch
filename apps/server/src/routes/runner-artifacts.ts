@@ -11,6 +11,10 @@ import {
   resolveRunnerArtifact,
   RunnerPayloadUnavailable,
 } from "../server/runner-artifacts.js";
+import {
+  createRunnerDownloadVerifier,
+  RunnerDownloadsUnverifiable,
+} from "../server/runner-download-verifier.js";
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -64,8 +68,10 @@ export function registerRunnerArtifacts(
       ...build,
       revision: revision ?? "",
     },
-    now
+    now,
+    createRunnerDownloadVerifier({ log: app.log })
   );
+  app.addHook("onClose", async () => source.stopDownloadChecks());
   app.get<{ Params: { revision: string; file: string } }>(
     `${PREFIX}/:revision/:file`,
     { config: { publicRunnerArtifact: true } },
@@ -103,6 +109,8 @@ export function registerRunnerArtifacts(
       } catch (err) {
         if (err instanceof RunnerPayloadUnavailable)
           return reply.code(404).send({ error: err.message });
+        if (err instanceof RunnerDownloadsUnverifiable)
+          return reply.code(503).send({ error: err.message, code: err.code });
         request.log.error({ err }, "Could not prepare runner artifacts");
         return reply.code(503).send({
           error:
@@ -148,6 +156,8 @@ export function registerRunnerArtifacts(
     } catch (err) {
       if (err instanceof RunnerPayloadUnavailable)
         return reply.code(404).send({ error: err.message });
+      if (err instanceof RunnerDownloadsUnverifiable)
+        return reply.code(503).send({ error: err.message, code: err.code });
       request.log.error({ err }, "Could not prepare runner update");
       return reply.code(503).send({
         error:

@@ -35,6 +35,11 @@ import {
 import { fetchReleaseMetadata, getGitHubRepo } from "./release-helpers.js";
 
 import { readRunnerDevPublicKey } from "./runner-dev-key.js";
+import {
+  createRunnerDownloadVerifier,
+  RunnerDownloadsUnverifiable,
+  type RunnerDownloadVerifier,
+} from "./runner-download-verifier.js";
 
 const BOOTSTRAP = "install-dispatch-runner.sh";
 const BOOTSTRAP_BUNDLE = "install-dispatch-runner.sh.sigstore.json";
@@ -143,7 +148,8 @@ type PreparationFailure = { error: unknown; retryAt: number; inputs?: string };
 
 export function createRunnerArtifactSource(
   build: { revision: string; version: string; compiled: boolean },
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  verifier: RunnerDownloadVerifier = createRunnerDownloadVerifier()
 ) {
   const { revision, version, compiled } = build;
   const devDir = process.env.DISPATCH_RUNNER_ARTIFACT_DEV_DIR?.trim();
@@ -247,6 +253,7 @@ export function createRunnerArtifactSource(
       if (!tag) throw new Error("The running build has no release tag");
       if ((await getGitHubRepo()) !== RELEASE_REPO)
         throw new Error("Runner releases are signed by selfcontained/dispatch");
+      await requireVerifiable();
       const stat = await lstat(directory).catch(
         (error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") throw error;
@@ -312,17 +319,25 @@ export function createRunnerArtifactSource(
         await check([name], async () =>
           verifyReleaseTarballDigest(artifact!.sha256, expected)
         );
-      await check(names, () =>
-        verifyRunnerReleaseAttestation({
-          file: filePath(name),
-          bundle: filePath(bundle),
-          repo: RELEASE_REPO,
-          trustedRoot: trustedRoot
-            ? resolveConfiguredPath(trustedRoot)
-            : undefined,
-          runCommand,
-        })
-      );
+      await check(names, async () => {
+        try {
+          await verifyRunnerReleaseAttestation({
+            file: filePath(name),
+            bundle: filePath(bundle),
+            repo: RELEASE_REPO,
+            trustedRoot: trustedRoot
+              ? resolveConfiguredPath(trustedRoot)
+              : undefined,
+            runCommand,
+          });
+        } catch (error) {
+          // A gh removed or downgraded since the last check says so here.
+          const recheck = await verifier.check();
+          if (recheck && !recheck.verifiable)
+            throw new RunnerDownloadsUnverifiable(recheck);
+          throw error;
+        }
+      });
     }
     if (arch) {
       const bootstrap = await get();
@@ -339,6 +354,19 @@ export function createRunnerArtifactSource(
       files.push(...bootstrap.files);
     }
     return { source, files };
+  }
+
+  /** Refuse before downloading what this machine could not verify. */
+  async function requireVerifiable() {
+    const state = await verifier.ensure();
+    if (state && !state.verifiable)
+      throw new RunnerDownloadsUnverifiable(state);
+  }
+
+  /** Release downloads that this machine's `gh` cannot verify, if so. */
+  function unverifiable() {
+    const state = source === "release" ? verifier.current() : undefined;
+    return state && !state.verifiable ? state : undefined;
   }
 
   // Only the bootstrap gates the install command: /install cannot know the
@@ -369,11 +397,13 @@ export function createRunnerArtifactSource(
       return artifacts;
     } catch (error) {
       if (state.loaded === pending) {
-        state.failure = {
-          error,
-          retryAt: now() + PREPARATION_RETRY_MS,
-          inputs: state.inputs,
-        };
+        // The verifier's own refresh notices a fixed gh; don't hold it 60 s.
+        if (!(error instanceof RunnerDownloadsUnverifiable))
+          state.failure = {
+            error,
+            retryAt: now() + PREPARATION_RETRY_MS,
+            inputs: state.inputs,
+          };
         state.loaded = undefined;
       }
       throw error;
@@ -603,7 +633,19 @@ export function createRunnerArtifactSource(
     updateEnabled,
     updateUnavailable: (arch: RunnerArch) =>
       (source === "release" && productionRunnerUpdateKeys.size === 0) ||
+      unverifiable() !== undefined ||
       stillFailed(updateStates.get(arch)?.failure, arch),
+    /** Set while this machine's `gh` cannot verify release downloads. */
+    unverifiable,
+    downloadsUnverifiable: () => unverifiable() !== undefined,
+    /** The standing check, for a release build that serves runners. */
+    downloadCheck: () =>
+      source === "release" && compiled && tag ? verifier.current() : undefined,
+    /** Check `gh` now and on a timer, so screens can read the answer. */
+    startDownloadChecks() {
+      if (source === "release" && Boolean(compiled && tag)) verifier.start();
+    },
+    stopDownloadChecks: () => verifier.stop(),
     preparationFailed,
     get,
     getUpdate,

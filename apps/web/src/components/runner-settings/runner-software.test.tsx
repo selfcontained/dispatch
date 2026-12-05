@@ -21,7 +21,11 @@ import { RunnerSoftware } from "./runner-software";
 
 /** The wanted build: newer than the runner's only when a test asks. */
 const installer = vi.hoisted(() => ({
-  current: { version: "1.7.0", revision: "aaaaaaa", command: "update-command" },
+  current: {
+    version: "1.7.0",
+    revision: "aaaaaaa",
+    command: "update-command" as string | null,
+  } as Record<string, unknown>,
 }));
 const NEWER = {
   version: "1.8.0",
@@ -43,6 +47,9 @@ vi.mock("@/components/app/runner-onboarding", () => ({
     <pre data-testid="command">{value}</pre>
   ),
   useRunnerInstaller: () => ({ data: installer.current }),
+  RunnerDownloadsBlocked: ({ blocked }: { blocked: { ghVersion: string } }) => (
+    <div data-testid="downloads-blocked">{blocked.ghVersion}</div>
+  ),
 }));
 
 afterEach(() => {
@@ -431,6 +438,43 @@ it("shows a refusal, its command, and drops it once an update runs", async () =>
   expect(screen.queryByTestId("command")).toBeNull();
   view.update({ result: { state: "updated", version } });
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says Dispatch can't verify the newer build instead of offering its command", () => {
+  installer.current = {
+    ...NEWER,
+    command: null,
+    unverifiable: {
+      reason: "gh_too_old",
+      ghVersion: "2.45.0",
+      minimum: "2.57.0",
+    },
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <RunnerSoftware runner={runner()} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  expect(screen.getByTestId("downloads-blocked").textContent).toBe("2.45.0");
+  expect(screen.queryByTestId("command")).toBeNull();
+});
+
+it("shows no download problem while the runner is current", () => {
+  installer.current = {
+    ...SAME,
+    command: null,
+    unverifiable: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <RunnerSoftware runner={runner()} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  expect(screen.queryByTestId("downloads-blocked")).toBeNull();
 });
 
 describe("beta builds", () => {

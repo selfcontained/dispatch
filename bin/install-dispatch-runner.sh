@@ -139,6 +139,14 @@ run_release_gh() {
   fi
 }
 
+# Whether this gh's `attestation verify` takes the flags used below:
+# --signer-workflow arrived in gh 2.51, --hostname in 2.57.
+release_gh_verifies() {
+  local help
+  help=$(run_release_gh attestation verify --help 2> /dev/null) || return 1
+  [[ "$help" == *--signer-workflow* && "$help" == *--hostname* ]]
+}
+
 # Report each dependency the installer itself uses. Nothing is installed or
 # upgraded here: a present tool is used as it is, a missing one is named.
 check_dependencies() {
@@ -169,8 +177,8 @@ check_dependencies() {
     missing+=(gh)
   fi
   [[ ${#missing[@]} -eq 0 ]] || error "Install ${missing[*]}. The installer does not install or upgrade packages"
-  [[ "${allow_dev:-0}" == 1 ]] || run_release_gh attestation verify --help > /dev/null 2>&1 ||
-    error "GitHub CLI at $gh_bin cannot verify release attestations (needs gh 2.49 or newer). Update that gh; the installer will not install another one"
+  [[ "${allow_dev:-0}" == 1 ]] || release_gh_verifies ||
+    error "GitHub CLI at $gh_bin cannot verify release attestations (needs gh 2.57 or newer). Update that gh; the installer will not install another one"
 }
 
 # Report the workload account's own git and gh, which the runner uses.

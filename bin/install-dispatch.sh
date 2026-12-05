@@ -90,6 +90,16 @@ if [ -e "$RUNTIME_PATH" ] || [ -e "$ENV_FILE" ] || { [ "$PLATFORM" = linux ] && 
   echo "error: Dispatch is already installed at $INSTALL_DIR; update it from Settings → Updates" >&2
   exit 1
 fi
+# Remote runners download builds that this machine verifies with
+# `gh attestation verify --signer-workflow … --hostname …` (gh 2.57+).
+MIN_GH_VERSION=2.57.0
+if [ "$PLATFORM" = linux ]; then GH_INSTALL_DOC=https://github.com/cli/cli/blob/trunk/docs/install_linux.md; else GH_INSTALL_DOC=https://github.com/cli/cli#installation; fi
+if ! command -v gh >/dev/null; then
+  echo "warning: GitHub CLI not found. Remote runners need gh $MIN_GH_VERSION or newer on this machine: $GH_INSTALL_DOC" >&2
+elif GH_HELP="$(gh attestation verify --help 2>/dev/null)"; [[ "$GH_HELP" != *--hostname* ]]; then
+  GH_FOUND="$(gh --version 2>/dev/null | sed -n '1s/^gh version \([^ ]*\).*/\1/p' || true)"
+  echo "warning: GitHub CLI ${GH_FOUND:-here} is too old to verify runner downloads. Remote runners need gh $MIN_GH_VERSION or newer: $GH_INSTALL_DOC" >&2
+fi
 if [ -e "$OLD_UNIT" ] || [ -e "$OLD_PLIST" ] || [ -d "$HOME_DIR/.dispatch/server" ]; then
   echo "==> found Dispatch 0.x (~/.dispatch); it is left untouched and keeps its own data"
   if [ -z "$HOST" ] && grep -Eqs '^DISPATCH_HOST="?0\.0\.0\.0"?$' "$HOME_DIR/.dispatch/server/.env" "$HOME_DIR/.dispatch/env"; then

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { ExternalLink, Plus, X } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { CommandBlock } from "@/components/ui/command-block";
@@ -173,13 +174,53 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
   );
 }
 
+export type RunnerDownloadsUnverifiable = {
+  reason: "gh_missing" | "gh_too_old";
+  ghVersion: string | null;
+  minimum: string;
+};
+
 export type RunnerInstaller = {
   /** The controller's own build; the command installs or updates to it. */
   revision: string | null;
   version: string;
   source: "release" | "dev" | null;
   command: string | null;
+  /** Set while Dispatch's own gh cannot verify runner downloads. */
+  unverifiable?: RunnerDownloadsUnverifiable;
 };
+
+const GITHUB_CLI_INSTALL_URL = "https://github.com/cli/cli#installation";
+
+/** Dispatch's gh can't verify what a runner would download: say so, and how to fix it. */
+export function RunnerDownloadsBlocked({
+  blocked,
+}: {
+  blocked: RunnerDownloadsUnverifiable;
+}) {
+  const missing = blocked.reason === "gh_missing";
+  return (
+    <Alert
+      tone="warning"
+      title="Can’t verify runner downloads"
+      data-testid="runner-downloads-unverifiable"
+    >
+      <div className="space-y-2">
+        <p>
+          GitHub CLI on Dispatch ·{" "}
+          {missing ? "not installed" : (blocked.ghVersion ?? "too old")} · needs{" "}
+          {blocked.minimum}+
+        </p>
+        <Button asChild size="sm" variant="secondary">
+          <a href={GITHUB_CLI_INSTALL_URL} target="_blank" rel="noreferrer">
+            {missing ? "Install GitHub CLI" : "Update GitHub CLI"}
+            <ExternalLink aria-hidden="true" />
+          </a>
+        </Button>
+      </div>
+    </Alert>
+  );
+}
 
 export function useRunnerInstaller(enabled: boolean) {
   return useQuery({
@@ -260,9 +301,8 @@ export function RunnerOnboarding() {
           <section className="space-y-2 pb-4">
             <h4 className="text-body-md font-medium">1. Install on Linux</h4>
             <p className="text-body-sm text-muted-foreground">
-              Requires Linux x86-64 or ARM64, systemd, Git, sudo, and a GitHub
-              CLI with attestation support. Check with{" "}
-              <code>gh attestation verify --help</code>.
+              Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub CLI
+              2.57+.
             </p>
             {installer.isError ? (
               <Button
@@ -276,6 +316,8 @@ export function RunnerOnboarding() {
               <p role="status" className="text-body-md text-muted-foreground">
                 Preparing command…
               </p>
+            ) : installer.data?.unverifiable ? (
+              <RunnerDownloadsBlocked blocked={installer.data.unverifiable} />
             ) : installer.data?.command ? (
               <RunnerCommand value={installer.data.command} label="Install" />
             ) : (

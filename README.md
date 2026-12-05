@@ -92,9 +92,27 @@ Production installs run the released, compiled Bun binary from `dist/bun/`; the 
 
 | Dependency       | Purpose                                   | Install                                                                                                 |
 | ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| **GitHub CLI**   | Help agents work with GitHub and open PRs | `brew install gh` / `apt install gh`                                                                    |
+| **GitHub CLI**   | Help agents work with GitHub and open PRs | `brew install gh` / Linux: [GitHub's apt repository](#github-cli-on-linux)                              |
 | **Docker**       | Isolated dev databases via `dispatch-dev` | macOS: `brew install --cask docker` / Linux: [docs.docker.com](https://docs.docker.com/engine/install/) |
 | **xclip + Xvfb** | Clipboard image paste (Linux only)        | `apt install xclip xvfb`                                                                                |
+
+### GitHub CLI on Linux
+
+Remote runners need **GitHub CLI 2.57 or newer** on the Dispatch machine and on each runner: it verifies the signed runner downloads. No sign-in is needed for that. Ubuntu's own `apt install gh` is too old (2.45 on 24.04). Install it from GitHub's apt repository instead ([other distributions](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)):
+
+```sh
+(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) \
+  && sudo mkdir -p -m 755 /etc/apt/keyrings \
+  && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+  && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null \
+  && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+  && sudo mkdir -p -m 755 /etc/apt/sources.list.d \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+  && sudo apt update \
+  && sudo apt install gh -y
+```
+
+Check it with `gh --version`. Dispatch notices a newer gh within a minute; Settings → Runners shows when it can't verify runner downloads.
 
 ### Agent CLIs
 

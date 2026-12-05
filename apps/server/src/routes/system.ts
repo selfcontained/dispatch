@@ -1,3 +1,4 @@
+import type { RunnerDownloadCheck } from "../server/runner-download-verifier.js";
 import { unavailableEngineCalls, type EngineCalls } from "../runners/host.js";
 import { displayPath } from "@dispatch/runner-protocol/contract";
 import {
@@ -116,6 +117,8 @@ type SystemRouteDeps = {
   rewriteForColor: (color: string) => void;
   /** The configured engine CLIs, so this reports what a launch would run. */
   maintenanceMode?: () => string;
+  /** Whether this machine's gh can verify runner downloads, once checked. */
+  runnerDownloads?: () => RunnerDownloadCheck | undefined;
   engineBins: {
     claude: string;
     codex: string;
@@ -163,12 +166,19 @@ export async function registerSystemRoutes(
   app.get("/api/v1/health", async () => {
     const result = await deps.pool.query("SELECT NOW() AS now");
     const maintenance = deps.maintenanceMode?.() ?? "normal";
+    const runnerDownloads = deps.runnerDownloads?.();
     return {
       status: "ok",
       db: "ok",
       now: result.rows[0]?.now,
       // Not a readiness signal: the helper uses the signed readiness route.
       ...(maintenance !== "normal" ? { maintenance } : {}),
+      ...(runnerDownloads && {
+        // Public: whether and why, never the tool versions.
+        runnerDownloads: runnerDownloads.verifiable
+          ? { verifiable: true }
+          : { verifiable: false, reason: runnerDownloads.reason },
+      }),
       ...(process.env.DISPATCH_UPDATE_OWNER === "macos-app"
         ? {
             updateOwner: "macos-app",
