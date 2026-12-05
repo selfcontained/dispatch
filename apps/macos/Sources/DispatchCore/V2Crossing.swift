@@ -4,9 +4,9 @@ import Foundation
 /// only a backup restore goes back. Sparkle never installs it without a yes.
 public enum V2Crossing {
     /// The Mac app's one source for this wording. The confirmation alert's text.
-    public static let consequences = "Migrates your database. Going back needs the backup, kept for 30 days."
+    public static let consequences = "Migrates your database. Rolling back requires the backup, kept for 30 days."
     /// Settings footer line, shown only while the v2 channel is selected.
-    public static let channelNote = "v2 migrates your database. Going back needs a backup."
+    public static let channelNote = "Migrates your database. Rolling back requires a backup."
 
     /// Major version of `1.8.2`, `v2.0.0`, or `2.0.0-beta.1`; nil when unreadable.
     public static func major(_ version: String?) -> Int? {

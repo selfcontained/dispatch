@@ -243,7 +243,7 @@ final class SettingsWindowController: NSWindowController {
     /// The v2 line shows only while v2 is the selected channel.
     private func showChannelFooter(_ selected: UpdateChannel) {
         channelFooter.stringValue = "Stable gets promoted releases. Preview gets early releases."
-            + (selected == .v2 ? "\n" + V2Crossing.channelNote : "")
+            + (selected == .v2 ? "\nv2 beta. " + V2Crossing.channelNote : "")
     }
     func refreshChannel() {
         let selected = updateChannels.get()

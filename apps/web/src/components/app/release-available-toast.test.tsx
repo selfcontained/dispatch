@@ -105,7 +105,7 @@ describe("updating from 1.x onto v2", () => {
     );
     screen.getByRole("alertdialog", { description: /kept 30 days/ });
     expect(screen.getByTestId("v2-update-confirm").textContent).toContain(
-      "Projects sharing a repository are merged"
+      "Merges projects that share a repository"
     );
 
     fireEvent.click(

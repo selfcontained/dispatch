@@ -197,10 +197,12 @@ describe("installing an available update", () => {
 
     fireEvent.click(screen.getByTestId("update-button"));
     expect(handlers.handleUpdate).not.toHaveBeenCalled();
-    screen.getByRole("alertdialog", { description: /Database is migrated/ });
+    screen.getByRole("alertdialog", { description: /Migrates your database/ });
     const dialog = screen.getByTestId("v2-update-confirm");
-    expect(dialog.textContent).toContain("Database is migrated");
-    expect(dialog.textContent).toContain("kept 30 days");
+    expect(dialog.textContent).toContain("Migrates your database");
+    expect(dialog.textContent).toContain(
+      "Rolling back requires the backup, kept 30 days"
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })

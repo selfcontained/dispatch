@@ -159,13 +159,13 @@ export function progressPercent(
 
 /** One line where v2 is chosen but not yet confirmed (the channel picker). */
 export const v2UpdateWarning =
-  "Migrates your database. Going back needs a backup.";
+  "Migrates your database. Rolling back requires a backup.";
 
 /** The confirmation's facts, one short row each. */
 export const v2UpdateFacts = {
-  database: "Database is migrated",
-  projects: "Projects sharing a repository are merged",
-  backup: "Going back needs the backup, kept 30 days",
+  database: "Migrates your database",
+  projects: "Merges projects that share a repository",
+  backup: "Rolling back requires the backup, kept 30 days",
 } as const;
 
 function majorVersion(tag: string | null | undefined): number | null {
