@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { afterEach, expect, it } from "vitest";
-import { streamCheckoutRead } from "../src/workload/agents/remote/runner.js";
+import {
+  streamCheckoutRead,
+  streamCommandOutput,
+} from "../src/workload/agents/remote/runner.js";
 
 // A checkout read is pulled only once the peer grants stream credit, which a
 // fast worker can outlive. Its reply must still arrive after it has exited.
@@ -53,6 +56,16 @@ async function waitReaped(file: string) {
   await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
+async function runBun(entry: string) {
+  const child = spawn(process.env.BUN_BINARY ?? "bun", ["-e", entry]);
+  const [stdout, stderr, status] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    new Promise<number | null>((resolve) => child.once("close", resolve)),
+  ]);
+  return { status, stdout, stderr };
+}
+
 it("keeps a fast worker's reply when the read starts after it exits (Node)", async () => {
   const file = await pidFile();
   const output = streamCheckoutRead(
@@ -71,18 +84,52 @@ it("keeps a fast worker's reply when the read starts after it exits (Bun)", asyn
 const output = streamCheckoutRead([process.execPath, "-e", ${JSON.stringify(worker(file))}], process.env, "", new AbortController().signal);
 await ${reaped(file)};
 for await (const bytes of output) process.stdout.write(bytes);`;
-  const child = spawn(process.env.BUN_BINARY ?? "bun", ["-e", entry]);
-  const [stdout, stderr, [status]] = await Promise.all([
-    text(child.stdout),
-    text(child.stderr),
-    new Promise<[number | null]>((resolve) =>
-      child.once("close", (code) => resolve([code]))
-    ),
-  ]);
+  const { status, stdout, stderr } = await runBun(entry);
   expect({ status, stdout, stderr }).toEqual({
     status: 0,
     stdout: reply,
     stderr: "",
   });
   expect(await readFile(file, "utf8")).toMatch(/^\d+$/);
+}, 20_000);
+
+// A short repo-tool command: output, then the worker's status trailer on stderr.
+const command = (file: string) =>
+  `require("fs").writeFileSync(${JSON.stringify(file)}, String(process.pid)); process.stdout.write("command output"); const t = Buffer.alloc(8192); t.write(JSON.stringify({ exitCode: 0 })); process.stderr.write(t);`;
+
+it("delivers a fast command's output when both transfers start after it exits (Node)", async () => {
+  const file = await pidFile();
+  const sent: Record<string, string> = {};
+  const result = await streamCommandOutput(
+    [process.execPath, "-e", command(file)],
+    process.env,
+    "",
+    null,
+    async (name, source) => {
+      await waitReaped(file);
+      sent[name] = await text(source);
+    },
+    new AbortController().signal
+  );
+  expect({ result, sent }).toEqual({
+    result: { exitCode: 0, truncated: false },
+    sent: { stdout: "command output", stderr: "" },
+  });
+});
+
+it("delivers a fast command's output when both transfers start after it exits (Bun)", async () => {
+  const file = await pidFile();
+  const entry = `import { streamCommandOutput } from ${JSON.stringify(runner)};
+const sent = {};
+const result = await streamCommandOutput([process.execPath, "-e", ${JSON.stringify(command(file))}], process.env, "", null, async (name, source) => {
+  await ${reaped(file)};
+  let text = ""; for await (const bytes of source) text += bytes; sent[name] = text;
+}, new AbortController().signal);
+process.stdout.write(JSON.stringify({ result, sent }));`;
+  const { status, stdout, stderr } = await runBun(entry);
+  expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
+  expect(JSON.parse(stdout)).toEqual({
+    result: { exitCode: 0, truncated: false },
+    sent: { stdout: "command output", stderr: "" },
+  });
 }, 20_000);
