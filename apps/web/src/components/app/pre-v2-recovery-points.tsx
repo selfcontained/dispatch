@@ -38,9 +38,14 @@ const STATUS: Record<
   expired: { label: "Expired", tone: "neutral" },
 };
 
-/** A short label for something the backup leaves out: no explanations. */
+/**
+ * A short label for something the backup leaves out. A path with a note
+ * reads as the note's first clause ("Agent media"); no explanations.
+ */
 export function shortItem(item: string): string {
-  return item.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+outside the .*$/, "");
+  const note = /\(([^;)]+)[^)]*\)\s*$/.exec(item)?.[1]?.trim();
+  if (note) return note.charAt(0).toUpperCase() + note.slice(1);
+  return item.replace(/\s+outside the .*$/, "");
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -126,13 +131,21 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
         ) : null}
       </div>
 
-      {point.status === "missing" ? (
-        <p className="flex items-start gap-2 text-body-sm text-danger">
+      {point.status === "missing" || point.status === "unverified" ? (
+        <p
+          data-testid="pre-v2-note"
+          className={cn(
+            "flex items-start gap-2 text-body-sm",
+            point.status === "missing" ? "text-danger" : "text-warning-ink"
+          )}
+        >
           <CircleAlert
             aria-hidden="true"
             className="mt-0.5 size-3.5 shrink-0"
           />
-          No backup was kept for this update.
+          {point.status === "missing"
+            ? "Backup not found."
+            : "Check this backup before rolling back."}
         </p>
       ) : null}
 
@@ -161,21 +174,23 @@ function PreV2Point({ point }: { point: PreV2RecoveryPoint }): JSX.Element {
       {point.restoreGuide && !expired ? (
         <div
           data-testid="pre-v2-restore"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-body-sm text-foreground"
+          className="flex items-start gap-2 text-body-sm text-foreground"
         >
           <Undo2
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground"
+            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
           />
-          <span>
-            To roll back, open{" "}
-            <code className="font-mono text-label-sm">RESTORE.md</code> in this
-            folder.
-          </span>
-          <Badge tone="warning" size="sm">
-            <TriangleAlert aria-hidden="true" />
-            Work since the update is lost
-          </Badge>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span>
+              To roll back, open{" "}
+              <code className="font-mono text-label-sm">RESTORE.md</code> in
+              this folder.
+            </span>
+            <Badge tone="warning" size="sm">
+              <TriangleAlert aria-hidden="true" />
+              Work since the update is lost
+            </Badge>
+          </div>
         </div>
       ) : null}
 

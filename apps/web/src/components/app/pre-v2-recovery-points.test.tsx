@@ -112,9 +112,7 @@ it("shows a missing backup's reason without a path, expiry or restore step", asy
   ]);
   const point = await screen.findByTestId("pre-v2-recovery-point");
   expect(within(point).getByText("Missing")).toBeTruthy();
-  expect(
-    within(point).getByText("No backup was kept for this update.")
-  ).toBeTruthy();
+  expect(within(point).getByText("Backup not found.")).toBeTruthy();
   expect(within(point).queryByText(/long detail/)).toBeNull();
   expect(
     within(point)
@@ -152,6 +150,9 @@ it("stacks one block per backup", async () => {
   const points = await screen.findAllByTestId("pre-v2-recovery-point");
   expect(points).toHaveLength(2);
   expect(within(points[1]!).getByText("Not verified")).toBeTruthy();
+  expect(within(points[1]!).getByTestId("pre-v2-note").textContent).toBe(
+    "Check this backup before rolling back."
+  );
   expect(
     within(points[1]!).queryByText("The integrity check has not finished yet.")
   ).toBeNull();
@@ -159,8 +160,11 @@ it("stacks one block per backup", async () => {
 
 it("shortens what is not included to a label", () => {
   expect(shortItem("/home/me/.dispatch/cache (re-downloadable cache)")).toBe(
-    "/home/me/.dispatch/cache"
+    "Re-downloadable cache"
   );
+  expect(
+    shortItem("/Users/me/.dispatch-mac/files (agent media; carry it across)")
+  ).toBe("Agent media");
   expect(
     shortItem("Project repositories and worktrees outside the data folder")
   ).toBe("Project repositories and worktrees");
