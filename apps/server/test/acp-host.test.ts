@@ -1,3 +1,13 @@
+import {
+  createTestRunnerHolds,
+  runnerDirectory,
+} from "./helpers/runner-host-public.js";
+import {
+  operationOutcome,
+  type OpName,
+} from "@dispatch/runner-protocol/contract";
+import { writeFifo } from "./helpers/fifo.js";
+import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
  * The agent host end to end: a real `dispatch agent-host` process (bun
  * running src/main.ts) driving the fake ACP agent from e2e/fixtures, with
@@ -6,29 +16,62 @@
  * client, replay from a sequence number, and a clean stop.
  */
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { Duplex } from "node:stream";
 import os from "node:os";
+import net from "node:net";
+import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
+import { rootCertificates } from "node:tls";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { DriverEvent } from "../src/agents/acp/driver.js";
-import { createAcpRuntime } from "../src/agents/acp/runtime.js";
+import {
+  parseClientMessage,
+  type HostLaunch,
+  type ClientMessage,
+  type HostMessage,
+} from "@dispatch/runner-protocol/host";
+import { encodeMessage, ndjsonDecoder } from "./runner-update-hold-fixtures.js";
+import { embeddedBuild } from "../src/agents/build-identity.js";
+import { type DriverEvent } from "@dispatch/runner-protocol/host";
+import { createAcpRuntime } from "./helpers/acp-runtime.js";
+import { publicHostFixture as mainLocalHosts } from "./helpers/public-host-fixture.js";
+import { RunnerUnavailable } from "@dispatch/runner-host";
+import { type RunnerUpdateHolds } from "./helpers/runner-host-public.js";
 import { buildSystemPrompt } from "../src/agents/acp/system-prompt.js";
 import type { AgentRuntime, RuntimeLaunch } from "../src/agents/runtime.js";
+import {
+  publicSessionRunnerFor as localRunnerFor,
+  startPublicSessionRunner as startTestLocalRunner,
+  stopPublicSessionRunners as stopLocalRunners,
+} from "./helpers/public-session-runner.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
 const mainTs = path.resolve(here, "../src/main.ts");
 const fakeAgent = path.join(repoRoot, "e2e/fixtures/fake-acp-agent.mjs");
+
+function configProbeEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    DATABASE_URL: "postgres://unused",
+    // The probes also run from Dispatch agent contexts, where the default port is reserved.
+    DISPATCH_PORT: "0",
+  };
+}
 
 const logger = {
   info: () => {},
@@ -47,7 +90,8 @@ function runtimeWith(
   stateRoot: string,
   hostSeq: () => number,
   journalId: string | null = null,
-  adapter: { bin: string } | null = { bin: fakeAgent }
+  adapter: { bin: string; args?: string[] } | null = { bin: fakeAgent },
+  overrides?: Partial<Parameters<typeof createAcpRuntime>[0]>
 ): {
   runtime: AgentRuntime;
   seen: Seen[];
@@ -67,11 +111,19 @@ function runtimeWith(
     syncJournal: async (_agentId, id, reset) => {
       synced.push({ journalId: id, reset });
     },
+    localRunner: () => localRunnerFor(stateRoot).session,
+    ...overrides,
   });
   runtime.onEvent((agentId, event, seq) => {
     seen.push({ agentId, event, seq });
   });
   return { runtime, seen, synced };
+}
+
+/** A launch file for a host started by hand, with the adapter the runtime would add. */
+function hostLaunchFor(agentId: string, cwd: string): HostLaunch {
+  const launch = launchFor(agentId, cwd);
+  return { ...launch, bins: { ...launch.bins, adapter: { bin: fakeAgent } } };
 }
 
 function launchFor(agentId: string, cwd: string): RuntimeLaunch {
@@ -85,7 +137,11 @@ function launchFor(agentId: string, cwd: string): RuntimeLaunch {
       codexBin: null,
     },
     systemPrompt: "Be brief.",
-    mcp: { url: "http://127.0.0.1:1/api/mcp/agt_1", token: "tok" },
+    mcp: {
+      name: "dispatch",
+      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      token: "tok",
+    },
     env: {},
     pathPrefix: [],
     resumeSessionId: null,
@@ -108,17 +164,17 @@ async function expectEcho(
       .some(
         ({ agentId: id, event }) =>
           id === agentId &&
-          event.type === "update" &&
-          event.update.sessionUpdate === "agent_message_chunk" &&
-          event.update.content.type === "text" &&
-          event.update.content.text.includes(text)
+          event.type === "message_chunk" &&
+          event.stream === "assistant" &&
+          event.part.type === "text" &&
+          event.part.text.includes(text)
       )
   );
 }
 
-const until = async (check: () => boolean, ms = 10_000) => {
+const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
   const deadline = Date.now() + ms;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) throw new Error("timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -128,25 +184,32 @@ describe("agent host", () => {
   let stateRoot: string;
   let cwd: string;
   const agentId = "agt_host_test_1";
+  const additionalRoots: string[] = [];
 
-  beforeAll(() => {
+  beforeAll(async () => {
     // Keep the socket path within macOS’s Unix socket path limit.
     stateRoot = mkdtempSync("/tmp/dispatch-host-state-");
     cwd = mkdtempSync(path.join(os.tmpdir(), "unrelated-user-repo-"));
     execFileSync("git", ["init", "-q", cwd]);
     writeFileSync(path.join(cwd, "user-notes.txt"), "preserve user work\n");
-    process.env.DISPATCH_AGENT_HOST_COMMAND = JSON.stringify([
+    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
       process.execPath.includes("bun") ? process.execPath : "bun",
       mainTs,
       "agent-host",
     ]);
+    await localRunnerFor(stateRoot).ready();
   });
 
   afterAll(async () => {
     // Preserve the owned state until all hosts are stopped, even on assertion failure.
-    const { runtime } = runtimeWith(stateRoot, () => 0);
-    for (const id of await runtime.listHosted()) await runtime.stop(id, true);
-    delete process.env.DISPATCH_AGENT_HOST_COMMAND;
+    for (const root of [stateRoot, ...additionalRoots]) {
+      const { runtime } = runtimeWith(root, () => 0);
+      for (const id of await runtime.listHosted()) await runtime.stop(id, true);
+    }
+    await stopLocalRunners();
+    for (const root of additionalRoots)
+      rmSync(root, { recursive: true, force: true });
+    delete process.env.RUNNER_HOST_COMMAND;
     rmSync(stateRoot, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   });
@@ -173,8 +236,7 @@ describe("agent host", () => {
       expect(session.sessionId).toMatch(/^fake_opencode_/);
       await until(() =>
         seen.some(
-          ({ event }) =>
-            event.type === "config" && event.catalogSource === "engine"
+          ({ event }) => event.type === "settings" && event.source === "engine"
         )
       );
     } finally {
@@ -197,8 +259,7 @@ describe("agent host", () => {
         `DISPATCH_ACP_ADAPTER_COMMAND='${JSON.stringify([fakeAgent])}'\n`
       );
       const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        DATABASE_URL: "postgres://unused",
+        ...configProbeEnv(),
         DISPATCH_HOST: "127.0.0.1",
         DOTENV_CONFIG_PATH: dotenv,
       };
@@ -240,8 +301,7 @@ describe("agent host", () => {
       {
         cwd,
         env: {
-          ...process.env,
-          DATABASE_URL: "postgres://unused",
+          ...configProbeEnv(),
           DISPATCH_ACP_ADAPTER_COMMAND: JSON.stringify([fakeAgent]),
         },
         encoding: "utf8",
@@ -259,7 +319,7 @@ describe("agent host", () => {
       await until(() =>
         seen.some(
           ({ event }) =>
-            event.type === "config" && event.catalogSource === "override"
+            event.type === "settings" && event.source === "override"
         )
       );
     } finally {
@@ -292,13 +352,13 @@ describe("agent host", () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: "model",
-            currentValue: "fixture-default",
+            current: "fixture-default",
           }),
           expect.objectContaining({
             id: "thought_level",
-            currentValue: "high",
+            current: "high",
           }),
-          expect.objectContaining({ id: "mode", currentValue: "default" }),
+          expect.objectContaining({ id: "mode", current: "default" }),
         ])
       );
       await expectEcho(runtime, seen, id, "after settings changed");
@@ -331,10 +391,10 @@ describe("agent host", () => {
       if (event.state === "settled" && finalTurnStarted) resolveFinalTurn();
     });
     const text = (event: DriverEvent) =>
-      event.type === "update" &&
-      event.update.sessionUpdate === "agent_message_chunk" &&
-      event.update.content.type === "text"
-        ? event.update.content.text
+      event.type === "message_chunk" &&
+      event.stream === "assistant" &&
+      event.part.type === "text"
+        ? event.part.text
         : "";
     try {
       await runtime.launch({
@@ -445,6 +505,125 @@ describe("agent host", () => {
     }
   }, 30_000);
 
+  it("refuses an idle-only shutdown mid-turn, finishes the turn, then exits once idle", async () => {
+    // A turn can open after probation read the welcome, so the host itself
+    // must refuse. The test above never gets as far as sending the shutdown.
+    const id = "agt_idle_only";
+    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
+    await runtime.launch(launchFor(id, cwd));
+    const active = runtime.prompt(id, "sleep:2000");
+    void active.settled.catch(() => {});
+    let socket: net.Socket | undefined;
+    let idle: net.Socket | undefined;
+    try {
+      await active.accepted;
+      await until(() =>
+        seen.some(
+          ({ event }) => event.type === "turn" && event.state === "started"
+        )
+      );
+      socket = net.createConnection(path.join(stateRoot, id, "host.sock"));
+      await once(socket, "connect");
+      const decode = ndjsonDecoder<HostMessage>();
+      // A host that shuts down answers nothing more and closes.
+      const reply = new Promise<string>((resolve) => {
+        socket!.on("data", (chunk) => {
+          if (decode(chunk).some((message) => message.type === "pong"))
+            resolve("pong");
+        });
+        socket!.once("close", () => resolve("closed"));
+      });
+      socket.write(
+        encodeMessage({ type: "shutdown", idleOnly: true }) +
+          encodeMessage({ type: "ping" })
+      );
+      expect(await reply).toBe("pong");
+      expect(await runtime.isAlive(id)).toBe(true);
+
+      socket.destroy();
+      const journal = () =>
+        readFileSync(path.join(stateRoot, id, "journal.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line).event);
+      const settled = () =>
+        journal().find(
+          (event) => event?.type === "turn" && event.state === "settled"
+        );
+      await until(() => Boolean(settled()));
+      expect(settled()).toMatchObject({ stopReason: "end_turn" });
+      expect(settled().error).toBeFalsy();
+
+      idle = net.createConnection(path.join(stateRoot, id, "host.sock"));
+      await once(idle, "connect");
+      idle.write(encodeMessage({ type: "shutdown", idleOnly: true }));
+      await until(() => !existsSync(path.join(stateRoot, id, "host.pid")));
+    } finally {
+      socket?.destroy();
+      idle?.destroy();
+      await runtime.stop(id, true);
+    }
+  }, 30_000);
+
+  it("never falls back to a plain stop when a turn opens after probation's welcome", async () => {
+    const id = "agt_recovery_race";
+    // No runtime attached: its reconnect would displace probation's client.
+    const host = mainLocalHosts(stateRoot);
+    const {
+      cwd: folder,
+      bins,
+      env,
+      pathPrefix,
+      ...launch
+    } = launchFor(id, cwd);
+    await host.requestSession(
+      { kind: "launch", agentId: id, launch },
+      {
+        cwd: folder,
+        bins: { ...bins, adapter: { bin: fakeAgent } },
+        env,
+        pathPrefix,
+      }
+    );
+    await until(() => existsSync(path.join(stateRoot, id, "session.json")));
+    const runners = runnerDirectory({
+      child: () => localRunnerFor(stateRoot).session,
+    });
+    const sessions = runners.sessions({ timeoutMs: 5_000, pollMs: 50 });
+    const wrapping = {
+      ...sessions,
+      client: (options: Parameters<typeof sessions.client>[0]) => {
+        const client = sessions.client(options),
+          connect = client.connect.bind(client);
+        client.connect = async (...args) => {
+          const welcome = { ...(await connect(...args)) };
+          await client.prompt("race", "sleep:60000");
+          return welcome;
+        };
+        return client;
+      },
+    };
+    const { runtime } = runtimeWith(stateRoot, () => 0, null, null, {
+      runners: { ...runners, sessions: () => wrapping },
+    });
+    try {
+      expect(await runtime.stopIdleHostForRecovery!(id)).toBe(false);
+      expect(await runtime.listHosted()).toContain(id);
+    } finally {
+      await runtime.stop(id, true);
+    }
+  }, 30_000);
+
+  it.each([
+    [{ type: "shutdown", force: false, idleOnly: true }, "kept"],
+    [{ type: "shutdown", quiesceId: "lease" }, "kept"],
+    [{ type: "shutdown", idleOnly: "yes" }, "rejected"],
+  ] as const)("parses shutdown %j: %s", (message, outcome) => {
+    expect(parseClientMessage(message)).toEqual(
+      outcome === "kept" ? message : null
+    );
+  });
+
   it("does not count a foreign reused PID as an agent host", async () => {
     const id = "agt_foreign_pid";
     mkdirSync(path.join(stateRoot, id), { recursive: true });
@@ -546,10 +725,28 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
   );
 
   it("reports unavailable enumeration without claiming another session", async () => {
-    const { runtime, seen } = runtimeWith(stateRoot, () => 0);
+    // The child enumerates owned processes: its `ps` fails while the flag
+    // file exists (a shim ahead of the real one on its PATH).
+    const scanRoot = mkdtempSync("/tmp/dispatch-scan-");
+    const shims = path.join(scanRoot, "bin");
+    const broken = path.join(scanRoot, "ps-broken");
+    mkdirSync(shims);
+    writeFileSync(
+      path.join(shims, "ps"),
+      `#!/bin/sh\n[ -f ${JSON.stringify(broken)} ] && exit 2\nexec /bin/ps "$@"\n`,
+      { mode: 0o755 }
+    );
+    const scanState = path.join(scanRoot, "state");
+    mkdirSync(scanState);
+    const scanChild = startTestLocalRunner(scanState, {
+      env: { PATH: `${shims}:${process.env.PATH}` },
+    });
+    const { runtime, seen } = runtimeWith(scanState, () => 0, null, undefined, {
+      localRunner: () => scanChild.session,
+    });
+    await scanChild.ready();
     const target = "agt_scan";
     const peer = "agt_peer";
-    const originalPath = process.env.PATH;
     const before = execFileSync("git", ["status", "--porcelain"], {
       cwd,
       encoding: "utf8",
@@ -557,15 +754,16 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     try {
       await runtime.launch(launchFor(target, cwd));
       await runtime.launch(launchFor(peer, cwd));
-      process.env.PATH = "/nonexistent-owned-test";
+      writeFileSync(broken, "");
       try {
         await expect(runtime.stop(target, true)).rejects.toThrow(
-          "Unable to enumerate owned processes"
+          "Unable to enumerate owned processes ("
         );
       } finally {
-        process.env.PATH = originalPath;
+        rmSync(broken, { force: true });
       }
-      expect(await runtime.isAlive(target)).toBe(false);
+      // The runner may shut down this binding before residual enumeration fails.
+      await until(async () => !(await runtime.isAlive(target)));
       expect(await runtime.isAlive(peer)).toBe(true);
       await expectEcho(
         runtime,
@@ -583,11 +781,15 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         "preserve user work\n"
       );
     } finally {
-      process.env.PATH = originalPath;
       try {
         await runtime.stop(target, true);
       } finally {
-        await runtime.stop(peer, true);
+        try {
+          await runtime.stop(peer, true);
+        } finally {
+          await scanChild.stop();
+          rmSync(scanRoot, { recursive: true, force: true });
+        }
       }
     }
   });
@@ -603,8 +805,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       await until(() =>
         seen.some(
           ({ event }) =>
-            event.type === "update" &&
-            event.update.sessionUpdate === "agent_message_chunk"
+            event.type === "message_chunk" && event.stream === "assistant"
         )
       );
       const urgent = runtime.prompt(
@@ -677,10 +878,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       await cancelled.settled;
       expect(runtime.getPermissions(id).requests).toEqual([]);
       const results = seen.flatMap(({ event }) =>
-        event.type === "update" &&
-        event.update.sessionUpdate === "agent_message_chunk" &&
-        event.update.content.type === "text"
-          ? [event.update.content.text]
+        event.type === "message_chunk" &&
+        event.stream === "assistant" &&
+        event.part.type === "text"
+          ? [event.part.text]
           : []
       );
       expect(results).toContain("Permission result: once");
@@ -701,18 +902,18 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         const session = await runtime.launch({
           ...launchFor(id, cwd),
           engine,
-          personaContext: context,
+          firstText: context,
           resumeSessionId,
         });
         resumeSessionId = session.sessionId;
         try {
-          const file = path.join(stateRoot, id, "persona-context.md");
+          const file = path.join(stateRoot, id, "first-text.md");
           expect(readFileSync(file, "utf8")).toBe(context);
           const launch = JSON.parse(
             readFileSync(path.join(stateRoot, id, "launch.json"), "utf8")
           );
           expect(launch.systemPrompt).toBe("Be brief.");
-          expect(launch.personaContext).toContain(JSON.stringify(file));
+          expect(launch.firstText).toContain(JSON.stringify(file));
           await runtime.prompt(id, "Begin the review.").settled;
           await until(() =>
             seen.some(
@@ -721,10 +922,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
           );
           const answer = seen
             .flatMap(({ event }) =>
-              event.type === "update" &&
-              event.update.sessionUpdate === "agent_message_chunk" &&
-              event.update.content.type === "text"
-                ? [event.update.content.text]
+              event.type === "message_chunk" &&
+              event.stream === "assistant" &&
+              event.part.type === "text"
+                ? [event.part.text]
                 : []
             )
             .join("");
@@ -770,10 +971,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       );
       const answer = seen
         .flatMap(({ event }) =>
-          event.type === "update" &&
-          event.update.sessionUpdate === "agent_message_chunk" &&
-          event.update.content.type === "text"
-            ? [event.update.content.text]
+          event.type === "message_chunk" &&
+          event.stream === "assistant" &&
+          event.part.type === "text"
+            ? [event.part.text]
             : []
         )
         .join("");
@@ -800,7 +1001,12 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const session = await first.runtime.launch(launchFor(agentId, cwd));
     expect(session.sessionId).toMatch(/^fake_claude_/);
     expect(await first.runtime.isAlive(agentId)).toBe(true);
-    expect(await first.runtime.hostPid(agentId)).toBeGreaterThan(0);
+    expect(await first.runtime.sampleSessions!(null, [agentId])).toEqual([
+      expect.objectContaining({
+        session: agentId,
+        rssBytes: expect.any(Number),
+      }),
+    ]);
     expect(await first.runtime.listHosted()).toEqual([agentId]);
     await until(() => first.runtime.getCommands(agentId)?.length === 2);
     expect(first.runtime.getCommands(agentId)?.map((c) => c.name)).toEqual([
@@ -821,13 +1027,10 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const text = first.seen
       .map((s) => s.event)
       .filter(
-        (e): e is Extract<DriverEvent, { type: "update" }> =>
-          e.type === "update" &&
-          e.update.sessionUpdate === "agent_message_chunk"
+        (e): e is Extract<DriverEvent, { type: "message_chunk" }> =>
+          e.type === "message_chunk" && e.stream === "assistant"
       )
-      .map((e) =>
-        e.update.content.type === "text" ? e.update.content.text : ""
-      )
+      .map((e) => (e.part.type === "text" ? e.part.text : ""))
       .join("");
     expect(text).toBe("You said: hello there");
     const lastSeq = Math.max(...first.seen.map((s) => s.seq));
@@ -886,6 +1089,822 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     expect(await replacement.runtime.listHosted()).toEqual([]);
   }, 60_000);
 
+  it("reattaches to an active native host after its controller exits", async () => {
+    const id = "agt_native_handoff";
+    const parentId = "agt_native_parent";
+    const folder = mkdtempSync(path.join(cwd, "session-"));
+    const handoffRoot = mkdtempSync("/tmp/app-host-handoff-");
+    additionalRoots.push(handoffRoot);
+    const input = launchFor(id, folder);
+    input.fullAccess = false;
+    const adapter = {
+      bin: "bun",
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
+    };
+    const controller = path.join(handoffRoot, "handoff.ts");
+    // The earlier app reaches the same local runner child as the next one.
+    // Exit only after the engine has begun the turn. Nothing in this process
+    // runs the host's stop path or can resolve a promise in the new controller.
+    writeFileSync(
+      controller,
+      `
+      import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
+      import {publicSessionRunnerFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/public-session-runner.ts")).href)};
+      process.env.RUNNER_HOST_COMMAND = ${JSON.stringify(JSON.stringify(["bun", mainTs, "agent-host"]))};
+      const child = publicSessionRunnerFor(${JSON.stringify(handoffRoot)}).session;
+      await child.call("runner.describe", {}, {wait:true, signal:AbortSignal.timeout(5000)});
+      const runtime = createAcpRuntime({
+        config: ${JSON.stringify({ agentStateRoot: handoffRoot, acpAdapter: adapter })},
+        logger: {info(){}, warn(){}, debug(){}, error(){}},
+        hostSeq:async()=>({seq:0,journalId:null}), syncJournal:async()=>{},
+        localRunner: () => child,
+      });
+      const input = ${JSON.stringify(input)};
+      await runtime.launch({...input, agentId: ${JSON.stringify(parentId)}});
+      const {sessionId}=await runtime.launch(input);
+      const pid=Number(await Bun.file(${JSON.stringify(path.join(handoffRoot, id, "host.pid"))}).text());
+      let cursor = 0;
+      runtime.onEvent((id, _, seq) => {
+        if (id === input.agentId) cursor = Math.max(cursor, seq);
+      });
+      const turn = runtime.prompt(input.agentId, "proof-count prove-permission");
+      await turn.accepted;
+      for (;;) {
+        const [permission] = runtime.getPermissions(input.agentId).requests;
+        if (permission && cursor > 0) {
+          console.log(JSON.stringify({sessionId, pid, seq: cursor, permissionId: permission.id}));
+          process.exit(0);
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    `
+    );
+    const result = execFileSync("bun", [controller], {
+      timeout: 20_000,
+      encoding: "utf8",
+    });
+    const checkpoint = JSON.parse(result.trim());
+    expect(checkpoint.pid).toBeGreaterThan(0);
+    const journalId = readFileSync(
+      path.join(handoffRoot, id, "journal.id"),
+      "utf8"
+    ).trim();
+    const { runtime, seen } = runtimeWith(
+      handoffRoot,
+      () => checkpoint.seq,
+      journalId
+    );
+    const parent = runtimeWith(handoffRoot, () => 0);
+    try {
+      expect(await runtime.listHosted()).toContain(id);
+      expect(await runtime.inspectHost!(id)).toMatchObject({
+        sessionHandle: id,
+        processState: "live",
+        attached: false,
+        activity: "unknown",
+        capabilities: null,
+      });
+      expect(await runtime.attach(id)).toBe(true);
+      expect(await runtime.inspectHost!(id)).toMatchObject({
+        processState: "live",
+        attached: true,
+        activity: "busy",
+        cursor: { journalId },
+      });
+      expect(
+        Number(readFileSync(path.join(handoffRoot, id, "host.pid"), "utf8"))
+      ).toBe(checkpoint.pid);
+      expect(runtime.getPermissions(id).requests[0]?.id).toBe(
+        checkpoint.permissionId
+      );
+      await runtime.answerPermission(id, checkpoint.permissionId, "allow");
+      await until(() =>
+        seen.some(
+          ({ event }) => event.type === "turn" && event.state === "settled"
+        )
+      );
+      expect(
+        seen.filter(
+          ({ event }) => event.type === "turn" && event.state === "settled"
+        )
+      ).toHaveLength(1);
+      expect(seen.find(({ seq }) => seq > 0)?.seq).toBe(checkpoint.seq + 1);
+      expect(
+        readFileSync(path.join(folder, "provider-invocations"), "utf8")
+      ).toBe("called\n");
+      expect(await runtime.inspectHost!(id)).toMatchObject({
+        processState: "live",
+        activity: "idle",
+        capabilities: { steering: expect.any(Boolean) },
+      });
+      writeFileSync(path.join(folder, "review-marker.txt"), "native-handoff");
+      expect(readFileSync(path.join(folder, "protected-action"), "utf8")).toBe(
+        "allowed\n"
+      );
+      expect(await parent.runtime.attach(parentId)).toBe(true);
+      await parent.runtime.prompt(parentId, "proof-reviewed-checkout").settled;
+      await until(() =>
+        parent.seen.some(
+          ({ agentId, event }) =>
+            agentId === parentId &&
+            event.type === "message_chunk" &&
+            event.stream === "assistant" &&
+            event.part.type === "text" &&
+            event.part.text.includes("Checkout marker native-handoff")
+        )
+      );
+    } finally {
+      await parent.runtime.stop(parentId, true);
+      await parent.runtime.discard(parentId);
+      await runtime.stop(id, true);
+      await runtime.discard(id);
+    }
+    expect(await runtime.inspectHost!(id)).toMatchObject({
+      processState: "gone",
+      attached: false,
+    });
+    mkdirSync(path.join(handoffRoot, id));
+    writeFileSync(path.join(handoffRoot, id, "host.pid"), String(process.pid));
+    expect(await runtime.inspectHost!(id)).toMatchObject({
+      processState: "stale",
+      attached: false,
+    });
+    expect(await runtime.listHosted()).not.toContain(id);
+    expect(readFileSync(path.join(folder, "review-marker.txt"), "utf8")).toBe(
+      "native-handoff"
+    );
+  }, 40_000);
+
+  const uncertain =
+    "Runner connection dropped before acknowledgement; execution is unknown.";
+  const attempt = "11111111-1111-4111-8111-111111111111";
+
+  async function updateFixture(adapter?: { bin: string; args?: string[] }) {
+    const root = mkdtempSync("/tmp/dispatch-ack-");
+    const folder = mkdtempSync(path.join(cwd, "update-"));
+    const id = "agt_update_ack";
+    const input = launchFor(id, folder);
+    input.fullAccess = false;
+    const hostAdapter = adapter ?? {
+      bin: "bun",
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
+    };
+    const hosts: ReturnType<typeof mainLocalHosts>[] = [];
+    async function launchHost(dir: string) {
+      const host = mainLocalHosts(dir);
+      const { cwd, bins, env, pathPrefix, ...launch } = input;
+      await host.requestSession(
+        { kind: "launch", agentId: id, launch },
+        { cwd, bins: { ...bins, adapter: hostAdapter }, env, pathPrefix }
+      );
+      hosts.push(host);
+      const socket = path.join(dir, id, "host.sock");
+      await until(() => existsSync(path.join(dir, id, "session.json")));
+      return socket;
+    }
+    let socketPath = await launchHost(root);
+    const holds = createTestRunnerHolds({
+      store: { read: async () => [], write: async () => {} },
+      logger,
+    });
+    const commands: ClientMessage[] = [];
+    const replies: HostMessage[] = [];
+    const links: Duplex[] = [];
+    const tap: {
+      outbound?: (message: ClientMessage, drop: () => void) => boolean | void;
+      inbound?: (
+        message: HostMessage,
+        drop: () => void
+      ) => HostMessage | false | void;
+      offline: boolean;
+    } = { offline: false };
+    let seq = 0;
+    let journal: string | null = null;
+    const { runtime, seen } = runtimeWith(root, () => seq, null, undefined, {
+      hostSeq: async () => ({ seq, journalId: journal }),
+      syncJournal: async (_agentId, next, reset) => {
+        journal = next;
+        if (reset) seq = 0;
+      },
+      holds,
+      placement: async () => "update-runner",
+      remote: {
+        available: () => true,
+        call: async (_runner, op) =>
+          operationOutcome(op as OpName, async () =>
+            op === "session.alive" ? { state: "live" } : {}
+          ),
+        async openStream(_runner, op) {
+          expect(op).toBe("session.attach");
+          if (tap.offline) throw new RunnerUnavailable("swapping");
+          const host = net.createConnection(socketPath);
+          const outgoing = ndjsonDecoder<ClientMessage>();
+          const incoming = ndjsonDecoder<HostMessage>();
+          const link = new Duplex({
+            read() {},
+            write(chunk, _encoding, callback) {
+              for (const message of outgoing(chunk)) {
+                commands.push(message);
+                if (tap.outbound?.(message, drop) !== false)
+                  host.write(encodeMessage(message));
+              }
+              callback();
+            },
+            destroy(error, callback) {
+              host.destroy();
+              callback(error);
+            },
+          });
+          const drop = () => {
+            tap.offline = true;
+            link.destroy();
+          };
+          links.push(link);
+          host.on("close", () => link.destroy());
+          host.on("error", (error) => link.destroy(error));
+          host.on("data", (chunk) => {
+            for (const message of incoming(chunk)) {
+              if (link.destroyed) break;
+              replies.push(message);
+              const result = tap.inbound?.(message, drop);
+              if (result !== false && !link.destroyed)
+                link.push(encodeMessage(result ?? message));
+            }
+          });
+          return attachedHost(link, id);
+        },
+      },
+    });
+    runtime.onEvent((_id, _event, next) => {
+      if (next > 0) seq = next;
+    });
+    expect(await runtime.attach(id)).toBe(true);
+    const invocations = () => {
+      const file = path.join(folder, "provider-invocations");
+      return existsSync(file)
+        ? readFileSync(file, "utf8").trim().split("\n").length
+        : 0;
+    };
+    return {
+      id,
+      runtime,
+      seen,
+      holds,
+      commands,
+      replies,
+      tap,
+      folder,
+      invocations,
+      async rotate() {
+        const rotated = path.join(root, "rotated");
+        socketPath = await launchHost(rotated);
+      },
+      async close() {
+        await holds.release("update-runner", attempt, "cancelled");
+        await runtime.stop(id, true);
+        for (const link of links) link.destroy();
+        holds.close();
+        for (const host of hosts)
+          await host.requestSession({ kind: "stop", agentId: id, force: true });
+        rmSync(root, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it.each([
+    "unclaimed",
+    "claimed",
+    "claimed-without-receipt",
+    "accepted",
+    "rotated",
+    "old-host",
+    "interrupted-replay",
+    "expired",
+    "unheld",
+    "wrong-receipt-journal",
+    "silent-receipt",
+    "receipt-channel-lost",
+    "aborted",
+  ] as const)(
+    "reconciles a lost prompt acknowledgement with a real host (%s)",
+    async (mode) => {
+      const f = await updateFixture();
+      const fifo = path.join(f.folder, "image.png");
+      const claimed = mode === "claimed" || mode === "claimed-without-receipt";
+      const unclaimed = [
+        "unclaimed",
+        "unheld",
+        "expired",
+        "wrong-receipt-journal",
+        "silent-receipt",
+        "receipt-channel-lost",
+        "aborted",
+      ].includes(mode);
+      const query = !["unheld", "old-host", "rotated", "expired"].includes(
+        mode
+      );
+      const controller = new AbortController();
+      let releaseImage: Promise<void> | undefined;
+      const releaseImageOpen = async () => {
+        // Opening is the gate. The host rejects a FIFO after stat(), so a
+        // data write races its close and can fail with EPIPE on Linux.
+        await writeFifo(fifo, "");
+      };
+      try {
+        if (claimed) execFileSync("mkfifo", [fifo]);
+        const begin = () => {
+          if (mode === "unheld") return;
+          void f.holds.begin("update-runner", attempt, {
+            ...(mode === "expired" ? { boundMs: 1000 } : {}),
+          });
+        };
+        f.tap.outbound = (message, drop) => {
+          if (
+            message.type !== "prompt" ||
+            f.commands.filter((m) => m.type === "prompt").length !== 1
+          )
+            return;
+          begin();
+          if (unclaimed) {
+            drop();
+            return false;
+          }
+        };
+        let dropped = false;
+        let replayInterrupted = false;
+        f.tap.inbound = (message, drop) => {
+          if (
+            mode === "interrupted-replay" &&
+            dropped &&
+            !replayInterrupted &&
+            message.type === "replay_complete"
+          ) {
+            replayInterrupted = true;
+            drop();
+            queueMicrotask(() => {
+              f.tap.offline = false;
+            });
+            return false;
+          }
+          if (message.type === "prompt_receipt_result") {
+            if (mode === "silent-receipt") return false;
+            if (mode === "receipt-channel-lost") queueMicrotask(drop);
+            if (
+              mode === "wrong-receipt-journal" ||
+              mode === "claimed-without-receipt"
+            )
+              return { ...message, journalId: "wrong" };
+          }
+          if (
+            message.type === "welcome" &&
+            dropped &&
+            (mode === "aborted" || mode === "rotated")
+          )
+            return {
+              ...message,
+              turn: { seq: 0, startedAt: new Date().toISOString() },
+            };
+          if (message.type === "welcome" && mode === "old-host")
+            return { ...message, promptReceiptSupported: undefined };
+          if (
+            !dropped &&
+            ((claimed &&
+              message.type === "event" &&
+              message.event.type === "turn" &&
+              message.event.state === "started") ||
+              message.type === "prompt_accepted")
+          ) {
+            dropped = true;
+            drop();
+            return false;
+          }
+        };
+        const turn = f.runtime.prompt(
+          f.id,
+          "proof-count",
+          undefined,
+          claimed
+            ? { images: [{ path: fifo, mimeType: "image/png" }] }
+            : { signal: controller.signal }
+        );
+        await until(
+          () => f.tap.offline && !f.runtime.getPermissions(f.id).connected
+        );
+        if (mode === "rotated") await f.rotate();
+        let outcome: string | undefined;
+        const result = turn.accepted
+          .then(
+            () => "accepted",
+            (error: Error) => error.message
+          )
+          .then((visible) => (outcome = visible));
+        if (mode === "unheld") {
+          await until(() => outcome !== undefined, 500);
+          expect(outcome).toBe(uncertain);
+        } else {
+          // Give the close handler and its rejection handlers a turn before
+          // allowing the new supervisor to attach.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(outcome).toBeUndefined();
+        }
+        if (unclaimed) dropped = true;
+        if (mode === "aborted") controller.abort();
+        if (mode !== "expired") f.tap.offline = false;
+        const accepted = [
+          "unclaimed",
+          "accepted",
+          "interrupted-replay",
+        ].includes(mode);
+        expect(await result).toBe(accepted ? "accepted" : uncertain);
+        await turn.settled;
+        const prompts = f.commands.filter((m) => m.type === "prompt");
+        const queries = f.commands.filter((m) => m.type === "prompt_receipt");
+        expect(prompts).toHaveLength(mode === "unclaimed" ? 2 : 1);
+        if (mode === "unclaimed") expect(prompts[1]).toEqual(prompts[0]);
+        if (query) {
+          expect(queries).toEqual([
+            {
+              type: "prompt_receipt",
+              id: prompts[0]?.id,
+              journalId: prompts[0]?.journalId,
+            },
+          ]);
+          expect(f.replies).toContainEqual({
+            ...queries[0],
+            type: "prompt_receipt_result",
+            state: unclaimed ? "unclaimed" : claimed ? "claimed" : "accepted",
+          });
+        } else expect(queries).toEqual([]);
+        const queued = [
+          "aborted",
+          "rotated",
+          "silent-receipt",
+          "claimed",
+          "claimed-without-receipt",
+        ].includes(mode)
+          ? f.runtime.prompt(f.id, "next prompt", undefined, {
+              delivery: "queue",
+            })
+          : undefined;
+        void queued?.accepted.catch(() => {});
+        const sentNext = () =>
+          f.commands.some(
+            (m) => m.type === "prompt" && m.text === "next prompt"
+          );
+        if (claimed) {
+          await f.holds.release("update-runner", attempt, "committed");
+          expect(f.runtime.hasOpenTurn(f.id)).toBe(true);
+          expect(sentNext()).toBe(false);
+          releaseImage = releaseImageOpen();
+          await releaseImage;
+        }
+        if (mode === "unclaimed" || (!unclaimed && mode !== "rotated")) {
+          await until(() =>
+            f.seen.some(
+              ({ event }) => event.type === "turn" && event.state === "settled"
+            )
+          );
+          expect(
+            f.seen
+              .flatMap(({ event }) =>
+                event.type === "turn" ? [event.state] : []
+              )
+              .slice(0, claimed ? 2 : undefined)
+          ).toEqual(["started", "settled"]);
+        }
+        if (mode === "silent-receipt") {
+          expect(
+            f.replies.filter((m) => m.type === "welcome").at(-1)?.turn
+          ).toBeNull();
+        }
+        if (mode === "rotated") {
+          const welcomes = f.replies.filter((m) => m.type === "welcome");
+          expect(welcomes.at(-1)?.journalId).not.toBe(welcomes[0]?.journalId);
+          expect(
+            f.seen.filter(
+              ({ event }) => event.type === "turn" && event.state === "settled"
+            )
+          ).toHaveLength(0);
+        }
+        expect(f.invocations()).toBe(unclaimed && mode !== "unclaimed" ? 0 : 1);
+        if (queued) {
+          if (!claimed)
+            await f.holds.release("update-runner", attempt, "committed");
+          await until(sentNext);
+          await queued.accepted;
+          await queued.settled;
+          expect(f.runtime.isBusy(f.id)).toBe(false);
+        }
+      } finally {
+        if (claimed && !releaseImage) void releaseImageOpen().catch(() => {});
+        await f.close();
+      }
+    }
+  );
+
+  it.each([
+    "matches",
+    "changed",
+    "already-answered",
+    "different-session",
+    "different-journal",
+    "unlisted-option",
+  ] as const)(
+    "validates a pending permission answer on reconnect (%s)",
+    async (mode) => {
+      const f = await updateFixture();
+      try {
+        const turn = f.runtime.prompt(f.id, "proof-count prove-permission");
+        await turn.accepted;
+        await until(() => f.runtime.getPermissions(f.id).requests.length === 1);
+        const [request] = f.runtime.getPermissions(f.id).requests;
+        await f.holds.begin("update-runner", attempt);
+        f.tap.outbound = (message, drop) => {
+          if (
+            message.type === "answer_permission" &&
+            f.commands.filter((m) => m.type === "answer_permission").length ===
+              1 &&
+            mode !== "already-answered"
+          ) {
+            drop();
+            return false;
+          }
+        };
+        f.tap.inbound = (message, drop) => {
+          if (
+            mode === "already-answered" &&
+            message.type === "permission_answered"
+          ) {
+            drop();
+            return false;
+          }
+          if (mode === "different-session" && message.type === "welcome")
+            return { ...message, sessionId: "different" };
+          if (mode === "different-journal" && message.type === "welcome")
+            return { ...message, journalId: "different" };
+          if (mode === "changed" && message.type === "welcome")
+            return {
+              ...message,
+              permissions: message.permissions?.map((item) => ({
+                ...item,
+                details: "changed operation",
+              })),
+            };
+        };
+        const result = f.runtime
+          .answerPermission(
+            f.id,
+            request!.id,
+            mode === "unlisted-option" ? "absent" : "allow"
+          )
+          .then(
+            () => "answered",
+            (error: Error) => error.message
+          );
+        await until(
+          () => f.tap.offline && !f.runtime.getPermissions(f.id).connected
+        );
+        const pending = Symbol();
+        expect(await Promise.race([result, Promise.resolve(pending)])).toBe(
+          pending
+        );
+        if (mode !== "already-answered")
+          expect(f.runtime.getPermissions(f.id).requests).toEqual([request]);
+        f.tap.offline = false;
+        expect(await result).toBe(mode === "matches" ? "answered" : uncertain);
+        expect(
+          f.commands.filter((m) => m.type === "answer_permission")
+        ).toHaveLength(mode === "matches" ? 2 : 1);
+        const consumed = mode === "matches" || mode === "already-answered";
+        if (consumed) await turn.settled;
+        expect(existsSync(path.join(f.folder, "protected-action"))).toBe(
+          consumed
+        );
+      } finally {
+        await f.close();
+      }
+    }
+  );
+
+  it("keeps steering queued during the update and never resends an in-flight steer", async () => {
+    const f = await updateFixture({ bin: fakeAgent });
+    try {
+      const active = f.runtime.prompt(f.id, "permission-test");
+      await active.accepted;
+      await until(() => f.runtime.getPermissions(f.id).requests.length === 1);
+      const [permission] = f.runtime.getPermissions(f.id).requests;
+      let dropped = false;
+      f.tap.outbound = (message) => {
+        if (message.type === "steer" && !dropped)
+          void f.holds.begin("update-runner", attempt);
+      };
+      f.tap.inbound = (message, drop) => {
+        if (message.type === "steer_result" && !dropped) {
+          dropped = true;
+          drop();
+          return false;
+        }
+      };
+      const steer = f.runtime.prompt(
+        f.id,
+        "in flight",
+        { source: "chat", chatMessageId: "one" },
+        { delivery: "auto" }
+      );
+      await expect(steer.accepted).rejects.toThrow(uncertain);
+      const queued = f.runtime.prompt(
+        f.id,
+        "queue this",
+        { source: "chat", chatMessageId: "two" },
+        { delivery: "auto", alone: true }
+      );
+      const promoted = f.runtime.prompt(
+        f.id,
+        "send this",
+        { source: "chat", chatMessageId: "three" },
+        { alone: true }
+      );
+      expect(f.runtime.controlQueuedPrompt([f.id], "three", "send-now")).toBe(
+        true
+      );
+      f.tap.offline = false;
+      await until(() => f.runtime.getPermissions(f.id).connected);
+      expect(f.runtime.hasOpenTurn(f.id)).toBe(true);
+      await f.holds.release("update-runner", attempt, "committed");
+      await f.runtime.answerPermission(f.id, permission!.id, "once");
+      await active.settled;
+      await queued.accepted;
+      await queued.settled;
+      await promoted.accepted;
+      await promoted.settled;
+      expect(f.commands.filter((m) => m.type === "steer")).toHaveLength(1);
+      expect(f.commands.filter((m) => m.type === "prompt")).toHaveLength(3);
+      expect(
+        f.seen.filter(({ event }) => event.type === "steered")
+      ).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("defers steering if the update hold begins during submission preparation", async () => {
+    const f = await updateFixture({ bin: fakeAgent });
+    try {
+      const active = f.runtime.prompt(f.id, "permission-test");
+      await active.accepted;
+      await until(() => f.runtime.getPermissions(f.id).requests.length === 1);
+      const [permission] = f.runtime.getPermissions(f.id).requests;
+      const preparing = Promise.withResolvers<void>();
+      const submit = Promise.withResolvers<boolean>();
+      const queued = f.runtime.prompt(
+        f.id,
+        "keep this queued",
+        { source: "chat", chatMessageId: "preparing" },
+        {
+          delivery: "auto",
+          async beforeSubmit() {
+            preparing.resolve();
+            return submit.promise;
+          },
+        }
+      );
+      await preparing.promise;
+      await f.holds.begin("update-runner", attempt);
+      submit.resolve(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await f.holds.release("update-runner", attempt, "committed");
+      await f.runtime.answerPermission(f.id, permission!.id, "once");
+      await active.settled;
+      await queued.accepted;
+      await queued.settled;
+      expect(f.commands.filter((m) => m.type === "steer")).toEqual([]);
+      expect(f.commands.filter((m) => m.type === "prompt")).toHaveLength(2);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("replays a remote prompt receipt after a lost acknowledgement without invoking the provider again", async () => {
+    const id = "agt_host_receipt";
+    const { runtime } = runtimeWith(stateRoot, () => 0, null, {
+      bin: "bun",
+      args: [
+        path.join(
+          repoRoot,
+          "packages/runner/test/helpers/remote-acp-fixture.ts"
+        ),
+      ],
+    });
+    const launch = launchFor(id, cwd);
+    const token = "reauthentication-is-not-required-on-attach";
+    launch.mcp = {
+      name: "dispatch",
+      url: "https://127.0.0.1:1/service",
+      token,
+    };
+    await runtime.launch(launch);
+    const dir = path.join(stateRoot, id);
+    async function attach() {
+      const messages: HostMessage[] = [];
+      const socket = net.createConnection(path.join(dir, "host.sock"));
+      const decode = ndjsonDecoder<HostMessage>();
+      socket.on("data", (chunk) => messages.push(...decode(chunk)));
+      await once(socket, "connect");
+      socket.write(
+        encodeMessage({
+          events: { version: 1 },
+          type: "hello",
+          fromSeq: 0,
+          replayComplete: true,
+        })
+      );
+      await until(() =>
+        messages.some((message) => message.type === "replay_complete")
+      );
+      return { socket, messages };
+    }
+    const first = await attach();
+    const welcome = first.messages.find(
+      (message) => message.type === "welcome"
+    )!;
+    expect(welcome.sessionProtocolVersion).toBe(2);
+    expect(welcome.hostBuild).toMatchObject({ version: expect.any(String) });
+    expect(welcome.hostInstanceId).toMatch(/^[0-9a-f-]{36}$/);
+    // A prompt's source is the caller's opaque metadata (as on main); only
+    // the wire shape is the host's to reject.
+    for (const [id, fields] of [
+      ["malformed-image", { images: [{ path: true, mimeType: "image/png" }] }],
+    ] as const) {
+      first.socket.write(
+        encodeMessage({
+          type: "prompt",
+          id,
+          text: "proof-count",
+          journalId: welcome.journalId,
+          ...fields,
+        })
+      );
+      await until(() =>
+        first.messages.some(
+          (message) =>
+            message.type === "error" &&
+            message.id === id &&
+            message.message === "Invalid host command."
+        )
+      );
+    }
+    const command = {
+      type: "prompt",
+      id: "first-operation",
+      text: "proof-count proof-delay:150",
+      journalId: welcome.journalId,
+    };
+    // Keep the write but discard the response, as a transport that loses the ack.
+    first.socket.removeAllListeners("data");
+    first.socket.write(encodeMessage(command));
+    await until(() => {
+      try {
+        return readFileSync(path.join(dir, "journal.jsonl"), "utf8").includes(
+          '"state":"settled"'
+        );
+      } catch {
+        return false;
+      }
+    });
+    first.socket.destroy();
+
+    const second = await attach();
+    try {
+      second.socket.write(encodeMessage(command));
+      await until(() =>
+        second.messages.some((message) => message.type === "prompt_accepted")
+      );
+      expect(readFileSync(path.join(cwd, "provider-invocations"), "utf8")).toBe(
+        "called\n"
+      );
+      const turns = second.messages.flatMap((message) =>
+        message.type === "event" && message.event.type === "turn"
+          ? [message.event.state]
+          : []
+      );
+      expect(turns).toEqual(["started", "settled"]);
+      expect(JSON.stringify(second.messages)).not.toContain(token);
+    } finally {
+      second.socket.destroy();
+      await runtime.stop(id, true);
+    }
+  }, 15_000);
+
   it("reads structured inventory through the host and runtime without journalling a turn", async () => {
     const id = "agt_host_inventory";
     const { runtime, seen } = runtimeWith(stateRoot, () => 0);
@@ -930,24 +1949,22 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const model = () =>
       first.runtime.getConfigOptions(id)?.find((o) => o.id === "model");
     await until(() => model() !== undefined);
-    expect(model()?.currentValue).toBe("default-model");
+    expect(model()?.current).toBe("default-model");
 
     const options = await first.runtime.setConfigOption(
       id,
       "model",
       "other-model"
     );
-    expect(options.find((o) => o.id === "model")?.currentValue).toBe(
-      "other-model"
-    );
-    expect(model()?.currentValue).toBe("other-model");
+    expect(options.find((o) => o.id === "model")?.current).toBe("other-model");
+    expect(model()?.current).toBe("other-model");
     // The engine's config event follows, so the server records the model.
     await until(() =>
       first.seen.some(
         (s) =>
-          s.event.type === "config" &&
-          s.event.options.some(
-            (o) => o.id === "model" && o.currentValue === "other-model"
+          s.event.type === "settings" &&
+          s.event.settings.some(
+            (o) => o.id === "model" && o.current === "other-model"
           )
       )
     );
@@ -959,7 +1976,7 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     expect(await second.runtime.attach(id)).toBe(true);
     expect(
       second.runtime.getConfigOptions(id)?.find((o) => o.id === "model")
-        ?.currentValue
+        ?.current
     ).toBe("other-model");
 
     await second.runtime.stop(id, false);
@@ -969,7 +1986,18 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     const id = "agt_reset";
     const stateDir = path.join(stateRoot, id);
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(path.join(stateDir, "journal.jsonl"), "");
+    writeFileSync(
+      path.join(stateDir, "journal.jsonl"),
+      JSON.stringify({
+        seq: 80,
+        journalId: "previous-journal",
+        event: {
+          type: "message_chunk",
+          stream: "assistant",
+          part: { type: "text", text: "obsolete-journal-output" },
+        },
+      }) + "\n"
+    );
     writeFileSync(path.join(stateDir, "journal.id"), "previous-journal\n");
     const { runtime, seen, synced } = runtimeWith(
       stateRoot,
@@ -980,6 +2008,11 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
     expect(
       readFileSync(path.join(stateDir, "journal.id"), "utf8").trim()
     ).not.toBe("previous-journal");
+    expect(
+      seen.some(({ event }) =>
+        JSON.stringify(event).includes("obsolete-journal-output")
+      )
+    ).toBe(false);
     const turn = runtime.prompt(id, "can you hear me?");
     await Promise.race([
       turn.accepted,

@@ -90,6 +90,23 @@ if [ -e "$RUNTIME_PATH" ] || [ -e "$ENV_FILE" ] || { [ "$PLATFORM" = linux ] && 
   echo "error: Dispatch is already installed at $INSTALL_DIR; update it from Settings → Updates" >&2
   exit 1
 fi
+# Remote runners download builds that this machine verifies with
+# `gh attestation verify`; the rule below is shared with the controller.
+# >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
+dispatch_gh_min_version=2.57.0
+dispatch_gh_version_ok() {
+  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n 's/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p) || dispatch_gh_found=
+  printf '%s\n' "$dispatch_gh_found"
+  [ -n "$dispatch_gh_found" ] || return 1
+  printf '%s\n%s\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
+}
+# <<< dispatch gh version check
+if [ "$PLATFORM" = linux ]; then GH_INSTALL_DOC=https://github.com/cli/cli/blob/trunk/docs/install_linux.md; else GH_INSTALL_DOC=https://github.com/cli/cli#installation; fi
+if ! command -v gh >/dev/null; then
+  echo "warning: GitHub CLI not found. Remote runners need gh $dispatch_gh_min_version or newer on this machine: $GH_INSTALL_DOC" >&2
+elif ! GH_FOUND="$(dispatch_gh_version_ok gh)"; then
+  echo "warning: GitHub CLI ${GH_FOUND:-here} is too old to verify runner downloads. Remote runners need gh $dispatch_gh_min_version or newer: $GH_INSTALL_DOC" >&2
+fi
 if [ -e "$OLD_UNIT" ] || [ -e "$OLD_PLIST" ] || [ -d "$HOME_DIR/.dispatch/server" ]; then
   echo "==> found Dispatch 0.x (~/.dispatch); it is left untouched and keeps its own data"
   if [ -z "$HOST" ] && grep -Eqs '^DISPATCH_HOST="?0\.0\.0\.0"?$' "$HOME_DIR/.dispatch/server/.env" "$HOME_DIR/.dispatch/env"; then

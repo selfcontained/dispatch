@@ -55,6 +55,7 @@ function contextFor(
     worktreeRoot: null,
     jobTools: job ? stub : undefined,
     toolScope: undefined,
+    personaWrites: true,
   };
   return new Proxy(
     {},
@@ -90,6 +91,14 @@ const byName = (tools: Tool[], name: string) => {
 };
 
 describe("Antigravity compact tool listing", () => {
+  it("keeps runner selection in the compact listing", async () => {
+    const tools = await listTools("antigravity");
+    expect(byName(tools, "list_runners")).toBeDefined();
+    expect(byName(tools, "launch_agent").inputSchema.properties).toHaveProperty(
+      "runner"
+    );
+  });
+
   it("keeps the agent listing under its byte cap", async () => {
     const full = await listTools("claude");
     const compact = await listTools("antigravity");

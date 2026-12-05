@@ -52,6 +52,8 @@ extension NativeRecoveryStore {
     }
     /// The menu restored (or never needed to restore) the service intent.
     public func markHandoffHandled(_ journal: NativeRecoveryJournal) throws {
+        // Best effort here; pruneHistory retries and never deletes a crossing it cannot keep.
+        try? preserveCrossing(journal)
         try beginHandoff(journal, opened: true, handled: true)
     }
     /// The menu's only abort path. Applies only while this transaction is still in the

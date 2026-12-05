@@ -1,0 +1,16 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { defineConfig } from "vitest/config";
+const codexHome = mkdtempSync(
+  path.join(os.tmpdir(), "runner-conformance-codex-")
+);
+process.on("exit", () => rmSync(codexHome, { recursive: true, force: true }));
+export default defineConfig({
+  test: {
+    setupFiles: ["./test/setup.ts"],
+    env: { CODEX_HOME: codexHome },
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+  },
+});

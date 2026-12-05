@@ -1,3 +1,4 @@
+import { betaReleaseTag } from "@dispatch/shared";
 import type {
   ReleaseJob,
   ReleaseProgress,
@@ -188,4 +189,12 @@ export function isV2Crossing(
   if (majorVersion(targetTag) !== 2) return false;
   const current = majorVersion(currentTag);
   return current === null || current === 1;
+}
+
+// Beta builds always follow v2, regardless of the saved preference.
+export function effectiveReleaseChannel(
+  version: string | null | undefined,
+  channel: "stable" | "preview" | "v2"
+): "stable" | "preview" | "v2" {
+  return betaReleaseTag.test(`v${version}`) ? "v2" : channel;
 }

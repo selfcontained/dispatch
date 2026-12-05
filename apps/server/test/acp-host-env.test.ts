@@ -1,231 +1,66 @@
-import { childProcessEnv } from "../src/shared/process/child-environment.js";
-import { execFileSync } from "node:child_process";
+/** App-owned launch inputs; their runner expansion is covered by runner tests. */
+import { expect, it } from "vitest";
 import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { buildLaunchEnv } from "../src/agents/acp/launch-env.js";
-import { buildHostEnv } from "../src/agents/acp/host-env.js";
-import { loginShellCommand } from "../src/agents/acp/runtime.js";
-
-const roots: string[] = [];
-afterEach(() => {
-  for (const dir of roots.splice(0))
-    rmSync(dir, { recursive: true, force: true });
+  agentEnvironment,
+  launchTrust,
+  localLaunchSettings,
+} from "../src/agents/acp/launch-env.js";
+it("emits session and MCP bindings with the selected origin's port and scheme", () => {
+  const session = {
+    DISPATCH_AGENT_ID: { from: "session.id" },
+    DISPATCH_FILES_DIR: { from: "session.filesDir" },
+  };
+  expect(agentEnvironment(undefined)).toEqual(session);
+  expect(
+    agentEnvironment({ url: "http://127.0.0.1:6767/api/mcp/agt_golden" })
+  ).toEqual({
+    ...session,
+    DISPATCH_API_URL: { from: "mcp.origin" },
+    DISPATCH_API_BASE: { from: "mcp.origin" },
+    DISPATCH_PORT: "6767",
+    DISPATCH_SCHEME: "http",
+  });
 });
-
-it("merges shell-provided trust after ~/.dispatch/env and isolates agents and consumers", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dispatch-host-trust-"));
-  roots.push(root);
-  const local = path.join(root, "local.pem");
-  writeFileSync(local, "local installation root");
-  const launch = buildLaunchEnv({
-    agentId: "test",
-    filesDir: root,
-    engine: "codex",
-    config: {
-      port: 7000,
-      tls: { cert: Buffer.from(""), key: Buffer.from("") },
-      dispatchBinDir: "",
+it("emits managed local trust separately from shell trust without forwarding server credentials", () => {
+  const tls = { cert: Buffer.from(""), key: Buffer.from("") };
+  expect(
+    launchTrust(
+      { tls },
+      {
+        TLS_CA: "/fixture/ca.pem",
+        DISPATCH_LOCAL_TLS: "1",
+        CODEX_CA_CERTIFICATE: "/server-only.pem",
+      }
+    )
+  ).toEqual({ env: {}, trustCaFile: "/fixture/ca.pem" });
+  expect(launchTrust({ tls }, { TLS_CA: "/fixture/corporate.pem" })).toEqual({
+    env: { NODE_EXTRA_CA_CERTS: "/fixture/corporate.pem" },
+  });
+  expect(launchTrust({ tls: null }, { TLS_CA: "/unused.pem" })).toEqual({
+    env: {},
+  });
+});
+it("emits the configured launch folders and CLI bins for the local runner", () => {
+  const config = {
+    filesRoot: "/fixture/files",
+    dispatchBinDir: "/fixture/bin",
+    tls: null,
+    claudeBin: "/fixture/claude",
+    codexBin: "/fixture/codex",
+    opencodeBin: "/fixture/opencode",
+    antigravityBin: "/fixture/agy",
+    acpAdapter: undefined,
+  };
+  expect(localLaunchSettings(config)).toEqual({
+    filesRoot: config.filesRoot,
+    helperBin: config.dispatchBinDir,
+    env: {},
+    bins: {
+      claudeBin: config.claudeBin,
+      codexBin: config.codexBin,
+      opencodeBin: config.opencodeBin,
+      antigravityBin: config.antigravityBin,
+      adapter: undefined,
     },
-    base: {
-      TLS_CA: local,
-      DISPATCH_LOCAL_TLS: "1",
-      CODEX_CA_CERTIFICATE: "/server-only.pem",
-    },
   });
-  expect(launch.env.CODEX_CA_CERTIFICATE).toBeUndefined();
-  const results: NodeJS.ProcessEnv[] = [];
-  for (const agent of ["one", "two"]) {
-    const home = path.join(root, agent);
-    mkdirSync(path.join(home, ".dispatch"), { recursive: true });
-    const overrides: string[] = [];
-    for (const variable of [
-      "CODEX_CA_CERTIFICATE",
-      "CURL_CA_BUNDLE",
-      "NODE_EXTRA_CA_CERTS",
-      "SSL_CERT_FILE",
-    ]) {
-      const file = path.join(home, `${variable}.pem`);
-      writeFileSync(file, `${agent} ${variable} corporate root`);
-      overrides.push(`export ${variable}='${file}'`);
-    }
-    writeFileSync(path.join(home, ".dispatch/env"), overrides.join("\n"));
-    const command = loginShellCommand(["/usr/bin/env"], "/bin/sh");
-    const shellEnv = Object.fromEntries(
-      execFileSync(command.bin, command.args, {
-        env: { HOME: home, PATH: "/usr/bin:/bin" },
-        encoding: "utf8",
-      })
-        .trim()
-        .split("\n")
-        .map((line) => {
-          const at = line.indexOf("=");
-          return [line.slice(0, at), line.slice(at + 1)];
-        })
-    );
-    const env = buildHostEnv({ ...launch, engine: "codex" }, home, shellEnv);
-    results.push(env);
-    expect(env.DISPATCH_LOCAL_CA_CERTIFICATE).toBeUndefined();
-    for (const variable of [
-      "CODEX_CA_CERTIFICATE",
-      "CURL_CA_BUNDLE",
-      "NODE_EXTRA_CA_CERTS",
-    ]) {
-      const bundle = readFileSync(env[variable]!, "utf8");
-      expect(bundle).toContain("local installation root");
-      expect(bundle).toContain(`${agent} ${variable} corporate root`);
-      expect(bundle).not.toContain(`${agent} SSL_CERT_FILE corporate root`);
-      expect(bundle.match(/BEGIN CERTIFICATE/g)!.length).toBeGreaterThan(10);
-    }
-    const fallback = buildHostEnv({ ...launch, engine: "codex" }, home, {
-      ...shellEnv,
-      CODEX_CA_CERTIFICATE: undefined,
-      CURL_CA_BUNDLE: undefined,
-    });
-    expect(readFileSync(fallback.CODEX_CA_CERTIFICATE!, "utf8")).toContain(
-      `${agent} SSL_CERT_FILE corporate root`
-    );
-    expect(readFileSync(fallback.CURL_CA_BUNDLE!, "utf8")).toContain(
-      `${agent} SSL_CERT_FILE corporate root`
-    );
-  }
-  expect(results[0].CODEX_CA_CERTIFICATE).not.toBe(
-    results[1].CODEX_CA_CERTIFICATE
-  );
-  expect(readFileSync(results[0].NODE_EXTRA_CA_CERTS!, "utf8")).not.toContain(
-    "two NODE_EXTRA_CA_CERTS corporate root"
-  );
-});
-
-it("preserves the shell trust configuration without managed local TLS", () => {
-  const env = buildHostEnv(
-    { env: {}, engine: "claude", pathPrefix: [] },
-    "/unused",
-    {
-      CODEX_CA_CERTIFICATE: "corp.pem",
-      CURL_CA_BUNDLE: "curl.pem",
-      NODE_EXTRA_CA_CERTS: "node.pem",
-    }
-  );
-  expect(env.CODEX_CA_CERTIFICATE).toBe("corp.pem");
-  expect(env.CURL_CA_BUNDLE).toBe("curl.pem");
-  expect(env.NODE_EXTRA_CA_CERTS).toBe("node.pem");
-});
-
-describe("ACP host environment", () => {
-  it("withholds the adapter command, server settings and credentials", () => {
-    expect(
-      childProcessEnv({
-        PATH: "/usr/bin",
-        DISPATCH_ACP_ADAPTER_COMMAND: '["/tmp/fake-acp-agent"]',
-        DISPATCH_AGENT_HOST_COMMAND: '["/tmp/host"]',
-        DISPATCH_FILES_ROOT: "/tmp/dispatch-files",
-        DATABASE_URL: "postgres://secret",
-        ANTHROPIC_API_KEY: "secret",
-      })
-    ).toEqual({ PATH: "/usr/bin" });
-  });
-});
-
-it("lets an engine CLI found off PATH run the node installed beside it", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dispatch-host-path-"));
-  roots.push(root);
-  // An nvm layout: `codex` is a script whose interpreter is only in its own dir.
-  const bin = path.join(root, ".nvm/versions/node/v23.7.0/bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, "fakenode"), "#!/bin/sh\necho ran\n", {
-    mode: 0o755,
-  });
-  const codex = path.join(bin, "codex");
-  writeFileSync(codex, "#!/usr/bin/env fakenode\n", { mode: 0o755 });
-  const env = buildHostEnv(
-    {
-      env: {},
-      engine: "codex",
-      pathPrefix: ["/dispatch/bin"],
-      bins: { claudeBin: "/elsewhere/claude", codexBin: codex },
-    },
-    root,
-    { HOME: root, PATH: "/usr/bin:/bin" }
-  );
-  expect(env.PATH?.split(path.delimiter).slice(0, 4)).toEqual([
-    "/dispatch/bin",
-    "/usr/bin",
-    "/bin",
-    bin,
-  ]);
-  expect(execFileSync(codex, { env, encoding: "utf8" }).trim()).toBe("ran");
-});
-
-for (const engine of ["claude", "codex", "opencode"] as const) {
-  it(`${engine} can launch an npx MCP command with Node outside the login PATH`, () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "dispatch-host-mcp-path-"));
-    roots.push(root);
-    const localBin = path.join(root, ".local/bin");
-    const bin = path.join(root, ".nvm/versions/node/v22.22.1/bin");
-    const oldBin = path.join(root, ".nvm/versions/node/v9.9.9/bin");
-    for (const dir of [localBin, bin, oldBin])
-      mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      path.join(bin, "node"),
-      '#!/bin/sh\nprintf "mcp-started\\n"\n',
-      { mode: 0o755 }
-    );
-    writeFileSync(
-      path.join(oldBin, "node"),
-      '#!/bin/sh\nprintf "selected-old-node\\n"\n',
-      { mode: 0o755 }
-    );
-    // Like real npx, the command needs both executable lookup and its Node shebang.
-    writeFileSync(path.join(bin, "npx"), "#!/usr/bin/env node\n", {
-      mode: 0o755,
-    });
-    const inherited = { HOME: root, PATH: "/usr/bin:/bin", KEEP: "unchanged" };
-    const launch = {
-      env: {},
-      engine,
-      pathPrefix: ["/dispatch/bin", localBin],
-      bins: {
-        claudeBin: path.join(localBin, "claude"),
-        codexBin: path.join(localBin, "codex"),
-        opencodeBin: path.join(localBin, "opencode"),
-      },
-    };
-    const env = buildHostEnv(launch, root, inherited);
-    expect(
-      execFileSync("npx", ["@playwright/mcp"], { env, encoding: "utf8" }).trim()
-    ).toBe("mcp-started");
-    expect(env.KEEP).toBe("unchanged");
-    expect(inherited.PATH).toBe("/usr/bin:/bin");
-    const selected = buildHostEnv(launch, root, {
-      ...inherited,
-      PATH: `${oldBin}:/usr/bin:/bin`,
-    });
-    expect(
-      execFileSync("npx", [], { env: selected, encoding: "utf8" }).trim()
-    ).toBe("selected-old-node");
-    expect(new Set(env.PATH!.split(path.delimiter)).size).toBe(
-      env.PATH!.split(path.delimiter).length
-    );
-  });
-}
-
-it("preserves CLI effort defaults unless the launch explicitly overrides them", () => {
-  const shell = { CLAUDE_EFFORT: "low", CLAUDE_CODE_EFFORT_LEVEL: "low" };
-  const launch = { env: {}, pathPrefix: [], engine: "claude" as const };
-  expect(buildHostEnv(launch, "/tmp/effort-env", shell)).toMatchObject(shell);
-  const overridden = buildHostEnv(
-    { ...launch, effort: "high" },
-    "/tmp/effort-env",
-    shell
-  );
-  expect(overridden.CLAUDE_EFFORT).toBeUndefined();
-  expect(overridden.CLAUDE_CODE_EFFORT_LEVEL).toBeUndefined();
 });

@@ -1,3 +1,4 @@
+import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
 /**
  * Test database helpers.
  *
@@ -58,6 +59,12 @@ export async function teardownTestDb(): Promise<void> {
  */
 export async function runTestMigrations(): Promise<void> {
   await runMigrations(testDatabaseUrl);
+  const identityPool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+  try {
+    await loadRunnerDirectory(identityPool);
+  } finally {
+    await identityPool.end();
+  }
 }
 
 /**

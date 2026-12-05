@@ -5,7 +5,7 @@ import {
   type DiffStatsAgent,
   type DiffStatsChangedEvent,
 } from "../src/agents/diff-stats-refresher.js";
-import type { DiffStats } from "../src/shared/git/diff-stats.js";
+import { type DiffStats } from "@dispatch/runner-protocol/diff-types";
 import type { RunCommandResult } from "../src/shared/lib/run-command.js";
 import { SubsystemTracker } from "../src/observability/subsystem-tracker.js";
 
@@ -342,7 +342,7 @@ describe("DiffStatsRefresher", () => {
     });
 
     await refresher.signal("a1");
-    expect(compute).toHaveBeenCalledWith("/actual/worktree", "main");
+    expect(compute).toHaveBeenCalledWith("/actual/worktree", null);
   });
 
   it("publishes null when both worktreePath and cwd are missing", async () => {
@@ -364,7 +364,7 @@ describe("DiffStatsRefresher", () => {
     expect(refresher.getStats("a1")).toBeNull();
   });
 
-  it("defaults worktree-backed agents to main when baseBranch is missing", async () => {
+  it("leaves an unresolved worktree base for the runner to determine", async () => {
     const agents = setupAgents([
       [
         "with-base",
@@ -395,7 +395,7 @@ describe("DiffStatsRefresher", () => {
     expect(compute).toHaveBeenCalledWith("/tmp/wt", "trunk");
 
     await refresher.signal("no-base");
-    expect(compute).toHaveBeenCalledWith("/tmp/wt", "main");
+    expect(compute).toHaveBeenCalledWith("/tmp/wt", null);
 
     await refresher.signal("repo-no-base");
     expect(compute).toHaveBeenCalledWith("/tmp/repo", null);
@@ -460,22 +460,14 @@ describe("DiffStatsRefresher", () => {
       label: "Git",
       description: "Refreshes diffs",
     });
-    const runGitCommand = vi.fn(
-      async (_command: string, args: string[]): Promise<RunCommandResult> => {
-        const key = args.join(" ");
-        if (key === "-C /tmp/wt rev-parse --verify --quiet origin/main") {
-          return gitResult(0, "origin/main\n");
-        }
-        if (key === "-C /tmp/wt merge-base HEAD origin/main") {
-          return gitResult(128, "", "fatal: bad revision");
-        }
-        throw new Error(`Unexpected command: ${key}`);
-      }
-    );
     const refresher = new DiffStatsRefresher({
       getAgent: async (id) => agents.get(id) ?? null,
       publishEvent: (event) => events.push(event),
-      runGitCommand,
+      computeAgentStats: async () => ({
+        kind: "failure" as const,
+        stats: null,
+        error: new Error("Git merge-base failed"),
+      }),
       tracker,
     });
 
@@ -500,31 +492,20 @@ describe("DiffStatsRefresher", () => {
       label: "Git",
       description: "Refreshes diffs",
     });
-    const runGitCommand = vi.fn(
-      async (_command: string, args: string[]): Promise<RunCommandResult> => {
-        const key = args.join(" ");
-        if (key === "-C /tmp/wt rev-parse --verify --quiet origin/main") {
-          return gitResult(0, "origin/main\n");
-        }
-        if (key === "-C /tmp/wt merge-base HEAD origin/main") {
-          return gitResult(0, "abcd1234\n");
-        }
-        if (key === "-C /tmp/wt diff abcd1234 --numstat") {
-          return gitResult(0, "3\t1\tsrc/foo.ts\n");
-        }
-        if (key === "-C /tmp/wt ls-files --others --exclude-standard") {
-          return gitResult(0);
-        }
-        if (args.includes("check-ignore")) {
-          throw new Error("check-ignore unavailable");
-        }
-        throw new Error(`Unexpected command: ${key}`);
-      }
-    );
     const refresher = new DiffStatsRefresher({
       getAgent: async (id) => agents.get(id) ?? null,
       publishEvent: (event) => events.push(event),
-      runGitCommand,
+      computeAgentStats: async () => ({
+        kind: "partial" as const,
+        stats: {
+          added: 3,
+          deleted: 1,
+          files: 1,
+          excludingTests: { added: 3, deleted: 1, files: 1 },
+          computedAt: Date.now(),
+        },
+        error: new Error("check-ignore unavailable"),
+      }),
       logger: { warn },
       tracker,
     });

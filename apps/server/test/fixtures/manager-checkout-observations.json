@@ -1,0 +1,145 @@
+{
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > owner clean": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    },
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > owner dirty": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": ["?? dirty.txt"]
+      }
+    },
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": ["?? dirty.txt"]
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > owner unmerged": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    },
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > owner gone": [
+    {
+      "checkout": null
+    },
+    {
+      "checkout": null
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > skips the owner's hook for a borrower and shows the keep warning on an unreadable owner checkout": [
+    {
+      "error": "Error: Checkout inspection git failed: fatal: .git/index: index file smaller than expected"
+    },
+    {
+      "error": "Error: Checkout inspection git failed: fatal: .git/index: index file smaller than expected"
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > a local borrower (no worktree of its own) answers what main answers > a forced borrower archive after reading owner status leaves the owner's checkout alone": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": ["?? dirty.txt"]
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > reports main's no-worktree answer for a borrower, local or on a runner": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": ["?? dirty.txt"]
+      }
+    },
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": ["?? dirty.txt"]
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > does not count a child whose own worktree was never created as a borrower": [
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    },
+    {
+      "checkout": {
+        "path": "<checkout>",
+        "branch": "main",
+        "stateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "unmerged": false,
+        "changedFiles": [],
+        "uncommittedFiles": []
+      }
+    }
+  ],
+  "AgentManager > checkWorktreeStatus > answers like main when the recorded worktree is gone": [
+    {
+      "checkout": null
+    }
+  ]
+}

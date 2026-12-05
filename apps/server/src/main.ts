@@ -1,6 +1,7 @@
 import { captureStartupAcpAdapter } from "./startup/acp-adapter.js";
 import { restoreLegacyMacLaunchAgentEnvironment } from "./startup/shell-environment.js";
 
+const loadRunnerComposition = () => import("@dispatch/runner-host/cli");
 // Modes of this binary, checked before anything else so none of them
 // touches the server's environment restoration, database, or config:
 //
@@ -38,18 +39,25 @@ if (process.argv[2]?.startsWith("recovery-")) {
       process.env.DISPATCH_HOST ?? "127.0.0.1",
     ]
   );
-} else if (process.argv[2] === "agent-host") {
-  await import("./agents/acp/host/main.js");
-} else if (process.argv[2] === "claude-acp") {
-  // The dependency patch exports upstream's CLI so the bundled adapter
-  // uses its managed policy, logging, and stdio shutdown behavior.
-  await import("@agentclientprotocol/claude-agent-acp/dispatch-cli");
-} else if (process.argv[2] === "codex-acp") {
-  await import("@agentclientprotocol/codex-acp/dist/index.js");
-} else {
+} else if (!process.argv[2]) {
   await serve();
+} else {
+  const { runRunnerMode } = await loadRunnerComposition();
+  const assets = await import("./generated/runtime-assets.js");
+  const { embeddedBuild } = await import("./agents/build-identity.js");
+  const { shouldSkipAutomaticMacPathProbe } =
+    await import("./shared/mac-path-privacy.js");
+  const { EMBEDDING } = await import("@dispatch/runner-protocol/distribution");
+  if (
+    !(await runRunnerMode(
+      process.argv.slice(2),
+      { ...assets, build: embeddedBuild },
+      shouldSkipAutomaticMacPathProbe,
+      EMBEDDING
+    ))
+  )
+    await serve();
 }
-
 async function serve(): Promise<void> {
   captureStartupAcpAdapter();
   const shellEnvironment = await restoreLegacyMacLaunchAgentEnvironment();

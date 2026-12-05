@@ -1,3 +1,4 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import type {
   AgentConfigResponse,
   AgentConfigUpdateRequest,
@@ -5,15 +6,34 @@ import type {
   ProviderPlansResponse,
 } from "@dispatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { atomFamily } from "jotai/utils";
 import { useAtom } from "jotai";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 
+import type { EngineScope } from "@dispatch/shared";
+import { engineScopeQuery } from "@/lib/engine-management";
+import { runnerEngineCapability } from "@/lib/engine-management";
+import { createClientId } from "@/lib/client-id";
 import { api } from "@/lib/api";
 import { atomWithLocalStorage } from "@/lib/store";
 
 const configKey = (agentId: string | null) => ["agent-config", agentId];
 const usageKey = (agentId: string | null) => ["agent-usage", agentId];
-const PLANS_KEY = ["usage-plans"];
+export const providerPlansKey = (scope: EngineScope) =>
+  ["usage-plans", engineScopeQuery(scope)] as const;
+type PlansReport = ProviderPlansResponse & { codexResetAccount?: string };
+async function readProviderPlans(
+  scope: EngineScope,
+  force = false
+): Promise<PlansReport> {
+  return (
+    await runnerEngineCapability(
+      scope,
+      { type: "provider_usage", ...(force && { force: true }) },
+      "provider_usage"
+    )
+  ).usage;
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -22,16 +42,18 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
  * The last plans answer, kept across reloads so the usage popover opens on
  * it (with its age) instead of on placeholders that grow into the real rows.
  */
-const lastPlansAtom = atomWithLocalStorage<ProviderPlansResponse | null>(
-  "dispatch:usage-plans",
-  null,
-  {
-    validate: (value): value is ProviderPlansResponse | null =>
-      value === null ||
-      (isObject(value) &&
-        typeof value.checkedAt === "string" &&
-        Array.isArray(value.providers)),
-  }
+const lastPlansAtom = atomFamily((runnerId: string) =>
+  atomWithLocalStorage<ProviderPlansResponse | null>(
+    `dispatch:usage-plans:${runnerId}`,
+    null,
+    {
+      validate: (value): value is ProviderPlansResponse | null =>
+        value === null ||
+        (isObject(value) &&
+          typeof value.checkedAt === "string" &&
+          Array.isArray(value.providers)),
+    }
+  )
 );
 
 /**
@@ -94,23 +116,71 @@ export type CodexResetResult = {
  * Spend one of the Codex account's limit resets. Only ever sent from the
  * confirmed dialog; the plans are read again once it answers.
  */
-export function useConsumeCodexReset() {
+export function useConsumeCodexReset(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation<CodexResetResult, Error, void>({
-    mutationFn: () =>
-      api("/api/v1/usage/codex/resets/consume", { method: "POST" }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: PLANS_KEY }),
+    mutationFn: async () => {
+      const report = queryClient.getQueryData<PlansReport>(
+        providerPlansKey(scope)
+      );
+      const account =
+        report?.codexResetAccount ??
+        (await readProviderPlans(scope)).codexResetAccount;
+      if (!account)
+        throw new Error(
+          "Codex did not confirm the reset. Check usage before trying again."
+        );
+      return runnerEngineCapability(
+        scope,
+        { type: "codex_reset", account, requestId: createClientId() },
+        "codex_reset"
+      );
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: providerPlansKey(scope) }),
   });
 }
 
+/** A transient probe cannot replace the runner's last reported limits. */
+export function retainPlanSnapshot(
+  previous: ProviderPlansResponse | undefined,
+  next: ProviderPlansResponse
+): ProviderPlansResponse {
+  return {
+    ...next,
+    providers: next.providers.map((plan) => {
+      const stored = previous?.providers.find(
+        (candidate) => candidate.engine === plan.engine
+      );
+      return plan.checking && stored?.observedAt && stored.windows.length
+        ? stored
+        : plan;
+    }),
+  };
+}
+
 /** How much of the subscription plans the engines' logins have used. */
-export function useProviderPlans(enabled: boolean) {
+export function useProviderPlans(
+  enabled: boolean,
+  requestedScope?: EngineScope
+) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
-  const [last, setLast] = useAtom(lastPlansAtom);
+  const [stored, setLast] = useAtom(lastPlansAtom(scope.runnerId));
+  const last = stored;
   const query = useQuery<ProviderPlansResponse>({
-    queryKey: PLANS_KEY,
-    queryFn: () => api("/api/v1/usage/plans"),
-    enabled,
+    queryKey: providerPlansKey(scope),
+    queryFn: async () =>
+      retainPlanSnapshot(
+        queryClient.getQueryData<ProviderPlansResponse>(
+          providerPlansKey(scope)
+        ) ??
+          last ??
+          undefined,
+        await readProviderPlans(scope)
+      ),
+    enabled: enabled && !!scope.runnerId,
     staleTime: 60_000,
     // Read when enabled; the usage chip enables this while mounted, without
     // polling, so its closed-state reminder can use fresh data. Keep the last answer, from
@@ -122,11 +192,30 @@ export function useProviderPlans(enabled: boolean) {
     initialDataUpdatedAt: last ? Date.parse(last.checkedAt) || 0 : undefined,
   });
   useEffect(() => {
-    if (query.data) setLast(query.data);
+    if (query.data)
+      setLast((previous) =>
+        retainPlanSnapshot(previous ?? undefined, query.data!)
+      );
   }, [query.data, setLast]);
   const refresh = useMutation<ProviderPlansResponse, Error, void>({
-    mutationFn: () => api("/api/v1/usage/plans?force=1"),
-    onSuccess: (data) => queryClient.setQueryData(PLANS_KEY, data),
+    mutationFn: async () =>
+      retainPlanSnapshot(
+        queryClient.getQueryData<ProviderPlansResponse>(
+          providerPlansKey(scope)
+        ) ??
+          last ??
+          undefined,
+        await readProviderPlans(scope, true)
+      ),
+    onSuccess: (data) =>
+      queryClient.setQueryData(providerPlansKey(scope), data),
   });
-  return { ...query, refresh };
+  const data = useMemo(
+    () =>
+      query.data
+        ? retainPlanSnapshot(last ?? undefined, query.data)
+        : (last ?? undefined),
+    [query.data, last]
+  );
+  return { ...query, data, refresh };
 }

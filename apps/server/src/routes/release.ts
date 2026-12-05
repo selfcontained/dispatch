@@ -1,3 +1,4 @@
+import { plainReleaseTag, betaReleaseTag } from "@dispatch/shared";
 import type {
   FastifyBaseLogger,
   FastifyInstance,
@@ -19,8 +20,6 @@ import {
   readReleaseChannel,
   RELEASE_CHANNEL_KEY,
   RELEASE_CHANNELS,
-  betaTag,
-  plainTag,
   type ComputeReleaseInfoDeps,
   type ReleaseChannel,
 } from "../release-info.js";
@@ -262,7 +261,6 @@ async function handleReleaseInfo(
       latestTag: snapshot.latestTag,
       updateAvailable: snapshot.updateAvailable,
       channel: snapshot.channel,
-      hasV2Beta: snapshot.hasV2Beta,
       releaseStreamClientId,
     },
     "release/info: computed release availability"
@@ -296,7 +294,6 @@ async function handleReleaseInfo(
   return {
     currentTag: snapshot.currentTag,
     channel: snapshot.channel,
-    hasV2Beta: snapshot.hasV2Beta,
     isAdmin,
     latestTag: snapshot.latestTag,
     updateAvailable: snapshot.updateAvailable,
@@ -359,6 +356,15 @@ async function handleChannelSet(
       error: `channel must be one of: ${RELEASE_CHANNELS.join(", ")}`,
     });
   }
+  // A plain build treats v2 as preview, so saving it there would only mislead.
+  if (
+    body.channel === "v2" &&
+    !betaReleaseTag.test(`v${(await deps.getAppVersionInfo()).version}`)
+  ) {
+    return reply.code(400).send({
+      error: "the v2 channel is only available on a v2 beta build",
+    });
+  }
   await setSetting(deps.pool, RELEASE_CHANNEL_KEY, body.channel as string);
   // The cached snapshot was computed for the previous channel; it's
   // stale the moment the operator switches. Fire an immediate
@@ -387,7 +393,7 @@ async function handlePromote(
   if (
     !body?.tag ||
     typeof body.tag !== "string" ||
-    !/^v\d+\.\d+\.\d+$/.test(body.tag)
+    !plainReleaseTag.test(body.tag)
   ) {
     return reply.code(400).send({
       error: "tag is required and must be a semver tag (e.g. v1.0.0)",
@@ -430,7 +436,7 @@ async function handleListReleases(
     const releases = await deps.fetchGitHubReleases();
     return {
       releases: releases
-        .filter((r) => plainTag.test(r.tag))
+        .filter((r) => plainReleaseTag.test(r.tag))
         .map((r) => ({
           tag: r.tag,
           publishedAt: r.publishedAt,
@@ -516,10 +522,11 @@ async function handleUpdate(
   if (
     !body?.tag ||
     typeof body.tag !== "string" ||
-    (!plainTag.test(body.tag) &&
-      !(
-        betaTag.test(body.tag) && (await readReleaseChannel(deps.pool)) === "v2"
-      ))
+    !(
+      plainReleaseTag.test(body.tag) ||
+      (betaReleaseTag.test(body.tag) &&
+        betaReleaseTag.test(`v${(await deps.getAppVersionInfo()).version}`))
+    )
   ) {
     return reply.code(400).send({
       error: "tag is required and must be a semver tag (e.g. v1.0.0)",

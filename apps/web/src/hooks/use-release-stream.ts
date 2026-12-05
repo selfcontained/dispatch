@@ -30,7 +30,6 @@ export type {
 export type ReleaseInfo = {
   currentTag: string | null;
   channel: ReleaseChannel;
-  hasV2Beta?: boolean;
   isAdmin: boolean;
   latestTag: string | null;
   updateAvailable: boolean;

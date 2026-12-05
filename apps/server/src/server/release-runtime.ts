@@ -1,3 +1,4 @@
+import { plainReleaseTag } from "@dispatch/shared";
 import { spawn } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { isMacAppManaged, MAC_APP_UPDATE_MESSAGE } from "../update-owner.js";
@@ -606,7 +607,7 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
         "--sort=-version:refname",
       ]);
       const tag =
-        tagsResult.stdout.split("\n").find((t) => /^v\d+\.\d+\.\d+$/.test(t)) ??
+        tagsResult.stdout.split("\n").find((t) => plainReleaseTag.test(t)) ??
         "";
       if (!tag) {
         throw new Error(

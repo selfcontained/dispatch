@@ -15,7 +15,7 @@ import {
   nextBoundary,
   validateSchedule,
 } from "../src/scheduled-messages/validation.js";
-import type { AgentManager } from "../src/agents/manager.js";
+import type { AgentManager } from "./helpers/agent-manager.js";
 import type { StreamService } from "../src/chat/service.js";
 import type {
   PromptOptions,

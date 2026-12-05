@@ -13,24 +13,40 @@ import {
 import { Hint } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-function Meter({
+export function Meter({
   index,
   count,
+  size = "sm",
+  mono = false,
 }: {
   index: number;
   count: number;
+  size?: "sm" | "md";
+  /** Filled and empty segments in the text's colour instead of primary. */
+  mono?: boolean;
 }): JSX.Element {
+  const [min, span] = size === "md" ? [4, 8] : [4, 4];
   return (
-    <span aria-hidden="true" className="flex h-2 items-end gap-0.5">
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex items-end",
+        size === "md" ? "h-3 gap-[2px]" : "h-2 gap-0.5"
+      )}
+    >
       {Array.from({ length: count }, (_, step) => (
         <span
           key={step}
           className={cn(
-            "w-1 rounded-mark",
-            step <= index ? "bg-primary" : "bg-muted-foreground/tint-strong"
+            size === "md" ? "w-[3px] rounded-mark" : "w-1 rounded-mark",
+            mono
+              ? cn("bg-current", step > index && "opacity-30")
+              : step <= index
+                ? "bg-primary"
+                : "bg-muted-foreground/tint-strong"
           )}
           style={{
-            height: `${4 + (count > 1 ? (step / (count - 1)) * 4 : 4)}px`,
+            height: `${min + (count > 1 ? (step / (count - 1)) * span : span)}px`,
           }}
         />
       ))}
@@ -52,7 +68,13 @@ export function EffortPicker({
   disabled = false,
   pending = false,
   error,
+  className,
+  labelClassName,
+  meterSize,
 }: {
+  meterSize?: "sm" | "md";
+  className?: string;
+  labelClassName?: string;
   id: string;
   value: string | null;
   choices: readonly AgentConfigChoice[];
@@ -91,13 +113,16 @@ export function EffortPicker({
               "disabled:pointer-events-auto",
               compact
                 ? "max-w-32 shrink-0"
-                : "w-full flex-col justify-center gap-0.5 text-label-sm leading-tight"
+                : "w-full flex-col justify-center gap-0.5 text-label-sm leading-tight",
+              className
             )}
           >
             {!isDefault && selected >= 0 ? (
-              <Meter index={selected} count={levels.length} />
+              <Meter index={selected} count={levels.length} size={meterSize} />
             ) : null}
-            <span className="max-w-full truncate">{label}</span>
+            <span className={cn("max-w-full truncate", labelClassName)}>
+              {label}
+            </span>
           </Button>
         </Hint>
       </PopoverTrigger>
@@ -141,7 +166,7 @@ export function EffortPicker({
               value={choice.value}
               aria-label={choice.name}
             >
-              <Meter index={index} count={levels.length} />
+              <Meter index={index} count={levels.length} size={meterSize} />
               <span className="max-w-full truncate">{choice.name}</span>
             </SegmentedControlItem>
           ))}

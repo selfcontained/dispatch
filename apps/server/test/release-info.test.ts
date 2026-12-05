@@ -128,7 +128,7 @@ beforeEach(() => {
 });
 
 describe("deriveCurrentTag chain", () => {
-  it("prefers the release-store tag and never consults version info", async () => {
+  it("prefers the release-store tag for a plain build", async () => {
     readReleaseStoreMock.mockResolvedValue({ tag: "v0.17.5" });
     const deps = makeDeps();
     stubCommands({ ghReleases: [{ tagName: "v0.17.5", isPrerelease: false }] });
@@ -137,7 +137,6 @@ describe("deriveCurrentTag chain", () => {
 
     expectOk(result);
     expect(result.snapshot.currentTag).toBe("v0.17.5");
-    expect(deps.getAppVersionInfo).not.toHaveBeenCalled();
   });
 
   it("falls back to a v-prefixed app version when the store is empty", async () => {
@@ -155,7 +154,7 @@ describe("deriveCurrentTag chain", () => {
   it("returns null currentTag when the app version is not plain semver", async () => {
     readReleaseStoreMock.mockResolvedValue(null);
     const deps = makeDeps({
-      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-beta.1" })),
+      getAppVersionInfo: vi.fn(async () => ({ version: "1.2.3-rc.1" })),
     });
 
     const result = await computeReleaseInfo(deps);
@@ -178,7 +177,7 @@ describe("channel and latest-tag selection", () => {
   it.each([
     ["stable", "v1.8.2"],
     ["preview", "v1.8.3"],
-    ["v2", "v2.0.0-beta.10"],
+    ["v2", "v1.8.3"],
   ])("selects an eligible release for %s", async (channel, latestTag) => {
     getSettingMock.mockResolvedValue(channel);
     stubCommands({
@@ -194,10 +193,11 @@ describe("channel and latest-tag selection", () => {
     expect(result.snapshot).toMatchObject({
       latestTag,
       absoluteLatestTag: "v1.8.3",
-      hasV2Beta: true,
+      channel,
     });
   });
   const releases: GhRelease[] = [
+    { tagName: "v2.0.0-beta.4", isPrerelease: true },
     { tagName: "v0.19.0", isPrerelease: true },
     { tagName: "v0.18.2", isPrerelease: false },
     { tagName: "v0.18.1", isPrerelease: false },
@@ -377,6 +377,7 @@ describe("progress emission", () => {
 
 describe("resolveReleaseChannel", () => {
   it("prefers the saved setting over the installer default", () => {
+    expect(resolveReleaseChannel("v2", "preview")).toBe("v2");
     expect(resolveReleaseChannel("stable", "preview")).toBe("stable");
     expect(resolveReleaseChannel("preview", "stable")).toBe("preview");
   });
@@ -390,4 +391,56 @@ describe("resolveReleaseChannel", () => {
   it("reads the pre-1.0 'latest' value as preview", () => {
     expect(resolveReleaseChannel("latest", undefined)).toBe("preview");
   });
+});
+
+describe("beta release selection", () => {
+  it("keeps the newest plain release as the admin comparison base", async () => {
+    stubCommands({
+      ghReleases: [
+        { tagName: "v2.0.0-beta.4", isPrerelease: true },
+        { tagName: "v1.8.9", isPrerelease: true },
+        { tagName: "v1.8.8", isPrerelease: false },
+      ],
+    });
+    const result = await computeReleaseInfo(
+      makeDeps({ getAppVersionInfo: async () => ({ version: "2.0.0-beta.3" }) })
+    );
+    expectOk(result);
+    expect(result.snapshot).toMatchObject({
+      latestTag: "v2.0.0-beta.4",
+      absoluteLatestTag: "v1.8.9",
+    });
+  });
+
+  it.each([
+    [
+      "stable",
+      ["v1.8.9", "v2.0.0-beta.10", "v2.0.0-beta.4"],
+      "v2.0.0-beta.10",
+      true,
+    ],
+    ["preview", ["v2.0.0-beta.4", "v2.0.0"], "v2.0.0", true],
+    ["v2", ["v1.8.9"], "v1.8.9", false],
+    [null, ["v2.0.0-beta.3"], "v2.0.0-beta.3", false],
+  ] as const)(
+    "selects a release with saved channel %s",
+    async (saved, tags, latestTag, updateAvailable) => {
+      getSettingMock.mockResolvedValue(saved);
+      stubCommands({
+        ghReleases: tags.map((tagName) => ({ tagName, isPrerelease: true })),
+      });
+      const result = await computeReleaseInfo(
+        makeDeps({
+          getAppVersionInfo: async () => ({ version: "2.0.0-beta.3" }),
+        })
+      );
+      expectOk(result);
+      expect(result.snapshot).toMatchObject({
+        currentTag: "v2.0.0-beta.3",
+        channel: "v2",
+        latestTag,
+        updateAvailable,
+      });
+    }
+  );
 });

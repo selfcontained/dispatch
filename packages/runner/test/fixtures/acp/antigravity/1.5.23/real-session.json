@@ -1,0 +1,302 @@
+{
+  "provenance": {
+    "kind": "real",
+    "engine": "antigravity",
+    "recordedAt": "2026-12-04",
+    "model": "gemini-4-hydrogen",
+    "notes": "Noncontiguous excerpts of the recorded session; repeated events removed and payload prefixes retained. See ../../README.md."
+  },
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "Antigravity ACP Server",
+      "version": "1.5.23"
+    }
+  },
+  "notifications": [
+    {
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "goal",
+            "description": "Run until the specified goal is completely finished."
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "Tiny Protocol Capture and Edit"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Hello! I'll read `sample.txt`, replace its content with `captured`, and verify"
+        }
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 27180,
+        "size": 1048576
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_1511694257531923200",
+        "status": "in_progress",
+        "kind": "other",
+        "title": "Run update_steps",
+        "rawInput": {
+          "steps": [
+            {
+              "status": "in_progress",
+              "title": "Read and edit sample.txt"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_1511694257531923200",
+        "status": "completed",
+        "kind": "other",
+        "title": "Run update_steps",
+        "rawInput": {
+          "steps": [
+            {
+              "status": "in_progress",
+              "title": "Read and edit sample.txt"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_16665392131199078610",
+        "status": "completed",
+        "kind": "edit",
+        "title": "File ../../../workspace/sample.txt",
+        "locations": [
+          {
+            "path": "/workspace/sample.txt"
+          }
+        ],
+        "rawInput": {
+          "Path": "/workspace/sample.txt",
+          "Replacement": "captured",
+          "Target": "after"
+        },
+        "content": [
+          {
+            "type": "diff",
+            "path": "/workspace/sample.txt",
+            "newText": "captured\n",
+            "oldText": "after\n"
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_14249543345485190115",
+        "status": "completed",
+        "kind": "execute",
+        "title": "cat sample.txt",
+        "rawInput": {
+          "CommandLine": "cat sample.txt",
+          "WaitMsBeforeAsync": 5000,
+          "toolSummary": "Read sample.txt"
+        },
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Created At: 2026-12-03T18:58:57-07:00\nCompleted At: 2026-12-03T18:58:57-07:00\nCommand exited with co"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 12744,
+        "outputTokens": 468,
+        "cachedReadTokens": 124850,
+        "cachedWriteTokens": 0,
+        "thoughtTokens": 134,
+        "totalTokens": 138062
+      }
+    }
+  ],
+  "configResponses": [],
+  "expected": [
+    {
+      "type": "settings",
+      "settings": [
+        {
+          "id": "thought_level",
+          "name": "Thinking Level",
+          "role": "effort",
+          "kind": "select",
+          "current": "high",
+          "choices": [
+            {
+              "value": "low",
+              "name": "Low"
+            }
+          ]
+        }
+      ],
+      "source": "engine"
+    },
+    {
+      "type": "commands",
+      "commands": [
+        {
+          "name": "goal",
+          "description": "Run until the specified goal is completely finished."
+        }
+      ]
+    },
+    {
+      "type": "session_info",
+      "title": "Tiny Protocol Capture and Edit"
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "part": {
+        "type": "text",
+        "text": "Hello! I'll read `sample.txt`, replace its content with `captured`, and verify"
+      }
+    },
+    {
+      "type": "context_usage",
+      "used": 27180,
+      "size": 1048576
+    },
+    {
+      "type": "tool_call",
+      "id": "call_1511694257531923200",
+      "title": "Run update_steps",
+      "kind": "other",
+      "status": "in_progress",
+      "content": [],
+      "locations": [],
+      "input": {
+        "steps": [
+          {
+            "status": "in_progress",
+            "title": "Read and edit sample.txt"
+          }
+        ]
+      }
+    },
+    {
+      "type": "tool_call_update",
+      "id": "call_1511694257531923200",
+      "title": "Run update_steps",
+      "kind": "other",
+      "status": "completed",
+      "input": {
+        "steps": [
+          {
+            "status": "in_progress",
+            "title": "Read and edit sample.txt"
+          }
+        ]
+      }
+    },
+    {
+      "type": "tool_call_update",
+      "id": "call_16665392131199078610",
+      "title": "File ../../../workspace/sample.txt",
+      "kind": "edit",
+      "status": "completed",
+      "content": [
+        {
+          "type": "diff",
+          "path": "/workspace/sample.txt",
+          "oldText": "after\n",
+          "newText": "captured\n"
+        }
+      ],
+      "locations": [
+        {
+          "path": "/workspace/sample.txt"
+        }
+      ],
+      "input": {
+        "Path": "/workspace/sample.txt",
+        "Replacement": "captured",
+        "Target": "after"
+      }
+    },
+    {
+      "type": "tool_call_update",
+      "id": "call_14249543345485190115",
+      "title": "cat sample.txt",
+      "kind": "execute",
+      "status": "completed",
+      "content": [
+        {
+          "type": "text",
+          "text": "Created At: 2026-12-03T18:58:57-07:00\nCompleted At: 2026-12-03T18:58:57-07:00\nCommand exited with co"
+        }
+      ],
+      "input": {
+        "CommandLine": "cat sample.txt",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Read sample.txt"
+      }
+    }
+  ],
+  "expectedSettings": [],
+  "expectedUsage": [
+    {
+      "inputTokens": 12744,
+      "outputTokens": 468,
+      "totalTokens": 138062,
+      "thoughtTokens": 134,
+      "cachedReadTokens": 124850,
+      "cachedWriteTokens": 0
+    }
+  ]
+}

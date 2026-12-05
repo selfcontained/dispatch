@@ -1,49 +1,67 @@
-import { serverOrigin } from "../../server-origin.js";
-import path from "node:path";
-
+import type { Req } from "@dispatch/runner-protocol/contract";
 import type { AppConfig } from "../../config.js";
-import type { AcpEngineId } from "./engine-spec.js";
 
 /**
- * The environment additions the engine child gets, and the PATH entries
- * put ahead of the host's own: one shape for the plugin skills and hooks
- * the agent's shell runs.
+ * The variables every agent gets, on every runner: its id and files folder,
+ * and how to reach this server's API. The runner resolves each `from`.
  */
-export function buildLaunchEnv(input: {
-  agentId: string;
-  filesDir: string;
-  engine: AcpEngineId;
-  config: Pick<AppConfig, "port" | "tls" | "dispatchBinDir" | "listenHosts">;
-  base?: NodeJS.ProcessEnv;
-}): { env: Record<string, string>; pathPrefix: string[] } {
-  const base = input.base ?? process.env;
-  const scheme = input.config.tls ? "https" : "http";
-  const env: Record<string, string> = {
-    DISPATCH_AGENT_ID: input.agentId,
-    DISPATCH_FILES_DIR: input.filesDir,
-    DISPATCH_PORT: String(input.config.port),
-    DISPATCH_SCHEME: scheme,
+export function agentEnvironment(
+  mcp: { url: string } | undefined
+): Req<"session.launch">["env"] {
+  const env: Req<"session.launch">["env"] = {
+    DISPATCH_AGENT_ID: { from: "session.id" },
+    DISPATCH_FILES_DIR: { from: "session.filesDir" },
   };
-  if (input.config.listenHosts) {
-    env.DISPATCH_API_URL = serverOrigin(input.config);
-    env.DISPATCH_API_BASE = env.DISPATCH_API_URL;
-  }
-  // Under TLS the MCP URL is loopback https; the child needs the CA or
-  // every Dispatch tool call fails verification.
-  if (input.config.tls && base.TLS_CA) {
-    if (base.DISPATCH_LOCAL_TLS === "1") {
-      // The host merges trust after the login shell has loaded user overrides.
-      env.DISPATCH_LOCAL_CA_CERTIFICATE = base.TLS_CA;
-    } else env.NODE_EXTRA_CA_CERTS = base.TLS_CA;
-  }
-  // Pin the Bash tool's cwd to the project root after every command so it
-  // does not drift back to the original repo root over a long conversation.
-  if (input.engine === "claude") {
-    env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
-  }
-  const localBin = base.HOME ? path.join(base.HOME, ".local/bin") : null;
-  const pathPrefix = [input.config.dispatchBinDir, localBin].filter(
-    (entry): entry is string => Boolean(entry)
-  );
-  return { env, pathPrefix };
+  if (!mcp) return env;
+  const url = new URL(mcp.url);
+  const https = url.protocol === "https:";
+  return {
+    ...env,
+    DISPATCH_API_URL: { from: "mcp.origin" },
+    DISPATCH_API_BASE: { from: "mcp.origin" },
+    DISPATCH_PORT: url.port || (https ? "443" : "80"),
+    DISPATCH_SCHEME: https ? "https" : "http",
+  };
+}
+
+/**
+ * How the local runner's agents trust this server: a CA the host bundles per
+ * consumer (`trustCaFile`), or Node's own extra-certificates variable.
+ */
+export function launchTrust(
+  config: Pick<AppConfig, "tls">,
+  base: NodeJS.ProcessEnv = process.env
+): { env: Record<string, string>; trustCaFile?: string } {
+  if (!config.tls || !base.TLS_CA) return { env: {} };
+  return base.DISPATCH_LOCAL_TLS === "1"
+    ? { env: {}, trustCaFile: base.TLS_CA }
+    : { env: { NODE_EXTRA_CA_CERTS: base.TLS_CA } };
+}
+
+/** The local installation's configured values, before runner discovery. */
+export function localLaunchSettings(
+  config: Pick<
+    AppConfig,
+    | "filesRoot"
+    | "dispatchBinDir"
+    | "tls"
+    | "claudeBin"
+    | "codexBin"
+    | "opencodeBin"
+    | "antigravityBin"
+    | "acpAdapter"
+  >
+) {
+  return {
+    filesRoot: config.filesRoot,
+    helperBin: config.dispatchBinDir,
+    ...launchTrust(config),
+    bins: {
+      claudeBin: config.claudeBin,
+      codexBin: config.codexBin,
+      opencodeBin: config.opencodeBin,
+      antigravityBin: config.antigravityBin,
+      adapter: config.acpAdapter,
+    },
+  };
 }

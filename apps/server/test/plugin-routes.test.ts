@@ -1,7 +1,6 @@
 import Fastify from "fastify";
 import type { Pool } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppConfig } from "../src/config.js";
 import { registerPluginRoutes } from "../src/routes/plugin.js";
 
 const mocks = vi.hoisted(() => ({
@@ -16,31 +15,34 @@ const mocks = vi.hoisted(() => ({
     ) => string | Promise<string>;
   },
 }));
-vi.mock("../src/agents/engine-availability.js", () => ({
-  findEngineBin: mocks.findEngineBin,
-}));
 vi.mock("../src/agent-type-settings.js", () => ({
   getEnabledAgentTypes: mocks.enabled,
 }));
-vi.mock("../src/shared/plugin-status.js", async (original) => ({
-  ...(await original<typeof import("../src/shared/plugin-status.js")>()),
-  createPluginStatusChecker: (deps: typeof mocks.checkerDeps) => {
-    mocks.checkerDeps = deps;
-    return {
-      install: mocks.install,
-      update: mocks.update,
-      getStatus: mocks.getStatus,
-    };
-  },
-}));
 afterEach(() => vi.resetAllMocks());
+// The route pins depend on the checker interface, not the removed local side channel.
+function pluginsForTest(options: {
+  bins?: { claude: string; codex: string; antigravity?: string };
+  logger?: unknown;
+}) {
+  const bins = options.bins ?? { claude: "claude", codex: "codex" };
+  mocks.checkerDeps = {
+    binFor: async (engine) =>
+      (await mocks.findEngineBin(bins[engine] ?? "agy")) ??
+      bins[engine] ??
+      "agy",
+  };
+  return {
+    install: mocks.install,
+    update: mocks.update,
+    getStatus: mocks.getStatus,
+  };
+}
 async function request(body: unknown) {
   const app = Fastify();
   try {
     await registerPluginRoutes(app, {
       pool: {} as Pool,
-      config: {} as AppConfig,
-      appLog: app.log,
+      plugins: pluginsForTest({ logger: app.log }),
     });
     return await app.inject({
       method: "POST",
@@ -117,12 +119,14 @@ describe("plugin CLI resolution", () => {
     const app = Fastify();
     await registerPluginRoutes(app, {
       pool: {} as Pool,
-      config: {
-        claudeBin: "claude",
-        codexBin: "codex",
-        antigravityBin: "/opt/agy/bin/agy",
-      } as AppConfig,
-      appLog: app.log,
+      plugins: pluginsForTest({
+        bins: {
+          claude: "claude",
+          codex: "codex",
+          antigravity: "/opt/agy/bin/agy",
+        },
+        logger: app.log,
+      }),
     });
     await app.close();
     mocks.findEngineBin.mockImplementation(async (bin: string) =>
@@ -139,5 +143,123 @@ describe("plugin CLI resolution", () => {
       "/opt/agy/bin/agy"
     );
     expect(mocks.findEngineBin).toHaveBeenCalledWith("/opt/agy/bin/agy");
+  });
+});
+
+// Parity pin: origin/main 6ab845b2 routes/plugin.ts. Keep these assertions
+// unchanged when moving the checker behind the runner interface.
+describe("main plugin route parity", () => {
+  it.each(["true", "1", "false", "0", "TRUE", ""])(
+    "preserves enabled-type order and refresh parsing for %j",
+    async (refresh) => {
+      const app = Fastify();
+      const status = (agentType: string) => ({
+        agentType,
+        installed: false,
+        enabled: false,
+        currentVersion: null,
+        latestVersion: null,
+        updateAvailable: false,
+      });
+      mocks.enabled.mockResolvedValue(["codex", "opencode", "claude"]);
+      mocks.getStatus.mockImplementation(async (type) => status(type));
+      try {
+        await registerPluginRoutes(app, {
+          pool: {} as Pool,
+          plugins: pluginsForTest({ logger: app.log }),
+        });
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/v1/plugin/status?refresh=${refresh}`,
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({
+          statuses: [status("claude"), status("codex")],
+        });
+        expect(mocks.getStatus.mock.calls).toEqual([
+          ["claude", { forceRefresh: refresh === "true" || refresh === "1" }],
+          ["codex", { forceRefresh: refresh === "true" || refresh === "1" }],
+        ]);
+      } finally {
+        await app.close();
+      }
+    }
+  );
+  it("returns an empty statuses envelope when no plugin engine is enabled", async () => {
+    const app = Fastify();
+    mocks.enabled.mockResolvedValue(["opencode"]);
+    try {
+      await registerPluginRoutes(app, {
+        pool: {} as Pool,
+        plugins: pluginsForTest({ logger: app.log }),
+      });
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/v1/plugin/status",
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ statuses: [] });
+      expect(mocks.getStatus).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("runner-keyed plugin aliases", () => {
+  it("uses the target checker with main's full failure response", async () => {
+    const app = Fastify();
+    mocks.enabled.mockResolvedValue(["codex"]);
+    const status = {
+      agentType: "codex" as const,
+      installed: false,
+      enabled: false,
+      currentVersion: null,
+      latestVersion: null,
+      updateAvailable: false,
+      detectionError: "Fixture remote probe detail",
+    };
+    const result = {
+      status,
+      error: "Fixture curated failure",
+      ranCommands: ["plugin marketplace upgrade dispatch --json"],
+      probeFailed: true,
+    };
+    const remote = {
+      getStatus: vi.fn(async () => status),
+      update: vi.fn(async () => result),
+      install: vi.fn(async () => result),
+    };
+    const runnerPlugins = vi.fn(() => remote);
+    try {
+      await registerPluginRoutes(app, {
+        pool: {} as Pool,
+        plugins: pluginsForTest({}),
+        runnerPlugins,
+      });
+      const read = await app.inject({
+        method: "GET",
+        url: "/api/v1/runners/fixture-runner/plugin/status?refresh=1",
+      });
+      expect(read.statusCode).toBe(200);
+      expect(read.json()).toEqual({ statuses: [status] });
+      expect(remote.getStatus).toHaveBeenCalledWith("codex", {
+        forceRefresh: true,
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/runners/fixture-runner/plugin/update",
+        payload: { agentType: "codex" },
+      });
+      expect(response.statusCode).toBe(502);
+      expect(response.json()).toEqual({
+        error: result.error,
+        ranCommands: result.ranCommands,
+        status,
+      });
+      expect(runnerPlugins).toHaveBeenCalledWith("fixture-runner");
+    } finally {
+      await app.close();
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
-import { AgentManager } from "../../src/agents/manager.js";
+import { AgentManager } from "../helpers/agent-manager.js";
 import { nameNewSession } from "../../src/agents/session-naming.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 import pino from "pino";

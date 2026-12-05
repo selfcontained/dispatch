@@ -1,19 +1,26 @@
 import { expect, it } from "vitest";
-import { buildLaunchEnv } from "../src/agents/acp/launch-env.js";
+import { agentEnvironment } from "../src/agents/acp/launch-env.js";
+import { dispatchMcpUrl } from "../src/agents/acp/mcp-url.js";
+import type { AppConfig } from "../src/config.js";
 
 it("gives API tools the selected origin without IPv4 loopback", () => {
-  const { env } = buildLaunchEnv({
-    agentId: "agt_test",
-    filesDir: "/tmp/test",
-    engine: "codex",
-    config: {
-      port: 7000,
-      tls: null,
-      dispatchBinDir: "/tmp/bin",
-      listenHosts: ["::1"],
-    },
-    base: {},
+  const url = dispatchMcpUrl(
+    { port: 7000, tls: null, listenHosts: ["::1"] } as unknown as AppConfig,
+    "agt_test"
+  );
+  expect(url).toBe("http://[::1]:7000/api/mcp/agt_test");
+  expect(agentEnvironment({ url })).toEqual({
+    DISPATCH_AGENT_ID: { from: "session.id" },
+    DISPATCH_FILES_DIR: { from: "session.filesDir" },
+    DISPATCH_API_URL: { from: "mcp.origin" },
+    DISPATCH_API_BASE: { from: "mcp.origin" },
+    DISPATCH_PORT: "7000",
+    DISPATCH_SCHEME: "http",
   });
-  expect(env.DISPATCH_API_URL).toBe("http://[::1]:7000");
-  expect(env.DISPATCH_API_BASE).toBe(env.DISPATCH_API_URL);
+});
+
+it("gives an enrolled runner's agents the HTTPS origin and its default port", () => {
+  expect(
+    agentEnvironment({ url: "https://controller.example/api/mcp/agt_test" })
+  ).toMatchObject({ DISPATCH_PORT: "443", DISPATCH_SCHEME: "https" });
 });

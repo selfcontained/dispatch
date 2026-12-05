@@ -138,6 +138,7 @@ Server-Sent Events stream. Used by the frontend for real-time UI updates. Event 
 | ----------------------------- | ----------------------------------------------------------------- |
 | `snapshot`                    | Full agent list (sent on initial connection)                      |
 | `agent.upsert`                | Single agent record (created or updated)                          |
+| `agent.checkout_changed`      | Reread open Files and Changes views for this agent ID             |
 | `agent.diff_state_changed`    | Diff stats for an agent (or `null` when cleared)                  |
 | `agent.deleted`               | Agent ID that was deleted                                         |
 | `files.changed`               | Agent ID whose file list changed                                  |
@@ -346,6 +347,8 @@ values return 400. Saving the `person` preset resets the avatar. The setting is
 shared by all browsers connected to this instance.
 
 ## System
+
+The `/health` field `runnerDownloads.verifiable` reports the controller's GitHub CLI capability. It does not report artifact verification results. `GET /api/v1/runners/installer` reports held bootstrap or architecture verification failures as `blocked.reason: "verification_failed"` and returns no command. This read uses stored state and never probes GitHub CLI or artifacts.
 
 | Method | Path                         | Description                                                                     |
 | ------ | ---------------------------- | ------------------------------------------------------------------------------- |

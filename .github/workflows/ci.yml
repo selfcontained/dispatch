@@ -55,6 +55,10 @@ jobs:
       - name: Test owned command cleanup
         run: node --test scripts/run-owned.test.mjs
 
+      - name: Test managed Linux runner installer
+        if: steps.scope.outputs.scope != 'docs'
+        run: bash scripts/remote-runner/test-installer.sh
+
       - uses: pnpm/action-setup@v6
         with:
           version: 9.15.9
@@ -89,8 +93,6 @@ jobs:
       - name: Test CI event policy
         run: node --test scripts/ci-event-policy.test.mjs
 
-      # This guard runs for every PR, including the docs fast path. It reads
-      # ownership definitions from the PR head, not the merge checkout.
       - name: Require explicit PR owner coverage
         run: bun scripts/ci-owner-coverage.ts
         env:
@@ -122,6 +124,9 @@ jobs:
       - name: Build Bun binaries
         if: steps.scope.outputs.scope != 'docs'
         run: node scripts/run-owned.mjs pnpm run build:bun
+        env:
+          # CI checks already produced the web build used by the E2E tests.
+          DISPATCH_BUN_REUSE_WEB_DIST: "1"
 
       - name: Smoke test compiled binary for host platform
         if: steps.scope.outputs.scope != 'docs'

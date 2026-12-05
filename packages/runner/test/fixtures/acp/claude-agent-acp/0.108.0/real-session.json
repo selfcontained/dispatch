@@ -1,0 +1,295 @@
+{
+  "provenance": {
+    "kind": "real",
+    "engine": "claude",
+    "recordedAt": "2026-12-04",
+    "model": "haiku",
+    "notes": "Noncontiguous excerpts of the recorded session; repeated events removed and payload prefixes retained. See ../../README.md."
+  },
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.108.0"
+    }
+  },
+  "notifications": [
+    {
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "agents-sdk",
+            "description": "Build AI agents on Cloudflare Workers using the Agents SDK. Load when creating stateful agents, dura",
+            "input": null
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "session_info_update",
+        "title": "Sample.txt before-to-after edit",
+        "updatedAt": "2026-12-04T01:58:32.046Z"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 54007,
+        "size": 1000000
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Hello. There"
+        },
+        "messageId": "msg_011ChfriPFGQHnDN2qaR7GzQ"
+      }
+    },
+    {
+      "update": {
+        "toolCallId": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+        "sessionUpdate": "tool_call",
+        "status": "pending",
+        "title": "Edit",
+        "kind": "edit",
+        "content": [],
+        "locations": []
+      }
+    },
+    {
+      "update": {
+        "toolCallId": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+        "sessionUpdate": "tool_call_update",
+        "rawInput": {
+          "replace_all": false,
+          "file_path": "/workspace/sample.txt"
+        },
+        "content": [
+          {
+            "type": "diff",
+            "path": "/workspace/sample.txt",
+            "oldText": "after",
+            "newText": "captured"
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "toolCallId": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+        "sessionUpdate": "tool_call_update",
+        "locations": [
+          {
+            "path": "/workspace/sample.txt",
+            "line": 1
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "toolCallId": "toolu_016jtCbgNWp5BHtn3XZB1HyU",
+        "sessionUpdate": "tool_call_update",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "```console\ncaptured\n```"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Done. `sample.tx"
+        },
+        "messageId": "msg_011Chfritko9JurZ7k23BgvP"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "current_mode_update",
+        "currentModeId": "acceptEdits"
+      }
+    },
+    {
+      "update": {
+        "sessionUpdate": "notice",
+        "severity": "warning",
+        "title": "Auto mode unavailable",
+        "description": "The selected model does not support Auto mode; using Accept edits instead."
+      }
+    }
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 8,
+        "outputTokens": 527,
+        "cachedReadTokens": 216216,
+        "cachedWriteTokens": 1168,
+        "totalTokens": 217919
+      },
+      "_meta": {
+        "quota": {
+          "model_usage": [
+            {
+              "model": "claude-haiku-5-5"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configResponses": [
+    [
+      {
+        "id": "model",
+        "name": "Model",
+        "description": "AI model to use",
+        "category": "model",
+        "type": "select",
+        "currentValue": "opus",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default (recommended)",
+            "description": "Opus 5.5"
+          }
+        ]
+      }
+    ]
+  ],
+  "expected": [
+    {
+      "type": "commands",
+      "commands": [
+        {
+          "name": "agents-sdk",
+          "description": "Build AI agents on Cloudflare Workers using the Agents SDK. Load when creating stateful agents, dura"
+        }
+      ]
+    },
+    {
+      "type": "session_info",
+      "title": "Sample.txt before-to-after edit",
+      "updatedAt": "2026-12-04T01:58:32.046Z"
+    },
+    {
+      "type": "context_usage",
+      "used": 54007,
+      "size": 1000000
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "messageId": "msg_011ChfriPFGQHnDN2qaR7GzQ",
+      "part": {
+        "type": "text",
+        "text": "Hello. There"
+      }
+    },
+    {
+      "type": "tool_call",
+      "id": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+      "title": "Edit",
+      "kind": "edit",
+      "status": "pending",
+      "content": [],
+      "locations": []
+    },
+    {
+      "type": "tool_call_update",
+      "id": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+      "content": [
+        {
+          "type": "diff",
+          "path": "/workspace/sample.txt",
+          "oldText": "after",
+          "newText": "captured"
+        }
+      ],
+      "input": {
+        "replace_all": false,
+        "file_path": "/workspace/sample.txt"
+      }
+    },
+    {
+      "type": "tool_call_update",
+      "id": "toolu_01MbVGw2a1fnhPUdEHnHXhH8",
+      "locations": [
+        {
+          "path": "/workspace/sample.txt",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "type": "tool_call_update",
+      "id": "toolu_016jtCbgNWp5BHtn3XZB1HyU",
+      "status": "completed",
+      "content": [
+        {
+          "type": "text",
+          "text": "```console\ncaptured\n```"
+        }
+      ]
+    },
+    {
+      "type": "message_chunk",
+      "stream": "assistant",
+      "messageId": "msg_011Chfritko9JurZ7k23BgvP",
+      "part": {
+        "type": "text",
+        "text": "Done. `sample.tx"
+      }
+    },
+    {
+      "type": "notice",
+      "title": "Auto mode unavailable",
+      "severity": "warning",
+      "description": "The selected model does not support Auto mode; using Accept edits instead."
+    }
+  ],
+  "expectedSettings": [
+    [
+      {
+        "id": "model",
+        "name": "Model",
+        "description": "AI model to use",
+        "role": "model",
+        "kind": "select",
+        "current": "opus",
+        "choices": [
+          {
+            "value": "default",
+            "name": "Default (recommended)",
+            "description": "Opus 5.5"
+          }
+        ]
+      }
+    ]
+  ],
+  "expectedUsage": [
+    {
+      "inputTokens": 8,
+      "outputTokens": 527,
+      "totalTokens": 217919,
+      "cachedReadTokens": 216216,
+      "cachedWriteTokens": 1168
+    }
+  ]
+}

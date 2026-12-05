@@ -15,7 +15,8 @@ import {
   POST_BODY_MEASURE,
 } from "@/components/app/chat/chat-entries";
 import { MentionText } from "@/components/app/chat/mention-picker";
-import { EngineSignIn } from "@/components/app/engine-sign-in";
+import { Link } from "react-router-dom";
+import { runnerEngineSettingsPath } from "@/lib/engine-management";
 import { Button } from "@/components/ui/button";
 import { ENGINE_LOGIN_LABELS, isLoginEngine } from "@/hooks/use-engine-login";
 import { mentionSpans } from "@/lib/mentions";
@@ -166,16 +167,18 @@ export function TurnAnswer({
         : undefined,
     [turn.retry, onRetryTurn, retryPending, block.id]
   );
-  // A turn that failed on the engine's lapsed sign-in offers the sign-in
-  // while its retry is open; signing in sends the turn again.
+  // Authentication is managed on the owning runner; the turn can be resent after it.
   const engine =
     turn.agentId === ctx.agentId
       ? ctx.agentType
       : ctx.peers?.[turn.agentId]?.agentType;
+  const engineScope =
+    turn.agentId === ctx.agentId
+      ? ctx.engineScope
+      : ctx.peers?.[turn.agentId]?.engineScope;
   const onResend = ctx.onResendAfterSignIn;
   const authFailed = turn.errorKind === AUTHENTICATION_REQUIRED;
   const sincePending = retryPending;
-  const failedAt = turn.trace.endedAt ?? block.createdAt;
   const signIn = useMemo<ResultSignIn | undefined>(
     () =>
       authFailed && turn.retry === "open" && isLoginEngine(engine) && onResend
@@ -186,30 +189,38 @@ export function TurnAnswer({
                 Sending again…
               </p>
             ) : (
-              <EngineSignIn
-                primary
-                engine={engine}
-                since={failedAt}
-                // A sign-in that succeeded after this turn failed sends it
-                // again, wherever it was started from.
-                onSignedIn={() => onResend(block.id)}
-                extra={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    wrap
-                    onClick={() => onResend(block.id)}
-                    data-testid="harness-send-again"
+              <div className="flex flex-wrap gap-2">
+                <Button asChild size="sm">
+                  <Link
+                    to={runnerEngineSettingsPath(engineScope, engine, true)}
+                    data-testid="runner-sign-in-link"
                   >
-                    Already signed in? Send again
-                  </Button>
-                }
-              />
+                    Sign in on runner
+                  </Link>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  wrap
+                  onClick={() => onResend(block.id)}
+                  data-testid="harness-send-again"
+                >
+                  Send again
+                </Button>
+              </div>
             ),
           }
         : undefined,
-    [authFailed, turn.retry, engine, onResend, sincePending, failedAt, block.id]
+    [
+      authFailed,
+      turn.retry,
+      engine,
+      engineScope,
+      onResend,
+      sincePending,
+      block.id,
+    ]
   );
 
   return (

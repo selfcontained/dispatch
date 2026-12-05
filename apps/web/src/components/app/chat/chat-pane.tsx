@@ -22,6 +22,7 @@ import { type ChatUserAttachmentInput } from "@/components/app/chat/chat-attachm
 import { RequestContext } from "./request-context";
 import { PermissionRequests } from "./permission-requests";
 import { ComposerMeta } from "@/components/app/chat/composer-meta";
+import { ComposerModelControl } from "@/components/app/chat/composer-agent-controls";
 import { StopTurnButton } from "@/components/app/chat/stop-turn-button";
 import { ChatComposer } from "@/components/app/chat/chat-composer";
 import type { BlockStatePatch } from "@/components/app/chat/block-bodies";
@@ -52,10 +53,7 @@ import { type Agent } from "@/components/app/types";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { IconButton } from "@/components/ui/icon-button";
-import {
-  useDescendantAgentIds,
-  useDeliveryAgents,
-} from "@/hooks/use-agent-tree";
+import { useDescendantAgentIds } from "@/hooks/use-agent-tree";
 import { AgentMcpDialog, type McpInventoryControl } from "./agent-mcp-dialog";
 import { useAgentCommands } from "@/hooks/use-agent-commands";
 import {
@@ -485,7 +483,6 @@ export function ChatPane({
   const rootId = agentId;
   const quiet = false;
   const showLastMessage = useAtomValue(chatShowLastMessageAtom);
-  const deliveryAgents = useDeliveryAgents();
   const agentCommands = useAgentCommands(agentId, active);
   const mcpInventory = useRef<McpInventoryControl>(null);
   const slashCommands = [
@@ -537,9 +534,6 @@ export function ChatPane({
         : entries,
     [entries, view]
   );
-  const composerConversation = rootId
-    ? { streamId: rootId, threadId: null }
-    : undefined;
 
   // ---- scroll: follow the bottom unless the user scrolled up ---------------
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1376,6 +1370,14 @@ export function ChatPane({
   const tasks = useMemo(() => latestTurnPlan(ownEntries), [ownEntries]);
   const tasksOpen = tasks.some((t) => t.status !== "completed");
   const [tasksExpanded, setTasksExpanded] = useState(!isMobile);
+  // Only a turn still running is live; a settled one, or one older than a
+  // turn running in a thread, defers to the usage report read at each turn
+  // boundary.
+  const liveUsage =
+    newestTurn?.block.turn && !newestTurn.block.turn.settled
+      ? (newestTurn.block.turn.usage ?? null)
+      : null;
+  const turnKey = `${newestTurn?.block.id ?? ""}:${turnRunning}`;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1569,8 +1571,6 @@ export function ChatPane({
               slashCommands={slashCommands}
               onDispatchCommand={onDispatchCommand}
               canQueue={Boolean(agentId)}
-              deliveryAgents={deliveryAgents}
-              conversation={composerConversation}
               action={
                 <StopTurnButton
                   agents={agents.length ? agents : agent ? [agent] : []}
@@ -1584,15 +1584,17 @@ export function ChatPane({
                     agentId={agentId}
                     agent={agent}
                     active={active}
-                    liveUsage={
-                      // Only a turn still running is live; a settled one, or
-                      // one older than a turn running in a thread, defers to
-                      // the usage report read at each turn boundary.
-                      newestTurn?.block.turn && !newestTurn.block.turn.settled
-                        ? (newestTurn.block.turn.usage ?? null)
-                        : null
+                    liveUsage={liveUsage}
+                    turnKey={turnKey}
+                    modelControl={
+                      agentId && agent ? (
+                        <ComposerModelControl
+                          agentId={agentId}
+                          agent={agent}
+                          active={active}
+                        />
+                      ) : null
                     }
-                    turnKey={`${newestTurn?.block.id ?? ""}:${turnRunning}`}
                   />
                 ) : null
               }

@@ -64,7 +64,7 @@ export async function runMcpSettlement(
             id: "agt_probe",
             cwd: "/tmp",
             type: "claude",
-            role: "agent",
+            role: "standard",
             persona: null,
             parentAgentId: null,
             baseBranch: "main",

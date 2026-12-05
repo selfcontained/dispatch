@@ -54,16 +54,24 @@ function mount(
     byModel: [],
   };
   apiMock.mockImplementation(async (url) => {
-    if (url === "/api/v1/usage/plans")
-      return { checkedAt: new Date().toISOString(), providers };
+    if (url === "/api/v1/engine-management/operations")
+      return {
+        ack: {
+          ok: true,
+          capability: {
+            type: "provider_usage",
+            usage: { checkedAt: new Date().toISOString(), providers },
+          },
+        },
+      };
     if (url.endsWith("/usage")) return usage;
     if (url.endsWith("/config")) return { running: false, options: [] };
     return { models: {} };
   });
-  const client = new QueryClient({
+  const client = runnerQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  client.setQueryData(["usage-plans"], {
+  client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
     checkedAt: new Date().toISOString(),
     providers,
   });
@@ -112,12 +120,7 @@ describe("capacity presentation", () => {
     const chip = await screen.findByRole("button", {
       name: "Context: 40% left",
     });
-    expect(chip.querySelector(".composer-usage-full")!.textContent).toBe(
-      "40% left · context"
-    );
-    expect(chip.querySelector(".composer-usage-short")!.textContent).toBe(
-      "40% left"
-    );
+    expect(chip.textContent).toBe("40%");
     fireEvent.click(chip);
     assertBar(screen.getByTestId("usage-agent-card"), "Context", 40);
     expect(screen.getByTestId("usage-context").textContent).toBe(
@@ -202,7 +205,15 @@ describe("capacity presentation", () => {
       ],
       { used: 1, size: 0 }
     );
-    fireEvent.click(await screen.findByTestId("composer-plans-chip"));
+    const plansChip = await screen.findByTestId("composer-plans-chip");
+    expect(plansChip.getAttribute("aria-label")).toBe("Usage");
+    expect(plansChip.textContent).toBe("Usage");
+    fireEvent.click(plansChip);
+    expect(
+      within(screen.getByTestId("composer-plans-panel")).getByRole("region", {
+        name: "Usage",
+      })
+    ).toBeTruthy();
     const card = await screen.findByTestId("usage-plan-codex");
     fireEvent.click(within(card).getByRole("button", { expanded: false }));
     for (const [label, , left, tone] of cases)
@@ -215,7 +226,8 @@ describe("capacity presentation", () => {
     expect(unknown.getAttribute("aria-valuetext")).toBe("not reported yet");
     expect(
       screen.getByTestId("composer-usage-chip").getAttribute("aria-label")
-    ).toBe("Session usage");
+    ).toBe("Context: not reported yet");
+    expect(screen.getByTestId("composer-usage-chip").textContent).toBe("–%");
     fireEvent.click(screen.getByTestId("composer-usage-chip"));
     expect((await screen.findByTestId("usage-context")).textContent).toBe(
       "not reported yet"
@@ -256,14 +268,22 @@ describe("capacity presentation", () => {
       },
     ];
     apiMock.mockImplementation(async (url) => {
-      if (url === "/api/v1/usage/plans")
-        return { checkedAt: new Date().toISOString(), providers };
+      if (url === "/api/v1/engine-management/operations")
+        return {
+          ack: {
+            ok: true,
+            capability: {
+              type: "provider_usage",
+              usage: { checkedAt: new Date().toISOString(), providers },
+            },
+          },
+        };
       return { models: {} };
     });
-    const client = new QueryClient({
+    const client = runnerQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    client.setQueryData(["usage-plans"], {
+    client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
       checkedAt: new Date().toISOString(),
       providers,
     });
@@ -322,14 +342,22 @@ describe("capacity presentation", () => {
       },
     ];
     apiMock.mockImplementation(async (url) => {
-      if (url === "/api/v1/usage/plans")
-        return { checkedAt: new Date().toISOString(), providers };
+      if (url === "/api/v1/engine-management/operations")
+        return {
+          ack: {
+            ok: true,
+            capability: {
+              type: "provider_usage",
+              usage: { checkedAt: new Date().toISOString(), providers },
+            },
+          },
+        };
       return { models: {} };
     });
-    const client = new QueryClient({
+    const client = runnerQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    client.setQueryData(["usage-plans"], {
+    client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
       checkedAt: new Date().toISOString(),
       providers,
     });
@@ -370,7 +398,7 @@ describe("capacity presentation", () => {
 
   it("renders a single-column table skeleton while loading", async () => {
     apiMock.mockImplementation(() => new Promise(() => {}));
-    const client = new QueryClient({
+    const client = runnerQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
@@ -413,14 +441,22 @@ describe("capacity presentation", () => {
       },
     ];
     apiMock.mockImplementation(async (url) => {
-      if (url === "/api/v1/usage/plans")
-        return { checkedAt: new Date().toISOString(), providers };
+      if (url === "/api/v1/engine-management/operations")
+        return {
+          ack: {
+            ok: true,
+            capability: {
+              type: "provider_usage",
+              usage: { checkedAt: new Date().toISOString(), providers },
+            },
+          },
+        };
       return { models: {} };
     });
-    const client = new QueryClient({
+    const client = runnerQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    client.setQueryData(["usage-plans"], {
+    client.setQueryData(["usage-plans", "runnerId=fixture-default"], {
       checkedAt: new Date().toISOString(),
       providers,
     });
@@ -448,3 +484,15 @@ describe("capacity presentation", () => {
     ).toBeNull();
   });
 });
+
+function runnerQueryClient(
+  options?: ConstructorParameters<typeof QueryClient>[0]
+) {
+  const client = new QueryClient(options);
+  client.setQueryDefaults(["runners"], { staleTime: Infinity });
+  client.setQueryData(
+    ["runners"],
+    [{ id: "fixture-default", name: "Default", isDefault: true }]
+  );
+  return client;
+}

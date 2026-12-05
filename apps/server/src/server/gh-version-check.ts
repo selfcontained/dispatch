@@ -1,0 +1,38 @@
+/**
+ * The oldest GitHub CLI that can verify a Dispatch release download: its
+ * `gh attestation verify` takes `--signer-workflow` (2.51.0) and `--hostname`
+ * (2.57.0). Verifying a public repository's bundle needs no sign-in.
+ */
+export const MIN_GH_ATTESTATION_VERSION = "2.57.0";
+
+/**
+ * The one rule for "is this gh new enough", as a POSIX sh function. The
+ * controller runs it, the generated install script embeds it, and
+ * `bin/install-dispatch-runner.sh` and `bin/install-dispatch.sh` carry it
+ * byte for byte between the marker lines (a test keeps them identical).
+ *
+ * `dispatch_gh_version_ok CMD...` runs `CMD... --version`, prints the version
+ * it found (empty if none) and succeeds only when it is at least the minimum.
+ * The version line is found anywhere in the output: under sudo, gh runs
+ * through a login shell whose profile may print first. Both seds read to the
+ * end, so nothing upstream dies of SIGPIPE under `pipefail`.
+ */
+export const GH_VERSION_CHECK_SH = `# >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
+dispatch_gh_min_version=${MIN_GH_ATTESTATION_VERSION}
+dispatch_gh_version_ok() {
+  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n 's/^gh version \\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p' | sed -n 1p) || dispatch_gh_found=
+  printf '%s\\n' "$dispatch_gh_found"
+  [ -n "$dispatch_gh_found" ] || return 1
+  printf '%s\\n%s\\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
+}
+# <<< dispatch gh version check`;
+
+/** The helper block inside a script, for the test that keeps copies identical. */
+export function embeddedGhVersionCheck(script: string): string | null {
+  const start = script.indexOf("# >>> dispatch gh version check");
+  const endMarker = "# <<< dispatch gh version check";
+  const end = script.indexOf(endMarker, start);
+  return start < 0 || end < 0
+    ? null
+    : script.slice(start, end + endMarker.length);
+}

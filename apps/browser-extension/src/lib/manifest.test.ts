@@ -5,7 +5,7 @@ import manifest from "../../public/manifest.json";
 
 describe("extension manifest", () => {
   it("stays synchronized with the extension package version", () => {
-    expect(manifest.version).toBe(packageJson.version);
+    expect(manifest.version).toBe(packageJson.version.replace("-beta.", "."));
   });
 
   it("declares the files and least-privilege runtime capabilities it uses", () => {

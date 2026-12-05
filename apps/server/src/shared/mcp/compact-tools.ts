@@ -78,6 +78,8 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Create a single-use browser login link for this Dispatch account (expires in 60s).",
 
   // Agents
+  list_runners:
+    "List available runners and their status before choosing launch_agent runner.",
   list_agents:
     "List agents with ids, names, statuses and lineage (parentAgentId, relation).",
   launch_agent:

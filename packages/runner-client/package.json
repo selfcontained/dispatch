@@ -1,0 +1,33 @@
+{
+  "name": "@dispatch/runner-client",
+  "version": "2.0.0-beta.5",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./v1/host": "./src/v1/host.ts",
+    "./v1/node": "./src/v1/node.ts",
+    "./launcher": "./src/launcher/index.ts",
+    "./transport/local-socket": "./src/transport/local-socket.ts",
+    "./session": "./src/session/local-runner.ts",
+    "./host-client": "./src/host-client.ts",
+    "./host-framing": "./src/host-framing.ts",
+    "./session/operations": "./src/session/operations.ts",
+    "./session-files": "./src/session-files.ts",
+    "./checkout": "./src/checkout.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@dispatch/runner-protocol": "workspace:*"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run --root .",
+    "surface": "tsx scripts/write-launcher-surface.ts"
+  },
+  "peerDependencies": {},
+  "devDependencies": {
+    "vitest": "^4.1.2"
+  }
+}

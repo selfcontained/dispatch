@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import type { AgentManager } from "../agents/manager.js";
 import type { StreamService } from "../chat/service.js";
 import type { loadConfig } from "../config.js";
+import type { RunnerWriterFence } from "../runners/host.js";
 import { resolveConfiguredPath } from "../shared/lib/resolve-tilde.js";
 import { stateDir, statePath } from "../state-dir.js";
 import {
@@ -33,6 +34,8 @@ export function createUpdateRecoveryRuntime(deps: {
   log: FastifyBaseLogger;
   stopWriters(): Promise<void>;
   shutdown(code: number): Promise<void>;
+  /** The local runner child, once started (none in processes that run none). */
+  runnerWriters?: () => RunnerWriterFence | undefined;
   env?: NodeJS.ProcessEnv;
 }) {
   const {
@@ -59,6 +62,7 @@ export function createUpdateRecoveryRuntime(deps: {
   );
   const recoveryResumeFile = statePath("update-recovery", "resume-hosts.json");
   // Idle agents an update stopped, started once this process is listening.
+  let preservation: Promise<boolean> | undefined;
   let pendingUpdateResumes: { id: string; updatedAt: string }[] = [];
 
   /** Agents from the fence's receipt whose rows are exactly as it left them. */
@@ -127,6 +131,14 @@ export function createUpdateRecoveryRuntime(deps: {
     if (releaseRuntime.hasActiveCreateJob()) {
       reasons.push({ kind: "release-job" });
     }
+    // Busy checks read through the child: one that is unavailable or does
+    // not answer could be writing, so it defers like a busy one.
+    const runner = deps.runnerWriters?.();
+    if (runner) {
+      const activity = await runner.activity();
+      if (activity !== "idle")
+        reasons.push({ kind: "local-runner", detail: activity });
+    }
     return reasons;
   }
 
@@ -177,9 +189,30 @@ export function createUpdateRecoveryRuntime(deps: {
         agentId,
       }));
     },
+    runnerFence: deps.runnerWriters && {
+      freeze: async () => {
+        const runner = deps.runnerWriters?.();
+        if (!runner) throw new Error("The local runner is not running");
+        await runner.freeze();
+      },
+      thaw: async () => deps.runnerWriters?.()?.thaw(),
+    },
     probeDatabase: () => probeDatabase(pool),
     boundary: async () => {
       const liveHosts = await agentManager.listHostedAgentIds();
+      // A fresh answer from the frozen child; anything else is not an empty
+      // list, so the boundary reports a live writer.
+      if (deps.runnerWriters) {
+        const runner = deps.runnerWriters();
+        try {
+          if (!runner) throw new Error("The local runner is not running");
+          const sessions = await runner.frozenSessions();
+          if (sessions > 0) liveHosts.push(`local-runner:${sessions}`);
+        } catch (err) {
+          log.warn({ err }, "No boundary answer from the frozen local runner");
+          liveHosts.push("local-runner");
+        }
+      }
       return {
         hostsStopped: liveHosts.length === 0,
         liveHosts,
@@ -215,9 +248,15 @@ export function createUpdateRecoveryRuntime(deps: {
 
   return {
     maintenance,
+    /** True when probation may report ready (no crossing, or its point is kept). */
+    finishPreservation: async () => (await preservation) ?? true,
     routeDeps: {
       maintenance,
       keyFile: recoveryKeyFile,
+      crossingHistory: async () =>
+        (await import("../update-recovery/pre-v2-report.js")).preV2Recovery(
+          env
+        ),
       alternateKey: () => {
         const token = env.DISPATCH_MAC_APP_TOKEN;
         return env.DISPATCH_UPDATE_OWNER === "macos-app" &&
@@ -235,11 +274,28 @@ export function createUpdateRecoveryRuntime(deps: {
       });
       if (probation && maintenance.mode !== "probation") {
         maintenance.enterProbation(probation);
+        // A crossing that cannot keep its pre-update point must not commit:
+        // readiness is withheld, so the helper rolls the trial back.
+        preservation = import("../update-recovery/linux.js")
+          .then(({ startCrossingCopy }) =>
+            startCrossingCopy(env, probation.transactionId)
+          )
+          .catch((err) => {
+            log.error(
+              { err },
+              "Could not keep the pre-v2 recovery point; withholding probation readiness"
+            );
+            return false;
+          });
         log.warn(
           { transactionId: probation.transactionId },
           "Starting in update recovery probation: reconciliation, schedulers and writes are suppressed"
         );
       }
+    },
+    /** The local runner starts frozen in probation, until the commit's restart. */
+    writersStartFrozen(): boolean {
+      return maintenance.mode === "probation";
     },
     async restoreAgents() {
       const updateResumes = await takeUpdateResumes();

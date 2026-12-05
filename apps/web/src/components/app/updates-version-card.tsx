@@ -1,3 +1,4 @@
+import { useProjectMergeReports } from "./project-merge-notices";
 import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
 import { Markdown } from "@/components/ui/markdown";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import type { AppVersionInfo } from "./release-utils";
 import { SettingsGroup } from "@/components/app/settings-layout";
 import { Panel } from "@/components/ui/card";
 import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { PreV2RecoveryPoints } from "./pre-v2-recovery-points";
 
 type UpdatesVersionCardProps = {
   status: ReleaseStatus | null;
@@ -26,6 +28,7 @@ export function UpdatesVersionCard({
   notesExpanded,
   onToggleNotes,
 }: UpdatesVersionCardProps): JSX.Element {
+  const { data: mergeReports } = useProjectMergeReports();
   const version = versionInfo?.version ?? null;
   const headline = status?.tag ?? versionInfo?.releaseTag ?? version;
   // The package version only adds anything when the headline isn't already
@@ -67,6 +70,19 @@ export function UpdatesVersionCard({
           )}
         </div>
 
+        <PreV2RecoveryPoints />
+        {!!mergeReports?.length && (
+          <details>
+            <summary className="cursor-pointer text-body-sm">
+              Project merge history
+            </summary>
+            <ul className="mt-2 space-y-2 text-body-sm break-words">
+              {mergeReports.map((report) => (
+                <li key={report.id}>{report.summary}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         {versionInfo?.releaseNotes && (
           <div>
             <div className="flex items-center gap-2">

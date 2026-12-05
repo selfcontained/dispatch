@@ -1,4 +1,3 @@
-import { EngineUpdatesCard } from "@/components/app/engine-updates-card";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
@@ -28,7 +27,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     notesExpanded,
     setNotesExpanded,
     channel,
-    showV2,
     channelStatus,
     autoUpdateMode,
     autoUpdateStatus,
@@ -98,7 +96,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
       ) : (
         <>
           <UpdatesPreferences
-            showV2={showV2}
             channel={channel}
             channelStatus={channelStatus}
             onChannelChange={(ch) => void handleChannelChange(ch)}
@@ -123,8 +120,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           />
         </>
       )}
-
-      <EngineUpdatesCard />
 
       <UpdatesReloadCard
         onReload={handleReload}

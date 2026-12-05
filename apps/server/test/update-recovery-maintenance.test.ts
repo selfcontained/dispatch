@@ -183,6 +183,31 @@ describe("loadProbationConfig", () => {
     ).resolves.toEqual(PROBATION);
   });
 
+  // A Mac's CFBundleShortVersionString is X.Y.Z: the build strips `-beta.N`.
+  it("accepts a Mac marketing version for the beta it names, and nothing else", async () => {
+    const dir = await tempDir();
+    const load = (expected: string, version: string) =>
+      loadProbationConfig({
+        env: { ...env, DISPATCH_RECOVERY_EXPECTED_VERSION: expected },
+        controlFile: path.join(dir, "missing.json"),
+        version,
+      });
+    await expect(load("2.0.0", "2.0.0-beta.3")).resolves.toEqual(PROBATION);
+    await expect(load("2.0.0-beta.3", "2.0.0-beta.3")).resolves.toMatchObject({
+      expectedVersion: "2.0.0-beta.3",
+    });
+    for (const [expected, version] of [
+      ["2.0.1", "2.0.0-beta.3"],
+      ["2.0.0-beta.2", "2.0.0-beta.3"],
+      ["2.0.0-beta.3", "2.0.0"],
+      ["2.0.0", "2.0.0-rc.1"],
+    ])
+      await expect(
+        load(expected!, version!),
+        `${expected} vs ${version}`
+      ).rejects.toThrow("expects a different version");
+  });
+
   it("accepts the Linux helper's names, a UUID nonce and no version pin", async () => {
     const dir = await tempDir();
     const nonce = "0d9c2a1e-5b7f-4e3a-9c1d-2f8e7a6b5c4d";
@@ -724,6 +749,16 @@ describe("probation", () => {
     }
   });
 
+  it("matches a Mac's X.Y.Z claim to the beta it is running", async () => {
+    const { app, maintenance } = await setup({ version: "2.0.0-beta.3" });
+    maintenance.markProbationReady();
+    expect((await ready(app)).statusCode).toBe(200);
+    for (const expectedVersion of ["2.0.0-beta.2", "2.0.1"]) {
+      const res = await ready(app, { expectedVersion });
+      expect(res.json()).toMatchObject({ code: "VERSION_MISMATCH" });
+    }
+  });
+
   it("proves readiness with a nonce-bound proof after a DB probe", async () => {
     const { app, maintenance, deps } = await setup();
     maintenance.markProbationReady();
@@ -856,6 +891,24 @@ describe("resume receipt", () => {
       receipt: written,
     });
     expect(await takeResumeReceipt(file)).toEqual({ status: "none" });
+  });
+
+  it("has none of a runner attempt's progress, and refuses it", async () => {
+    const file = path.join(await tempDir(), "update-recovery", "r.json");
+    const local = receipt();
+    for (const progress of [
+      { turns: [{ id: 1, seq: 2 }] },
+      { launching: true },
+      { resumed: true },
+      { continuationSent: true },
+      { failedAt: 1 },
+    ])
+      await expect(
+        writeResumeReceipt(file, {
+          ...local,
+          agents: [{ ...local.agents[0]!, ...progress }],
+        } as ResumeReceipt)
+      ).rejects.toThrow();
   });
 
   it("sets aside expired, malformed and unsafe receipts without resuming", async () => {

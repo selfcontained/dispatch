@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 /**
  * An agent that moves after launch (its own worktree, another repo) reports a
  * workspace. These run real git against temp repos and a real database: the
@@ -11,6 +12,7 @@ import path from "node:path";
 
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -22,49 +24,22 @@ import type { Pool } from "pg";
 
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
-const cleanupGitWorktreeSpy = vi.fn(async () => ({
-  repoRoot: "/tmp/repo",
-  worktreePath: "/tmp/repo-wt",
-  worktreeName: "repo-wt",
-  branchName: null,
-  baseBranch: "main",
-  updatedBaseBranch: false,
-  deletedBranch: false,
-}));
-
-vi.mock("../../src/shared/git/worktree.js", async () => {
-  const actual = await vi.importActual<
-    typeof import("../../src/shared/git/worktree.js")
-  >("../../src/shared/git/worktree.js");
-  return { ...actual, cleanupGitWorktree: cleanupGitWorktreeSpy };
-});
-
-// Lets a test hold one directory's git probe open to reorder it against a
-// workspace change.
+import { startPublicRunner } from "../helpers/public-runner.js";
+import {
+  sessionFromWire,
+  type Runner,
+} from "@dispatch/runner-protocol/contract";
+import type { CheckoutSession } from "@dispatch/runner-host";
+import type { EnrolledFixture } from "../helpers/runner-host-public.js";
 const probeGates = new Map<string, Promise<void>>();
-vi.mock("../../src/shared/git/git-context.js", async () => {
-  const actual = await vi.importActual<
-    typeof import("../../src/shared/git/git-context.js")
-  >("../../src/shared/git/git-context.js");
-  return {
-    ...actual,
-    probeGitContext: async (
-      cwd: string,
-      opts?: Parameters<typeof actual.probeGitContext>[1]
-    ) => {
-      const result = await actual.probeGitContext(cwd, opts);
-      const gate = probeGates.get(cwd);
-      if (gate) {
-        probeGates.delete(cwd);
-        await gate;
-      }
-      return result;
-    },
-  };
-});
-
-const { AgentManager } = await import("../../src/agents/manager.js");
-
+const releaseOwnedCheckout = vi.fn(
+  async (_input: { cwd: string; deleteBranch: boolean }) => ({ removed: true })
+);
+const { AgentManager } = await import("../helpers/agent-manager.js");
+const BaseManager = AgentManager;
+const { createMcpHandlers } = await import("../../src/server/mcp-handlers.js");
+let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
+let rows: Partial<CheckoutSession>[];
 const noopLogger = {
   info: () => {},
   warn: () => {},
@@ -115,8 +90,15 @@ let otherRepo: string;
 beforeAll(async () => {
   pool = await setupTestDb();
   await runTestMigrations();
-  manager = new AgentManager(pool, noopLogger, inertConfig);
-
+});
+afterAll(async () => {
+  await teardownTestDb();
+});
+beforeEach(async () => {
+  await pool.query("DELETE FROM agents");
+  releaseOwnedCheckout.mockClear();
+  probeGates.clear();
+  rows = [];
   root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "dispatch-agent-workspace-"))
   );
@@ -133,16 +115,44 @@ beforeAll(async () => {
   git(otherRepo, "init", "-q", "-b", "main");
   git(otherRepo, "commit", "-q", "--allow-empty", "-m", "init");
   git(otherRepo, "checkout", "-q", "-b", "fix/wrong-repo");
+  publicRunner = await startPublicRunner({
+    env: { HOME: root, PATH: process.env.PATH! },
+    agents: rows,
+  });
+  const peer = publicRunner.lifecycle.connection()!;
+  const child = {
+    ...peer,
+    call: async (op, input, opts) => {
+      if (op === "workspace.release") {
+        const row = await manager.getAgent(
+          String((input as { session: string }).session)
+        );
+        await releaseOwnedCheckout({
+          cwd: row!.worktreePath!,
+          deleteBranch: (input as { deleteBranch: boolean }).deleteBranch,
+        });
+      }
+      const answer = await peer.call(op, input, opts);
+      if (op === "git.context") {
+        const cwd = (answer as { worktreePath: string }).worktreePath;
+        const gate = probeGates.get(cwd);
+        if (gate) {
+          probeGates.delete(cwd);
+          await gate;
+        }
+      }
+      return answer;
+    },
+  } as Runner;
+  manager = new AgentManager(pool, noopLogger, {
+    ...inertConfig,
+    agentStateRoot: path.join(root, "state"),
+  });
+  manager.attachLocalRunner(() => child);
 });
-
-afterAll(async () => {
-  await teardownTestDb();
+afterEach(async () => {
+  await publicRunner?.stop();
   await rm(root, { recursive: true, force: true });
-});
-
-beforeEach(async () => {
-  await pool.query("DELETE FROM agents");
-  cleanupGitWorktreeSpy.mockClear();
 });
 
 async function insertWorktreeAgent(
@@ -155,6 +165,18 @@ async function insertWorktreeAgent(
      VALUES ($1, $1, 'stopped', $2, $3, $2, $4, 'main')`,
     [id, worktreePath, repo, branch]
   );
+  rows.push({
+    id,
+    cwd: worktreePath,
+    worktreePath,
+    worktreeBranch: branch,
+    baseBranch: "main",
+    workspacePath: null,
+  });
+  await publicRunner.lifecycle.writers.thaw();
+  await publicRunner.lifecycle
+    .connection()!
+    .call("workspace.describe", { session: sessionFromWire(id) });
   await manager.populateGitContext(id);
 }
 
@@ -163,8 +185,8 @@ async function archive(id: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     void manager.executeArchive(id, {
       onPhaseChange: () => {},
-      onComplete: () => resolve(),
-      onError: (err) => reject(err),
+      onComplete: resolve,
+      onError: reject,
     });
   });
 }
@@ -254,6 +276,123 @@ describe("setWorkspace", () => {
   });
 });
 
+describe("set_workspace parity", () => {
+  it("returns the same result shape for a local and a runner session", async () => {
+    // A runner reply as the supervisor builds it with the shared git probe.
+    const runnerReply = (body: Record<string, unknown>) => ({
+      path: otherRepo,
+      moved: true,
+      origin: null,
+      ...body,
+    });
+    // Git context is probed after a move, as for a local session.
+    const context = {
+      repoRoot: otherRepo,
+      branch: "fix/wrong-repo",
+      worktreePath: otherRepo,
+      worktreeName: "other",
+      isWorktree: false,
+    };
+    const call = vi.fn(async (_placement: unknown, op: string) =>
+      op === "git.context"
+        ? context
+        : runnerReply({
+            repositoryRoot: otherRepo,
+            checkoutRoot: otherRepo,
+            branch: "fix/wrong-repo",
+          })
+    );
+    const remote = {
+      call,
+    } as unknown as EnrolledFixture;
+    const runnerManager = new BaseManager(pool, noopLogger, inertConfig, {
+      remote,
+    });
+    await insertWorktreeAgent("agt_local", launchWorktree, "agt/launch");
+    await pool.query(
+      `INSERT INTO agents (id, name, status, cwd, runner_id) VALUES ($1, $1, 'stopped', $2, 'runner-test')`,
+      ["agt_runner", launchWorktree]
+    );
+    const handlers = (agentManager: InstanceType<typeof AgentManager>) =>
+      createMcpHandlers({
+        agentManager,
+      } as unknown as Parameters<typeof createMcpHandlers>[0]);
+    const move = { path: otherRepo, baseBranch: "main" };
+
+    const local = await handlers(manager).setWorkspace("agt_local", move);
+    const runner = await handlers(runnerManager).setWorkspace(
+      "agt_runner",
+      move
+    );
+    expect(local).toEqual({
+      workspacePath: otherRepo,
+      moved: true,
+      repoRoot: otherRepo,
+      branch: "fix/wrong-repo",
+      baseBranch: "main",
+    });
+    expect(runner).toEqual(local);
+    for (const baseBranch of [" release/2026.11 ", "refs/heads/main", "HEAD"]) {
+      const input = { ...move, baseBranch };
+      const nativeMove = await handlers(manager).setWorkspace(
+        "agt_local",
+        input
+      );
+      expect(nativeMove.baseBranch).toBe(baseBranch.trim());
+      await expect(
+        handlers(runnerManager).setWorkspace("agt_runner", input)
+      ).resolves.toEqual(nativeMove);
+    }
+
+    call.mockClear();
+    for (const baseBranch of ["--all", "has space", "topic..main"]) {
+      const input = { ...move, baseBranch };
+      await expect(
+        handlers(manager).setWorkspace("agt_local", input)
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        handlers(runnerManager).setWorkspace("agt_runner", input)
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect((await manager.getAgent("agt_local"))?.workspaceBaseBranch).toBe(
+      "HEAD"
+    );
+    expect(
+      (await runnerManager.getAgent("agt_runner"))?.workspaceBaseBranch
+    ).toBe("HEAD");
+
+    call.mockResolvedValueOnce(
+      runnerReply({
+        path: path.join(otherRepo, "nested"),
+        repositoryRoot: otherRepo,
+        checkoutRoot: otherRepo,
+        branch: "fix/wrong-repo",
+      })
+    );
+    const reset = await runnerManager.setWorkspace("agt_runner", {
+      path: null,
+    });
+    expect(reset.gitContext).toMatchObject({
+      worktreePath: otherRepo,
+      isWorktree: false,
+    });
+
+    // A selection may omit optional Git fields; the result
+    // keeps its shape, and the Git facts come from the context probe.
+    call.mockResolvedValueOnce(runnerReply({}));
+    const legacy = await handlers(runnerManager).setWorkspace(
+      "agt_runner",
+      move
+    );
+    expect(Object.keys(legacy).sort()).toEqual(Object.keys(local).sort());
+    expect(legacy).toMatchObject({
+      repoRoot: otherRepo,
+      branch: "fix/wrong-repo",
+    });
+  });
+});
+
 describe("git context refresh", () => {
   it("drops a probe of a workspace the agent has since moved out of", async () => {
     await insertWorktreeAgent("agt_r", launchWorktree, "agt/launch");
@@ -317,7 +456,7 @@ describe("archive with a moved workspace", () => {
 
     await archive("agt_a");
 
-    const cleaned = cleanupGitWorktreeSpy.mock.calls.map(
+    const cleaned = releaseOwnedCheckout.mock.calls.map(
       (call) => (call as unknown as [{ cwd: string }])[0].cwd
     );
     expect(cleaned).toEqual([launchWorktree]);
@@ -330,7 +469,7 @@ describe("archive with a moved workspace", () => {
 
     await archive("agt_owner");
 
-    expect(cleanupGitWorktreeSpy).not.toHaveBeenCalled();
+    expect(releaseOwnedCheckout).not.toHaveBeenCalled();
   });
 
   it("spares it when the owner recorded the worktree through a symlink", async () => {
@@ -352,7 +491,7 @@ describe("archive with a moved workspace", () => {
 
       await archive("agt_owner");
 
-      expect(cleanupGitWorktreeSpy).not.toHaveBeenCalled();
+      expect(releaseOwnedCheckout).not.toHaveBeenCalled();
     } finally {
       await rm(alias, { force: true });
     }

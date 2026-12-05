@@ -899,6 +899,14 @@ export function PullRequestRow({
             onDismiss={onDismiss}
           />
         </div>
+        {pr.stale && pr.observedAt && (
+          <span
+            className="col-start-2 text-body-sm text-muted-foreground"
+            title={pr.observedAt}
+          >
+            As of {new Date(pr.observedAt).toLocaleString()}
+          </span>
+        )}
       </div>
       <PopoverContent
         id={contentId}

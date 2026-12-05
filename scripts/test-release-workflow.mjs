@@ -13,9 +13,8 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import YAML from "yaml";
 
-const workflow = YAML.parse(
-  readFileSync(".github/workflows/release.yml", "utf8")
-);
+const workflowText = readFileSync(".github/workflows/release.yml", "utf8");
+const workflow = YAML.parse(workflowText);
 const step = (job, name) =>
   workflow.jobs[job].steps.find((s) => s.name === name);
 
@@ -32,17 +31,15 @@ test("Mac jobs require the existing native ARM64 runner and verify tools before 
 
 test("recovery does not enter bump branch and validates immutable tag before building", () => {
   const prepare = step("prepare-release", "Prepare release commit");
-  assert.ok(
-    prepare.run.includes(
-      "PREV_TAG=$(git tag --sort=-version:refname | awk '/^v[0-9]+\\.[0-9]+\\.[0-9]+$/ && !found {print; found=1}')"
-    )
-  );
   assert.match(prepare.run, /workflow_dispatch.*&&.*-z "\$RECOVERY_TAG"/);
   assert.match(
     prepare.run,
     /checkout --detach "refs\/tags\/\$TAG\^\{commit\}"/
   );
-  assert.match(prepare.run, /merge-base --is-ancestor HEAD origin\/main/);
+  assert.match(
+    prepare.run,
+    /merge-base --is-ancestor HEAD "origin\/\$RELEASE_BRANCH"/
+  );
   assert.match(prepare.run, /PACKAGE_VERSION.*!=.*TAG/);
   assert.match(prepare.run, /release \$TAG already exists/);
   assert.equal(prepare.env.RECOVERY_TAG, "${{ inputs.recovery_tag }}");
@@ -50,6 +47,70 @@ test("recovery does not enter bump branch and validates immutable tag before bui
     prepare.run,
     /artifact_name=.*GITHUB_RUN_ID.*GITHUB_RUN_ATTEMPT/
   );
+});
+
+test("runner update signing is checked before a tag exists, without giving the prepare job the key", () => {
+  const steps = workflow.jobs["prepare-release"].steps;
+  const index = (name) => steps.findIndex((s) => s.name === name);
+  const before = step(
+    "prepare-release",
+    "Check runner update signing before tagging"
+  );
+  const after = step(
+    "prepare-release",
+    "Check runner update signing for the release commit"
+  );
+  assert.ok(index(before.name) < index("Prepare release commit"));
+  assert.ok(index(after.name) > index("Prepare release commit"));
+  // Exactly one of the two runs: a new release before its tag, an existing tag at its commit.
+  assert.equal(
+    before.if,
+    "github.event_name == 'workflow_dispatch' && inputs.recovery_tag == ''"
+  );
+  assert.equal(
+    after.if,
+    "github.event_name != 'workflow_dispatch' || inputs.recovery_tag != ''"
+  );
+  for (const check of [before, after]) {
+    assert.deepEqual(check.env, {
+      RUNNER_UPDATE_SIGNING_KEY_PRESENT:
+        "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      RUNNER_UPDATE_SIGNING_KEY_ID: "${{ vars.RUNNER_UPDATE_SIGNING_KEY_ID }}",
+    });
+    assert.match(check.run, /check-runner-update-keys\.mjs/);
+  }
+  // A new release always runs the check; only an existing tag may predate native runners.
+  assert.doesNotMatch(before.run, /exit 0/);
+  assert.match(after.run, /--runner-arch bin\/pack-release \|\| exit 0/);
+
+  // Every reference to the secret is accounted for, wherever it appears:
+  // the signing step's value and the two presence tests.
+  assert.deepEqual(
+    [
+      ...workflowText.matchAll(
+        /\$\{\{[^}]*secrets\.RUNNER_UPDATE_SIGNING_KEY\b[^}]*\}\}/g
+      ),
+    ].map(([expression]) => expression),
+    [
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY != '' }}",
+      "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}",
+    ]
+  );
+  assert.equal(
+    workflowText.match(/secrets\.RUNNER_UPDATE_SIGNING_KEY\b/g).length,
+    3
+  );
+  const holders = Object.entries(workflow.jobs).flatMap(([job, { steps }]) =>
+    steps
+      .filter((s) =>
+        Object.values(s.env ?? {}).includes(
+          "${{ secrets.RUNNER_UPDATE_SIGNING_KEY }}"
+        )
+      )
+      .map((s) => `${job}: ${s.name}`)
+  );
+  assert.deepEqual(holders, ["publish-release: Sign native runner manifests"]);
 });
 
 for (const [job, cleanupName] of [
@@ -137,7 +198,7 @@ if os.path.basename(sys.argv[0])=='node': print(os.environ.get('PACKAGE_VERSION'
 if os.path.basename(sys.argv[0])=='gh': sys.exit(0 if os.environ.get('EXISTS') else 1)
 if args==['rev-parse','HEAD']: print(os.environ['ACTUAL_SHA'])
 if args and args[0]=='rev-parse' and args[1]!='HEAD': print(os.environ.get('ACTUAL_OBJECT', 'a'*40))
-if args[:2]==['merge-base','--is-ancestor'] and os.environ.get('BAD_ANCESTRY'): sys.exit(1)
+if args[:2]==['merge-base','--is-ancestor'] and (os.environ.get('BAD_ANCESTRY') or (os.environ.get('MAIN_ONLY') and args[-1]!='origin/main')): sys.exit(1)
 if args and args[0] in ['push','tag','commit']: sys.exit(99)
 `;
     for (const command of ["git", "gh", "node"]) {
@@ -150,6 +211,21 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
       .replaceAll("${{ github.repository }}", "selfcontained/dispatch");
     const scenarios = [
       {},
+      {
+        RECOVERY_TAG: "v2.0.0-beta.1",
+        PACKAGE_VERSION: "2.0.0-beta.1",
+        GITHUB_REF: "refs/heads/runner",
+        GITHUB_REF_NAME: "runner",
+      },
+      {
+        GITHUB_EVENT_NAME: "push",
+        RECOVERY_TAG: "",
+        RECOVERY_COMMIT: "",
+        RECOVERY_TAG_OBJECT: "",
+        GITHUB_REF_NAME: "v2.0.0-beta.1",
+        PACKAGE_VERSION: "2.0.0-beta.1",
+        MAIN_ONLY: "1",
+      },
       { RECOVERY_TAG: "v1.7.10;echo bad" },
       { RECOVERY_COMMIT: "" },
       { RECOVERY_TAG_OBJECT: "" },
@@ -158,7 +234,7 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
       { BAD_ANCESTRY: "1" },
       { PACKAGE_VERSION: "1.7.9" },
       { EXISTS: "1" },
-      { GITHUB_REF_NAME: "feature" },
+      { GITHUB_REF: "refs/heads/feature" },
     ];
     for (const [index, overrides] of scenarios.entries()) {
       const calls = path.join(root, `calls-${index}`);
@@ -169,6 +245,8 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
           PATH: `${root}:${process.env.PATH}`,
           GITHUB_EVENT_NAME: "workflow_dispatch",
           GITHUB_REF_NAME: "main",
+          GITHUB_REF: "refs/heads/main",
+          BETA_BRANCH: "runner",
           RECOVERY_TAG: "v1.7.10",
           RECOVERY_COMMIT: sha,
           RECOVERY_TAG_OBJECT: "a".repeat(40),
@@ -181,10 +259,10 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
         },
         encoding: "utf8",
       });
-      assert.equal(result.status === 0, index === 0, result.stderr);
+      assert.equal(result.status === 0, index < 2, result.stderr);
       const recorded = existsSync(calls) ? readFileSync(calls, "utf8") : "";
       assert.doesNotMatch(recorded, /"(?:push|commit|tag)"/);
-      if (index === 0)
+      if (index < 2)
         assert.match(
           readFileSync(output, "utf8"),
           new RegExp(`release_commit=${sha}`)
@@ -248,6 +326,82 @@ test("publication fails before mutations when the remote tag object changes", ()
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /release tag object changed/);
       assert.ok(!existsSync(mutations));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dispatch chooses a reachable baseline and bumps every package on the selected branch", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "release-bump-test-"));
+  const prepare = step("prepare-release", "Prepare release commit");
+  const runner = prepare.env.BETA_BRANCH;
+  try {
+    for (const [cmd, mock] of Object.entries({
+      git: 'case "$1" in tag) if [ "$2" = --merged ]; then printf "%s\\n" v2.0.0-beta.4 v1.8.2; fi ;; ls-remote) exit 2 ;; esac',
+      gh: '[ "$1" = api ]',
+      npm: 'echo "v$2"',
+      pnpm: "true",
+      node: 'echo "$CURRENT"',
+    })) {
+      writeFileSync(
+        path.join(root, cmd),
+        `#!/bin/sh\necho "${cmd} $*" >> "$CALLS"\n${mock}\n`,
+        { mode: 0o755 }
+      );
+    }
+    for (const [branch, bump, current, next, previous] of [
+      [runner, "beta", "1.8.2", "2.0.0-beta.1", "v1.8.2"],
+      [runner, "beta", "2.0.0-beta.4", "2.0.0-beta.5", "v2.0.0-beta.4"],
+      ["main", "patch", "1.8.2", "patch", "v1.8.2"],
+      ["main", "beta"],
+      [runner, "minor"],
+    ]) {
+      const calls = path.join(root, "calls");
+      writeFileSync(calls, "");
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          prepare.run.replaceAll(
+            "${{ github.repository }}",
+            "selfcontained/dispatch"
+          ),
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: root + ":" + process.env.PATH,
+            BETA_BRANCH: runner,
+            BUMP: bump,
+            CURRENT: current ?? "",
+            GITHUB_REF_NAME: branch,
+            GITHUB_REF: "refs/heads/" + branch,
+            GITHUB_EVENT_NAME: "workflow_dispatch",
+            RECOVERY_TAG: "",
+            RECOVERY_COMMIT: "",
+            RECOVERY_TAG_OBJECT: "",
+            GITHUB_OUTPUT: path.join(root, "output"),
+            GH_TOKEN: "fixture",
+            GITHUB_RUN_ID: "1",
+            GITHUB_RUN_ATTEMPT: "1",
+            CALLS: calls,
+          },
+        }
+      );
+      assert.equal(result.status === 0, Boolean(next), result.stderr);
+      const log = readFileSync(calls, "utf8");
+      if (next) {
+        for (const command of [
+          "npm version " + next,
+          "pnpm -r exec npm version " + next,
+          "previous_tag_name=" + previous,
+          "git push origin HEAD:" + branch,
+        ])
+          assert.ok(log.includes(command), log);
+      } else assert.equal(log, "");
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

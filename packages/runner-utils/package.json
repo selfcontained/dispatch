@@ -1,0 +1,24 @@
+{
+  "name": "@dispatch/runner-utils",
+  "version": "2.0.0-beta.5",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./files/image-dimensions": "./src/files/image-dimensions.ts",
+    "./shared/icon-scan": "./src/shared/icon-scan.ts",
+    "./shared/process/owned-processes": "./src/shared/process/owned-processes.js",
+    "./shared/process/child-environment": "./src/shared/process/child-environment.js",
+    "./shared/lib/tool-environment": "./src/shared/lib/tool-environment.ts",
+    "./shared/lib/resolve-tilde": "./src/shared/lib/resolve-tilde.ts",
+    "./shared/lib/error-message": "./src/shared/lib/error-message.ts",
+    "./shared/mac-path-privacy": "./src/shared/mac-path-privacy.ts",
+    "./shared/file-types": "./src/shared/file-types.ts",
+    "./files/open-workspace-file": "./src/files/open-workspace-file.ts",
+    "./shared/lib/run-command": "./src/shared/lib/run-command.ts",
+    "./files/file-type": "./src/files/file-type.ts",
+    "./shared/file-media": "./src/shared/file-media.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  }
+}

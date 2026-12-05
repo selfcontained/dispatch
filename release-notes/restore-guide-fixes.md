@@ -1,0 +1,1 @@
+- The pre-v2 `RESTORE.md` now sets the release channel back to Stable, says to reload open tabs off the cached v2 app, shows how to find and stop leftover agent hosts, lists post-update uploads instead of copying them where 1.8.x can't see them, gives a journal command that works on stock Ubuntu, and covers paired remote runners.

@@ -27,11 +27,16 @@ const sourceRoot = path.resolve(
   ".."
 );
 
+const sourceRoots = [
+  sourceRoot,
+  path.resolve(sourceRoot, "../../../packages/runner-utils/src"),
+];
+
 /** Omit free-form messages, arbitrary error names/codes, and non-source frames. */
 function errorDetails(error: Error & { code?: string }) {
   let source: string | undefined;
   // A message may itself contain newlines that resemble stack frames. Only
-  // accept an existing file inside this server's source tree, never raw text.
+  // accept an existing file inside the server or shared utility source trees, never raw text.
   for (const frame of error.stack?.split("\n").slice(1) ?? []) {
     if (!/^\s+at /.test(frame)) continue;
     // Compiled Bun stacks use virtual paths; retain only numeric location,
@@ -45,13 +50,16 @@ function errorDetails(error: Error & { code?: string }) {
     }
     const match = frame.match(/(?:\(|\s)([^()]+\.(?:ts|js)):(\d+):(\d+)\)?$/);
     if (!match) continue;
-    const relative = path.relative(sourceRoot, match[1]!);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) continue;
-    if (
-      !/^[a-zA-Z0-9_./-]+$/.test(relative) ||
-      !existsSync(path.join(sourceRoot, relative))
-    )
-      continue;
+    const relative = sourceRoots
+      .map((root) => ({ root, relative: path.relative(root, match[1]!) }))
+      .find(
+        ({ root, relative }) =>
+          !relative.startsWith("..") &&
+          !path.isAbsolute(relative) &&
+          /^[a-zA-Z0-9_./-]+$/.test(relative) &&
+          existsSync(path.join(root, relative))
+      )?.relative;
+    if (relative === undefined) continue;
     source = `${relative}:${match[2]}:${match[3]}`;
     break;
   }

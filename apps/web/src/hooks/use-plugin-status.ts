@@ -1,13 +1,15 @@
+import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
-// Server-defined shape, imported type-only so nothing from the server
-// reaches the web bundle (see use-cached-release-info.ts for the same
-// pattern).
 import type {
-  PluginAgentType,
+  PluginEngine as PluginAgentType,
   PluginStatus,
-} from "../../../server/src/shared/plugin-status";
+} from "@dispatch/shared";
+import type { EngineScope } from "@dispatch/shared";
+
+import { engineScopeQuery } from "@/lib/engine-management";
+import { runnerEngineCapability } from "@/lib/engine-management";
 import { toast } from "@/components/ui/toast";
 
 export type { PluginAgentType, PluginStatus };
@@ -18,14 +20,26 @@ export const AGENT_TYPE_LABELS: Record<PluginAgentType, string> = {
   antigravity: "Antigravity",
 };
 
+/** Engines with a Dispatch plugin; the labels above must name every one. */
+export function hasPlugin(engine: string): engine is PluginAgentType {
+  return Object.hasOwn(AGENT_TYPE_LABELS, engine);
+}
+
+export const pluginStatusKey = (scope: EngineScope) =>
+  ["plugin", "status", engineScopeQuery(scope)] as const;
 export const PLUGIN_STATUS_QUERY_KEY = ["plugin", "status"] as const;
 
 type PluginStatusResponse = { statuses: PluginStatus[] };
 
-export function usePluginStatus() {
+export function usePluginStatus(requestedScope?: EngineScope, enabled = true) {
+  const scope = useDefaultEngineScope(requestedScope);
   return useQuery<PluginStatusResponse>({
-    queryKey: PLUGIN_STATUS_QUERY_KEY,
-    queryFn: () => api<PluginStatusResponse>("/api/v1/plugin/status"),
+    queryKey: pluginStatusKey(scope),
+    enabled: enabled && !!scope.runnerId,
+    queryFn: () =>
+      api<PluginStatusResponse>(
+        `/api/v1/engine-management/plugins?${engineScopeQuery(scope)}`
+      ),
     // The server caches its own check for up to an hour (each check does a
     // git fetch); no need to poll faster than that from here.
     staleTime: 5 * 60 * 1000,
@@ -34,17 +48,28 @@ export function usePluginStatus() {
 
 type UpdatePluginResponse = { status: PluginStatus };
 
-export function useUpdatePlugin(action: "update" | "install" = "update") {
+export function useUpdatePlugin(
+  action: "update" | "install" = "update",
+  requestedScope?: EngineScope
+) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation<UpdatePluginResponse, Error, PluginAgentType>({
-    mutationFn: (agentType) =>
-      api<UpdatePluginResponse>(`/api/v1/plugin/${action}`, {
-        method: "POST",
-        body: JSON.stringify({ agentType }),
-      }),
+    mutationFn: async (agentType) => {
+      const { status } = await runnerEngineCapability(
+        scope,
+        {
+          type: action === "install" ? "plugin_install" : "plugin_update",
+          engine: agentType,
+          plugin: "dispatch@dispatch",
+        },
+        "plugin_status"
+      );
+      return { status: { ...status, agentType } };
+    },
     onSuccess: (data) => {
       queryClient.setQueryData<PluginStatusResponse>(
-        PLUGIN_STATUS_QUERY_KEY,
+        pluginStatusKey(scope),
         (prev) => {
           const statuses = prev?.statuses ?? [];
           const next = statuses.filter(
@@ -80,17 +105,19 @@ export function useUpdatePlugin(action: "update" | "install" = "update") {
       // A failed update can still have refreshed the marketplace snapshot
       // server-side (the error surfaces the mutating step, not the
       // refresh). Refetch rather than trust stale client state.
-      void queryClient.invalidateQueries({ queryKey: PLUGIN_STATUS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: pluginStatusKey(scope) });
     },
   });
 }
 
-export function useRefreshPluginStatus() {
+export function useRefreshPluginStatus(requestedScope?: EngineScope) {
+  const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      api<PluginStatusResponse>("/api/v1/plugin/status?refresh=true"),
-    onSuccess: (data) =>
-      queryClient.setQueryData(PLUGIN_STATUS_QUERY_KEY, data),
+      api<PluginStatusResponse>(
+        `/api/v1/engine-management/plugins?${engineScopeQuery(scope)}&refresh=true`
+      ),
+    onSuccess: (data) => queryClient.setQueryData(pluginStatusKey(scope), data),
   });
 }

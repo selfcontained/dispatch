@@ -17,7 +17,7 @@ vi.mock("../../src/shared/lib/run-command.js", () => ({
   runCommand: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
 
-const { AgentManager } = await import("../../src/agents/manager.js");
+const { AgentManager } = await import("../helpers/agent-manager.js");
 const telemetry = await import("../../src/agents/telemetry.js");
 
 let pool: Pool;

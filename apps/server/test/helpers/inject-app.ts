@@ -13,10 +13,20 @@
  *     sessionCookie = await ctx.sessionCookie();
  *   });
  */
-import { afterAll, beforeAll, expect } from "vitest";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
+import {
+  createInjectedRunner,
+  type EnrolledRunnerOptions,
+} from "./inject-runner.js";
 import { launchBlockId } from "../../src/chat/service.js";
+import { stateDir, statePath } from "../../src/state-dir.js";
+import { assertNoInstallPaths } from "../../../../scripts/test-support/isolated-state.js";
 
 import {
   setupTestDb,
@@ -38,6 +48,9 @@ export interface InjectAppContext {
    * launch writes). Wait here for the launch to settle first.
    */
   awaitLaunched: (agentId: string) => Promise<void>;
+  /** Prepare a fixture checkout through the actual app runner connection. */
+  prepareWorkspace: (agentId: string, directory: string) => Promise<void>;
+  runner?: { id: string };
 }
 
 export interface InjectAppOptions {
@@ -45,6 +58,7 @@ export interface InjectAppOptions {
   setupAuth?: boolean;
   /** Extra env vars to set during the test; cleaned up in afterAll. */
   env?: Record<string, string>;
+  enrolledRunner?: EnrolledRunnerOptions;
 }
 
 // The MCP SDK's StreamableHTTP transport schedules a 500ms drain timer
@@ -62,7 +76,20 @@ const uncaughtExceptionFilter = (err: Error): void => {
 
 export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
   const setupAuth = opts?.setupAuth ?? true;
-  const extraEnv = opts?.env ?? {};
+  const extraEnv = {
+    ...opts?.env,
+    ...(opts?.enrolledRunner && {
+      DISPATCH_RUNNERS: "1",
+      DISPATCH_RUNNER_HOST: "127.0.0.1",
+      DISPATCH_RUNNER_PORT: "0",
+      DISPATCH_RUNNER_ENDPOINT_HOST: "127.0.0.1",
+    }),
+  };
+  let closeRunner: (() => Promise<void>) | undefined;
+  // Each file's agents get their own state root, so its local runner child
+  // (which prepares local launches, as in the app) holds a lock nobody else
+  // takes; set before the server module reads its config.
+  let agentStateRoot: string | undefined;
 
   const ctx = {} as InjectAppContext;
   /** Wait until the asynchronous launch leaves its creation phase. */
@@ -104,12 +131,81 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     for (const [k, v] of Object.entries(extraEnv)) {
       process.env[k] = v;
     }
+    // Every location the app resolves stays out of real installations.
+    assertNoInstallPaths(process.env, {
+      stateDir: stateDir(),
+      filesRoot: process.env.DISPATCH_FILES_ROOT ?? statePath("files"),
+    });
+    if (!process.env.DISPATCH_AGENT_STATE_ROOT) {
+      agentStateRoot = realpathSync(
+        mkdtempSync(path.join(os.tmpdir(), "dispatch-test-agents-"))
+      );
+      process.env.DISPATCH_AGENT_STATE_ROOT = agentStateRoot;
+    }
 
     const auth = await import("../../src/auth.js");
-    const serverModule = await import("../../src/server.js");
+    const composition = await import("../../src/runners/host.js");
+    const injectedRunner =
+      opts?.enrolledRunner && createInjectedRunner(opts.enrolledRunner);
+    const createManaged = composition.createManagedRunnerDirectory;
+    const managedObserver =
+      injectedRunner &&
+      vi
+        .spyOn(composition, "createManagedRunnerDirectory")
+        .mockImplementation((enrollment, ports) => {
+          const managed = createManaged(enrollment, ports);
+          return {
+            ...managed,
+            directory: composition.runnerDirectory({
+              ...ports,
+              remote: injectedRunner.remote,
+            }),
+          };
+        });
+    const createLifecycle = composition.createRunnerLifecycle;
+    let lifecycle: ReturnType<typeof createLifecycle> | undefined;
+    const observer = vi
+      .spyOn(composition, "createRunnerLifecycle")
+      .mockImplementation((options) => {
+        lifecycle = createLifecycle(options);
+        return lifecycle;
+      });
+    let serverModule: typeof import("../../src/server.js");
+    try {
+      serverModule = await import("../../src/server.js");
+    } finally {
+      observer.mockRestore();
+      managedObserver?.mockRestore();
+    }
+    ctx.prepareWorkspace = async (agentId, directory) => {
+      const { pathFromWire, sessionFromWire } =
+        await import("@dispatch/runner-protocol/contract");
+      const connection = lifecycle?.connection();
+      if (!connection)
+        throw new Error("The app's runner connection is unavailable");
+      await connection.call(
+        "workspace.prepare",
+        {
+          session: sessionFromWire(agentId),
+          source: { directory: pathFromWire(directory) },
+          copyIgnored: [],
+          installDependencies: false,
+        },
+        { wait: true, signal: AbortSignal.timeout(10_000) }
+      );
+    };
     const app = await serverModule.initializeApp({
       runMigrations: false,
       reconcileState: false,
+      superviseRunners: {
+        command: [
+          process.versions.bun ? process.execPath : "bun",
+          fileURLToPath(
+            new URL("../fixtures/public-app-runner-entry.ts", import.meta.url)
+          ),
+          "local-runner",
+        ],
+      },
     });
 
     if (setupAuth) {
@@ -132,10 +228,20 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
       const secret = await auth.getOrCreateCookieSecret(pool);
       return `${auth.sessionCookieName(secret)}=${signed}`;
     };
+    if (opts?.enrolledRunner) {
+      const runner = await injectedRunner!.register(
+        app,
+        await ctx.sessionCookie(),
+        pool
+      );
+      ctx.runner = { id: runner.id };
+      closeRunner = runner.close;
+    }
   });
 
   afterAll(async () => {
     const serverModule = await import("../../src/server.js");
+    await closeRunner?.();
     await serverModule.closeApp();
     delete process.env.DISPATCH_AGENT_RUNTIME;
     delete process.env.DATABASE_URL;
@@ -143,6 +249,10 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     delete process.env.DISPATCH_HOST;
     for (const k of Object.keys(extraEnv)) {
       delete process.env[k];
+    }
+    if (agentStateRoot) {
+      delete process.env.DISPATCH_AGENT_STATE_ROOT;
+      rmSync(agentStateRoot, { recursive: true, force: true });
     }
     await teardownTestDb();
     await new Promise((resolve) => setTimeout(resolve, 600));

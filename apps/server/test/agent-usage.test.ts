@@ -1,4 +1,4 @@
-import type { SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { SessionSetting } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 
@@ -205,25 +205,22 @@ describe("toAgentConfigOptions", () => {
       {
         id: "model",
         name: "Model",
-        category: "model",
-        type: "select",
-        currentValue: "gpt-6-sol",
-        options: [
-          {
-            group: "gpt",
-            name: "GPT",
-            options: [{ value: "gpt-6-sol", name: "6 Sol" }],
-          },
+        kind: "select",
+        role: "model",
+        current: "gpt-6-sol",
+        choices: [
+          { ...{ value: "gpt-6-sol", name: "6 Sol" }, group: "GPT" },
           { value: "other", name: "Other", description: "Another one" },
         ],
       },
       {
         id: "fast",
         name: "Fast",
-        type: "boolean",
-        currentValue: false,
+        kind: "boolean",
+        role: "other",
+        current: false,
       },
-    ] as unknown as SessionConfigOption[];
+    ] as unknown as SessionSetting[];
     expect(toAgentConfigOptions(options)).toEqual([
       {
         id: "model",

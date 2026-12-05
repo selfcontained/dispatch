@@ -48,7 +48,7 @@ async function expectFifoRejected(root: string, operation: string) {
   });
 }
 
-async function fixture() {
+async function fixture(previous = "v1.0.1", target = "v1.0.2") {
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "dispatch-recovery-"))
   );
@@ -63,8 +63,8 @@ async function fixture() {
   const transaction = await store.begin({
     instanceId: "installation-one",
     wasRunning: true,
-    previous: { version: "v1.0.1", sha256: sha256("old executable") },
-    target: { version: "v1.0.2", sha256: sha256("new executable") },
+    previous: { version: previous, sha256: sha256("old executable") },
+    target: { version: target, sha256: sha256("new executable") },
   });
   const input = {
     files: [

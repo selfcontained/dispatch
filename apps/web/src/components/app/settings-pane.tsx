@@ -1,3 +1,4 @@
+import { RunnerSettings } from "@/components/runner-settings";
 import { RoutingSettings } from "./routing-settings";
 import { lazy, Suspense } from "react";
 import { Database, Server, Settings } from "lucide-react";
@@ -9,10 +10,8 @@ import { BrowserExtensionSettings } from "@/components/app/browser-extension-set
 import { IdeSettings } from "@/components/app/ide-settings";
 import { InstanceNameSettings } from "@/components/app/instance-name-settings";
 import { DocsContent, DOCS_SECTION_NAV } from "@/components/app/docs-pane";
-import { EngineSignInSettings } from "@/components/app/engine-sign-in-settings";
 import { NotificationSettings } from "@/components/app/notification-settings";
 import { PersonalitySettings } from "@/components/app/personality-settings";
-import { PluginUpdateSettings } from "@/components/app/plugin-update-settings";
 import { ReleasesAdmin } from "@/components/app/release-admin";
 import { UpdatesSection } from "@/components/app/updates-section";
 import { SecuritySettings } from "@/components/app/security-settings";
@@ -184,9 +183,6 @@ export function SettingsContent({
               enabledAgentTypes={enabledAgentTypes}
               onChange={onEnabledAgentTypesChange}
             />
-            <EngineSignInSettings
-              antigravityEnabled={enabledAgentTypes.includes("antigravity")}
-            />
             <RoutingSettings />
             <PersonalitySettings />
           </SettingsPage>
@@ -215,6 +211,7 @@ export function SettingsContent({
             <BrowserExtensionSettings />
           </SettingsPage>
         )}
+        {activeSection === "runners" && <RunnerSettings />}
         {/* Its header holds the history window, so it draws its own. */}
         {activeSection === "resources" && <ServiceResourcesSettings />}
         {activeSection === "updates" && (
@@ -231,7 +228,6 @@ export function SettingsContent({
             ) : (
               <UpdatesSection stream={updateStream} />
             )}
-            <PluginUpdateSettings />
           </SettingsPage>
         )}
         {activeSection === "help" && (

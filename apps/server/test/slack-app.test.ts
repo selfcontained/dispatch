@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SlackApp,
@@ -53,6 +54,7 @@ function fixture(socketUrlAppId = "A1") {
     queueMicrotask(() =>
       socket.onmessage?.({
         data: JSON.stringify({
+          events: { version: 1 },
           type: "hello",
           connection_info: { app_id: "A1" },
           num_connections: 1,
@@ -385,7 +387,9 @@ describe("Slack app boundary", () => {
   // Node schedules timers from the event loop's cached clock, so a timer can
   // fire a millisecond before Date.now() says its delay has passed. The
   // "early timers" clock forces that order deterministically on a fake clock.
-  it.each(["real clock", "early timers"] as const)(
+  // Use the deterministic clock: wall-clock sampling around request serialization
+  // can differ by one millisecond even when the send guard waited its full window.
+  it.each(["early timers"] as const)(
     "a message Slack rejects for its image is resent as words through the real 1 msg/s guard (%s)",
     async (clock) => {
       const { writeFile, mkdir } = await import("node:fs/promises");
@@ -444,10 +448,14 @@ describe("Slack app boundary", () => {
       try {
         let settled = false;
         const sending = notifier
-          .sendNotification({ id: "agt_1", name: "builder-7" } as never, {
-            message: "See chart",
-            images: [png],
-          })
+          .sendNotification(
+            { id: "agt_1", name: "builder-7" } as never,
+            {
+              message: "See chart",
+              images: [png],
+            },
+            readFile
+          )
           .finally(() => (settled = true));
         // Fake time moves only when a timer is due; real I/O (reading the
         // image) runs between steps on the unfaked setImmediate.
@@ -533,7 +541,8 @@ describe("Slack app boundary", () => {
     (notifier as any).app = f.app;
     const result = await notifier.sendNotification(
       { id: "agt_1", name: "builder-7" } as never,
-      { message: "See chart", images: [png] }
+      { message: "See chart", images: [png] },
+      readFile
     );
     f.app.stop();
     expect(result).toEqual({ sent: true, reason: "Sent to Slack." });
@@ -709,7 +718,11 @@ it("candidate validation failure leaves a connected installation healthy", async
   await f.app.validate(credentials);
   await f.app.enable("C1", "http://lan");
   f.socket.onmessage!({
-    data: JSON.stringify({ type: "hello", connection_info: { app_id: "A1" } }),
+    data: JSON.stringify({
+      events: { version: 1 },
+      type: "hello",
+      connection_info: { app_id: "A1" },
+    }),
   } as MessageEvent);
   f.transport.mockResolvedValueOnce(
     Response.json({ ok: false, error: "invalid_auth" })
@@ -1060,6 +1073,7 @@ it("uses authenticated hello identity when the connection URL app_id is opaque",
   await f.app.enable("C1", "http://lan");
   f.socket.onmessage!({
     data: JSON.stringify({
+      events: { version: 1 },
       type: "hello",
       connection_info: { app_id: "A1" },
       num_connections: 1,
@@ -1086,6 +1100,7 @@ it("refuses callbacks when canonical socket identity changes", async () => {
   f.app.setInboundHandler(handler);
   f.socket.onmessage!({
     data: JSON.stringify({
+      events: { version: 1 },
       type: "hello",
       connection_info: { app_id: "AOTHER" },
     }),

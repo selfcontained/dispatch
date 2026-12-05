@@ -21,7 +21,7 @@ import {
   restoreLegacyMacLaunchAgentEnvironment,
   shouldRestoreLegacyMacEnvironment,
 } from "../src/startup/shell-environment.js";
-import { loadRepoTools } from "../src/shared/mcp/repo-tools.js";
+import { loadRepoTools } from "./helpers/local-repo-tools.js";
 
 const tempDirs: string[] = [];
 
@@ -328,6 +328,7 @@ describe("shell environment protocol", () => {
     const serverAt = main.indexOf('await import("./server.js")');
     expect(restoreAt).toBeGreaterThan(0);
     expect(serverAt).toBeGreaterThan(restoreAt);
+    expect(main).not.toContain("loadInProcessPorts");
   });
 
   it("parses null-delimited values containing whitespace, newlines, and equals", () => {

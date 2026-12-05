@@ -1,10 +1,8 @@
 /**
- * Agent-type tables and predicates, re-exported from the shared server
- * module so the web client always matches what the server accepts (see
- * apps/server/src/shared/agent-types.ts). Display labels and web-only
- * helpers live here.
+ * Agent-type tables and predicates shared with the API server. Display labels
+ * and web-only helpers live here.
  */
-import type { AgentType } from "../../../server/src/shared/agent-types";
+import type { AgentType } from "@dispatch/shared";
 
 export {
   AGENT_TYPES,
@@ -14,7 +12,7 @@ export {
   sanitizeEnabledAgentTypes,
   type AgentType,
   type CliAgentType,
-} from "../../../server/src/shared/agent-types";
+} from "@dispatch/shared";
 
 export const AGENT_TYPE_LABELS: Record<AgentType, string> = {
   claude: "Claude",

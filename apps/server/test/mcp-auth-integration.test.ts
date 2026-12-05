@@ -35,6 +35,8 @@ describe("MCP auth integration", () => {
           [id, dir, path.join(dir, id), id === child ? parent : null]
         );
       }
+      for (const id of [parent, child, stranger])
+        await ctx.prepareWorkspace(id, dir);
       const token = (
         await ctx.pool.query<{ value: string }>(
           "SELECT value FROM settings WHERE key = 'auth_token'"

@@ -44,6 +44,13 @@ import {
   type PostgresBackupMetadata,
 } from "./postgres.js";
 import { childProcessEnv } from "../shared/process/child-environment.js";
+import {
+  keepIfCrossing,
+  keepPreV2,
+  preV2History,
+  sealPreV2,
+  type LinuxPreV2Layout,
+} from "./pre-v2.js";
 
 const policySchema = z
   .object({
@@ -218,6 +225,89 @@ async function load(config: string): Promise<{
   if (env.DISPATCH_RECOVERY_KEY_PATH !== path.join(store.root, "key"))
     throw new Error("Recovery enrollment key path changed");
   return { installation, env, store };
+}
+
+function preV2Layout(installation: Installation): LinuxPreV2Layout {
+  return {
+    stateRoot: installation.stateRoot,
+    runtime: installation.runtime,
+    envFile: installation.envFile,
+    service: installation.service,
+    database: installation.policy.database,
+    databaseOwner: installation.policy.owner,
+    databaseHost: installation.policy.host,
+    databasePort: installation.policy.port,
+  };
+}
+
+/** `recovery-seal-crossing`: hash-verify the kept crossing point. No budget. */
+export async function sealLinuxCrossing(config: string, id: string) {
+  const { installation, store } = await load(config);
+  await sealPreV2(store, id, installation.instanceId);
+}
+
+export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
+  if (
+    process.platform !== "linux" ||
+    !env.DISPATCH_STATE_DIR ||
+    !env.DISPATCH_INSTANCE_ID ||
+    env.DISPATCH_RUNTIME_PATH !== process.execPath
+  )
+    return [];
+  const config = path.join(
+    env.DISPATCH_STATE_DIR + ".recovery",
+    "installation.json"
+  );
+  const { store, installation } = await load(config);
+  if (
+    installation.instanceId !== env.DISPATCH_INSTANCE_ID ||
+    (await realpath(process.execPath)) !==
+      (await realpath(installation.runtime))
+  )
+    return [];
+  return preV2History(store, installation.instanceId, installation.stateRoot);
+}
+
+/**
+ * Probation only, before readiness. Hard-links the crossing's verified point
+ * out of reach of the installed 1.8.x helper's post-commit prune (instant on
+ * one filesystem), then hashes it in a disposable process with no deadline.
+ * Resolves false when the point could not be kept: readiness must then be
+ * withheld so the helper rolls the trial back instead of committing.
+ */
+export async function startCrossingCopy(
+  env: NodeJS.ProcessEnv,
+  id: string
+): Promise<boolean> {
+  if (
+    process.platform !== "linux" ||
+    env.DISPATCH_RECOVERY_PROBATION !== "1" ||
+    !env.DISPATCH_STATE_DIR ||
+    env.DISPATCH_RUNTIME_PATH !== process.execPath
+  )
+    return true;
+  const root = env.DISPATCH_STATE_DIR + ".recovery";
+  const config = path.join(root, "installation.json");
+  return keepIfCrossing(root, id, async () => {
+    const { installation, store } = await load(config);
+    if (
+      !(await keepPreV2(
+        store,
+        id,
+        installation.instanceId,
+        preV2Layout(installation)
+      ))
+    )
+      throw new Error("The crossing's recovery point was not kept");
+    // A stop before it finishes leaves the links; maintenance seals them.
+    const child = spawn(
+      process.execPath,
+      ["recovery-seal-crossing", config, id],
+      { stdio: "ignore" }
+    );
+    child.once("error", () => {});
+    child.unref();
+  });
 }
 
 /** Fresh artifact installer enrollment. Dispatch owns its database, whether
@@ -887,6 +977,12 @@ export async function pruneLinuxRecovery(
       }
     }
   });
+  await preV2History(
+    store,
+    installation.instanceId,
+    installation.stateRoot,
+    true
+  );
 }
 
 async function assertLinuxLease(root: string): Promise<void> {

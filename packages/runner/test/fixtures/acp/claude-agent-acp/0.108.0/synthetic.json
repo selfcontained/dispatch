@@ -1,0 +1,229 @@
+{
+  "provenance": "Unobserved event kinds and parent/terminal reference edge cases; real cases live in real-session.json.",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "version": "0.108.0"
+    }
+  },
+  "notifications": [
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": "thought"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "edit-1",
+        "title": "Edit",
+        "rawInput": {
+          "path": "sample.txt"
+        },
+        "content": [
+          {
+            "type": "diff",
+            "path": "sample.txt",
+            "oldText": null,
+            "newText": "hello"
+          }
+        ],
+        "_meta": {
+          "claudeCode": {
+            "parentToolUseId": "parent"
+          }
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "edit-1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "done"
+            }
+          },
+          {
+            "type": "terminal",
+            "terminalId": "term-1"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan",
+        "entries": [
+          {
+            "content": "Review",
+            "status": "pending",
+            "priority": "high"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan_update",
+        "plan": {
+          "type": "items",
+          "entries": [
+            {
+              "content": "Review",
+              "status": "pending",
+              "priority": "high"
+            }
+          ],
+          "planId": "plan-1"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "plan_removed",
+        "planId": "plan-1"
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "compaction_update",
+        "compactionId": "compact-1",
+        "status": "completed",
+        "summary": [
+          {
+            "type": "text",
+            "text": "summary"
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "compaction_summary_chunk",
+        "compactionId": "compact-1",
+        "content": {
+          "type": "text",
+          "text": "chunk"
+        }
+      }
+    },
+    {
+      "sessionId": "fixture-session",
+      "update": {
+        "sessionUpdate": "future_update"
+      }
+    }
+  ],
+  "promptResponses": [
+    {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 2,
+        "outputTokens": 3,
+        "totalTokens": 5,
+        "cachedReadTokens": null
+      }
+    },
+    {
+      "errorKind": "worker_shutdown"
+    }
+  ],
+  "expected": [
+    {
+      "type": "message_chunk",
+      "stream": "thought",
+      "part": {
+        "type": "text",
+        "text": "thought"
+      }
+    },
+    {
+      "type": "tool_call",
+      "id": "edit-1",
+      "title": "Edit",
+      "kind": "edit",
+      "status": "pending",
+      "content": [
+        {
+          "type": "diff",
+          "path": "sample.txt",
+          "oldText": null,
+          "newText": "hello"
+        }
+      ],
+      "locations": [],
+      "input": {
+        "path": "sample.txt"
+      },
+      "parentId": "parent"
+    },
+    {
+      "type": "tool_call_update",
+      "id": "edit-1",
+      "status": "completed",
+      "content": [
+        {
+          "type": "text",
+          "text": "done"
+        },
+        {
+          "type": "terminal",
+          "terminalId": "term-1"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": [
+        {
+          "content": "Review",
+          "status": "pending",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": [
+        {
+          "content": "Review",
+          "status": "pending",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "type": "plan",
+      "entries": []
+    },
+    {
+      "type": "compaction",
+      "id": "compact-1",
+      "status": "completed",
+      "summary": "summary"
+    },
+    {
+      "type": "compaction_summary_chunk",
+      "id": "compact-1",
+      "text": "chunk"
+    }
+  ]
+}

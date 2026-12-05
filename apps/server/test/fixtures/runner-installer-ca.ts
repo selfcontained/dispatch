@@ -1,0 +1,4 @@
+/** Public test CA captured for installer trust/pin fixtures; no issuer implementation dependency. */
+export const caPem =
+  "-----BEGIN CERTIFICATE-----\nMIIBnzCCAUWgAwIBAgIQAKR042Gizbt2SV9tFarzXTAKBggqhkjOPQQDAjAfMR0w\nGwYDVQQDDBRJbnN0YWxsZXIgZml4dHVyZSBDQTAeFw0yNjEyMDQxODQ4MzNaFw0z\nNjEyMDExODUzMzNaMB8xHTAbBgNVBAMMFEluc3RhbGxlciBmaXh0dXJlIENBMFkw\nEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiQwqAzQrNf1P/oRBw4Eqam6TPmEdv/nT\nqPmqAttO1RXeWWY07tE15auY9ZyxwAPJCjDTDbhbst5/wCcc2jkJCqNjMGEwDwYD\nVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFJf+ryyX9/le\nHc3s8+oaW6Ma4jHGMB8GA1UdIwQYMBaAFJf+ryyX9/leHc3s8+oaW6Ma4jHGMAoG\nCCqGSM49BAMCA0gAMEUCIQDtI8uxBYJaC20gVZEfjiG5ftBBPRK5Ab+ddAuAvNff\n5gIgQGvsql/WA+nd9rf6a7REe4uxGdUJaHJiuHLpfDOEu8k=\n-----END CERTIFICATE-----\n";
+export const pin = "DzJpf7CxfBBj684Fwkd+WH+xtd0dbwH23EDwg3gBjDA=";

@@ -7,7 +7,19 @@
  * and in the compiled server binary at once, so keep those to plain constants
  * that both sides genuinely have to agree on.
  */
-export { AGENT_TYPES, CLI_AGENT_TYPES } from "./agent-types.js";
+export {
+  AGENT_TYPES,
+  CLI_AGENT_TYPES,
+  isAgentType,
+  isCliAgentType,
+  sanitizeEnabledAgentTypes,
+} from "./agent-types.js";
+export {
+  betaReleaseTag,
+  compareReleaseTags,
+  plainReleaseTag,
+} from "./release-version.js";
+export { compareLooseVersions } from "@dispatch/runner-protocol/version-order";
 export type {
   AgentArchivePreview,
   AgentType,
@@ -114,6 +126,7 @@ export type {
   BlockLaunchState,
   BlockReviewInput,
   BlockShows,
+  BlockLaunchFailure,
   BlockStartup,
   BlockStartupStep,
   BlockBody,
@@ -226,7 +239,11 @@ export type {
 export type { ScheduledMessagePresentation } from "./scheduled-messages.js";
 
 export { scheduledMessageCadence } from "./scheduled-messages.js";
-export { AUTHENTICATION_REQUIRED } from "./engine-login-types.js";
+export {
+  AUTHENTICATION_REQUIRED,
+  LOGIN_ENGINES,
+  isLoginEngine,
+} from "./engine-login-types.js";
 export type {
   EngineAuthStatus,
   EngineLogin,
@@ -270,3 +287,13 @@ export {
   ATTENTION_PREVIEW_MAX,
   attentionPreview,
 } from "./attention-preview.js";
+export { RUNNER_UPDATE_RESULT_REASONS } from "./runner-update-types.js";
+export type {
+  RunnerUpdateAction,
+  RunnerUpdatePhaseView,
+  RunnerUpdateResultReason,
+  RunnerUpdateResultState,
+  RunnerUpdateView,
+} from "./runner-update-types.js";
+
+export * from "./runner-view.js";

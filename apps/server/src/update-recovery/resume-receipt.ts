@@ -5,24 +5,33 @@ import { uuid } from "./protocol.js";
 import { readPrivate, writeAtomic, syncDirectory } from "./files.js";
 const readPrivateFile = (file: string) =>
   readPrivate(file, { maxBytes: 64 * 1024 });
+export const resumeAgentSchema = z
+  .object({
+    id: z.string().regex(/^agt_[A-Za-z0-9_-]{1,64}$/),
+    updatedAt: z.string().min(1).max(64),
+  })
+  .strict();
+
 const resumeReceiptSchema = z
   .object({
     formatVersion: z.literal(1),
     transactionId: uuid,
     createdAt: z.string().datetime(),
-    agents: z
-      .array(
-        z
-          .object({
-            id: z.string().regex(/^agt_[A-Za-z0-9_-]{1,64}$/),
-            updatedAt: z.string().min(1).max(64),
-          })
-          .strict()
-      )
-      .max(10_000),
+    agents: z.array(resumeAgentSchema).max(10_000),
   })
   .strict();
 export type ResumeReceipt = z.infer<typeof resumeReceiptSchema>;
+
+/**
+ * A runner attempt's entry: a session claim and recovery progress. The
+ * attempt keeps each one until that agent is resumed and, if its turn was
+ * cut, told to continue. The local receipt above is strict and has none of
+ * this.
+ */
+export {
+  runnerResumeAgentSchema,
+  type RunnerResumeAgent,
+} from "../runners/host.js";
 
 export const RESUME_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

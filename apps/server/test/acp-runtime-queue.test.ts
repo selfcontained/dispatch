@@ -1,6 +1,13 @@
+import {
+  attachedContractHost as attachedHost,
+  fixtureSessionSocket,
+  encodeFixtureMessage as encodeMessage,
+  fixtureJsonLines as ndjsonDecoder,
+  scriptedSessionRunner,
+} from "./helpers/scripted-session-runner.js";
 /**
- * The runtime's prompt queue against a scripted host on a real socket,
- * where the test decides how the host's messages are framed on the wire.
+ * The runtime's prompt queue against scripted public session channels.
+ * Fixtures supply lifecycle observations and normalized host messages.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -9,13 +16,13 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  encodeMessage,
-  hostFile,
-  ndjsonDecoder,
-  type ClientMessage,
-  type HostMessage,
-} from "../src/agents/acp/host-protocol.js";
+import type {
+  Infer,
+  clientMessage,
+  hostMessage,
+} from "@dispatch/runner-protocol/contract";
+type ClientMessage = Infer<typeof clientMessage>;
+type HostMessage = Infer<typeof hostMessage>;
 import type {
   PromptSource,
   PromptImage,
@@ -24,7 +31,7 @@ import {
   COMBINE_MAX_CHARS,
   COMBINE_MAX_PROMPTS,
   createAcpRuntime,
-} from "../src/agents/acp/runtime.js";
+} from "./helpers/acp-runtime.js";
 
 const logger = {
   info: () => {},
@@ -48,47 +55,99 @@ afterEach(() => {
  * A host that answers every prompt with a turn that fails at once, its
  * ack and both turn events written to the socket in a single chunk.
  */
-async function fastFailingHost(): Promise<{
+async function fastFailingHost(
+  options: {
+    welcomeDelayMs?: number;
+    dropFirstHello?: boolean;
+    /** Journal events from an earlier host incarnation, before this one's. */
+    journal?: unknown[];
+    /** Holds each answer to a hello until this settles. */
+    replayGate?: Promise<void>;
+    /**
+     * Answer as a real host still starting its engine: a welcome without a
+     * running engine or session, the replay, then the running welcome.
+     */
+    engineStarting?: boolean;
+  } = {}
+): Promise<{
   stateRoot: string;
   prompts: string[];
+  firstHello: Promise<void>;
 }> {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
   const dir = path.join(stateRoot, agentId);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(hostFile(dir, "pid"), String(process.pid));
   const prompts: string[] = [];
+  let receivedHello!: () => void;
+  const firstHello = new Promise<void>((resolve) => {
+    receivedHello = resolve;
+  });
+  let dropped = false;
   let seq = 0;
-  const event = (e: unknown): HostMessage =>
-    ({
+  const history: HostMessage[] = [];
+  const event = (e: unknown): HostMessage => {
+    const frame = {
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
       event: e,
-    }) as HostMessage;
+    } as HostMessage;
+    history.push(frame);
+    return frame;
+  };
+  for (const e of options.journal ?? []) event(e);
   const server = net.createServer((socket) => {
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {
       for (const message of decode(chunk)) {
         if (message.type === "hello") {
-          socket.write(
-            encodeMessage({
-              type: "welcome",
-              agentId,
-              engine: "claude",
-              sessionId: "sess",
-              resumed: false,
-              running: true,
-              turn: null,
-              journalSeq: seq,
-            } satisfies HostMessage)
-          );
+          receivedHello();
+          if (options.dropFirstHello && !dropped) {
+            dropped = true;
+            socket.destroy();
+            continue;
+          }
+          setTimeout(async () => {
+            await options.replayGate;
+            if (socket.destroyed) return;
+            const welcome = (running: boolean) =>
+              encodeMessage({
+                sessionProtocolVersion: 2,
+                session: {
+                  eventsVersion: 1,
+                  adapter: null,
+                  engineProtocol: null,
+                },
+                commands: [],
+                settings: [],
+                type: "welcome",
+
+                engine: "claude",
+                sessionId: running ? "sess" : "",
+                resumed: false,
+                running,
+                turn: null,
+                journalSeq: seq,
+                journalId: "fixture-journal",
+              } satisfies HostMessage);
+            socket.write(welcome(!options.engineStarting));
+            const from = message.fromSeq > seq ? 0 : message.fromSeq;
+            for (const frame of history)
+              if (frame.type === "event" && frame.seq > from)
+                socket.write(encodeMessage(frame));
+            if (message.replayComplete)
+              socket.write(encodeMessage({ type: "replay_complete" }));
+            if (options.engineStarting) socket.write(welcome(true));
+          }, options.welcomeDelayMs ?? 0);
         } else if (message.type === "prompt") {
           prompts.push(message.text);
           socket.write(
             [
               event({
+                origin: "prompt",
                 type: "turn",
-                agentId,
+
                 state: "started",
                 text: message.text,
                 source: message.source,
@@ -96,7 +155,7 @@ async function fastFailingHost(): Promise<{
               { type: "prompt_accepted", id: message.id } satisfies HostMessage,
               event({
                 type: "turn",
-                agentId,
+
                 state: "settled",
                 error: "API Error: 500",
                 errorKind: "server_error",
@@ -110,19 +169,164 @@ async function fastFailingHost(): Promise<{
     });
   });
   await new Promise<void>((resolve) =>
-    server.listen(hostFile(dir, "socket"), resolve)
+    server.listen(fixtureSessionSocket(dir), resolve)
   );
   cleanup.push(() => {
     server.close();
     rmSync(stateRoot, { recursive: true, force: true });
   });
-  return { stateRoot, prompts };
+  return { stateRoot, prompts, firstHello };
 }
 
 describe("AcpRuntime prompt queue", () => {
+  it.each([false, true])(
+    "queues input before the host welcome, preserving order (disconnect=%s)",
+    async (dropFirstHello) => {
+      const fixture = await fastFailingHost({
+        welcomeDelayMs: 40,
+        dropFirstHello,
+      });
+      const runtime = createAcpRuntime({
+        localRunner: scriptedSessionRunner(fixture.stateRoot, agentId),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
+      });
+      const attaching = runtime.attach(agentId);
+      await fixture.firstHello;
+      const one = runtime.prompt(agentId, "one", { userMessage: true });
+      const two = runtime.prompt(agentId, "two", { userMessage: false });
+      expect(fixture.prompts).toEqual([]);
+      await expect(attaching).resolves.toBe(true);
+      await Promise.all([one.accepted, one.settled, two.accepted, two.settled]);
+      expect(fixture.prompts).toEqual(["one", "two"]);
+      runtime.disownRunnerHost?.(agentId);
+    }
+  );
+
+  it("reattaches to a still-running host after replacing the server runtime", async () => {
+    const fixture = await fastFailingHost();
+    const makeRuntime = () =>
+      createAcpRuntime({
+        localRunner: scriptedSessionRunner(fixture.stateRoot, agentId),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
+      });
+    const first = makeRuntime();
+    expect(await first.attach(agentId)).toBe(true);
+    const before = first.prompt(agentId, "before restart");
+    await Promise.all([before.accepted, before.settled]);
+    first.disownRunnerHost?.(agentId);
+    const second = makeRuntime();
+    expect(await second.attach(agentId)).toBe(true);
+    const after = second.prompt(agentId, "after restart");
+    await Promise.all([after.accepted, after.settled]);
+    expect(fixture.prompts).toEqual(["before restart", "after restart"]);
+    second.disownRunnerHost?.(agentId);
+  });
+
+  it.each([false, true])(
+    "delivers input queued during replay past an earlier host's exit (engine starting=%s)",
+    async (engineStarting) => {
+      // A resumed host keeps the journal, so attaching from a cursor behind
+      // the stopped host's exit replays it. That exit ends nothing this host
+      // holds, whether the replay runs before or after its engine is up.
+      let releaseReplay!: () => void;
+      const replayGate = new Promise<void>((resolve) => {
+        releaseReplay = resolve;
+      });
+      const fixture = await fastFailingHost({
+        journal: [
+          {
+            type: "exit",
+
+            code: 0,
+            signal: null,
+            stderrTail: "",
+            expected: true,
+          },
+        ],
+        replayGate,
+        engineStarting,
+      });
+      const runtime = createAcpRuntime({
+        localRunner: scriptedSessionRunner(fixture.stateRoot, agentId),
+        config: {
+          agentStateRoot: fixture.stateRoot,
+          agentRuntime: "acp",
+          dispatchBinDir: "/nonexistent",
+        } as Parameters<typeof createAcpRuntime>[0]["config"],
+        logger,
+        hostSeq: async () => ({ seq: 0, journalId: "fixture-journal" }),
+        syncJournal: async () => {},
+      });
+      const exits: number[] = [];
+      runtime.onEvent((_agentId, event, seq) => {
+        if (event.type === "exit") exits.push(seq);
+      });
+      const attaching = runtime.attach(agentId);
+      await fixture.firstHello;
+      // Queued on the attaching host, ahead of its replay.
+      const next = runtime.prompt(agentId, "after resume", {
+        userMessage: true,
+      });
+      releaseReplay();
+      await expect(attaching).resolves.toBe(true);
+      await Promise.all([next.accepted, next.settled]);
+      expect(fixture.prompts).toEqual(["after resume"]);
+      // Still recorded as history.
+      expect(exits).toEqual([1]);
+      runtime.disownRunnerHost?.(agentId);
+    }
+  );
+
+  it("attaches a surviving remote host on the first prompt after service startup", async () => {
+    const { stateRoot, prompts } = await fastFailingHost();
+    const placement = "test-runner";
+    const openStream = vi.fn(async (target, op, input) => {
+      expect(target).toBe(placement);
+      expect(op).toBe("session.attach");
+      expect(input).toEqual({ session: agentId });
+      return attachedHost(
+        net.createConnection(
+          fixtureSessionSocket(path.join(stateRoot, agentId))
+        )
+      );
+    });
+    const runtime = createAcpRuntime({
+      localRunner: scriptedSessionRunner(stateRoot, agentId),
+      config: {
+        agentStateRoot: stateRoot,
+        agentRuntime: "acp",
+        dispatchApiUrl: "https://test.invalid",
+      } as Parameters<typeof createAcpRuntime>[0]["config"],
+      logger,
+      hostSeq: async () => ({ seq: 0, journalId: null }),
+      placement: async () => placement,
+      remote: { openStream, call: vi.fn(), available: () => true },
+    });
+    const delivery = runtime.prompt(agentId, "during service recovery");
+    await Promise.all([delivery.accepted, delivery.settled]);
+    expect(openStream).toHaveBeenCalledTimes(1);
+    expect(prompts).toEqual(["during service recovery"]);
+    await runtime.discard(agentId);
+  });
+
   it("takes the next prompt after a turn whose ack and settle arrive together", async () => {
     const { stateRoot, prompts } = await fastFailingHost();
     const runtime = createAcpRuntime({
+      localRunner: scriptedSessionRunner(stateRoot, agentId),
       config: {
         agentStateRoot: stateRoot,
         agentRuntime: "acp",
@@ -132,7 +336,7 @@ describe("AcpRuntime prompt queue", () => {
       hostSeq: async () => ({ seq: 0, journalId: null }),
       syncJournal: async () => {},
     });
-    // No runtime.stop: the pid file names this test process.
+    cleanup.push(() => runtime.disownRunnerHost?.(agentId));
     expect(await runtime.attach(agentId)).toBe(true);
 
     const first = runtime.prompt(agentId, "one");
@@ -156,10 +360,10 @@ describe("AcpRuntime prompt queue", () => {
     const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
     const dir = path.join(stateRoot, agentId);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(hostFile(dir, "pid"), String(process.pid));
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -176,14 +380,23 @@ describe("AcpRuntime prompt queue", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
-              agentId,
+
               engine: "claude",
               sessionId: "sess",
               resumed: false,
               running: true,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage);
           } else if (message.type === "prompt") {
             prompts.push(message.text);
@@ -191,8 +404,9 @@ describe("AcpRuntime prompt queue", () => {
               // The engine's own turn opened just before the prompt arrived.
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
-                  agentId,
+
                   state: "started",
                   text: "",
                   source: { source: "engine", text: "on its own" },
@@ -202,8 +416,9 @@ describe("AcpRuntime prompt queue", () => {
             } else {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
-                  agentId,
+
                   state: "started",
                   text: message.text,
                 }),
@@ -215,13 +430,14 @@ describe("AcpRuntime prompt queue", () => {
       });
     });
     await new Promise<void>((resolve) =>
-      server.listen(hostFile(dir, "socket"), resolve)
+      server.listen(fixtureSessionSocket(dir), resolve)
     );
     cleanup.push(() => {
       server.close();
       rmSync(stateRoot, { recursive: true, force: true });
     });
     const runtime = createAcpRuntime({
+      localRunner: scriptedSessionRunner(stateRoot, agentId),
       config: {
         agentStateRoot: stateRoot,
         agentRuntime: "acp",
@@ -242,15 +458,11 @@ describe("AcpRuntime prompt queue", () => {
     expect(prompts).toEqual(["next"]);
     expect(accepted).toBe(false);
     expect(runtime.isBusy(agentId)).toBe(true);
-    write(
-      event({ type: "turn", agentId, state: "settled", stopReason: "end_turn" })
-    );
+    write(event({ type: "turn", state: "settled", stopReason: "end_turn" }));
     await prompt.accepted;
     expect(prompts).toEqual(["next", "next"]);
     expect(settled).toBe(false);
-    write(
-      event({ type: "turn", agentId, state: "settled", stopReason: "end_turn" })
-    );
+    write(event({ type: "turn", state: "settled", stopReason: "end_turn" }));
     await prompt.settled;
     expect(runtime.isBusy(agentId)).toBe(false);
   });
@@ -261,10 +473,10 @@ describe("AcpRuntime user post priority", () => {
     const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
     const dir = path.join(stateRoot, agentId);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(hostFile(dir, "pid"), String(process.pid));
     let seq = 0;
     const event = (e: unknown): HostMessage =>
       ({
+        v: 1,
         type: "event",
         seq: ++seq,
         at: new Date().toISOString(),
@@ -281,14 +493,23 @@ describe("AcpRuntime user post priority", () => {
         for (const message of decode(chunk)) {
           if (message.type === "hello") {
             write({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
-              agentId,
+
               engine: "claude",
               sessionId: "sess",
               resumed: false,
               running: true,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage);
           } else if (message.type === "prompt") {
             // The first is held unanswered; the test defers it below.
@@ -296,8 +517,9 @@ describe("AcpRuntime user post priority", () => {
             if (prompts.length > 1) {
               write(
                 event({
+                  origin: "prompt",
                   type: "turn",
-                  agentId,
+
                   state: "started",
                   text: message.text,
                 }),
@@ -309,7 +531,7 @@ describe("AcpRuntime user post priority", () => {
       });
     });
     await new Promise<void>((resolve) =>
-      server.listen(hostFile(dir, "socket"), resolve)
+      server.listen(fixtureSessionSocket(dir), resolve)
     );
     cleanup.push(() => {
       server.close();
@@ -320,7 +542,7 @@ describe("AcpRuntime user post priority", () => {
       write(
         event({
           type: "turn",
-          agentId,
+
           state: "settled",
           stopReason: "end_turn",
         })
@@ -337,8 +559,9 @@ describe("AcpRuntime user post priority", () => {
     // The engine's own turn wins the race: the nudge goes back ahead of one.
     write(
       event({
+        origin: "prompt",
         type: "turn",
-        agentId,
+
         state: "started",
         text: "",
         source: { source: "engine", text: "on its own" },
@@ -371,32 +594,34 @@ describe("AcpRuntime user post priority", () => {
   });
 });
 
-describe("AcpRuntime legacy host replay", () => {
-  it("reconnects with sequence zero when an old host's journal is behind the stored cursor", async () => {
+describe("AcpRuntime journal reset", () => {
+  it("resets the stored cursor when the host journal is behind it", async () => {
     const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-legacy-"));
     const dir = path.join(stateRoot, agentId);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(hostFile(dir, "pid"), String(process.pid));
     const hellos: number[] = [];
     const entries: HostMessage[] = [
       {
+        v: 1,
         type: "event",
         seq: 1,
         at: new Date().toISOString(),
         event: {
+          origin: "prompt",
           type: "turn",
-          agentId,
+
           state: "started",
           text: "old turn",
         },
       },
       {
+        v: 1,
         type: "event",
         seq: 2,
         at: new Date().toISOString(),
         event: {
           type: "turn",
-          agentId,
+
           state: "settled",
         },
       },
@@ -409,10 +634,18 @@ describe("AcpRuntime legacy host replay", () => {
           hellos.push(message.fromSeq);
           socket.write(
             encodeMessage({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              settings: [],
               type: "welcome",
-              agentId,
+
               engine: "claude",
-              sessionId: "legacy",
+              sessionId: "session",
+              journalId: "fixture-journal",
               resumed: true,
               running: true,
               turn: null,
@@ -421,7 +654,10 @@ describe("AcpRuntime legacy host replay", () => {
             } satisfies HostMessage)
           );
           for (const entry of entries) {
-            if (entry.type === "event" && entry.seq > message.fromSeq) {
+            if (
+              entry.type === "event" &&
+              entry.seq > (message.fromSeq > 2 ? 0 : message.fromSeq)
+            ) {
               socket.write(encodeMessage(entry));
             }
           }
@@ -429,7 +665,7 @@ describe("AcpRuntime legacy host replay", () => {
       });
     });
     await new Promise<void>((resolve) =>
-      server.listen(hostFile(dir, "socket"), resolve)
+      server.listen(fixtureSessionSocket(dir), resolve)
     );
     cleanup.push(() => {
       server.close();
@@ -438,6 +674,7 @@ describe("AcpRuntime legacy host replay", () => {
     const seen: number[] = [];
     const syncs: boolean[] = [];
     const runtime = createAcpRuntime({
+      localRunner: scriptedSessionRunner(stateRoot, agentId),
       config: {
         agentStateRoot: stateRoot,
         agentRuntime: "acp",
@@ -452,7 +689,8 @@ describe("AcpRuntime legacy host replay", () => {
     runtime.onEvent((_id, _event, seq) => seen.push(seq));
     expect(await runtime.attach(agentId)).toBe(true);
     await untilPrompts(seen, 2);
-    expect(hellos).toEqual([10, 0]);
+    // Native welcome probing is covered in the conformance package; the app sends its stored cursor.
+    expect(hellos).toEqual([10]);
     expect(syncs).toEqual([true]);
     expect(seen).toEqual([1, 2]);
   });
@@ -488,7 +726,6 @@ async function heldTurnHost(
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "dispatch-queue-"));
   const dir = path.join(stateRoot, agentId);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(hostFile(dir, "pid"), String(process.pid));
   const prompts: Array<{
     text: string;
     source?: PromptSource;
@@ -504,12 +741,17 @@ async function heldTurnHost(
   let live: net.Socket | null = null;
   const event = (e: unknown): HostMessage =>
     ({
+      v: 1,
       type: "event",
       seq: ++seq,
       at: new Date().toISOString(),
       event: e,
     }) as HostMessage;
   const server = net.createServer((socket) => {
+    // A client may close with unread fixture events during runtime cleanup.
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET") throw error;
+    });
     live = socket;
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {
@@ -517,8 +759,16 @@ async function heldTurnHost(
         if (message.type === "hello") {
           socket.write(
             encodeMessage({
+              sessionProtocolVersion: 2,
+              session: {
+                eventsVersion: 1,
+                adapter: null,
+                engineProtocol: null,
+              },
+              commands: [],
+              settings: [],
               type: "welcome",
-              agentId,
+
               engine: "claude",
               sessionId: "sess",
               resumed: false,
@@ -527,6 +777,7 @@ async function heldTurnHost(
               interruptSupported: !!interrupt,
               turn: null,
               journalSeq: seq,
+              journalId: "fixture-journal",
             } satisfies HostMessage)
           );
         } else if (message.type === "interrupt") {
@@ -559,7 +810,7 @@ async function heldTurnHost(
           steers.push(message.text);
           if (steering === "promptRequired") {
             socket.write(
-              encodeMessage(event({ type: "turn", agentId, state: "settled" }))
+              encodeMessage(event({ type: "turn", state: "settled" }))
             );
           }
           finishSteer = () =>
@@ -587,8 +838,9 @@ async function heldTurnHost(
           socket.write(
             encodeMessage(
               event({
+                origin: "prompt",
                 type: "turn",
-                agentId,
+
                 state: "started",
                 text: message.text,
                 source: message.source,
@@ -605,16 +857,14 @@ async function heldTurnHost(
     });
   });
   await new Promise<void>((resolve) =>
-    server.listen(hostFile(dir, "socket"), resolve)
+    server.listen(fixtureSessionSocket(dir), resolve)
   );
   cleanup.push(() => {
     server.close();
     rmSync(stateRoot, { recursive: true, force: true });
   });
   const settle = () => {
-    live?.write(
-      encodeMessage(event({ type: "turn", agentId, state: "settled" }))
-    );
+    live?.write(encodeMessage(event({ type: "turn", state: "settled" })));
   };
   return {
     stateRoot,
@@ -623,10 +873,11 @@ async function heldTurnHost(
       live?.write(
         encodeMessage(
           event({
+            origin: "engine",
             type: "turn",
-            agentId,
+
             state: "started",
-            source: { source: "engine", text: "engine turn" },
+            text: "engine turn",
           })
         )
       ),
@@ -657,10 +908,15 @@ function withinSeconds<T>(
 
 async function attached(
   stateRoot: string,
-  classifySteering?: Parameters<typeof createAcpRuntime>[0]["classifySteering"]
+  classifySteering?: Parameters<typeof createAcpRuntime>[0]["classifySteering"],
+  preparePromptFiles?: Parameters<
+    typeof createAcpRuntime
+  >[0]["preparePromptFiles"]
 ) {
   const runtime = createAcpRuntime({
+    localRunner: scriptedSessionRunner(stateRoot, agentId),
     classifySteering,
+    preparePromptFiles,
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",
@@ -670,7 +926,7 @@ async function attached(
     hostSeq: async () => ({ seq: 0, journalId: null }),
     syncJournal: async () => {},
   });
-  // No runtime.stop: the pid file names this test process.
+  cleanup.push(() => runtime.disownRunnerHost?.(agentId));
   expect(await runtime.attach(agentId)).toBe(true);
   return runtime;
 }
@@ -1299,6 +1555,47 @@ describe("AcpRuntime delivery during a turn", () => {
     await Promise.all([work.settled, next.settled]);
   });
 
+  it.each(["auto", "queue"] as const)(
+    "delivers a native composer text attachment through the runner with %s routing",
+    async (delivery) => {
+      const host = await heldTurnHost("injected");
+      const deliver = vi.fn(async (_path: string, _purpose: "prompt") => {});
+      const runtime = await attached(
+        host.stateRoot,
+        undefined,
+        async (_id, inputs, text) => {
+          for (const input of inputs) await deliver(input.path, "prompt");
+          return { images: [], text };
+        }
+      );
+      const file = path.join(host.stateRoot, "composer.txt");
+      writeFileSync(file, "text from composer");
+      const work = runtime.prompt(agentId, "work", post(0));
+      await work.accepted;
+      const text = envelope(1, `- file: ${file} (text/plain, 18 B)`);
+      const attachedText = runtime.prompt(agentId, text, post(1), {
+        delivery,
+        images: [
+          { path: file, mimeType: "text/plain", runnerName: "composer.txt" },
+        ],
+      });
+      if (delivery === "queue") {
+        expect(deliver).not.toHaveBeenCalled();
+        expect(host.steers).toEqual([]);
+        host.settle();
+      }
+      await withinSeconds(attachedText.accepted, "native text attachment");
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(file, "prompt");
+      if (delivery === "auto") {
+        expect(host.steers).toEqual([text]);
+        expect(host.prompts).toHaveLength(1);
+      } else {
+        expect(host.prompts[1]).toEqual({ text, source: post(1) });
+      }
+      host.settle();
+      await Promise.all([work.settled, attachedText.settled]);
+    }
+  );
   it("does not settle undispatched input when an engine turn ends during beforeSubmit", async () => {
     const host = await heldTurnHost();
     const runtime = await attached(host.stateRoot);
@@ -1962,7 +2259,7 @@ describe("AcpRuntime explicit interruption", () => {
     host.disconnect();
     await expect(
       withinSeconds(urgent.accepted, "disconnected cancel")
-    ).rejects.toThrow("connection closed");
+    ).rejects.toThrow("execution is unknown");
     await urgent.settled;
     expect(host.prompts).toHaveLength(1);
   });

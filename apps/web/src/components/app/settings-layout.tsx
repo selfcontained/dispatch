@@ -15,12 +15,16 @@ export const SETTINGS_PAGES: Record<
   { title: string; description: string }
 > = {
   general: { title: "General", description: "Name, avatar and appearance" },
-  agents: { title: "Agents", description: "Engines, models and AI features" },
+  agents: { title: "Agents", description: "What new agents can use" },
   workspace: { title: "Workspace", description: "Editors and worktrees" },
   security: { title: "Security", description: "Password and trust" },
   connections: {
     title: "Connections",
     description: "Tools that send work to agents",
+  },
+  runners: {
+    title: "Runners",
+    description: "Machines, their engines and accounts",
   },
   notifications: {
     title: "Notifications",
@@ -32,7 +36,7 @@ export const SETTINGS_PAGES: Record<
   },
   updates: {
     title: "Updates",
-    description: "Versions, engines and plugins",
+    description: "Dispatch version and release channel",
   },
   help: { title: "Help", description: "Guides to using Dispatch" },
   releases: {

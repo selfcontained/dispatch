@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { api } from "@/lib/api";
 import type {
   ReleaseInfo,
   UseReleaseStreamResult,
@@ -96,7 +97,6 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
       versionInfoError: false,
       notesExpanded: false,
       channel: "stable",
-      showV2: false,
       channelStatus: { state: "idle" },
       autoUpdateMode: "check",
       autoUpdateStatus: { state: "idle" },
@@ -121,13 +121,80 @@ function renderSection(): void {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  client.setQueryData(["system-engines"], { engines: [], canManage: false });
+  client.setQueryData(["engine-status", "runnerId=fixture-default"], {
+    engines: [],
+    canManage: false,
+  });
   render(
     <QueryClientProvider client={client}>
       <UpdatesSection stream={{} as UseReleaseStreamResult} />
     </QueryClientProvider>
   );
 }
+
+it.each(["stable", "preview"] as const)(
+  "shows a background beta update with saved channel %s without a manual check",
+  async (channel) => {
+    const { useReleaseUpdates: realHook } = await vi.importActual<
+      typeof import("@/hooks/use-release-updates")
+    >("@/hooks/use-release-updates");
+    hookMock.mockImplementation(realHook);
+    const { api } = await import("@/lib/api");
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/api/v1/app/version") return { version: "2.0.0-beta.3" };
+      if (path === "/api/v1/release/channel") return { channel };
+      if (path === "/api/v1/release/auto-update-mode") return { mode: "check" };
+      if (path === "/api/v1/release/cached-info")
+        return {
+          snapshot: makeInfo({
+            channel: "v2",
+            currentTag: "v2.0.0-beta.3",
+            latestTag: "v2.0.0-beta.4",
+          }),
+        };
+      if (path.includes("recovery")) return [];
+      return { engines: [], canManage: false };
+    });
+    renderSection();
+    expect(await screen.findByTestId("update-button")).toBeTruthy();
+    expect(screen.getByText("v2 beta")).toBeTruthy();
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.some(([path]) => path === "/api/v1/release/info")
+    ).toBe(false);
+  }
+);
+
+it.each(["stable", "preview"] as const)(
+  "preserves plain-build cache filtering for %s",
+  async (channel) => {
+    const { useReleaseUpdates: realHook } = await vi.importActual<
+      typeof import("@/hooks/use-release-updates")
+    >("@/hooks/use-release-updates");
+    hookMock.mockImplementation(realHook);
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/api/v1/app/version") return { version: "1.8.1" };
+      if (path === "/api/v1/release/channel") return { channel };
+      if (path === "/api/v1/release/auto-update-mode") return { mode: "check" };
+      if (path === "/api/v1/release/cached-info")
+        return {
+          snapshot: makeInfo({ channel }),
+        };
+      if (path.includes("recovery")) return [];
+      return { engines: [], canManage: false };
+    });
+    renderSection();
+    expect(await screen.findByTestId("update-button")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("radio", {
+          name: channel === "stable" ? "Stable" : "Preview",
+        })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  }
+);
 
 it("keeps web installation controls out of app-managed installations", () => {
   stubHook({
@@ -176,6 +243,10 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   hookMock.mockReset();
+  vi.mocked(api).mockImplementation(async () => ({
+    engines: [],
+    canManage: false,
+  }));
   for (const handler of Object.values(handlers)) handler.mockReset();
 });
 

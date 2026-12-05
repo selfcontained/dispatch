@@ -12,7 +12,7 @@ import type { Pool } from "pg";
 import { setupTestDb, teardownTestDb, runTestMigrations } from "../db/setup.js";
 import { JobService } from "../../src/jobs/service.js";
 import { JobStore } from "../../src/jobs/store.js";
-import type { AgentManager } from "../../src/agents/manager.js";
+import type { AgentManager } from "../helpers/agent-manager.js";
 
 let pool: Pool;
 
@@ -29,6 +29,7 @@ const logger = {
 } as unknown as import("fastify").FastifyBaseLogger;
 
 const agents = {
+  checkoutReadRunners: () => ({}),
   getLastEngineActivity: vi.fn(() => undefined),
   hasOpenTurn: vi.fn(() => true),
   stopAgent: vi.fn(),

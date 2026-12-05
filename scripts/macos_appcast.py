@@ -38,6 +38,7 @@ import xml.etree.ElementTree as ET
 REPO = 'selfcontained/dispatch'
 ORIGIN = 'https://dispatch.berad.dev'
 FEED_PATH = '/updates/macos/appcast-arm64.xml'
+V2_FEED_PATH = '/updates/v2/macos/appcast-arm64.xml'
 PREVIEW = 'preview'
 KEEP = 10
 NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
@@ -75,7 +76,10 @@ def archive_name(build):
 
 
 def archive_url(item):
-    return f'https://github.com/{REPO}/releases/download/v{item["version"]}/{archive_name(item["build"])}'
+    tag = item.get('tag', 'v' + item['version'])
+    if not re.fullmatch('v' + re.escape(item['version']) + r'(?:-beta\.[1-9][0-9]*)?', tag):
+        raise ValueError('Release tag does not match item version')
+    return f'https://github.com/{REPO}/releases/download/{tag}/{archive_name(item["build"])}'
 
 
 def recovery_protocol(value):
@@ -151,7 +155,7 @@ def sign(data):
     return signed
 
 
-def parse(data):
+def parse(data, v2=False):
     at = data.rfind(SIGNATURE_PREFIX)
     if at >= 0:
         # A signed feed must verify against the configured key; never fold a
@@ -159,7 +163,7 @@ def parse(data):
         feed_signature('verify', data)
         data = data[:at]
     signed = at >= 0
-    if not signed and REQUIRE_SIGNED_LIVE_FEED:
+    if not signed and (v2 or REQUIRE_SIGNED_LIVE_FEED):
         raise ValueError('Live appcast is unsigned')
     root = ET.fromstring(data)
     if root.tag != 'rss' or root.get('version') != '2.0' or len(root.findall('channel')) != 1:
@@ -188,6 +192,10 @@ def parse(data):
         item['channel'] = element.findtext(f'{{{NS}}}channel')
         if item['channel'] not in (None, PREVIEW):
             raise ValueError(f'Unknown channel {item["channel"]!r}')
+        if v2:
+            url_parts = enclosure.get('url', '').split('/')
+            if len(url_parts) >= 2 and '-beta.' in url_parts[-2]:
+                item['tag'] = url_parts[-2]
         if enclosure.get('url') != archive_url(item):
             raise ValueError(f'Unexpected archive URL for {item["build"]}')
         items.append(item)
@@ -204,7 +212,8 @@ def render(items):
     ET.SubElement(channel, 'title').text = 'Dispatch (arm64)'
     for item in sorted(items, key=lambda i: build_version(i['build']), reverse=True):
         element = ET.SubElement(channel, 'item')
-        ET.SubElement(element, 'title').text = f'Dispatch {item["version"]} ({item["build"]})'
+        display_version = item['tag'][1:] if 'tag' in item else item['version']
+        ET.SubElement(element, 'title').text = f'Dispatch {display_version} ({item["build"]})'
         for key, value in [('version', item['build']), ('shortVersionString', item['version']), ('minimumSystemVersion', '13.0')]:
             ET.SubElement(element, f'{{{NS}}}{key}').text = value
         if item['channel']:
@@ -215,11 +224,14 @@ def render(items):
     return ET.tostring(rss, encoding='utf-8', xml_declaration=True)
 
 
-def add(items, item):
+def add(items, item, v2=False):
     """A new build enters Preview. A rerun of the same release replaces its older build."""
     newest = max((build_version(i['build']) for i in items), default=(0, 0))
     if build_version(item['build']) <= newest:
         raise ValueError('Refusing to publish a build that is not newer than the live appcast')
+    if v2:
+        check_capability([*items, item])
+        return [{**item, 'channel': None}]
     kept = [i for i in items if i['version'] != item['version']]
     ordered = sorted([item, *kept], key=lambda i: build_version(i['build']), reverse=True)
     recent = ordered[:KEEP]
@@ -250,17 +262,17 @@ def fetch_public(path):
         raise
 
 
-def current_items():
+def current_items(v2=False):
     # Network, auth and schema failures propagate: never publish over a feed
     # that could not be read. Only a confirmed 404 starts an empty appcast.
-    data = fetch_public(FEED_PATH)
-    return [] if data is None else parse(data)
+    data = fetch_public(V2_FEED_PATH if v2 else FEED_PATH)
+    return [] if data is None else parse(data, v2)
 
 
-def verify(data):
+def verify(data, v2=False):
     for attempt in range(12):
         try:
-            live = fetch_public(FEED_PATH)
+            live = fetch_public(V2_FEED_PATH if v2 else FEED_PATH)
             # The host must serve the signed bytes untouched; check what clients get.
             if live == data:
                 feed_signature('verify', live)
@@ -272,18 +284,19 @@ def verify(data):
     raise RuntimeError('Public appcast verification failed')
 
 
-def deploy(items):
+def deploy(items, v2=False):
     data = sign(render(check_capability(items)))
-    directory = ROOT / 'apps/update-feeds/dist'
+    worker = ROOT / ('apps/update-feeds-v2' if v2 else 'apps/update-feeds')
+    directory = worker / 'dist'
     # This is a generated asset bundle; never carry retired feeds into a deploy.
     if directory.exists():
         shutil.rmtree(directory)
-    target = directory / FEED_PATH.lstrip('/')
+    target = directory / (V2_FEED_PATH if v2 else FEED_PATH).lstrip('/')
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     (directory / '_headers').write_text('/updates/*\n  Cache-Control: no-cache, max-age=0, must-revalidate\n  Content-Type: application/xml; charset=utf-8\n  X-Content-Type-Options: nosniff\n')
-    subprocess.run(['pnpm', '--filter', '@dispatch/site', 'exec', 'wrangler', 'deploy', '--config', str(ROOT / 'apps/update-feeds/wrangler.jsonc')], cwd=ROOT, check=True)
-    verify(data)
+    subprocess.run(['pnpm', '--filter', '@dispatch/site', 'exec', 'wrangler', 'deploy', '--config', str(worker / 'wrangler.jsonc')], cwd=ROOT, check=True)
+    verify(data, v2)
 
 
 def main():
@@ -294,6 +307,7 @@ def main():
     item.add_argument('--build', required=True)
     item.add_argument('--version', required=True)
     publish = sub.add_parser('publish', help='add a build to Preview')
+    publish.add_argument('--v2', action='store_true', help='publish exclusively to the temporary v2 Worker')
     publish.add_argument('--item', type=Path, required=True)
     promote_cmd = sub.add_parser('promote', help='move a release to Stable')
     promote_cmd.add_argument('--version', required=True)
@@ -302,14 +316,24 @@ def main():
     if args.action == 'item':
         archive = args.directory / archive_name(args.build)
         signature = (args.directory / 'signature.txt').read_text().strip()
-        described = app_item(archive, args.build, args.version, signature)
+        version = args.version.split('-beta.')[0]
+        described = app_item(archive, args.build, version, signature)
+        if version != args.version:
+            described['tag'] = 'v' + args.version
+            archive_url(described)
         (args.directory / 'macos-item.json').write_text(json.dumps(described) + '\n')
     elif args.action == 'publish':
         described = json.loads(args.item.read_text())
+        tag = described.pop('tag', None) if args.v2 else None
         if set(described) != {'build', 'version', 'signature', 'length', 'channel', 'recoveryProtocol'}:
             raise ValueError('Unexpected macos-item.json fields')
-        deploy(add(current_items(), new_item(described['build'], described['version'], described['signature'],
-                                             described['length'], described['recoveryProtocol'])))
+        entry = new_item(described['build'], described['version'], described['signature'],
+                         described['length'], described['recoveryProtocol'])
+        live = current_items(args.v2)
+        if tag is not None:
+            entry['tag'] = tag
+            archive_url(entry)
+        deploy(add(live, entry, args.v2), args.v2)
     else:
         items = current_items()
         for entry in items:

@@ -1,3 +1,4 @@
+import type { EngineScope } from "@dispatch/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 
@@ -5,7 +6,7 @@ import type { EngineLogin, EngineLoginEngine } from "@dispatch/shared";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { CopyButton } from "@/components/ui/copy-button";
+import { CommandBlock } from "@/components/ui/command-block";
 import { Input } from "@/components/ui/input";
 import { isLoginActive, useEngineLogin } from "@/hooks/use-engine-login";
 
@@ -22,12 +23,16 @@ import { isLoginActive, useEngineLogin } from "@/hooks/use-engine-login";
  */
 export function EngineSignIn({
   engine,
+  scope,
   since,
   onSignedIn,
   extra,
   primary = false,
+  autoStart = false,
+  onAutoStarted,
 }: {
   engine: EngineLoginEngine;
+  scope?: EngineScope;
   /**
    * Only a login that ended after this shows how it ended (and fires
    * `onSignedIn`); an older one leaves the Sign in button. ISO time.
@@ -41,8 +46,12 @@ export function EngineSignIn({
   extra?: ReactNode;
   /** Sign in is the one primary action, as in a failed turn's Alert. */
   primary?: boolean;
+  /** Start the sign-in once on mount, as when a "Sign in" link led here. */
+  autoStart?: boolean;
+  /** Told once `autoStart` is used, so a remount doesn't start another. */
+  onAutoStarted?: () => void;
 }): JSX.Element {
-  const flow = useEngineLogin(engine);
+  const flow = useEngineLogin(engine, scope);
   const { login } = flow;
   const [code, setCode] = useState("");
   const recent =
@@ -57,6 +66,14 @@ export function EngineSignIn({
     fired.current = signedIn.id;
     onSignedInRef.current?.(signedIn);
   }, [signedIn]);
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !flow.loaded) return;
+    autoStarted.current = true;
+    onAutoStarted?.();
+    if (!isLoginActive(login)) flow.start();
+  }, [autoStart, flow, login, onAutoStarted]);
 
   const lead = primary
     ? ({ size: "sm", variant: "primary" } as const)
@@ -157,17 +174,21 @@ export function EngineSignIn({
         <p className="text-body-sm text-foreground">
           1. Copy this link and open it in a browser.
         </p>
-        <CopyBlock text={login.url} testId="engine-sign-in-url" />
+        <CommandBlock
+          text={login.url}
+          testId="engine-sign-in-url"
+          textClassName="break-all"
+        />
       </div>
       {login.userCode ? (
         <div className="space-y-1.5">
           <p className="text-body-sm text-foreground">
             2. Sign in, then enter this code when asked.
           </p>
-          <CopyBlock
+          <CommandBlock
             text={login.userCode}
             testId="engine-sign-in-user-code"
-            large
+            textClassName="text-body-lg leading-7 tracking-widest"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex items-center gap-2 text-label-sm text-muted-foreground">
@@ -213,38 +234,6 @@ export function EngineSignIn({
           <div className="flex justify-end">{cancel}</div>
         </div>
       )}
-    </div>
-  );
-}
-
-/** Text to copy, as plain monospace (not a link), with its copy button. */
-function CopyBlock({
-  text,
-  testId,
-  large,
-}: {
-  text: string;
-  testId: string;
-  large?: boolean;
-}): JSX.Element {
-  return (
-    <div className="flex min-w-0 items-start gap-1 rounded-sm border border-border bg-background/veil p-2">
-      <code
-        className={
-          large
-            ? "min-w-0 flex-1 select-all px-1 font-mono text-body-lg tracking-widest text-foreground"
-            : "min-w-0 flex-1 select-all break-all px-1 font-mono text-label-sm leading-relaxed text-foreground"
-        }
-        data-testid={testId}
-      >
-        {text}
-      </code>
-      <CopyButton
-        text={text}
-        label="Copy"
-        className="shrink-0"
-        data-testid={`${testId}-copy`}
-      />
     </div>
   );
 }

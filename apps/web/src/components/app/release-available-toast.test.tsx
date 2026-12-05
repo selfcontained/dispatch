@@ -19,10 +19,15 @@ vi.mock("@/components/ui/toast", () => ({
 }));
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 const snapshot = vi.hoisted(() => ({
-  current: { updateAvailable: true, latestTag: "v99.0.0" } as {
+  current: {
+    updateAvailable: true,
+    latestTag: "v99.0.0",
+    channel: "stable",
+  } as {
     updateAvailable: boolean;
     latestTag: string;
     currentTag?: string;
+    channel: string;
   },
 }));
 vi.mock("@/hooks/use-cached-release-info", () => ({
@@ -31,7 +36,11 @@ vi.mock("@/hooks/use-cached-release-info", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  snapshot.current = { updateAvailable: true, latestTag: "v99.0.0" };
+  snapshot.current = {
+    updateAvailable: true,
+    latestTag: "v99.0.0",
+    channel: "stable",
+  };
 });
 
 function mount(version?: object) {
@@ -92,6 +101,7 @@ describe("updating from 1.x onto v2", () => {
       updateAvailable: true,
       latestTag: "v2.0.0-beta.1",
       currentTag: "v1.8.4",
+      channel: "stable",
     };
     vi.mocked(api).mockResolvedValue({});
     mount({});
@@ -127,6 +137,7 @@ describe("updating from 1.x onto v2", () => {
       updateAvailable: true,
       latestTag: "v2.0.0-beta.1",
       currentTag: "v1.8.4",
+      channel: "stable",
     };
     vi.mocked(api).mockResolvedValue({});
     mount({});
@@ -147,6 +158,7 @@ describe("updating from 1.x onto v2", () => {
       updateAvailable: true,
       latestTag: "v1.8.5",
       currentTag: "v1.8.4",
+      channel: "stable",
     };
     vi.mocked(api).mockResolvedValue({});
     mount({});
@@ -160,4 +172,15 @@ describe("updating from 1.x onto v2", () => {
       body: JSON.stringify({ tag: "v1.8.5" }),
     });
   });
+});
+
+it("accepts the effective v2 background channel on beta builds", async () => {
+  snapshot.current.channel = "v2";
+  mount({ version: "2.0.0-beta.3" });
+  await waitFor(() => expect(toast.info).toHaveBeenCalled());
+});
+
+it("rejects an obsolete stable snapshot on beta builds", () => {
+  mount({ version: "2.0.0-beta.3" });
+  expect(toast.info).not.toHaveBeenCalled();
 });

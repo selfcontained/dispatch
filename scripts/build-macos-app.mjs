@@ -180,7 +180,7 @@ try {
     "-replace",
     "CFBundleShortVersionString",
     "-string",
-    version,
+    version.replace(/-beta\.[1-9]\d*$/, ""),
     path.join(contents, "Info.plist"),
   ]);
   run("plutil", [

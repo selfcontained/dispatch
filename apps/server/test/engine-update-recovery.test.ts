@@ -1,12 +1,13 @@
+import { startPublicRunner } from "./helpers/public-runner.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   EngineUpdateOperations,
-  observedUpdateRunner,
+  engineUpdatePort,
   type EngineOperationStore,
-} from "../src/agents/engine-updates.js";
+} from "./helpers/engine-update-coordinator.js";
 
 describe("fake installer recovery with real owned subprocesses", () => {
   it.each(["claude", "codex"] as const)(
@@ -35,6 +36,9 @@ describe("fake installer recovery with real owned subprocesses", () => {
           return result;
         },
       };
+      const runner = await startPublicRunner({
+        env: { HOME: dir, PATH: process.env.PATH! },
+      });
       try {
         await writeFile(version, "1.0.0");
         await writeFile(
@@ -62,7 +66,7 @@ describe("fake installer recovery with real owned subprocesses", () => {
           }),
           verify: async (bin) => (await readFile(bin, "utf8")).trim(),
           runner: (observer) => (command, args, options) =>
-            observedUpdateRunner(observer)(command, args, {
+            engineUpdatePort(runner.engines).runner(observer)(command, args, {
               ...options,
               timeoutMs: mode === "hang" ? 100 : 3_000,
             }),
@@ -95,6 +99,7 @@ describe("fake installer recovery with real owned subprocesses", () => {
         await terminal("succeeded");
         expect((await readFile(version, "utf8")).trim()).toBe("3.0.0");
       } finally {
+        await runner.stop();
         await rm(dir, { recursive: true, force: true });
       }
     }

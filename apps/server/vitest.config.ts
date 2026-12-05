@@ -27,6 +27,11 @@ process.on("exit", () => {
 export default defineConfig({
   test: {
     globals: true,
+    setupFiles: [
+      "./test/setup-isolated-state.ts",
+      "./test/setup-runner-identity.ts",
+      "./test/setup-runner-embedding.ts",
+    ],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     env: {
