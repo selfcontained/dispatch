@@ -38,3 +38,19 @@ it("starts independently of application timer mocks and ignores ambient engine C
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it("can start a prepared runner with an intentionally Git-free PATH", async () => {
+  const home = await mkdtemp("/tmp/public-runner-no-git-");
+  let fixture: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
+  try {
+    fixture = await startPublicRunner({ env: { HOME: home, PATH: "" } });
+    await expect(
+      fixture.lifecycle.connection()!.call("git.context", {
+        target: { path: home as never },
+      })
+    ).rejects.toMatchObject({ code: "failed" });
+  } finally {
+    await fixture?.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});

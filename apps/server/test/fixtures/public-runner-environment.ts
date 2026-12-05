@@ -5,16 +5,20 @@ import { delimiter, join } from "node:path";
 const ambientPath = process.env.PATH;
 const ambient = new Set((ambientPath ?? "").split(delimiter));
 
-// Resolve runtimes before a test restricts the controller's service PATH.
-const runtimes = ["node", "bun"].map(
-  (name) =>
-    [
-      name,
+// Resolve required tools before a test restricts the controller's service PATH.
+const runtimes = ["node", "bun", "git"].flatMap((name) => {
+  try {
+    const executable =
       name === "node" && !process.versions.bun
         ? process.execPath
-        : execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim(),
-    ] as const
-);
+        : execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim();
+    return [[name, executable] as const];
+  } catch (error) {
+    // The prepared child may deliberately have no Git on its PATH.
+    if (name === "git") return [];
+    throw error;
+  }
+});
 
 /** Public CLI fixtures get system tools and selected runtimes, never host engines. */
 export async function preparePublicRunnerEnvironment(
@@ -24,7 +28,15 @@ export async function preparePublicRunnerEnvironment(
   if (!home) throw new Error("Public runner fixture requires an isolated HOME");
   const bin = join(home, ".fixture-bin");
   await mkdir(bin, { recursive: true });
+  const systemTools =
+    env.PATH === undefined ||
+    env.PATH === ambientPath ||
+    env.PATH.split(delimiter).some(
+      (dir) => dir === "/usr/bin" || dir === "/bin"
+    );
   for (const [name, executable] of runtimes) {
+    // Tests that deliberately remove Git must keep their restricted PATH.
+    if (name === "git" && !systemTools) continue;
     await symlink(executable, join(bin, name)).catch((error) => {
       if (error.code !== "EEXIST") throw error;
     });

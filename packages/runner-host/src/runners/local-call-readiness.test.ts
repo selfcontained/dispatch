@@ -255,7 +255,6 @@ it("keeps frozen probation health available without declaring application readin
     expect(f.onReady).not.toHaveBeenCalled();
     const call = f.checkout();
     void call.catch(() => {});
-    void call.catch(() => {});
     const thaw = f.local.thaw();
     await child.started.promise;
     await vi.advanceTimersByTimeAsync(25);
