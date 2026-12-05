@@ -748,6 +748,10 @@ async function heldTurnHost(
       event: e,
     }) as HostMessage;
   const server = net.createServer((socket) => {
+    // A client may close with unread fixture events during runtime cleanup.
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET") throw error;
+    });
     live = socket;
     const decode = ndjsonDecoder<ClientMessage>();
     socket.on("data", (chunk) => {

@@ -1065,7 +1065,8 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
   ) => {
     const child = spawn("bun", ["-e", entry, ...args], { signal });
     child.stdin.end(JSON.stringify(input));
-    return child.stdout;
+    // Preserve output if the worker exits before the peer grants stream credit.
+    return child.stdout.pipe(new PassThrough());
   };
   try {
     await mkdir(moved);

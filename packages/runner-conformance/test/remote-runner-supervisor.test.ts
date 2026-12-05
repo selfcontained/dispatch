@@ -384,7 +384,7 @@ describe("runner session supervision", () => {
   it("removes the retired browser helper from existing private state", async () => {
     const bin = path.join(state, "bin");
     const retired = path.join(bin, "dispatch-stream");
-    await mkdir(bin, { recursive: true });
+    await mkdir(bin, { recursive: true, mode: 0o700 });
     await writeFile(retired, "retired helper", { mode: 0o755 });
     await start();
     await expect(stat(retired)).rejects.toMatchObject({ code: "ENOENT" });

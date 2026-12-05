@@ -107,6 +107,8 @@ async function repository(root: string) {
   const checkout = path.join(root, "repository");
   await mkdir(checkout);
   await git(checkout, "init", "-b", "main");
+  await git(checkout, "config", "user.name", "Runner");
+  await git(checkout, "config", "user.email", "runner@example.test");
   await writeFile(path.join(checkout, ".gitignore"), ".env\n");
   await git(checkout, "add", ".gitignore");
   const commit = (message: string) =>

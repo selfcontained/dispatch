@@ -50,6 +50,7 @@ type Event = {
 };
 
 const started = new Set<number>();
+const apps = new Set<ChildProcess>();
 const temps: string[] = [];
 /** Runtime files a killed runner could not remove (its socket and holder record). */
 const runtimeFiles = new Set<string>();
@@ -99,6 +100,7 @@ function startApp(
     stdio: ["ignore", "pipe", "pipe"],
   });
   started.add(child.pid!);
+  apps.add(child);
   const events: Event[] = [];
   const waiters: {
     match: (e: Event) => boolean;
@@ -168,6 +170,14 @@ const ready = (e: Event) => e.event === "ready";
 const waiting = (e: Event) => e.event === "waiting";
 
 afterEach(async () => {
+  // Runner exit can precede the supervising app's own exit after SIGTERM.
+  // Wait only for apps the test explicitly stopped; still reject survivors.
+  await Promise.all(
+    [...apps]
+      .filter((child) => child.killed)
+      .map((child) => gone(child.pid!, 3_000).catch(() => {}))
+  );
+  apps.clear();
   const survivors = [...started].filter(alive);
   for (const pid of survivors) {
     try {

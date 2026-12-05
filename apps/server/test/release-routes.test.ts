@@ -4,21 +4,23 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import {
   afterAll,
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
   it,
   vi,
 } from "vitest";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 
 import { useInjectApp } from "./helpers/inject-app.js";
 
-const { runCommandMock, ensureCachedTarballMock } = vi.hoisted(() => ({
-  runCommandMock: vi.fn(),
-  ensureCachedTarballMock: vi.fn(),
-}));
+const { runCommandMock, ensureCachedTarballMock, buildVersion } = vi.hoisted(
+  () => ({
+    buildVersion: { value: null as string | null },
+    runCommandMock: vi.fn(),
+    ensureCachedTarballMock: vi.fn(),
+  })
+);
 
 vi.mock("../src/shared/lib/run-command.js", () => ({
   runCommand: runCommandMock,
@@ -39,8 +41,19 @@ vi.mock("../src/server/release-runtime.js", async (importOriginal) => {
     ...actual,
     createReleaseRuntime: (
       deps: Parameters<typeof actual.createReleaseRuntime>[0]
-    ) =>
-      actual.createReleaseRuntime({ ...deps, applyProtectedUpdate: vi.fn() }),
+    ) => {
+      const runtime = actual.createReleaseRuntime({
+        ...deps,
+        applyProtectedUpdate: vi.fn(),
+      });
+      return {
+        ...runtime,
+        getAppVersionInfo: async () => {
+          const info = await runtime.getAppVersionInfo();
+          return { ...info, version: buildVersion.value ?? info.version };
+        },
+      };
+    },
   };
 });
 
@@ -59,12 +72,6 @@ const rootPackageVersion = (
 ).version;
 const packagedCurrentTag = `v${rootPackageVersion}`;
 
-beforeAll(async () => {
-  await mkdir(path.join(os.homedir(), ".dispatch", "server"), {
-    recursive: true,
-  });
-});
-
 const ctx = useInjectApp({
   env: { DISPATCH_RELEASE_STORE_PATH: releaseStorePath },
 });
@@ -74,6 +81,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  buildVersion.value = null;
   runCommandMock.mockReset();
   ensureCachedTarballMock.mockRejectedValue(
     new Error("artifact download disabled in route test")
@@ -350,6 +358,7 @@ describe("release metadata route handling", () => {
   });
 
   it("stores the preview channel and rejects unknown channels", async () => {
+    buildVersion.value = "1.0.0";
     const set = await ctx.app.inject({
       method: "POST",
       url: "/api/v1/release/channel",
@@ -372,7 +381,7 @@ describe("release metadata route handling", () => {
     });
     expect(bad.statusCode).toBe(400);
 
-    // This checkout is a plain build, where v2 would only behave as preview.
+    // This fixture models a plain build, regardless of the checkout version.
     const v2 = await ctx.app.inject({
       method: "POST",
       url: "/api/v1/release/channel",
@@ -392,6 +401,7 @@ describe("release metadata route handling", () => {
   it.each(["stable", "preview", "v2"])(
     "rejects beta targets on a plain build regardless of the saved channel (%s)",
     async (channel) => {
+      buildVersion.value = "1.0.0";
       const headers = { cookie: sessionCookie };
       const saved = await ctx.app.inject({
         method: "POST",
