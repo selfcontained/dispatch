@@ -69,6 +69,12 @@ If you were started in a git worktree (check: does your working directory contai
 - Prefer shadcn/ui components over hand-rolled UI when an equivalent shadcn option exists.
 - Only hand-roll when there is no suitable shadcn primitive or composition path.
 
+## User-Facing Copy
+
+- Do not explain a UI with long text. If a screen, dialog, alert, card, footer, toast or empty state needs a paragraph to be understood, change the design: structure, labelled values, status badges, icons, and placement at the moment of action.
+- Keep copy minimal: a few words per line, no parentheticals, no repeated warnings across surfaces. Never fix unclear UI by appending a sentence.
+- Supporting detail goes behind a disclosure or in docs, not on the surface.
+
 ## UI Design Defaults
 
 Scale to the change; judge the result against the user's task, not personal taste or fixed counts of paragraphs, buttons or widgets.
