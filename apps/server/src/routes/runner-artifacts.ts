@@ -109,8 +109,18 @@ export function registerRunnerArtifacts(
       } catch (err) {
         if (err instanceof RunnerPayloadUnavailable)
           return reply.code(404).send({ error: err.message });
-        if (err instanceof RunnerDownloadsUnverifiable)
-          return reply.code(503).send({ error: err.message, code: err.code });
+        if (err instanceof RunnerDownloadsUnverifiable) {
+          if (err.problem.reason === "verification_failed")
+            request.log.error(
+              { err: err.cause ?? err },
+              "Could not fetch or verify runner artifacts"
+            );
+          return reply.code(503).send({
+            error: err.message,
+            code: err.code,
+            reason: err.problem.reason,
+          });
+        }
         request.log.error({ err }, "Could not prepare runner artifacts");
         return reply.code(503).send({
           error:
@@ -156,8 +166,18 @@ export function registerRunnerArtifacts(
     } catch (err) {
       if (err instanceof RunnerPayloadUnavailable)
         return reply.code(404).send({ error: err.message });
-      if (err instanceof RunnerDownloadsUnverifiable)
-        return reply.code(503).send({ error: err.message, code: err.code });
+      if (err instanceof RunnerDownloadsUnverifiable) {
+        if (err.problem.reason === "verification_failed")
+          request.log.error(
+            { err: err.cause ?? err },
+            "Could not fetch or verify the runner update"
+          );
+        return reply.code(503).send({
+          error: err.message,
+          code: err.code,
+          reason: err.problem.reason,
+        });
+      }
       request.log.error({ err }, "Could not prepare runner update");
       return reply.code(503).send({
         error:

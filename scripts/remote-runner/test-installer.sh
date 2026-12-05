@@ -395,10 +395,10 @@ unset fixture_root
 # user's own gh, so it is found through their login profile.
 deps="$root/deps"
 mkdir -p "$deps/rootbin" "$deps/installer home/tools/bin"
-for tool in curl tar ps find grep tail env; do
+for tool in curl tar ps find grep tail env sed sort; do
   ln -s "$(command -v "$tool")" "$deps/rootbin/$tool"
 done
-printf '#!/bin/sh\n[ "$1 $2 $3" = "attestation verify --help" ] && echo "--bundle --hostname --signer-workflow"\n' > "$deps/rootbin/gh"
+printf '#!/bin/sh\n[ "$1" = --version ] && echo "gh version 2.60.0 (2024-10-24)"\n' > "$deps/rootbin/gh"
 cp "$deps/rootbin/gh" "$deps/installer home/tools/bin/gh"
 ln -s "$(command -v git)" "$deps/installer home/tools/bin/git"
 chmod 0755 "$deps/rootbin/gh" "$deps/installer home/tools/bin/gh"
@@ -426,9 +426,9 @@ printf '#!/bin/sh\nexit 1\n' > "$deps/installer home/tools/bin/gh"
 SUDO_USER=installer expect_status 1 deps "" > /dev/null 2> "$deps/err"
 grep -Fq "cannot verify release attestations" "$deps/err"
 # gh 2.51-2.56 has `attestation verify` but not --hostname.
-printf '#!/bin/sh\necho "--bundle --signer-workflow"\n' > "$deps/installer home/tools/bin/gh"
+printf '#!/bin/sh\necho "gh version 2.56.0 (2024-09-09)"\n' > "$deps/installer home/tools/bin/gh"
 SUDO_USER=installer expect_status 1 deps "" > /dev/null 2> "$deps/err"
-grep -Fq "cannot verify release attestations (needs gh 2.57 or newer)" "$deps/err"
+grep -Fq "GitHub CLI 2.56.0 at $deps/installer home/tools/bin/gh cannot verify release attestations (needs gh 2.57.0 or newer)" "$deps/err"
 [[ ! -e "$deps/package-installs" ]] || fail
 unset fixture_root
 

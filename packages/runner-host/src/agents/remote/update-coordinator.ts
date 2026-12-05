@@ -288,6 +288,8 @@ const INELIGIBLE = {
     "Dispatch has no signed build for this runner’s architecture. Use the update command on the runner.",
   downloads_unverifiable:
     "Dispatch can’t verify runner downloads. Update the GitHub CLI on the Dispatch machine.",
+  download_unverified:
+    "Dispatch couldn’t fetch and verify this runner build, so it won’t install it. Try again in a minute.",
   runner_newer:
     "The runner is newer than Dispatch. Dispatch doesn’t downgrade runners.",
   up_to_date: "The runner is already up to date.",
@@ -296,6 +298,26 @@ const INELIGIBLE = {
   needs_retry: "This build failed on this runner. Use Retry to try it again.",
 } as const;
 type IneligibleCode = keyof typeof INELIGIBLE;
+
+/**
+ * Why a signed build could not be prepared: this controller's gh, a failed
+ * verification (never blamed on gh), or no build at all.
+ */
+function downloadRefusal(
+  error: unknown,
+  artifacts: { downloadsUnverifiable?(): boolean } | undefined
+): IneligibleCode {
+  const reason = (error as { problem?: { reason?: unknown } } | null)?.problem
+    ?.reason;
+  if (reason === "verification_failed") return "download_unverified";
+  if (
+    reason === "gh_missing" ||
+    reason === "gh_too_old" ||
+    artifacts?.downloadsUnverifiable?.()
+  )
+    return "downloads_unverifiable";
+  return "no_artifact";
+}
 
 export class RunnerUpdateIneligible extends RunnerRequestError {
   constructor(
@@ -723,11 +745,7 @@ export class RunnerUpdateCoordinator {
         { err: error, runnerId, arch },
         "no signed runner update build"
       );
-      throw new RunnerUpdateIneligible(
-        artifacts()?.downloadsUnverifiable?.()
-          ? "downloads_unverifiable"
-          : "no_artifact"
-      );
+      throw new RunnerUpdateIneligible(downloadRefusal(error, artifacts()));
     }
     const target: RunnerUpdateTarget = {
       version: build.version,

@@ -174,11 +174,14 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
   );
 }
 
-export type RunnerDownloadsUnverifiable = {
-  reason: "gh_missing" | "gh_too_old";
-  ghVersion: string | null;
-  minimum: string;
-};
+/** What stops Dispatch serving runner downloads right now. */
+export type RunnerDownloadsBlockedReason =
+  | {
+      reason: "gh_missing" | "gh_too_old";
+      ghVersion: string | null;
+      minimum: string;
+    }
+  | { reason: "verification_failed" };
 
 export type RunnerInstaller = {
   /** The controller's own build; the command installs or updates to it. */
@@ -186,24 +189,39 @@ export type RunnerInstaller = {
   version: string;
   source: "release" | "dev" | null;
   command: string | null;
-  /** Set while Dispatch's own gh cannot verify runner downloads. */
-  unverifiable?: RunnerDownloadsUnverifiable;
+  /** Set while Dispatch can't serve verified runner downloads. */
+  blocked?: RunnerDownloadsBlockedReason;
 };
 
 const GITHUB_CLI_INSTALL_URL = "https://github.com/cli/cli#installation";
 
-/** Dispatch's gh can't verify what a runner would download: say so, and how to fix it. */
+/** Why Dispatch won't serve a runner download, with the one thing to do. */
 export function RunnerDownloadsBlocked({
   blocked,
+  onRetry,
+  retrying,
 }: {
-  blocked: RunnerDownloadsUnverifiable;
+  blocked: RunnerDownloadsBlockedReason;
+  onRetry: () => void;
+  retrying?: boolean;
 }) {
+  if (blocked.reason === "verification_failed")
+    return (
+      <Alert
+        tone="danger"
+        title="Runner download didn’t verify"
+        action={{ label: "Try again", onClick: onRetry, pending: retrying }}
+        data-testid="runner-downloads-blocked"
+      >
+        <p>Dispatch serves only verified downloads.</p>
+      </Alert>
+    );
   const missing = blocked.reason === "gh_missing";
   return (
     <Alert
       tone="warning"
       title="Can’t verify runner downloads"
-      data-testid="runner-downloads-unverifiable"
+      data-testid="runner-downloads-blocked"
     >
       <div className="space-y-2">
         <p>
@@ -302,7 +320,7 @@ export function RunnerOnboarding() {
             <h4 className="text-body-md font-medium">1. Install on Linux</h4>
             <p className="text-body-sm text-muted-foreground">
               Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub CLI
-              2.57+.
+              2.57.0+.
             </p>
             {installer.isError ? (
               <Button
@@ -316,8 +334,12 @@ export function RunnerOnboarding() {
               <p role="status" className="text-body-md text-muted-foreground">
                 Preparing command…
               </p>
-            ) : installer.data?.unverifiable ? (
-              <RunnerDownloadsBlocked blocked={installer.data.unverifiable} />
+            ) : installer.data?.blocked ? (
+              <RunnerDownloadsBlocked
+                blocked={installer.data.blocked}
+                onRetry={() => void installer.refetch()}
+                retrying={installer.isFetching}
+              />
             ) : installer.data?.command ? (
               <RunnerCommand value={installer.data.command} label="Install" />
             ) : (

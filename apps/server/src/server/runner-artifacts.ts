@@ -38,6 +38,7 @@ import { readRunnerDevPublicKey } from "./runner-dev-key.js";
 import {
   createRunnerDownloadVerifier,
   RunnerDownloadsUnverifiable,
+  type RunnerDownloadProblem,
   type RunnerDownloadVerifier,
 } from "./runner-download-verifier.js";
 
@@ -331,11 +332,15 @@ export function createRunnerArtifactSource(
             runCommand,
           });
         } catch (error) {
-          // A gh removed or downgraded since the last check says so here.
+          // A gh removed or downgraded since the last check says so here;
+          // with a capable gh this is a failed verification, never "update gh".
           const recheck = await verifier.check();
           if (recheck && !recheck.verifiable)
             throw new RunnerDownloadsUnverifiable(recheck);
-          throw error;
+          throw new RunnerDownloadsUnverifiable(
+            { reason: "verification_failed" },
+            { cause: error }
+          );
         }
       });
     }
@@ -356,9 +361,12 @@ export function createRunnerArtifactSource(
     return { source, files };
   }
 
-  /** Refuse before downloading what this machine could not verify. */
+  /**
+   * Refuse before downloading what this machine could not verify. A stored
+   * "missing" or "too old" is rechecked first, so a fixed gh counts at once.
+   */
   async function requireVerifiable() {
-    const state = await verifier.ensure();
+    const state = await verifier.forAttempt();
     if (state && !state.verifiable)
       throw new RunnerDownloadsUnverifiable(state);
   }
@@ -367,6 +375,35 @@ export function createRunnerArtifactSource(
   function unverifiable() {
     const state = source === "release" ? verifier.current() : undefined;
     return state && !state.verifiable ? state : undefined;
+  }
+
+  /** In release mode, every other preparation failure is a failed verification. */
+  function asDownloadFailure(error: unknown) {
+    if (
+      source !== "release" ||
+      error instanceof RunnerPayloadUnavailable ||
+      error instanceof RunnerDownloadsUnverifiable
+    )
+      return error;
+    return new RunnerDownloadsUnverifiable(
+      { reason: "verification_failed" },
+      { cause: error }
+    );
+  }
+
+  /**
+   * What stops the install command now: this machine's gh, from the stored
+   * check, or a bootstrap that recently failed verification.
+   */
+  function blocked(): RunnerDownloadProblem | undefined {
+    const gh = unverifiable();
+    if (gh) return gh;
+    const failure = states.get(undefined)?.failure;
+    if (
+      stillFailed(failure) &&
+      failure!.error instanceof RunnerDownloadsUnverifiable
+    )
+      return failure!.error.problem;
   }
 
   // Only the bootstrap gates the install command: /install cannot know the
@@ -395,10 +432,16 @@ export function createRunnerArtifactSource(
         });
       }
       return artifacts;
-    } catch (error) {
+    } catch (caught) {
+      const error = asDownloadFailure(caught);
       if (state.loaded === pending) {
-        // The verifier's own refresh notices a fixed gh; don't hold it 60 s.
-        if (!(error instanceof RunnerDownloadsUnverifiable))
+        // A missing or old gh is rechecked on the next attempt instead.
+        if (
+          !(
+            error instanceof RunnerDownloadsUnverifiable &&
+            error.problem.reason !== "verification_failed"
+          )
+        )
           state.failure = {
             error,
             retryAt: now() + PREPARATION_RETRY_MS,
@@ -637,6 +680,7 @@ export function createRunnerArtifactSource(
       stillFailed(updateStates.get(arch)?.failure, arch),
     /** Set while this machine's `gh` cannot verify release downloads. */
     unverifiable,
+    blocked,
     downloadsUnverifiable: () => unverifiable() !== undefined,
     /** The standing check, for a release build that serves runners. */
     downloadCheck: () =>

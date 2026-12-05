@@ -98,7 +98,7 @@ Production installs run the released, compiled Bun binary from `dist/bun/`; the 
 
 ### GitHub CLI on Linux
 
-Remote runners need **GitHub CLI 2.57 or newer** on the Dispatch machine and on each runner: it verifies the signed runner downloads. No sign-in is needed for that. Ubuntu's own `apt install gh` is too old (2.45 on 24.04). Install it from GitHub's apt repository instead ([other distributions](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)):
+Remote runners need **GitHub CLI 2.57.0 or newer** on the Dispatch machine and on each runner: it verifies the signed runner downloads. No sign-in is needed for that. Ubuntu's own `apt install gh` is too old (2.45 on 24.04). Install it from GitHub's apt repository instead ([other distributions](https://github.com/cli/cli/blob/trunk/docs/install_linux.md)):
 
 ```sh
 (type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) \
@@ -112,7 +112,7 @@ Remote runners need **GitHub CLI 2.57 or newer** on the Dispatch machine and on 
   && sudo apt install gh -y
 ```
 
-Check it with `gh --version`. Dispatch notices a newer gh within a minute; Settings → Runners shows when it can't verify runner downloads.
+Check it with `gh --version`. The Linux service finds `gh` in `/usr/local/bin` or `/usr/bin`, not `~/.local/bin`. Dispatch notices a newer gh within a minute, or at the next runner install; Settings → Runners shows when it can't verify runner downloads.
 
 ### Agent CLIs
 

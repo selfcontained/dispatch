@@ -1,15 +1,13 @@
 import { runCommand as defaultRunCommand } from "../shared/lib/run-command.js";
+import {
+  GH_VERSION_CHECK_SH,
+  MIN_GH_ATTESTATION_VERSION,
+} from "./gh-version-check.js";
 import type { RunCommand } from "./release-helpers.js";
 
-/**
- * The oldest GitHub CLI whose `gh attestation verify` takes every flag the
- * controller and the runner installer pass: `--signer-workflow` arrived in
- * 2.51.0 and `--hostname` in 2.57.0. Verifying a public repository's bundle
- * needs no sign-in.
- */
-export const MIN_GH_ATTESTATION_VERSION = "2.57.0";
-const REQUIRED_FLAGS = ["--bundle", "--signer-workflow", "--hostname"];
+export { MIN_GH_ATTESTATION_VERSION };
 
+/** This machine's gh, as release verification needs it. */
 export type RunnerDownloadCheck =
   | { verifiable: true; ghVersion: string | null; checkedAt: string }
   | {
@@ -24,35 +22,46 @@ export type UnverifiableRunnerDownloads = Extract<
   { verifiable: false }
 >;
 
-export function describeUnverifiable(check: UnverifiableRunnerDownloads) {
-  return check.reason === "gh_missing"
-    ? `The Dispatch machine has no GitHub CLI to verify runner downloads. Install GitHub CLI ${check.minimum} or newer.`
-    : `GitHub CLI${check.ghVersion ? ` ${check.ghVersion}` : ""} on the Dispatch machine is too old to verify runner downloads. Update it to ${check.minimum} or newer.`;
-}
+/**
+ * Why a release download is not served. A capable gh whose verification
+ * still failed is its own case: a network failure and a real signature or
+ * digest mismatch look alike from here, and neither is the machine's gh.
+ */
+export type RunnerDownloadProblem =
+  | Pick<UnverifiableRunnerDownloads, "reason" | "ghVersion" | "minimum">
+  | { reason: "verification_failed" };
 
-/** Why the controller cannot serve verified runner downloads right now. */
-export class RunnerDownloadsUnverifiable extends Error {
-  readonly code = "runner_downloads_unverifiable";
-  constructor(readonly check: UnverifiableRunnerDownloads) {
-    super(describeUnverifiable(check));
+export function describeRunnerDownloadProblem(problem: RunnerDownloadProblem) {
+  switch (problem.reason) {
+    case "gh_missing":
+      return `The Dispatch machine has no GitHub CLI to verify runner downloads. Install GitHub CLI ${problem.minimum} or newer.`;
+    case "gh_too_old":
+      return `GitHub CLI${problem.ghVersion ? ` ${problem.ghVersion}` : ""} on the Dispatch machine is too old to verify runner downloads. Update it to ${problem.minimum} or newer.`;
+    case "verification_failed":
+      return "Dispatch could not fetch and verify this runner download, so it will not serve it. Try again in a minute; if it keeps failing, check the controller logs.";
   }
 }
 
-function missingExecutable(error: unknown) {
-  const { code, message } = (error ?? {}) as {
-    code?: unknown;
-    message?: unknown;
-  };
-  return (
-    code === "ENOENT" ||
-    (typeof message === "string" && /not found in \$PATH|ENOENT/.test(message))
-  );
+/** The one typed failure for a runner download Dispatch will not serve. */
+export class RunnerDownloadsUnverifiable extends Error {
+  readonly code = "runner_downloads_unverifiable";
+  readonly problem: RunnerDownloadProblem;
+  constructor(problem: RunnerDownloadProblem, options?: { cause?: unknown }) {
+    super(describeRunnerDownloadProblem(problem), options);
+    this.problem =
+      problem.reason === "verification_failed"
+        ? { reason: problem.reason }
+        : {
+            reason: problem.reason,
+            ghVersion: problem.ghVersion,
+            minimum: problem.minimum,
+          };
+  }
 }
 
 /**
- * One cheap look at this machine's `gh`: its version, and whether its
- * `attestation verify` takes the flags release verification uses. Null when
- * the look itself failed (a timeout, say), which proves nothing either way.
+ * One cheap look at this machine's gh through the shared version rule. Null
+ * when the look itself failed (a timeout, say), which proves nothing.
  */
 export async function probeGhAttestation(
   run: RunCommand = defaultRunCommand,
@@ -60,33 +69,29 @@ export async function probeGhAttestation(
 ): Promise<RunnerDownloadCheck | null> {
   const checkedAt = new Date(now()).toISOString();
   const minimum = MIN_GH_ATTESTATION_VERSION;
-  let help: string;
+  let result: { exitCode: number; stdout: string };
   try {
-    // An old gh answers an unknown subcommand with exit 1.
-    const result = await run("gh", ["attestation", "verify", "--help"], {
-      timeoutMs: 15_000,
-      allowedExitCodes: [0, 1],
-    });
-    help = `${result.stdout}\n${result.stderr}`;
-  } catch (error) {
-    if (missingExecutable(error))
-      return {
-        verifiable: false,
-        reason: "gh_missing",
-        ghVersion: null,
-        minimum,
-        checkedAt,
-      };
+    result = await run(
+      "/bin/sh",
+      [
+        "-c",
+        `${GH_VERSION_CHECK_SH}\ncommand -v gh > /dev/null || exit 127\ndispatch_gh_version_ok gh`,
+      ],
+      { timeoutMs: 15_000, allowedExitCodes: [0, 1, 127] }
+    );
+  } catch {
     return null;
   }
-  const ghVersion = await run("gh", ["--version"], { timeoutMs: 15_000 })
-    .then(
-      ({ stdout }) => stdout.match(/gh version (\d+\.\d+\.\d+\S*)/)?.[1] ?? null
-    )
-    .catch(() => null);
-  const flags = new Set(help.match(/--[a-z-]+/g) ?? []);
-  if (REQUIRED_FLAGS.every((flag) => flags.has(flag)))
-    return { verifiable: true, ghVersion, checkedAt };
+  const ghVersion = result.stdout.trim() || null;
+  if (result.exitCode === 127)
+    return {
+      verifiable: false,
+      reason: "gh_missing",
+      ghVersion: null,
+      minimum,
+      checkedAt,
+    };
+  if (result.exitCode === 0) return { verifiable: true, ghVersion, checkedAt };
   return {
     verifiable: false,
     reason: "gh_too_old",
@@ -101,9 +106,10 @@ export const RECHECK_UNVERIFIABLE_MS = 60_000;
 export const RECHECK_VERIFIABLE_MS = 10 * 60_000;
 
 /**
- * The controller's standing answer to "can I verify runner downloads?":
+ * The controller's standing answer to "can my gh verify runner downloads?":
  * checked at startup and refreshed on a timer, so screens read it instead of
- * probing when they open.
+ * probing when they open. A download attempt rechecks a failing answer, so a
+ * fixed gh is noticed at once.
  */
 export function createRunnerDownloadVerifier(
   options: {
@@ -154,9 +160,12 @@ export function createRunnerDownloadVerifier(
   return {
     /** The last conclusive check, if any. */
     current: () => current,
-    /** The last check, probing first if none has concluded yet. */
-    async ensure() {
-      return current ?? (await check());
+    /**
+     * For a download attempt: the stored answer when it was good, otherwise
+     * a fresh one, so neither an unchecked nor a fixed gh is held back.
+     */
+    async forAttempt() {
+      return current?.verifiable ? current : await check();
     },
     /** Probe now, e.g. after a verification failed. */
     check,

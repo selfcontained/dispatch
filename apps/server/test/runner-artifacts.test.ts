@@ -126,36 +126,22 @@ async function seedRelease() {
   return companions;
 }
 
-/** What a current gh answers to the controller's capability probe. */
-function ghProbe(args: string[]) {
-  if (args.join(" ") === "--version")
-    return {
-      stdout: "gh version 2.60.0 (2024-10-24)",
-      stderr: "",
-      exitCode: 0,
-    };
-  if (args.join(" ") === "attestation verify --help")
-    return {
-      stdout: "--bundle --hostname --repo --signer-workflow",
-      stderr: "",
-      exitCode: 0,
-    };
-}
+/** The controller's gh version check, answered as a current gh would. */
+const ghCheck = { answer: { stdout: "2.60.0", stderr: "", exitCode: 0 } };
+const isGhCheck = (cmd: string, args: string[]) =>
+  cmd === "/bin/sh" && args.join(" ").includes("dispatch_gh_version_ok gh");
 
-/** gh calls that verify an attestation, not the capability probe. */
+/** gh calls that verify an attestation. */
 const verifications = (spy: { mock: { calls: unknown[][] } }) =>
-  spy.mock.calls.filter(
-    ([cmd, args]) => cmd === "gh" && !ghProbe(args as string[])
-  );
+  spy.mock.calls.filter(([cmd]) => cmd === "gh");
 
 function mockAttestations(verificationError?: string) {
   const original = commands.runCommand;
   return vi
     .spyOn(commands, "runCommand")
     .mockImplementation((cmd, args, options) => {
+      if (isGhCheck(cmd, args)) return Promise.resolve(ghCheck.answer);
       if (cmd !== "gh") return original(cmd, args, options);
-      const probe = ghProbe(args);
-      if (probe) return Promise.resolve(probe);
       if (verificationError)
         return Promise.reject(new Error(verificationError));
       return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
@@ -386,6 +372,67 @@ describe("runner artifact routes", () => {
     );
   });
 
+  it("refuses while gh is too old and serves as soon as it is fixed", async () => {
+    await buildFixture();
+    await seedRelease();
+    const gh = mockAttestations();
+    ghCheck.answer = { stdout: "2.45.0", stderr: "", exitCode: 1 };
+    try {
+      const source = start(true, () => 0);
+      const old = await app.inject(descriptor);
+      expect(old.statusCode).toBe(503);
+      expect(old.json()).toMatchObject({
+        code: "runner_downloads_unverifiable",
+        reason: "gh_too_old",
+      });
+      expect(old.json().error).toContain("GitHub CLI 2.45.0");
+      expect(verifications(gh)).toEqual([]);
+      expect(source.blocked()).toMatchObject({
+        reason: "gh_too_old",
+        ghVersion: "2.45.0",
+        minimum: "2.57.0",
+      });
+      // Fixed: the very next attempt rechecks, with no 60 s hold.
+      ghCheck.answer = { stdout: "2.60.0", stderr: "", exitCode: 0 };
+      expect((await app.inject(descriptor)).statusCode).toBe(200);
+      expect(source.blocked()).toBeUndefined();
+    } finally {
+      ghCheck.answer = { stdout: "2.60.0", stderr: "", exitCode: 0 };
+    }
+  });
+
+  it("reports a missing gh as its own state", async () => {
+    await buildFixture();
+    await seedRelease();
+    mockAttestations();
+    ghCheck.answer = { stdout: "", stderr: "", exitCode: 127 };
+    try {
+      start(true);
+      const response = await app.inject(descriptor);
+      expect(response.json()).toMatchObject({ reason: "gh_missing" });
+    } finally {
+      ghCheck.answer = { stdout: "2.60.0", stderr: "", exitCode: 0 };
+    }
+  });
+
+  it("blocks the install command while the bootstrap's failed verification is held", async () => {
+    await buildFixture();
+    await seedRelease();
+    const gh = mockAttestations();
+    const verify = gh.getMockImplementation()!;
+    gh.mockImplementation((cmd, args, options) =>
+      cmd === "gh" && args[2]?.endsWith(bootstrapName)
+        ? Promise.reject(new Error("signature verification failed"))
+        : verify(cmd, args, options)
+    );
+    let clock = 0;
+    const source = start(true, () => clock);
+    expect((await app.inject(`${url}/${bootstrapRoute}`)).statusCode).toBe(503);
+    expect(source.blocked()).toEqual({ reason: "verification_failed" });
+    clock = 60_000;
+    expect(source.blocked()).toBeUndefined();
+  });
+
   it("serves no artifact when provenance verification fails", async () => {
     await buildFixture();
     await seedRelease();
@@ -400,7 +447,13 @@ describe("runner artifact routes", () => {
     for (const target of [descriptor, `${url}/${archiveName}`]) {
       const response = await app.inject(target);
       expect(response.statusCode).toBe(503);
-      expect(response.json().error).toContain("verified");
+      // A capable gh that rejects the download is a failed verification,
+      // never presented as a problem with this machine's gh.
+      expect(response.json()).toMatchObject({
+        code: "runner_downloads_unverifiable",
+        reason: "verification_failed",
+      });
+      expect(response.json().error).not.toContain("GitHub CLI");
     }
     const archive = cache.cachedTarballPath(tag);
     const companions = path.join(path.dirname(archive), `runner-${tag}`);

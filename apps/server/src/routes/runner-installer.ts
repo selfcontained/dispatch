@@ -12,7 +12,11 @@ import {
   type RunnerArtifactSource,
 } from "../server/runner-artifacts.js";
 import { hostHint } from "./runners.js";
-import { describeUnverifiable } from "../server/runner-download-verifier.js";
+import { describeRunnerDownloadProblem } from "../server/runner-download-verifier.js";
+import {
+  GH_VERSION_CHECK_SH,
+  MIN_GH_ATTESTATION_VERSION,
+} from "../server/gh-version-check.js";
 
 const BOOTSTRAP = "install-dispatch-runner.sh";
 const DEV_FLAG = "--allow-unverified-dev-build";
@@ -189,14 +193,20 @@ export function runnerInstallScript(input: RunnerInstallScript) {
           `    chmod 0644 "$dir/${BOOTSTRAP}" "$dir/${BOOTSTRAP}.sigstore.json"`,
           "    run_gh() {",
           '      setpriv --reuid="$uid" --regid="$gid" --init-groups env -i HOME="$home" USER="$account" LOGNAME="$account" PATH=/usr/local/bin:/usr/bin:/bin \\',
-          '        "$shell" -lc \'[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$HOME/.local/bin"; command -v gh > /dev/null || { echo "error: Install GitHub CLI 2.57 or newer to verify this Dispatch release." >&2; exit 1; }; exec gh "$@"\' dispatch-account-command "$@"',
+          '        "$shell" -lc \'[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$HOME/.local/bin"; command -v gh > /dev/null || { echo "error: Install GitHub CLI ' +
+            MIN_GH_ATTESTATION_VERSION +
+            ' or newer to verify this Dispatch release." >&2; exit 1; }; exec gh "$@"\' dispatch-account-command "$@"',
           "    }",
           "  else",
-          `    command -v gh > /dev/null || ${fail("error: Install GitHub CLI 2.57 or newer to verify this Dispatch release.")}`,
+          `    command -v gh > /dev/null || ${fail(`error: Install GitHub CLI ${MIN_GH_ATTESTATION_VERSION} or newer to verify this Dispatch release.`)}`,
           '    run_gh() { gh "$@"; }',
           "  fi",
-          // --signer-workflow arrived in gh 2.51, --hostname in 2.57.
-          `  run_gh attestation verify --help 2> /dev/null | grep -q -- --hostname || ${fail("error: GitHub CLI on this machine is too old to verify this Dispatch release. Update it to 2.57 or newer.")}`,
+          // The shared version rule, the same one the controller runs.
+          GH_VERSION_CHECK_SH,
+          "  if ! found=$(dispatch_gh_version_ok run_gh); then",
+          `    if [ -n "$found" ]; then echo "error: GitHub CLI $found on this machine is too old to verify this Dispatch release. Update it to ${MIN_GH_ATTESTATION_VERSION} or newer." >&2; else echo ${quote(`error: Install GitHub CLI ${MIN_GH_ATTESTATION_VERSION} or newer to verify this Dispatch release.`)} >&2; fi`,
+          "    exit 1",
+          "  fi",
           `  run_gh attestation verify "$dir/${BOOTSTRAP}" --hostname github.com --bundle "$dir/${BOOTSTRAP}.sigstore.json" --repo selfcontained/dispatch --signer-workflow selfcontained/dispatch/.github/workflows/release.yml < /dev/null`,
         ]),
     `  bash "$dir/${BOOTSTRAP}" install --tag v${version} --source "$base"${cacert}${
@@ -231,7 +241,7 @@ export function registerRunnerInstaller(
     runners: InstallerRunners;
     artifacts: Pick<
       RunnerArtifactSource,
-      "enabled" | "kind" | "get" | "preparationFailed" | "unverifiable"
+      "enabled" | "kind" | "get" | "preparationFailed" | "blocked"
     >;
     build: { revision: string | null; version: string };
   }
@@ -242,17 +252,10 @@ export function registerRunnerInstaller(
     const { revision, version } = build;
     const unavailable = { revision, version, source: null, command: null };
     if (!revision || !artifacts.enabled) return unavailable;
-    // The controller's standing check of its `gh`, never a probe of its own.
-    const blocked = artifacts.unverifiable();
-    if (blocked)
-      return {
-        ...unavailable,
-        unverifiable: {
-          reason: blocked.reason,
-          ghVersion: blocked.ghVersion,
-          minimum: blocked.minimum,
-        },
-      };
+    // The stored check of this machine's gh, or a recent failed
+    // verification; never a probe of its own.
+    const blocked = artifacts.blocked();
+    if (blocked) return { ...unavailable, blocked };
     if (artifacts.preparationFailed()) return unavailable;
     // The runner listener by default: its pinned key authenticates the
     // script. Without one, the web origin serves the same script.
@@ -292,8 +295,9 @@ export function registerRunnerInstaller(
         return unavailableScript(
           "This Dispatch build does not serve a runner installer."
         );
-      const blocked = artifacts.unverifiable();
-      if (blocked) return unavailableScript(describeUnverifiable(blocked));
+      const blocked = artifacts.blocked();
+      if (blocked)
+        return unavailableScript(describeRunnerDownloadProblem(blocked));
       const relayed = request.headers[RUNNER_LISTENER_ORIGIN_HEADER];
       let origin: string;
       let listener: { caPem: string; pin: string } | undefined;

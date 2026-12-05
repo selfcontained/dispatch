@@ -739,6 +739,21 @@ describe("requests", () => {
     );
   });
 
+  it("says when a runner build failed verification, without blaming gh", async () => {
+    await online();
+    world.artifacts.getUpdate.mockRejectedValueOnce(
+      Object.assign(new Error("verification failed"), {
+        problem: { reason: "verification_failed" },
+      })
+    );
+    const refusal = update();
+    await expect(refusal).rejects.toEqual(ineligible("download_unverified"));
+    await expect(refusal).rejects.toSatisfy(
+      (error: Error) => !error.message.includes("GitHub CLI")
+    );
+    expect(world.runner.frames).toEqual([]);
+  });
+
   it("refuses when Dispatch does not know its own revision", async () => {
     await online({ build: { version: target.version, revision: null } });
     await expect(update()).rejects.toEqual(ineligible("no_artifact"));

@@ -139,19 +139,21 @@ run_release_gh() {
   fi
 }
 
-# Whether this gh's `attestation verify` takes the flags used below:
-# --signer-workflow arrived in gh 2.51, --hostname in 2.57.
-release_gh_verifies() {
-  local help
-  help=$(run_release_gh attestation verify --help 2> /dev/null) || return 1
-  [[ "$help" == *--signer-workflow* && "$help" == *--hostname* ]]
+# >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
+dispatch_gh_min_version=2.57.0
+dispatch_gh_version_ok() {
+  dispatch_gh_found=$("$@" --version 2> /dev/null | sed -n '1s/^gh version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p') || dispatch_gh_found=
+  printf '%s\n' "$dispatch_gh_found"
+  [ -n "$dispatch_gh_found" ] || return 1
+  printf '%s\n%s\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
 }
+# <<< dispatch gh version check
 
 # Report each dependency the installer itself uses. Nothing is installed or
 # upgraded here: a present tool is used as it is, a missing one is named.
 check_dependencies() {
   local command found missing=()
-  for command in curl tar ps find; do
+  for command in curl tar ps find sed sort; do
     if found=$(command -v "$command"); then
       printf 'Found %s: %s\n' "$command" "$found"
     else
@@ -177,8 +179,9 @@ check_dependencies() {
     missing+=(gh)
   fi
   [[ ${#missing[@]} -eq 0 ]] || error "Install ${missing[*]}. The installer does not install or upgrade packages"
-  [[ "${allow_dev:-0}" == 1 ]] || release_gh_verifies ||
-    error "GitHub CLI at $gh_bin cannot verify release attestations (needs gh 2.57 or newer). Update that gh; the installer will not install another one"
+  local gh_found
+  [[ "${allow_dev:-0}" == 1 ]] || gh_found=$(dispatch_gh_version_ok run_release_gh) ||
+    error "GitHub CLI${gh_found:+ $gh_found} at $gh_bin cannot verify release attestations (needs gh $dispatch_gh_min_version or newer). Update that gh; the installer will not install another one"
 }
 
 # Report the workload account's own git and gh, which the runner uses.

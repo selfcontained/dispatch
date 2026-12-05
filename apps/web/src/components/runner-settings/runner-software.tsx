@@ -46,7 +46,8 @@ function useBuildStatus(runner: Runner) {
   const installer = useRunnerInstaller(true);
   const health = runner.health;
   const target = installer.data;
-  if (!health || !target) return { target, updateAvailable: false };
+  const refetch = installer.refetch;
+  if (!health || !target) return { target, updateAvailable: false, refetch };
   const reported = health.version.replace(/^v/, "");
   const sameBuild =
     target.version === reported &&
@@ -62,7 +63,7 @@ function useBuildStatus(runner: Runner) {
       (target.version === reported &&
         Boolean(target.revision && health.revision) &&
         !sameBuild));
-  return { target, sameBuild, updateAvailable };
+  return { target, sameBuild, updateAvailable, refetch };
 }
 
 export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
@@ -227,8 +228,11 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           </div>
         </Alert>
       )}
-      {!attempt && build.updateAvailable && build.target?.unverifiable && (
-        <RunnerDownloadsBlocked blocked={build.target.unverifiable} />
+      {!attempt && build.updateAvailable && build.target?.blocked && (
+        <RunnerDownloadsBlocked
+          blocked={build.target.blocked}
+          onRetry={() => void build.refetch()}
+        />
       )}
       <RowList data-testid="runner-update">
         <Row

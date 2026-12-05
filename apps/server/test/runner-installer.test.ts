@@ -14,7 +14,7 @@ import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { caPem, pin } from "./fixtures/runner-installer-ca.js";
 import { RunnerRequestError } from "@dispatch/runner-host";
-import type { UnverifiableRunnerDownloads } from "../src/server/runner-download-verifier.js";
+import type { RunnerDownloadProblem } from "../src/server/runner-download-verifier.js";
 import {
   registerRunnerInstaller,
   runnerInstallCommand,
@@ -76,10 +76,10 @@ esac
 case " $* " in *" -w "*) ;; *) [ -z "\${STUB_BODY:-}" ] || { printf '%s\\n' "$STUB_BODY"; exit 0; } ;; esac
 if [ -n "\${STUB_HTTP:-}" ]; then printf %s "$STUB_HTTP"; exit 22; fi
 cp "$SERVED/$name" "$arg"`,
-    // The capability check is answered, not logged; an old gh lacks --hostname.
+    // The version check is answered, not logged.
     gh: `#!/bin/sh
-if [ "$*" = "attestation verify --help" ]; then
-  [ -e "$SERVED/old-gh" ] && echo "--bundle --signer-workflow" || echo "--bundle --hostname --signer-workflow"
+if [ "$*" = "--version" ]; then
+  [ -e "$SERVED/old-gh" ] && echo "gh version 2.52.0 (2024-06-17)" || echo "gh version 2.60.0 (2024-10-24)"
   exit 0
 fi
 printf 'gh %s\\n' "$*" >> "$LOG"
@@ -90,7 +90,7 @@ printf 'gh %s\\n' "$*" >> "$LOG"
     setpriv: `#!/bin/sh
 [ "$1 $2 $3" = '--reuid=1000 --regid=1001 --init-groups' ] || exit 1
 [ "$4 $5" = 'env -i' ] && [ "\${11}" = -lc ] || exit 1
-[ "\${16}" = --help ] && { shift 13; exec "$(dirname "$0")/gh" "$@"; }
+[ "\${14}" = --version ] && { shift 13; exec "$(dirname "$0")/gh" "$@"; }
 printf 'login gh as %s\\n' "\${7#USER=}" >> "$LOG"
 shift 13
 [ -n "$(find "$(dirname "$3")" -maxdepth 0 -perm 0711 -print)" ] || exit 1
@@ -223,7 +223,7 @@ describe.each(["sh", "bash", "dash"])(
         );
         expect(code).toBe(1);
         expect(stderr).toBe(
-          "error: GitHub CLI on this machine is too old to verify this Dispatch release. Update it to 2.57 or newer.\n"
+          "error: GitHub CLI 2.52.0 on this machine is too old to verify this Dispatch release. Update it to 2.57.0 or newer.\n"
         );
         expect(log.some((line) => /^(gh|installer) /.test(line))).toBe(false);
       }
@@ -589,7 +589,7 @@ describe("runner installer routes", () => {
       listener?: { caPem: string; pin: string };
       revision?: string | null;
       preparationFailed?: boolean;
-      unverifiable?: UnverifiableRunnerDownloads;
+      blocked?: RunnerDownloadProblem;
     },
     request: { url: string; headers?: Record<string, string> }
   ) {
@@ -608,7 +608,7 @@ describe("runner installer routes", () => {
         enabled: options.enabled ?? true,
         kind: options.kind ?? "release",
         preparationFailed: () => options.preparationFailed ?? false,
-        unverifiable: () => options.unverifiable,
+        blocked: () => options.blocked,
         get,
       } as never,
       build: {
@@ -675,17 +675,15 @@ describe("runner installer routes", () => {
     expect(artifactEndpoint).not.toHaveBeenCalled();
   });
 
-  const tooOld: UnverifiableRunnerDownloads = {
-    verifiable: false,
+  const tooOld: RunnerDownloadProblem = {
     reason: "gh_too_old",
     ghVersion: "2.45.0",
     minimum: "2.57.0",
-    checkedAt: "2026-12-04T00:00:00.000Z",
   };
 
   it("names the controller's gh problem instead of offering a command", async () => {
     const { response, get, artifactEndpoint } = await serve(
-      { unverifiable: tooOld },
+      { blocked: tooOld },
       installer
     );
     expect(response.json()).toEqual({
@@ -693,7 +691,7 @@ describe("runner installer routes", () => {
       version,
       source: null,
       command: null,
-      unverifiable: {
+      blocked: {
         reason: "gh_too_old",
         ghVersion: "2.45.0",
         minimum: "2.57.0",
@@ -705,7 +703,7 @@ describe("runner installer routes", () => {
 
   it("serves a script that prints the controller's gh problem", async () => {
     for (const request of [script, relayed]) {
-      const { response } = await serve({ unverifiable: tooOld }, request);
+      const { response } = await serve({ blocked: tooOld }, request);
       const result = await pipe(response.body);
       expect(result.code).toBe(1);
       expect(result.stderr).toBe(
@@ -714,13 +712,29 @@ describe("runner installer routes", () => {
     }
     const missing = await serve(
       {
-        unverifiable: { ...tooOld, reason: "gh_missing", ghVersion: null },
+        blocked: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
       },
       script
     );
     expect((await pipe(missing.response.body)).stderr).toContain(
       "has no GitHub CLI to verify runner downloads"
     );
+    // A failed verification is reported as such, not as a gh problem.
+    const failed = await serve(
+      { blocked: { reason: "verification_failed" } },
+      installer
+    );
+    expect(failed.response.json()).toMatchObject({
+      command: null,
+      blocked: { reason: "verification_failed" },
+    });
+    const failedScript = await serve(
+      { blocked: { reason: "verification_failed" } },
+      script
+    );
+    const result = await pipe(failedScript.response.body);
+    expect(result.stderr).toContain("could not fetch and verify");
+    expect(result.stderr).not.toContain("GitHub CLI");
   });
 
   it("serves the listener script with its CA, and the web script without", async () => {

@@ -1,10 +1,24 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnerInstallScript } from "../src/routes/runner-installer.js";
+import {
+  embeddedGhVersionCheck,
+  GH_VERSION_CHECK_SH,
+} from "../src/server/gh-version-check.js";
 import {
   createRunnerDownloadVerifier,
-  describeUnverifiable,
+  describeRunnerDownloadProblem,
   MIN_GH_ATTESTATION_VERSION,
   probeGhAttestation,
   RECHECK_UNVERIFIABLE_MS,
@@ -12,20 +26,16 @@ import {
   type RunnerDownloadCheck,
 } from "../src/server/runner-download-verifier.js";
 
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 let temp: string;
 let bin: string;
 
-/** A stand-in `gh` that reports `version` and prints `help` for verify. */
-async function fakeGh(version: string, help: string | null) {
-  const body = [
-    "#!/bin/sh",
-    `[ "$1" = --version ] && { echo "gh version ${version} (2024-01-01)"; exit 0; }`,
-    help === null
-      ? `[ "$1" = attestation ] && { echo 'unknown command "attestation" for "gh"' >&2; exit 1; }`
-      : `[ "$*" = "attestation verify --help" ] && { printf '%s\\n' '${help}'; exit 0; }`,
-    "exit 3",
-  ].join("\n");
-  await writeFile(path.join(bin, "gh"), body);
+/** A stand-in `gh` that reports `version` (or nothing) for `--version`. */
+async function fakeGh(version: string | null, exitCode = 0) {
+  await writeFile(
+    path.join(bin, "gh"),
+    `#!/bin/sh\n[ "$1" = --version ] && ${version ? `echo "gh version ${version} (2024-01-01)"` : "true"}\nexit ${exitCode}\n`
+  );
   await chmod(path.join(bin, "gh"), 0o755);
 }
 
@@ -33,7 +43,15 @@ beforeEach(async () => {
   temp = await mkdtemp(path.join(os.tmpdir(), "runner-download-verifier-"));
   bin = path.join(temp, "bin");
   await mkdir(bin);
-  // Only the curated directory: the host's own gh never answers.
+  // Only the curated directory, plus the tools the shared check uses: the
+  // host's own gh never answers.
+  for (const tool of ["sed", "sort"])
+    await symlink(
+      execFileSync("/bin/sh", ["-c", `command -v ${tool}`])
+        .toString()
+        .trim(),
+      path.join(bin, tool)
+    );
   vi.stubEnv("PATH", bin);
 });
 
@@ -57,46 +75,68 @@ describe("probeGhAttestation", () => {
     });
   });
 
-  it("reports a gh without attestation support as too old", async () => {
-    await fakeGh("2.45.0", null);
-    await expect(probeGhAttestation(undefined, at)).resolves.toEqual({
-      verifiable: false,
-      reason: "gh_too_old",
-      ghVersion: "2.45.0",
-      minimum: MIN_GH_ATTESTATION_VERSION,
-      checkedAt,
-    });
-  });
+  it.each(["2.45.0", "2.52.0", "2.56.9"])(
+    "reports gh %s as too old, with the version found",
+    async (version) => {
+      await fakeGh(version);
+      await expect(probeGhAttestation(undefined, at)).resolves.toEqual({
+        verifiable: false,
+        reason: "gh_too_old",
+        ghVersion: version,
+        minimum: MIN_GH_ATTESTATION_VERSION,
+        checkedAt,
+      });
+    }
+  );
 
-  it("reports a gh whose verify lacks --hostname as too old", async () => {
-    await fakeGh("2.52.0", "--bundle --repo --signer-workflow --owner");
+  it.each(["2.57.0", "2.60.1", "3.0.0", "10.0.0"])(
+    "accepts gh %s",
+    async (version) => {
+      await fakeGh(version);
+      await expect(probeGhAttestation(undefined, at)).resolves.toEqual({
+        verifiable: true,
+        ghVersion: version,
+        checkedAt,
+      });
+    }
+  );
+
+  it("treats a gh that reports no version as too old", async () => {
+    await fakeGh(null, 1);
     await expect(probeGhAttestation(undefined, at)).resolves.toMatchObject({
       verifiable: false,
       reason: "gh_too_old",
-      ghVersion: "2.52.0",
+      ghVersion: null,
     });
   });
 
-  it("accepts a gh whose verify takes every flag the controller passes", async () => {
-    await fakeGh(
-      "2.57.0",
-      "--bundle --hostname --repo --signer-workflow --custom-trusted-root"
-    );
-    await expect(probeGhAttestation(undefined, at)).resolves.toEqual({
-      verifiable: true,
-      ghVersion: "2.57.0",
-      checkedAt,
-    });
-  });
-
-  it("concludes nothing from a probe that fails some other way", async () => {
-    await writeFile(path.join(bin, "gh"), "#!/bin/sh\nexit 3\n");
-    await chmod(path.join(bin, "gh"), 0o755);
-    await expect(probeGhAttestation(undefined, at)).resolves.toBeNull();
+  it("concludes nothing when the check itself cannot run", async () => {
+    const run = vi.fn().mockRejectedValue(new Error("timed out"));
+    await expect(probeGhAttestation(run, at)).resolves.toBeNull();
   });
 });
 
-describe("describeUnverifiable", () => {
+describe("one gh version rule", () => {
+  it.each(["bin/install-dispatch-runner.sh", "bin/install-dispatch.sh"])(
+    "%s carries the controller's check byte for byte",
+    async (script) => {
+      const text = await readFile(path.join(REPO_ROOT, script), "utf8");
+      expect(embeddedGhVersionCheck(text)).toBe(GH_VERSION_CHECK_SH);
+    }
+  );
+
+  it("is in the generated install script", () => {
+    const script = runnerInstallScript({
+      origin: "https://192.0.2.1:7443",
+      revision: "abcdef1",
+      version: "2.0.0",
+      command: "curl -fsSk https://192.0.2.1:7443/install | sudo bash",
+    });
+    expect(embeddedGhVersionCheck(script)).toBe(GH_VERSION_CHECK_SH);
+  });
+});
+
+describe("describeRunnerDownloadProblem", () => {
   it("names the problem and the version to install", () => {
     const base = {
       verifiable: false as const,
@@ -104,7 +144,7 @@ describe("describeUnverifiable", () => {
       checkedAt,
     };
     expect(
-      describeUnverifiable({
+      describeRunnerDownloadProblem({
         ...base,
         reason: "gh_too_old",
         ghVersion: "2.45.0",
@@ -113,13 +153,27 @@ describe("describeUnverifiable", () => {
       "GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads. Update it to 2.57.0 or newer."
     );
     expect(
-      describeUnverifiable({ ...base, reason: "gh_too_old", ghVersion: null })
+      describeRunnerDownloadProblem({
+        ...base,
+        reason: "gh_too_old",
+        ghVersion: null,
+      })
     ).toMatch(/^GitHub CLI on the Dispatch machine is too old/);
     expect(
-      describeUnverifiable({ ...base, reason: "gh_missing", ghVersion: null })
+      describeRunnerDownloadProblem({
+        ...base,
+        reason: "gh_missing",
+        ghVersion: null,
+      })
     ).toBe(
       "The Dispatch machine has no GitHub CLI to verify runner downloads. Install GitHub CLI 2.57.0 or newer."
     );
+    // A failed verification never blames this machine's gh.
+    const failed = describeRunnerDownloadProblem({
+      reason: "verification_failed",
+    });
+    expect(failed).toContain("could not fetch and verify");
+    expect(failed).not.toMatch(/GitHub CLI|gh /);
   });
 });
 
@@ -182,16 +236,22 @@ describe("createRunnerDownloadVerifier", () => {
     expect(verifier.current()).toEqual(ready);
   });
 
-  it("probes once on demand and shares a probe in flight", async () => {
-    const probe = vi.fn(async () => tooOld);
+  it("rechecks a failing answer for each attempt, and shares a probe in flight", async () => {
+    const answers = [tooOld, tooOld, ready];
+    const probe = vi.fn(async () => answers.shift() ?? ready);
     const verifier = createRunnerDownloadVerifier({ probe });
     const [first, second] = await Promise.all([
-      verifier.ensure(),
-      verifier.ensure(),
+      verifier.forAttempt(),
+      verifier.forAttempt(),
     ]);
     expect(first).toEqual(tooOld);
     expect(second).toEqual(tooOld);
-    await verifier.ensure();
     expect(probe).toHaveBeenCalledTimes(1);
+    // Still failing: the next attempt looks again.
+    expect(await verifier.forAttempt()).toEqual(tooOld);
+    // Fixed: noticed at the next attempt, then held without probing.
+    expect(await verifier.forAttempt()).toEqual(ready);
+    expect(await verifier.forAttempt()).toEqual(ready);
+    expect(probe).toHaveBeenCalledTimes(3);
   });
 });

@@ -444,7 +444,7 @@ it("says Dispatch can't verify the newer build instead of offering its command",
   installer.current = {
     ...NEWER,
     command: null,
-    unverifiable: {
+    blocked: {
       reason: "gh_too_old",
       ghVersion: "2.45.0",
       minimum: "2.57.0",
@@ -465,7 +465,7 @@ it("shows no download problem while the runner is current", () => {
   installer.current = {
     ...SAME,
     command: null,
-    unverifiable: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
+    blocked: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
   };
   render(
     <QueryClientProvider client={new QueryClient()}>
