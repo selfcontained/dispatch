@@ -34,7 +34,8 @@ import { isIP } from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { connect } from "node:tls";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { checkoutWorkerStderr } from "../checkout-command-executor.js";
 import { terminalEnvironment } from "../../terminal/pty.js";
 import { promisify } from "node:util";
@@ -150,6 +151,20 @@ function validExecutionId(value: number) {
   return Number.isInteger(value) && value > 0 && value < 0xffffffff;
 }
 
+/**
+ * Worker output is read only once the peer grants stream credit, often after
+ * a fast worker has exited. Node and Bun's child_process discard a pipe that
+ * nobody reads at exit, and Bun's native stream iterator throws when first
+ * pulled after the pipe closes. Attach a reader at spawn; backpressure still
+ * holds the rest in the pipe.
+ */
+function heldOutput(source: Readable): Readable {
+  const held = new PassThrough();
+  source.once("error", (error) => held.destroy(error));
+  held.once("close", () => source.destroy());
+  return source.pipe(held);
+}
+
 function startCheckoutWorker(
   [command, ...args]: [string, ...string[]],
   env: NodeJS.ProcessEnv,
@@ -167,8 +182,12 @@ function startCheckoutWorker(
     });
     return {
       pid: child.pid,
-      stdout: Readable.from(child.stdout ?? [], { objectMode: false }),
-      stderr: Readable.from(child.stderr ?? [], { objectMode: false }),
+      stdout: Readable.fromWeb(child.stdout as WebReadableStream, {
+        objectMode: false,
+      }),
+      stderr: Readable.fromWeb(child.stderr as WebReadableStream, {
+        objectMode: false,
+      }),
       exited: child.exited.then((code) => String(child.signalCode ?? code)),
     };
   }
@@ -183,7 +202,12 @@ function startCheckoutWorker(
   });
   child.stdin.on("error", () => {});
   child.stdin.end(input);
-  return { pid: child.pid, stdout: child.stdout, stderr: child.stderr, exited };
+  return {
+    pid: child.pid,
+    stdout: heldOutput(child.stdout),
+    stderr: heldOutput(child.stderr),
+    exited,
+  };
 }
 
 function stopCheckoutWorker(child: ReturnType<typeof startCheckoutWorker>) {
