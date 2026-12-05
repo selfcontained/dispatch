@@ -4,5 +4,5 @@ export function proveFileTransfer(
   session: unknown,
   Client: unknown,
   Transport: unknown,
-  nativeTempRoot?: string,
+  nativeTempRoot?: string
 ): Promise<void>;
