@@ -618,6 +618,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/pr-metadata.yml",
         "scripts/ci-event-policy.test.mjs",
+        "scripts/ci-change-scope*.mjs",
         "packages/runner/src/workload/agents/remote/update-admission.ts",
         "packages/runner/src/workload/agents/remote/update-agent.ts",
         "packages/runner/src/workload/agents/remote/update-artifact-path.ts",
