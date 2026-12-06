@@ -176,3 +176,99 @@ describe("mac app control routes", () => {
       .toEqual({ connected: false, state: null });
   });
 });
+
+it("relays retry only for supported, idle recovery and accepts authenticated reports", async () => {
+  const control = await connect();
+  await control.next();
+  for (const state of [
+    { ...STATE, phase: "recovery" },
+    { ...STATE, phase: "recovery", recoveryRetry: false },
+    { ...STATE, recoveryRetry: true },
+    { ...STATE, phase: "recovery", recoveryRetry: true, recoveryBusy: true },
+  ]) {
+    await postState(state);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/mac-app/update",
+          payload: { action: "retry" },
+        })
+      ).statusCode
+    ).toBe(409);
+  }
+  const state = {
+    ...STATE,
+    phase: "recovery",
+    recoveryRetry: true,
+    recoveryBusy: false,
+  };
+  expect((await postState(state, "wrong")).statusCode).toBe(401);
+  expect((await postState(state)).statusCode).toBe(200);
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/mac-app/update",
+        payload: { action: "retry" },
+      })
+    ).statusCode
+  ).toBe(202);
+  expect(await control.next()).toMatchObject({
+    type: "command",
+    action: "retry",
+  });
+});
+
+it("does not inherit a replaced app's retry capability", async () => {
+  const first = await connect();
+  await first.next();
+  await postState({ ...STATE, phase: "recovery", recoveryRetry: true });
+  const second = await connect();
+  await second.next();
+  expect(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/mac-app/update",
+        payload: { action: "retry" },
+      })
+    ).statusCode
+  ).toBe(409);
+});
+
+it("allows explicit check/install for a stopped failure without a latch, and retry only for genuine recovery", async () => {
+  const control = await connect();
+  await control.next();
+  await postState({
+    ...STATE,
+    phase: "error",
+    error: "Backup failed: unreadable file.",
+    recoveryRetry: true,
+  });
+  const command = (action: string) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/mac-app/update",
+      payload: { action },
+    });
+  expect(
+    (await app.inject({ method: "POST", url: "/api/v1/mac-app/update/retry" }))
+      .statusCode
+  ).toBe(409);
+  for (const action of ["check", "install"]) {
+    expect((await command(action)).statusCode).toBe(202);
+    expect(await control.next()).toMatchObject({ action });
+  }
+  await postState({
+    ...STATE,
+    phase: "recovery",
+    error: "Backup failed: unreadable file.",
+    recoveryRetry: true,
+  });
+  expect(
+    (await app.inject({ method: "POST", url: "/api/v1/mac-app/update/retry" }))
+      .statusCode
+  ).toBe(202);
+  expect(await control.next()).toMatchObject({ action: "retry" });
+});

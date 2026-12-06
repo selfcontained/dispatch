@@ -10,12 +10,19 @@ final class AppControlChannel {
     var state: () -> AppUpdateState? = { nil }
     /// The server's URL while it is healthy; nil while stopped or starting.
     var serverURL: () -> URL? = { nil }
+    typealias ReadBytes = (URLSession, URLRequest, URLSessionTaskDelegate?) async throws -> (URLSession.AsyncBytes, URLResponse)
+    private let readBytes: ReadBytes
     private let root: URL
     private var task: Task<Void, Never>?
     private var connection: (url: URL, token: String, session: URLSession)?
     private lazy var reporter = LatestOnlySender { [weak self] in await self?.sendState() }
 
-    init(root: URL = AppPaths.root) { self.root = root }
+    init(root: URL = AppPaths.root,
+         readBytes: @escaping ReadBytes = { session, request, delegate in
+             try await session.bytes(for: request, delegate: delegate)
+         }) {
+        self.root = root; self.readBytes = readBytes
+    }
 
     func start() {
         guard task == nil else { return }
@@ -42,16 +49,17 @@ final class AppControlChannel {
         _ = try? await connection.session.data(for: request)
     }
 
-    private func connectOnce() async {
+    func connectOnce() async {
         guard let url = serverURL(), let token = AppControlToken.read(root: root) else { return }
         var request = URLRequest(url: url.appendingPathComponent("api/v1/mac-app/control"))
         // The server sends a keepalive every 20 seconds.
         request.timeoutInterval = 60
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let session = Self.session(for: url, root: root)
+        let trust = url.scheme == "https" ? LocalServerTrust(root: root) : nil
+        let session = URLSession(configuration: .ephemeral, delegate: trust, delegateQueue: nil)
         defer { connection = nil; session.invalidateAndCancel() }
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await readBytes(session, request, trust)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
             for try await line in bytes.lines {
                 switch AppControlEvent(line: line) {
@@ -61,9 +69,5 @@ final class AppControlChannel {
                 }
             }
         } catch {}
-    }
-
-    private static func session(for url: URL, root: URL) -> URLSession {
-        URLSession(configuration: .ephemeral, delegate: url.scheme == "https" ? LocalServerTrust(root: root) : nil, delegateQueue: nil)
     }
 }

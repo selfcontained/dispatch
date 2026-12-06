@@ -13,7 +13,8 @@ import { readRecoveryKey } from "../update-recovery/control.js";
 import type { RecoveryMaintenance } from "../update-recovery/maintenance.js";
 declare module "fastify" {
   interface FastifyContextConfig {
-    updateRecovery?: boolean;
+    /** true uses helper auth; user retains the normal API auth gate. */
+    updateRecovery?: boolean | "user";
   }
 }
 export async function registerUpdateRecoveryRoutes(

@@ -1,3 +1,4 @@
+import { UpdateMaintenanceState } from "@/components/app/update-maintenance-state";
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuthContext } from "@/contexts/auth-context";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,8 @@ export function AuthLayout(): JSX.Element {
       </div>
     );
   }
+
+  if (authState === "updating") return <UpdateMaintenanceState />;
 
   if (authState === "needs-login") {
     return <Navigate to="/login" replace />;

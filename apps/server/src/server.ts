@@ -887,7 +887,9 @@ async function registerRoutes() {
     return Boolean(
       unsigned?.valid &&
       unsigned.value &&
-      (await validateSession(pool, unsigned.value))
+      (await validateSession(pool, unsigned.value, {
+        readOnly: recoveryMaintenance.mode !== "normal",
+      }))
     );
   };
 
@@ -916,7 +918,7 @@ async function registerRoutes() {
     // The menu app's control routes check its per-launch token themselves.
     if (request.routeOptions.config.macAppBearer) return;
     // The recovery helper authenticates with its enrollment key, loopback-only.
-    if (request.routeOptions.config.updateRecovery) return;
+    if (request.routeOptions.config.updateRecovery === true) return;
     // If no password is set, all routes are open (first-run mode).
     if (!(await authRuntime.isPasswordSetCached())) return;
 
@@ -939,7 +941,9 @@ async function registerRoutes() {
       if (
         unsigned.valid &&
         unsigned.value &&
-        (await validateSession(pool, unsigned.value))
+        (await validateSession(pool, unsigned.value, {
+          readOnly: recoveryMaintenance.mode !== "normal",
+        }))
       ) {
         return;
       }
@@ -959,6 +963,7 @@ async function registerRoutes() {
     isPasswordSetCached: () => authRuntime.isPasswordSetCached(),
     invalidatePasswordSetCache: () => authRuntime.invalidatePasswordSetCache(),
     loginLinkStore,
+    maintenanceMode: () => recoveryMaintenance.mode,
   });
 
   await registerHumanTerminalRoutes(app, {

@@ -14,7 +14,7 @@ export const MAC_APP_UPDATE_PHASES = [
 ] as const;
 export type MacAppUpdatePhase = (typeof MAC_APP_UPDATE_PHASES)[number];
 
-export const MAC_APP_UPDATE_ACTIONS = ["check", "install"] as const;
+export const MAC_APP_UPDATE_ACTIONS = ["check", "install", "retry"] as const;
 export type MacAppUpdateAction = (typeof MAC_APP_UPDATE_ACTIONS)[number];
 
 export type MacAppUpdateState = {
@@ -28,6 +28,9 @@ export type MacAppUpdateState = {
   error: string | null;
   /** Install Updates Automatically, as set in the menu. */
   automatic: boolean;
+  /** Omitted by older apps; retry is only sent when explicitly supported. */
+  recoveryRetry?: boolean;
+  recoveryBusy?: boolean;
 };
 
 /** `connected` is false when no menu app holds a control connection. */

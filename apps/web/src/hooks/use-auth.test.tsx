@@ -14,6 +14,7 @@ afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function renderAuth() {
@@ -125,4 +126,55 @@ it("keeps the signed-in state when the logout request rejects", async () => {
   });
   expect(result.current.authState).toBe("authenticated");
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("keeps signed-out maintenance clients out of login and accepts existing sessions", async () => {
+  let authenticated = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        passwordSet: true,
+        authenticated,
+        exposed: false,
+        updating: true,
+      })
+    )
+  );
+  const { result } = renderAuth();
+  await waitFor(() => expect(result.current.authState).toBe("updating"));
+  authenticated = true;
+  act(() => result.current.retryAuth());
+  await waitFor(() => expect(result.current.authState).toBe("authenticated"));
+});
+
+it("leaves the updating screen when maintenance ends", async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  let updating = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        passwordSet: true,
+        authenticated: false,
+        exposed: false,
+        updating,
+      })
+    )
+  );
+  const { result } = renderAuth();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.authState).toBe("updating");
+  updating = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  // Flush the query notification in its own React update.
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  expect(result.current.authState).toBe("needs-login");
 });

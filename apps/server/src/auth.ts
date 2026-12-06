@@ -92,7 +92,8 @@ export async function createSession(pool: Pool): Promise<string> {
 
 export async function validateSession(
   pool: Pool,
-  token: string
+  token: string,
+  options: { readOnly?: boolean } = {}
 ): Promise<boolean> {
   const hashed = hashToken(token);
   // Single query checks both hashed and legacy plaintext tokens to avoid timing side-channel
@@ -104,7 +105,7 @@ export async function validateSession(
 
   // Upgrade legacy plaintext token to hashed in-place
   const matched = result.rows[0].token as string;
-  if (matched !== hashed) {
+  if (matched !== hashed && !options.readOnly) {
     await pool.query("UPDATE sessions SET token = $1 WHERE token = $2", [
       hashed,
       matched,

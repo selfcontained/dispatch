@@ -42,6 +42,7 @@ type AuthRouteDeps = {
   isPasswordSetCached: () => Promise<boolean>;
   invalidatePasswordSetCache: () => void;
   loginLinkStore: LoginLinkStore;
+  maintenanceMode?: () => "normal" | "fenced" | "probation";
 };
 
 export async function registerAuthRoutes(
@@ -60,6 +61,7 @@ export async function registerAuthRoutes(
   }
 
   app.get("/api/v1/auth/status", async (request) => {
+    const updating = (deps.maintenanceMode?.() ?? "normal") !== "normal";
     const hasPassword = await deps.isPasswordSetCached();
     let authenticated = false;
     if (hasPassword) {
@@ -67,7 +69,9 @@ export async function registerAuthRoutes(
       if (signed) {
         const unsigned = request.unsignCookie(signed);
         if (unsigned.valid && unsigned.value) {
-          authenticated = await validateSession(deps.pool, unsigned.value);
+          authenticated = await validateSession(deps.pool, unsigned.value, {
+            readOnly: updating,
+          });
         }
       }
     } else {
@@ -79,7 +83,12 @@ export async function registerAuthRoutes(
       request.headers.forwarded !== undefined;
     const exposed =
       !hasPassword && remote && process.env.DISPATCH_DEV_STACK !== "1";
-    return { passwordSet: hasPassword, authenticated, exposed };
+    return {
+      passwordSet: hasPassword,
+      authenticated,
+      exposed,
+      ...(updating ? { updating: true } : {}),
+    };
   });
 
   app.post(

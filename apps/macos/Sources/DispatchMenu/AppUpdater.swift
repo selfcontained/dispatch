@@ -41,6 +41,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var targetIdentity = ""
     private(set) var busy = false
     private(set) var needsRecovery = false
+    private var retryingRecovery = false
+    var canRetryRecovery: Bool { AppRecoveryRetry.allowed(needsRecovery: needsRecovery, busy: busy, maintainingArtifacts: maintainingArtifacts, retrying: retryingRecovery) }
     // Progress of a check or install the web app asked for, plus what any check found.
     private var checking = false
     private var installing = false
@@ -77,7 +79,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     var onChange: (() -> Void)?
     var onError: ((String) -> Void)?
     var wasRunning: () -> Bool = { ServiceRuntime.read()?.isActive == true && ServiceRuntime.read()?.phase != "stopping" }
-    var controlsLocked: Bool { busy || handoff.active || maintainingArtifacts }
+    var controlsLocked: Bool { busy || handoff.active || maintainingArtifacts || retryingRecovery }
     var canCheck: Bool { !controlsLocked && !needsRecovery && updater?.canCheckForUpdates == true }
     var automatic: Bool { updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates }
     var requiresTerminationHandoff: Bool { (handoff.active && !handoff.prepared) || ownedStagedJournal() != nil }
@@ -341,13 +343,20 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             : installing ? .downloading
             : checking ? .checking
             : remoteError != nil ? .error : .idle
-        return AppUpdateState(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0",
+        var state = AppUpdateState(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0",
                               phase: phase, availableVersion: availableVersion, checkedAt: checkedAt,
                               error: phase == .error || phase == .recovery ? remoteError : nil, automatic: automatic)
+        state.recoveryBusy = busy || maintainingArtifacts || retryingRecovery
+        return state
     }
     /// Runs a check or install without showing Sparkle's windows, since the person
     /// asking may not be at this Mac.
     func perform(remote action: String) {
+        if action == "retry" {
+            guard canRetryRecovery else { return }
+            Task { await retry() }
+            return
+        }
         guard started, !controlsLocked, !needsRecovery, !checking, !installing else { return }
         guard !updater.sessionInProgress else {
             remoteError = "An update window is open on the Mac. Close it, then try again."
@@ -375,8 +384,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         onChange?()
     }
     func retry() async {
-        guard !busy, !maintainingArtifacts else { return }
-        beginExplicitRetry(); attemptPolicy.userInstall()
+        guard canRetryRecovery else { return }
+        retryingRecovery = true
+        beginExplicitRetry(); attemptPolicy.userInstall(); onChange?()
+        defer { retryingRecovery = false; onChange?() }
         do {
             if handoff.active {
                 if await prepareTermination() { handoff.resume() }

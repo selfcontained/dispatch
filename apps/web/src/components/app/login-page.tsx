@@ -1,3 +1,4 @@
+import { UpdateMaintenanceState } from "@/components/app/update-maintenance-state";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
@@ -128,6 +129,8 @@ export function LoginPage({ onAuthenticated }: LoginPageProps): JSX.Element {
 export function LoginRoute(): JSX.Element {
   const { authState, handleAuthenticated } = useAuthContext();
   const navigate = useNavigate();
+
+  if (authState === "updating") return <UpdateMaintenanceState />;
 
   if (authState === "authenticated") {
     return <Navigate to="/" replace />;

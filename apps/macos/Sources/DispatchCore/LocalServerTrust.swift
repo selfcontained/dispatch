@@ -1,9 +1,9 @@
 import Foundation
 import Security
 
-/// Trust only this installation's CA for its own health check, without modifying
+/// Trust only this installation's CA for its own server requests, without modifying
 /// device trust or accepting invalid certificates/hostnames.
-public final class LocalServerTrust: NSObject, URLSessionDelegate {
+public final class LocalServerTrust: NSObject, URLSessionTaskDelegate {
     /// Update recovery and its probe must use the same scoped trust as the menu.
     public static func isHealthy(configuration: Configuration, root: URL) async -> Bool {
         let url = configuration.serverURL.appendingPathComponent("api/v1/health")
@@ -23,6 +23,12 @@ public final class LocalServerTrust: NSObject, URLSessionDelegate {
         certificate = (try? Data(contentsOf: root.appendingPathComponent("tls/ca/cert.cer"))).flatMap {
             SecCertificateCreateWithData(nil, $0 as CFData)
         }
+    }
+    /// Async byte streams can route trust challenges to their per-task delegate.
+    /// Use the exact same installation-scoped evaluator for either callback.
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                           completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        urlSession(session, didReceive: challenge, completionHandler: completionHandler)
     }
     public func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
