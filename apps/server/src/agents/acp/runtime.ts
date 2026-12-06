@@ -1736,6 +1736,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     },
 
     async launch(input) {
+      // A new launch has acted on any prior replacement observation.
+      replacedHosts.delete(input.agentId);
       const {
         placement,
         cwd,

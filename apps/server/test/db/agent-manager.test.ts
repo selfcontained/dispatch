@@ -5404,7 +5404,9 @@ describe("AgentManager", () => {
 
       const reconciled = await manager.getAgent(agent.id);
       expect(reconciled!.status).toBe("stopped");
-      expect(reconciled!.lastError).toBe("adapter crashed");
+      expect(reconciled!.lastError).toBe(
+        "The agent is no longer running.\nadapter crashed"
+      );
     });
 
     it("should leave agents with a live host alone", async () => {

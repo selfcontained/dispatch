@@ -749,6 +749,8 @@ export class AgentManager {
       setReconnectProgress: (id, phase) => this.setReconnectProgress(id, phase),
       settleStream: async (id, reason) =>
         (await this.streamStore.settleInterrupted(id, reason)).length,
+      recoverReplacedHost: (id, updateStamp) =>
+        this.recoverReplacedHost(id, updateStamp),
       updateResumePending: (id: string, updateStamp: string) =>
         this.hasUpdateRecoveryClaim(id, updateStamp) ||
         this.hasRunnerDrainReceipt(id),
@@ -865,18 +867,7 @@ export class AgentManager {
     receivedRemotely = false
   ): Promise<void> {
     if (event.type === "exit" && event.stderrTail === "host_replaced") {
-      const current = await this.getAgent(agentId);
-      if (!current || current.status !== "running") return;
-      await this.streamRecorder.reconcile(agentId);
-      await this.setAgentStatus(
-        agentId,
-        "stopped",
-        UPDATE_RESUME_MESSAGE,
-        (updatedAt) => {
-          void this.resumeAgentsAfterUpdate([{ id: agentId, updatedAt }]);
-        },
-        "running"
-      );
+      await this.recoverReplacedHost(agentId, undefined, undefined, true);
       return;
     }
     if (event.type !== "permissions") {
@@ -1443,6 +1434,42 @@ export class AgentManager {
     return claimed !== undefined && claimed === updateStamp;
   }
 
+  /** One lifecycle claim for replacement recovery, during boot or later probes. */
+  private async recoverReplacedHost(
+    id: string,
+    updateStamp?: string,
+    collect?: (entry: { id: string; updatedAt: string }) => void,
+    knownReplacement = false
+  ): Promise<boolean> {
+    return this.serializeLifecycle(id, async () => {
+      if (
+        this.stoppingOrArchiving.has(id) ||
+        this.hasUpdateRecoveryClaim(id, updateStamp) ||
+        // An event has no row stamp. Leave any durable recovery owner in charge.
+        (updateStamp === undefined && this.updateRecoveryClaims.has(id)) ||
+        this.hasRunnerDrainReceipt(id)
+      )
+        return true;
+      const agent = await this.getAgent(id);
+      if (!agent || agent.status !== "running") return false;
+      if (!knownReplacement && !this.runtime.takeHostReplacement?.(id))
+        return false;
+      await this.streamRecorder.reconcile(id);
+      await this.setAgentStatus(
+        id,
+        "stopped",
+        UPDATE_RESUME_MESSAGE,
+        (updatedAt) => {
+          const entry = { id, updatedAt };
+          if (collect) collect(entry);
+          else void this.resumeAgentsAfterUpdate([entry]);
+        },
+        "running"
+      );
+      return true;
+    });
+  }
+
   /**
    * Start the idle hosts an update stopped, one at a time. Each must still
    * match the saved status and timestamp, so a user who stopped,
@@ -1659,7 +1686,6 @@ export class AgentManager {
         pending.push(row.id);
         continue;
       }
-      const hostReplaced = this.runtime.takeHostReplacement?.(row.id) ?? false;
       if (this.runtime.inspectHost) {
         try {
           const host = await this.runtime.inspectHost(row.id);
@@ -1680,20 +1706,24 @@ export class AgentManager {
         continue;
       }
       lost.push(row.id);
-      if (hostReplaced) await this.streamRecorder.reconcile(row.id);
-      else
-        await this.streamStore.settleInterrupted(
-          row.id,
-          "the agent was not running when Dispatch restarted"
-        );
+      if (
+        await this.recoverReplacedHost(row.id, row.updateStamp, (entry) =>
+          resumes.push(entry)
+        )
+      )
+        continue;
+      await this.streamStore.settleInterrupted(
+        row.id,
+        "the agent was not running when Dispatch restarted"
+      );
       await this.setAgentStatus(
         row.id,
         "stopped",
-        hostReplaced || options?.resumeAfterUpdate?.has(row.id)
+        options?.resumeAfterUpdate?.has(row.id)
           ? UPDATE_RESUME_MESSAGE
           : "The agent host was not running when Dispatch restarted.",
         (updatedAt) => {
-          if (hostReplaced || options?.resumeAfterUpdate?.has(row.id))
+          if (options?.resumeAfterUpdate?.has(row.id))
             resumes.push({ id: row.id, updatedAt });
         }
       );

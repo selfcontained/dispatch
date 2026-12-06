@@ -292,7 +292,11 @@ describe("reconcileAgentStatuses — missing-host detection", () => {
 
     expect(runtime.isAlive).toHaveBeenCalledWith("agt_died");
     expect(settleStream).toHaveBeenCalledWith("agt_died", "the agent stopped");
-    expect(setAgentStatus).toHaveBeenCalledWith("agt_died", "stopped", null);
+    expect(setAgentStatus).toHaveBeenCalledWith(
+      "agt_died",
+      "stopped",
+      "The agent is no longer running."
+    );
     expect(notifyBlocked).not.toHaveBeenCalled();
     expect(reconciled.map((a) => a.id)).toEqual(["agt_died"]);
   });
@@ -374,7 +378,7 @@ describe("reconcileAgentStatuses — missing-host detection", () => {
     expect(setAgentStatus).toHaveBeenCalledWith(
       "agt_neverstarted",
       "error",
-      null
+      "Launch failed before the agent became ready."
     );
     expect(notifyBlocked).toHaveBeenCalledWith(
       "agt_neverstarted",
@@ -415,7 +419,7 @@ describe("reconcileAgentStatuses — missing-host detection", () => {
     expect(setAgentStatus).toHaveBeenCalledWith(
       "agt_died",
       "stopped",
-      "fatal: boom"
+      "The agent is no longer running.\nfatal: boom"
     );
     expect(notifyBlocked).not.toHaveBeenCalled();
   });

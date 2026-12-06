@@ -53,6 +53,8 @@ export type ReconcilerDeps = {
   settleStream: (id: string, reason: string) => Promise<number>;
   /** A launch held for a runner update: not a launch that failed. */
   launchHeld?: (id: string) => boolean;
+  /** Recover a replaced host through the same guarded owner used at boot. */
+  recoverReplacedHost?: (id: string, updateStamp: string) => Promise<boolean>;
   updateResumePending?: (id: string, updateStamp: string) => boolean;
 };
 
@@ -193,6 +195,12 @@ async function reconcileAgentStatuses(
         ? (probe?.alive ?? false)
         : await isAlive(row.id);
     if (!alive || alive === "revoked") {
+      if (
+        row.status === "running" &&
+        alive !== "revoked" &&
+        (await deps.recoverReplacedHost?.(row.id, row.updateStamp))
+      )
+        continue;
       const revoked = alive === "revoked";
       const logTail = revoked
         ? RunnerRevoked.reason
@@ -204,7 +212,11 @@ async function reconcileAgentStatuses(
         ? "Launch failed before the agent became ready."
         : "The agent is no longer running.";
       await deps.settleStream(row.id, "the agent stopped");
-      await deps.setAgentStatus(row.id, nextStatus, logTail || null);
+      await deps.setAgentStatus(
+        row.id,
+        nextStatus,
+        revoked ? logTail : logTail ? `${baseMessage}\n${logTail}` : baseMessage
+      );
       await deps.setReconnectProgress(row.id, null);
       if (revoked) {
         await deps.notifyBlocked(row.id, RunnerRevoked.reason);
