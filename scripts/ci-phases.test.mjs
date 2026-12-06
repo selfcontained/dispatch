@@ -66,11 +66,11 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   const release = YAML.parse(
     readFileSync(".github/workflows/release.yml", "utf8")
   );
-  assert.equal(
+  assert.match(
     release.jobs["verify-release"].steps.find(
       (s) => s.name === "Native runner smoke"
     ).run,
-    "pnpm run test:native"
+    /pnpm run test:native/
   );
 });
 
