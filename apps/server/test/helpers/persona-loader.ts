@@ -1,4 +1,4 @@
-import { testCheckoutRunners } from "./public-checkout-runner.js";
+import { fileCheckoutRunners } from "./file-checkout-runner.js";
 import type { PersonaDefinition } from "../../src/personas/loader.js";
 /** Test-only wiring for native folder loader construction without an app registry. */
 import {
@@ -12,10 +12,10 @@ import {
 } from "../../src/personas/built-in.js";
 export * from "../../src/personas/loader.js";
 export function loadPersonas(root: string, warnings: string[] = []) {
-  return load(root, warnings, testCheckoutRunners());
+  return load(root, warnings, fileCheckoutRunners(root));
 }
 export function loadPersonaBySlug(root: string, slug: string) {
-  return bySlug(root, slug, testCheckoutRunners());
+  return bySlug(root, slug, fileCheckoutRunners(root));
 }
 export async function loadPersonasFromRoots(input: {
   worktreeRoot?: string | null;

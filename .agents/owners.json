@@ -966,6 +966,10 @@
         "apps/server/test/acp-host.native.test.ts"
       ],
       "personas": ["agent-runtime-owner"]
+    },
+    {
+      "paths": ["apps/server/test/helpers/file-checkout-runner.ts"],
+      "personas": ["code-review"]
     }
   ],
   "fallback": ["code-review"]
