@@ -152,8 +152,12 @@ export function managerMemoryRunner(
   });
   fake.on("workspace.resume", async (request) => {
     const id = String(request.session);
+    if (state.retired.has(id)) return null;
     const agent = await row(id);
-    if (!prepared.has(id) && agent?.preparation && !agent.worktreePath)
+    if (
+      !prepared.has(id) &&
+      (!agent || (agent.preparation && !agent.worktreePath))
+    )
       return null;
     return binding(id);
   });

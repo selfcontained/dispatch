@@ -212,19 +212,22 @@ describe("manager runner observations", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "manager-runner-"));
     const session = sessionFromWire("pending");
     const pool = {
-      query: async () => ({
-        rows: [
-          {
-            cwd: root,
-            worktreePath: null,
-            workspacePath: null,
-            launchCwd: root,
-            preparation: {
-              source: { directory: root },
-              worktree: { branch: "topic" },
-            },
-          },
-        ],
+      query: async (_sql: string, [id]: string[]) => ({
+        rows:
+          id === "pending"
+            ? [
+                {
+                  cwd: root,
+                  worktreePath: null,
+                  workspacePath: null,
+                  launchCwd: root,
+                  preparation: {
+                    source: { directory: root },
+                    worktree: { branch: "topic" },
+                  },
+                },
+              ]
+            : [],
       }),
     } as unknown as Pool;
     const prepared = new Map();
@@ -263,6 +266,16 @@ describe("manager runner observations", () => {
       applied(await f.runner.call("session.retire", { session }));
       await expect(
         f.runner.call("workspace.describe", { session })
+      ).rejects.toMatchObject({ code: "not_found" });
+      expect(
+        applied(await f.runner.call("workspace.resume", { session }))
+      ).toBeNull();
+      const absent = sessionFromWire("absent");
+      expect(
+        applied(await f.runner.call("workspace.resume", { session: absent }))
+      ).toBeNull();
+      await expect(
+        f.runner.call("workspace.describe", { session: absent })
       ).rejects.toMatchObject({ code: "not_found" });
     } finally {
       f.close();
