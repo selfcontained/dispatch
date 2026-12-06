@@ -2220,19 +2220,31 @@ describe("read-only MCP driver extension", () => {
   });
   it("does not publish data from a stopped process", async () => {
     let finish!: (value: Record<string, unknown>) => void;
+    let entered!: () => void;
+    const requested = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     const fake = createFakeAcpAgent({
       inventory: () =>
         new Promise((resolve) => {
           finish = resolve;
+          entered();
         }),
     });
     const { driver } = driverWith(fake);
     await driver.start(launch());
-    const request = driver.getMcpInventory("agt_1");
-    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-    await driver.stop("agt_1");
-    finish({ version: 1, servers: [] });
-    expect((await request).status).not.toBe("ok");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const request = driver.getMcpInventory("agt_1");
+      await requested;
+      const stopped = driver.stop("agt_1");
+      await vi.advanceTimersByTimeAsync(8_000);
+      await stopped;
+      finish({ version: 1, servers: [] });
+      expect((await request).status).not.toBe("ok");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -4,6 +4,7 @@ import { placementForRunner } from "../../runner-host/src/runners/placement.js";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import http from "node:http";
+import { PassThrough } from "node:stream";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { connect, createServer, type TLSSocket } from "node:tls";
@@ -805,16 +806,39 @@ describe("runner enrollment service", () => {
     const rogueCa = issueAuthority("rogue");
     const key = generateRunnerKey();
     const cert = issueClient(rogueCa, a.id, runnerPublicKey(key.publicKey));
-    const rogue = await dialRunner({
-      endpoint: a.endpoint,
-      ca: a.ca,
-      cert,
-      key: key.key,
-      label: "rogue",
+    let accepted!: () => void;
+    const classified = new Promise<void>((resolve) => {
+      accepted = resolve;
     });
-    runners.push(rogue);
-    await rogue.closed;
-    expect(service.available(a.id)).toBe(false);
+    const original = service["accept"].bind(service);
+    const accept = vi
+      .spyOn(
+        service as unknown as { accept(socket: TLSSocket): void },
+        "accept"
+      )
+      .mockImplementation((socket) => {
+        original(socket);
+        accepted();
+      });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const rogue = await dialRunner({
+        endpoint: a.endpoint,
+        ca: a.ca,
+        cert,
+        key: key.key,
+        label: "rogue",
+      });
+      runners.push(rogue);
+      await classified;
+      await vi.advanceTimersByTimeAsync(service["handshakeTimeout"]);
+      await rogue.closed;
+      expect(service.available(a.id)).toBe(false);
+      expect(rogue.requests).toEqual([]);
+    } finally {
+      accept.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("never routes an old placement to a re-paired runner with the same name", async () => {
@@ -1322,10 +1346,22 @@ describe("runner listener request prefixes", () => {
   );
 
   it("drops an idle incomplete prefix at the original deadline", async () => {
-    const started = performance.now();
-    expect(await exchange(["G", "E"], 150)).toBe("");
-    expect(performance.now() - started).toBeGreaterThanOrEqual(9_500);
-  }, 15_000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const socket = Object.assign(new PassThrough(), { authorized: false });
+    const deadline = service["handshakeTimeout"];
+    try {
+      service["accept"](socket as unknown as TLSSocket);
+      socket.write("G");
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(socket.destroyed).toBe(false);
+      socket.write("E");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.destroyed).toBe(true);
+    } finally {
+      socket.destroy();
+      vi.useRealTimers();
+    }
+  });
 
   it("reads a pairing frame split after its leading brace", async () => {
     const reply = await exchange(

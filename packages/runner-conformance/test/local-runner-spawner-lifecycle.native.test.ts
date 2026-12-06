@@ -413,8 +413,12 @@ describe("the local runner child is the only spawner", () => {
       script,
       `
       import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
-      const runner = startTestLocalRunner(${JSON.stringify(stateRoot)}, {backoffMs: 60000});
-      setTimeout(async () => { console.log(JSON.stringify({pids: runner.pids})); await runner.stop(); process.exit(0); }, 6000);
+      let refused;
+      const refusal = new Promise(resolve => { refused = resolve; });
+      const runner = startTestLocalRunner(${JSON.stringify(stateRoot)}, {backoffMs: 60000, onState(state) { if (state.state === "waiting") refused(state.error.message); }});
+      const reason = await refusal;
+      console.log(JSON.stringify({pids: runner.pids, reason}));
+      await runner.stop();
       `
     );
     const t0 = performance.now();
@@ -432,7 +436,10 @@ describe("the local runner child is the only spawner", () => {
     });
     await new Promise((resolve) => app.once("exit", resolve));
     mark(proof, "secondAppDone", t0);
-    expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual({ pids: [] });
+    expect(JSON.parse(out.trim().split("\n").at(-1)!)).toMatchObject({
+      pids: [],
+      reason: expect.stringContaining("in use by another app's runner"),
+    });
     void err;
     expect(runner.pids.length).toBe(1);
     expect(hostProcesses(dir)).toEqual([host]);

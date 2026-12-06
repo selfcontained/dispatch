@@ -85,7 +85,7 @@ async function fixtureHost(
   options: {
     journalId?: string;
     seq?: number;
-    markerDelayMs?: number;
+    holdReplay?: boolean;
     branchFields?: BranchFields;
   } = {}
 ) {
@@ -142,9 +142,9 @@ async function fixtureHost(
           if (era !== "main" && message.replayComplete) {
             const marker = () =>
               socket.write(encodeMessage({ type: "replay_complete" }));
-            if (options.markerDelayMs)
-              setTimeout(marker, options.markerDelayMs);
-            else marker();
+            if (options.holdReplay) {
+              /* The test releases replay explicitly. */
+            } else marker();
           }
         } else if (message.type === "prompt") {
           stats.prompts.push(message.text);
@@ -162,6 +162,9 @@ async function fixtureHost(
   });
   return {
     socketPath,
+    sendReplayComplete() {
+      client?.write(encodeMessage({ type: "replay_complete" }));
+    },
     stats,
     journal,
     append() {
@@ -196,7 +199,11 @@ function client(
   const events: number[] = [];
   /** Each applied entry with whether the client was ready when it arrived. */
   const seen: Array<[number, boolean]> = [];
-  const onReady = vi.fn();
+  let ready!: () => void;
+  const readyPromise = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const onReady = vi.fn(ready);
   const onGone = vi.fn();
   const host = new HostClient({
     validSource: isPromptSource,
@@ -219,7 +226,7 @@ function client(
     ...extra,
   });
   cleanups.push(() => host.close());
-  return { host, events, seen, onReady, onGone, cursor };
+  return { host, events, seen, onReady, onGone, cursor, ready: readyPromise };
 }
 
 async function until(condition: () => boolean, ms = 3_000) {
@@ -232,23 +239,25 @@ async function until(condition: () => boolean, ms = 3_000) {
 
 describe("host client mode, negotiated from the host", () => {
   it("a current host is ready only after replay_complete, even with the replay applied", async () => {
-    const host = await fixtureHost("current", { seq: 3, markerDelayMs: 150 });
+    const host = await fixtureHost("current", { seq: 3, holdReplay: true });
     const c = client(dial(host.socketPath));
     const connected = c.host.connect(2_000);
     await connected;
     await until(() => c.events.length === 3);
     expect(c.host.isReady()).toBe(false);
+    host.sendReplayComplete();
     await until(() => c.host.isReady());
     expect(c.onReady).toHaveBeenCalledTimes(1);
     expect(c.host.welcome?.replayCompleteSupported).toBe(true);
   });
 
   it("a current host with an empty journal still waits for the marker", async () => {
-    const host = await fixtureHost("current", { seq: 0, markerDelayMs: 100 });
+    const host = await fixtureHost("current", { seq: 0, holdReplay: true });
     const c = client(dial(host.socketPath));
     await c.host.connect(2_000);
     expect(c.host.isReady()).toBe(false);
-    await c.host.connect(2_000, undefined, true);
+    host.sendReplayComplete();
+    await c.ready;
     expect(c.host.isReady()).toBe(true);
   });
 

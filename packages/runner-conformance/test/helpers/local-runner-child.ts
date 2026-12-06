@@ -73,6 +73,7 @@ export function startTestLocalRunner(
     env?: Record<string, string>;
     backoffMs?: number;
     entry?: string;
+    onState?: Parameters<typeof superviseRunner>[0]["onState"];
   } = {}
 ): TestLocalRunner {
   const session = sessionFor(null);
@@ -106,6 +107,7 @@ export function startTestLocalRunner(
       maxMs: options.backoffMs ?? 200,
     },
     onState(state) {
+      options.onState?.(state);
       if (state.state === "ready") {
         current = state.runner;
         pids.push(state.runner.pid);
