@@ -468,7 +468,10 @@ export const UPDATE_RESUME_MESSAGE =
 const RUNNER_RESUME_FAILED =
   "Dispatch couldn't resume this agent after the runner update. Start it to continue.";
 
-type AgentRow = Omit<AgentRecord, "placement"> & { runner_id: string };
+type AgentRow = Omit<AgentRecord, "placement"> & {
+  runner_id: string;
+  updateStamp?: string;
+};
 
 /** A refusal the local runner answered with main's worktree status, as main's error. */
 function asWorktreeError(error: unknown): never {
@@ -746,8 +749,9 @@ export class AgentManager {
       setReconnectProgress: (id, phase) => this.setReconnectProgress(id, phase),
       settleStream: async (id, reason) =>
         (await this.streamStore.settleInterrupted(id, reason)).length,
-      updateResumePending: (id: string) =>
-        this.updateRecoveryClaims.has(id) || this.hasRunnerDrainReceipt(id),
+      updateResumePending: (id: string, updateStamp: string) =>
+        this.hasUpdateRecoveryClaim(id, updateStamp) ||
+        this.hasRunnerDrainReceipt(id),
       ...(this.holds && {
         launchHeld: (id: string) => this.holds!.hasLaunch(id),
       }),
@@ -1418,19 +1422,25 @@ export class AgentManager {
     if (valid.length) {
       // Do not hold new work or an already-claimed start across restoration.
       // A database error propagates; it cannot be mistaken for stale intent.
-      const { rows } = await this.pool.query<{ id: string }>(
-        `SELECT a.id FROM agents a
+      const { rows } = await this.pool.query<{ id: string; stamp: string }>(
+        `SELECT a.id, EXTRACT(EPOCH FROM a.updated_at)::text AS stamp FROM agents a
          JOIN jsonb_to_recordset($1::jsonb) AS claim(id text, "updatedAt" timestamptz)
            ON a.id = claim.id AND a.updated_at = claim."updatedAt"
          WHERE a.status = 'running' AND a.deleted_at IS NULL`,
         [JSON.stringify(valid)]
       );
-      const eligible = new Set(rows.map((row) => row.id));
-      for (const entry of valid)
-        if (eligible.has(entry.id)) next.set(entry.id, entry.updatedAt);
+      for (const row of rows) next.set(row.id, row.stamp);
     }
     this.updateRecoveryClaims.clear();
     for (const [id, stamp] of next) this.updateRecoveryClaims.set(id, stamp);
+  }
+
+  private hasUpdateRecoveryClaim(
+    id: string,
+    updateStamp: string | undefined
+  ): boolean {
+    const claimed = this.updateRecoveryClaims.get(id);
+    return claimed !== undefined && claimed === updateStamp;
   }
 
   /**
@@ -1610,9 +1620,10 @@ export class AgentManager {
       worktreePath: string | null;
       gitContext: AgentRecord["gitContext"];
       preparationPending: boolean | null;
+      updateStamp: string;
       runner_id: string;
     }>(
-      `SELECT id, cwd, runner_id, workspace_path AS "workspacePath",
+      `SELECT id, cwd, runner_id, EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", workspace_path AS "workspacePath",
               worktree_path AS "worktreePath", git_context AS "gitContext",
               (status = 'creating' AND runner_preparation->'pending' = 'true'::jsonb) AS "preparationPending" FROM agents
         WHERE status IN ('running', 'creating') AND deleted_at IS NULL
@@ -1624,7 +1635,7 @@ export class AgentManager {
       this.streamRecorder.setCwd(row.id, agentStreamDirectory(row));
       // Its launch is held for a runner update and runs when that opens.
       if (
-        this.updateRecoveryClaims.has(row.id) ||
+        this.hasUpdateRecoveryClaim(row.id, row.updateStamp) ||
         this.holds?.hasLaunch(row.id) ||
         this.hasRunnerDrainReceipt(row.id)
       )
@@ -1893,23 +1904,31 @@ export class AgentManager {
     return this.runtime.sessionIdentity?.(agentId) ?? null;
   }
 
-  private agentFromRow({ runner_id, ...agent }: AgentRow): AgentRecord {
-    return this.withLiveActivity({
-      ...agent,
-      placement: placementFromRow({ runner_id }),
-    });
+  private agentFromRow({
+    runner_id,
+    updateStamp,
+    ...agent
+  }: AgentRow): AgentRecord {
+    return this.withLiveActivity(
+      {
+        ...agent,
+        placement: placementFromRow({ runner_id }),
+      },
+      updateStamp
+    );
   }
 
   /**
    * The select reads `activity` from the rows; whether a turn is running
    * right now only the runtime knows, and it outranks what the rows say.
    */
-  private withLiveActivity(agent: AgentRecord): AgentRecord {
-    const updateClaim = this.updateRecoveryClaims.get(agent.id);
+  private withLiveActivity(
+    agent: AgentRecord,
+    updateStamp?: string
+  ): AgentRecord {
     const waitingForUpdate =
       agent.status === "running" &&
-      updateClaim !== undefined &&
-      new Date(updateClaim).getTime() === new Date(agent.updatedAt).getTime();
+      this.hasUpdateRecoveryClaim(agent.id, updateStamp);
     const reconnect = waitingForUpdate
       ? {
           phase: "waiting" as const,
@@ -5149,6 +5168,7 @@ export class AgentManager {
         ) AS "jobRun",
         cli_session_id AS "cliSessionId",
         created_at AS "createdAt",
+        EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp",
         updated_at AS "updatedAt"
       FROM agents
       WHERE deleted_at IS NULL

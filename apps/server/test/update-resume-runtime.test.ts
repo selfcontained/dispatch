@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import * as recoveryFiles from "../src/update-recovery/files.js";
 import { createUpdateResumeRecovery } from "../src/update-recovery/resume-runtime.js";
 import {
   readResumeReceipt,
@@ -9,10 +10,50 @@ import {
 
 const roots: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
   );
+});
+
+it("preserves unattempted intent across an EMFILE settlement read and controller restart", async () => {
+  const f = await fixture();
+  f.ready(true);
+  const original = recoveryFiles.readPrivate;
+  let exhaustDescriptors = false;
+  const read = vi
+    .spyOn(recoveryFiles, "readPrivate")
+    .mockImplementation(async (file, options) => {
+      if (file === f.file && exhaustDescriptors) {
+        exhaustDescriptors = false;
+        throw Object.assign(new Error("descriptor exhaustion"), {
+          code: "EMFILE",
+        });
+      }
+      return original(file, options);
+    });
+  const resume = f.resume.getMockImplementation()!;
+  f.resume.mockImplementationOnce(async (entry) => {
+    await resume(entry);
+    exhaustDescriptors = true;
+  });
+  const recovery = createUpdateResumeRecovery(f.deps);
+  await recovery.load();
+  await recovery.start();
+  recovery.close();
+  read.mockRestore();
+  expect(f.started).toEqual(["agt_first"]);
+  expect(await readResumeReceipt(f.file)).toMatchObject({
+    status: "ok",
+    receipt: { agents: f.agents },
+  });
+  const restarted = createUpdateResumeRecovery(f.deps);
+  await restarted.load();
+  await restarted.start();
+  restarted.close();
+  expect(f.started).toEqual(f.agents.map((entry) => entry.id));
+  expect(await readResumeReceipt(f.file)).toEqual({ status: "none" });
 });
 
 async function fixture() {

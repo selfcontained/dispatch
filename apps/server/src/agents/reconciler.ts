@@ -53,7 +53,7 @@ export type ReconcilerDeps = {
   settleStream: (id: string, reason: string) => Promise<number>;
   /** A launch held for a runner update: not a launch that failed. */
   launchHeld?: (id: string) => boolean;
-  updateResumePending?: (id: string) => boolean;
+  updateResumePending?: (id: string, updateStamp: string) => boolean;
 };
 
 export type Reconciler = {
@@ -89,9 +89,10 @@ async function reconcileAgentStatuses(
     id: string;
     status: string;
     updatedAt: string;
+    updateStamp: string;
     lastError: string | null;
   }>(
-    `SELECT id, status, updated_at AS "updatedAt", last_error AS "lastError" FROM agents
+    `SELECT id, status, updated_at AS "updatedAt", EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", last_error AS "lastError" FROM agents
       WHERE deleted_at IS NULL
         AND status IN ('running', 'stopping', 'creating', 'archiving')
         AND NOT (status = 'stopping' AND EXISTS (
@@ -122,7 +123,7 @@ async function reconcileAgentStatuses(
           (row) =>
             runtime.tracksProcesses() &&
             !deps.launchHeld?.(row.id) &&
-            !deps.updateResumePending?.(row.id) &&
+            !deps.updateResumePending?.(row.id, row.updateStamp) &&
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
@@ -147,7 +148,10 @@ async function reconcileAgentStatuses(
   );
 
   for (const row of result.rows) {
-    if (deps.updateResumePending?.(row.id) && row.status === "running")
+    if (
+      deps.updateResumePending?.(row.id, row.updateStamp) &&
+      row.status === "running"
+    )
       continue;
     const stuckSeconds =
       (Date.now() - new Date(row.updatedAt).getTime()) / 1000;

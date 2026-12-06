@@ -2,7 +2,12 @@ import { mkdir, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { uuid } from "./protocol.js";
-import { readPrivate, writeAtomic, syncDirectory } from "./files.js";
+import {
+  readPrivate,
+  writeAtomic,
+  syncDirectory,
+  UnsafeRecoveryFile,
+} from "./files.js";
 const readPrivateFile = (file: string) =>
   readPrivate(file, { maxBytes: 64 * 1024 });
 export const resumeAgentSchema = z
@@ -88,7 +93,14 @@ export async function readResumeReceipt(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       return { status: "none" };
-    return setAside(file, now, "unsafe");
+    if (
+      error instanceof UnsafeRecoveryFile ||
+      (error as NodeJS.ErrnoException).code === "ELOOP"
+    )
+      return setAside(file, now, "unsafe");
+    // EMFILE/EIO and other operational errors prove nothing about the receipt.
+    // Preserve its name and let the coordinator retry the same durable intent.
+    throw error;
   }
   let parsed: ReturnType<typeof resumeReceiptSchema.safeParse>;
   try {

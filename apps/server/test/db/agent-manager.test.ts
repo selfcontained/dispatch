@@ -5147,6 +5147,9 @@ describe("AgentManager", () => {
         status: "running",
         reconnect: { phase: "waiting", nextRetryAt: null, reason: "update" },
       });
+      expect(await manager.getAgent(agent.id)).not.toHaveProperty(
+        "updateStamp"
+      );
       runtime.launch.mockClear();
       runtime.prompt.mockClear();
       const outcomes = await Promise.all([
@@ -5161,6 +5164,27 @@ describe("AgentManager", () => {
         status: "running",
         reconnect: null,
       });
+    });
+
+    it("reconciles superseded work before Local returns, including a one-microsecond row change", async () => {
+      const agent = await running();
+      const snapshot = await manager.updateResumeSnapshot([agent.id]);
+      await manager.setUpdateRecoveryClaims(snapshot);
+      hostGone();
+      await pool.query(
+        "UPDATE agents SET updated_at = updated_at + interval '1 microsecond' WHERE id = $1",
+        [agent.id]
+      );
+      expect((await manager.getAgent(agent.id))!.reconnect).toBeNull();
+      // No ready event refreshed the map: the row's SQL stamp alone releases it.
+      await manager.reconcileAgentStatuses();
+      expect((await manager.getAgent(agent.id))!.status).toBe("stopped");
+      expect(runtime.attach).toHaveBeenCalledWith(agent.id);
+      runtime.launch.mockClear();
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual([]);
+      expect(runtime.launch).not.toHaveBeenCalled();
     });
 
     it("does not hide already-claimed or superseded starts from ordinary restoration", async () => {
