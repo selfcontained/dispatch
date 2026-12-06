@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { authHeaders } from "./helpers";
 
 // One persistence journey. Field states and payload validation belong in

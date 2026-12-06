@@ -1,12 +1,7 @@
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import {
-  test,
-  expect,
-  type Page,
-  type APIRequestContext,
-} from "@playwright/test";
+import { test, expect, type Page, type APIRequestContext } from "./fixtures";
 import { cleanupE2EAgents, createAgentViaAPI, loadApp } from "./helpers";
 
 const authHeader = {
