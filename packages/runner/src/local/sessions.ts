@@ -394,6 +394,9 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
               code: "conflict",
               message: "A host is already running for this session",
             });
+          // A host that died before this runner attached still owns its
+          // descendants. Retire that capability before a launch replaces it.
+          if (identity) await core.clean(key, identity);
           await mkdir(dir, { recursive: true, mode: 0o700 });
           await core.saveLaunch(key, {
             launchId: request.launchId,
@@ -618,21 +621,24 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
         if (!current) {
           socket.write(JSON.stringify({ type: "shutdown" }) + "\n");
           socket.on("data", () => {}); // Drain without reading any old journal payload.
-          await core.lock(key, async () => {
-            const deadline = Date.now() + STOP_GRACE_MS;
-            while ((await running(key)) && Date.now() < deadline)
-              await sleep(50);
-            if (await running(key)) {
+          try {
+            await core.lock(key, async () => {
+              const deadline = Date.now() + STOP_GRACE_MS;
+              while ((await running(key)) && Date.now() < deadline)
+                await sleep(50);
+              // A graceful exit still leaves the ownership capability and may
+              // leave descendants. Retire it before reporting replacement.
               const identity = await core.readIdentity(key);
               if (identity) await core.stop(key, false);
-              else
+              else if (await running(key))
                 await processes.stop(
                   { marker: "", dir: layout.hostDir(key) },
                   false
                 );
-            }
-          });
-          socket.destroy();
+            });
+          } finally {
+            socket.destroy();
+          }
           throw new RunnerCallError({
             code: "host_replaced",
             message: "host_replaced",

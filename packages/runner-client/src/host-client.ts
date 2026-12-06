@@ -246,6 +246,9 @@ export class HostClient {
           requireReplay
         );
       } catch (err) {
+        // Terminal session outcomes carry recovery meaning for the caller.
+        // Retrying would erase their type and could hide a replaced host.
+        if (this.deps.reconnectError?.(err) === "gone") throw err;
         lastError = err instanceof Error ? err.message : String(err);
         if (this.closed || /^engine failed:/.test(lastError)) {
           throw new Error(lastError);

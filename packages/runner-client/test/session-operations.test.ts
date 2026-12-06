@@ -6,6 +6,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import {
   launchLocalSession,
+  openLocalSession,
   readLocalSession,
   requestLocalSession,
   type LocalSessionRunner,
@@ -157,4 +158,31 @@ it("preserves caller cancellation rather than relabeling it as an unavailable de
   });
   caller.abort();
   await rejected;
+});
+
+it("allows bounded host replacement to finish beyond the old five-second attach limit", async () => {
+  const replaced = new RunnerCallError({
+    code: "host_replaced",
+    message: "host_replaced",
+  });
+  const openStream = vi.fn(
+    (_op, _request, { signal }) =>
+      new Promise((_resolve, reject) => {
+        setTimeout(() => reject(replaced), 20_000);
+        signal.addEventListener("abort", () =>
+          reject(
+            new RunnerCallError({ code: "cancelled", message: "cancelled" })
+          )
+        );
+      })
+  );
+  const result = openLocalSession(
+    { call: vi.fn(), openStream } as LocalSessionRunner,
+    "session.attach",
+    { session }
+  );
+  const rejected = expect(result).rejects.toBe(replaced);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await rejected;
+  expect(AbortSignal.timeout).toHaveBeenCalledWith(30_000);
 });

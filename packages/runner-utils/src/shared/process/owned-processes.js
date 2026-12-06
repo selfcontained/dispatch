@@ -2,12 +2,23 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { childProcessEnv } from "./child-environment.js";
+import { LEGACY_LOCAL_HOST_OWNERSHIP_PREFIX } from "../../../../runner-protocol/src/distribution-base.js";
 
 /** An inherited capability, unique to one launch (nested launches retain it). */
 export function ownedEnvironment(env) {
   const marker = `RUNNER_OWNED_${randomUUID().replaceAll("-", "")}=1`;
   const [key, value] = marker.split("=");
   return { marker, env: { ...env, [key]: value } };
+}
+
+// Compatibility with local hosts launched before runners owned process lifetime.
+// Keep the original capability intact: enumeration and signals verify it exactly.
+function validOwnershipCapability(marker) {
+  return ["RUNNER_OWNED_", LEGACY_LOCAL_HOST_OWNERSHIP_PREFIX].some(
+    (prefix) =>
+      marker.startsWith(prefix) &&
+      /^[a-f0-9]{32}=1$/.test(marker.slice(prefix.length))
+  );
 }
 
 function members(marker, pid) {
@@ -73,7 +84,7 @@ function members(marker, pid) {
  * Windows requires a Job Object implementation and is not supported here.
  */
 export function killOwnedProcesses(marker) {
-  if (!/^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker))
+  if (!validOwnershipCapability(marker))
     throw new Error("Invalid process ownership marker");
   if (process.platform === "win32") return;
   for (let pass = 0; pass < 3; pass++) {
@@ -94,7 +105,7 @@ export function killOwnedProcesses(marker) {
 
 /** The pids of every process still bearing this launch's capability. */
 export function ownedProcessPids(marker) {
-  if (!/^RUNNER_OWNED_[a-f0-9]{32}=1$/.test(marker))
+  if (!validOwnershipCapability(marker))
     throw new Error("Invalid process ownership marker");
   if (process.platform === "win32") return [];
   return members(marker).filter((pid) => pid !== process.pid);
