@@ -172,7 +172,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     }
     /// Keeps one verified snapshot of this build ready so staging never waits on a copy.
     private func prepareSnapshot() {
-        guard !preparingSnapshot, !busy, !handoff.active, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) == nil,
+        guard preparationError == nil, !preparingSnapshot, !busy, !handoff.active, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) == nil,
               (try? Configuration.read(from: root.appendingPathComponent("configuration.json")))?.usesManagedDatabase == true,
               (try? NativeRecoveryStore.requireCompatibleApp(Bundle.main.bundleURL)) != nil else {
             if snapshotRetry, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) != nil { snapshotRetry = false; snapshotRetryTarget = nil; retryDeferredInstall() }
