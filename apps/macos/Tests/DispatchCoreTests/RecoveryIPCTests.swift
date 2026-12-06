@@ -79,4 +79,29 @@ final class RecoveryIPCTests: XCTestCase {
         defer { close(pipe) }
         XCTAssertThrowsError(try NativeRecoveryStore.digest(root)) { XCTAssertTrue($0.localizedDescription.contains(fifo.path)) }
     }
+    func testOwnedSocketsWithUnicodeAndBackslashPathsBlockBackup() throws {
+        let root = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(root.deletingLastPathComponent()) }
+        for name in ["café", "back\\slash", "control\u{1}", "caret^A"] {
+            let directory = root.appendingPathComponent(name)
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+            let endpoint = directory.appendingPathComponent("endpoint")
+            let fd = try boundSocket(endpoint)
+            defer { close(fd) }
+            XCTAssertThrowsError(try NativeRecoveryStore.digest(root)) { XCTAssertTrue($0.localizedDescription.contains(endpoint.path)) }
+            let target = root.deletingLastPathComponent().appendingPathComponent("blocked")
+            XCTAssertThrowsError(try NativeRecoveryStore(root: root).copyState(root, target))
+            XCTAssertFalse(fm.fileExists(atPath: target.path))
+        }
+    }
+    func testLsofPathDecoderRejectsUnknownOrAmbiguousEncoding() {
+        XCTAssertEqual(NativeRecoveryStore.decodeLsofPath(#"/tmp/caf\xc3\xa9"#), "/tmp/café")
+        XCTAssertEqual(NativeRecoveryStore.decodeLsofPath(#"/tmp/back\\slash"#), #"/tmp/back\slash"#)
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath(#"/tmp/unknown\q"#))
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath(#"/tmp/short\x1"#))
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath(#"/tmp/sign\x+1"#))
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath(#"/tmp/bad\xff"#))
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath(#"/tmp/nul\x00"#))
+        XCTAssertNil(NativeRecoveryStore.decodeLsofPath("/tmp/ambiguous^A"))
+    }
+
 }

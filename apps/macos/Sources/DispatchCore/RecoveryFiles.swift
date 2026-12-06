@@ -51,7 +51,8 @@ extension NativeRecoveryStore {
                 case "p", "f": type = ""
                 case "t": type = value
                 case "n" where ["unix", "FIFO"].contains(type):
-                    result.paths.insert(URL(fileURLWithPath: value).resolvingSymlinksInPath().path)
+                    guard let path = decodeLsofPath(value) else { throw ConfigurationError(message) }
+                    result.paths.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
                 case "i" where type == "FIFO":
                     guard let inode = UInt64(value) else { throw ConfigurationError(message) }
                     result.fifoInodes.insert(inode)
@@ -63,6 +64,27 @@ extension NativeRecoveryStore {
         guard let use, !use.paths.contains(url.resolvingSymlinksInPath().path),
               kind != S_IFIFO || !use.fifoInodes.contains(UInt64(info.st_ino)) else { throw ConfigurationError(message) }
         return true
+    }
+
+    /// LC_ALL=C makes lsof encode non-ASCII bytes as \xHH and double backslashes.
+    /// Decode exactly once. Unknown escapes or invalid UTF-8 are not absence of ownership.
+    static func decodeLsofPath(_ escaped: String) -> String? {
+        let input = Array(escaped.utf8)
+        var bytes = [UInt8]()
+        var index = 0
+        while index < input.count {
+            if input[index] != 92 { bytes.append(input[index]); index += 1; continue }
+            guard index + 1 < input.count else { return nil }
+            if input[index + 1] == 92 { bytes.append(92); index += 2; continue }
+            guard input[index + 1] == 120, index + 3 < input.count,
+                  input[(index + 2)...(index + 3)].allSatisfy({ (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }),
+                  let byte = UInt8(String(decoding: input[(index + 2)...(index + 3)], as: UTF8.self), radix: 16) else { return nil }
+            guard byte != 0 else { return nil }
+            bytes.append(byte); index += 4
+        }
+        // lsof prints control bytes as ^A, indistinguishable from a literal ^A name.
+        guard !bytes.contains(94) else { return nil }
+        return String(bytes: bytes, encoding: .utf8)
     }
 
     /// Only for artifacts already authorized for deletion, never live state or a
