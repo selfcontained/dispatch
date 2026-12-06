@@ -4525,6 +4525,9 @@ export class AgentManager {
     }
 
     if (agent.status === "stopped") {
+      // Recovery may have lost the attachment while a runner still owns host
+      // state. Explicit force Stop reconciles that state under its own checks.
+      if (force) await this.runtime.stop(id, true);
       await this.releaseSecrets(id);
       // A user Stop cancels pending update resume even while already stopped.
       await this.pool.query(

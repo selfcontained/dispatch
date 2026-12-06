@@ -15,11 +15,11 @@ import * as runner from "../src/workload/shared/process/owned-processes.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-it.skipIf(process.platform === "win32").each([["runner", runner]] as const)(
-  "pins %s host ownership enumeration, revalidation, signals and rescan order",
-  (_name, ownership) => {
-    const { env, marker } = ownership.ownedEnvironment({ FIXTURE: "yes" });
-    expect(env).toEqual({ FIXTURE: "yes", [marker.split("=")[0]!]: "1" });
+it.skipIf(process.platform === "win32").each(["RUNNER", "DISPATCH"])(
+  "pins %s ownership enumeration, revalidation, signals and rescan order",
+  (prefix) => {
+    const ownership = runner;
+    const marker = `${prefix}_OWNED_0123456789abcdef0123456789abcdef=1`;
     const trace: string[] = [];
     let scan = 0;
     const marked = (pid: number) => pid + " fixture " + marker;
@@ -43,6 +43,9 @@ it.skipIf(process.platform === "win32").each([["runner", runner]] as const)(
       trace.push(String(signal) + " " + pid);
       return true;
     });
+    expect(ownership.ownedProcessPids(marker)).toEqual([521, 514, 512]);
+    trace.length = 0;
+    scan = 0;
     ownership.killOwnedProcesses(marker);
     expect(trace).toEqual([
       "scan",
@@ -85,3 +88,23 @@ it("supplies the same pinned ownership functions to the host entry", async () =>
     },
   });
 });
+
+it.each([
+  "DISPATCH_OWNED_bad=1",
+  "OTHER_OWNED_0123456789abcdef0123456789abcdef=1",
+  "RUNNER_OWNED_0123456789abcdef0123456789abcdef=1 extra",
+])(
+  "rejects malformed capabilities before enumeration or signals: %s",
+  (marker) => {
+    const ps = vi.mocked(execFileSync).mockClear();
+    const kill = vi.spyOn(process, "kill");
+    expect(() => runner.ownedProcessPids(marker)).toThrow(
+      "Invalid process ownership marker"
+    );
+    expect(() => runner.killOwnedProcesses(marker)).toThrow(
+      "Invalid process ownership marker"
+    );
+    expect(ps).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+  }
+);

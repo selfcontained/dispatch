@@ -1,5 +1,6 @@
 import { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { HostClient } from "../src/host-client.js";
 import {
   encodeMessage,
@@ -282,4 +283,29 @@ it("keeps settings provenance outside the caller-source validator", async () => 
   );
   expect(events).toHaveLength(1);
   expect(events[0].event).toMatchObject({ type: "settings", source: "engine" });
+});
+
+it("preserves a terminal replacement outcome for recovery without retrying the old session", async () => {
+  const replaced = new RunnerCallError({
+    code: "host_replaced",
+    message: "host_replaced",
+  });
+  const openSocket = vi.fn(async () => {
+    throw replaced;
+  });
+  const client = new HostClient({
+    agentId: "session",
+    validSource: () => true,
+    openSocket,
+    reconnectError: (error) => (error === replaced ? "gone" : undefined),
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    fromSeq: () => 0,
+    journalId: () => null,
+    onEvent() {},
+    onWelcome() {},
+    onGone() {},
+  });
+  clients.push(client);
+  await expect(client.connect(1000)).rejects.toBe(replaced);
+  expect(openSocket).toHaveBeenCalledTimes(1);
 });

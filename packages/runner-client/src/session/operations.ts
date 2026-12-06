@@ -65,8 +65,8 @@ export function sessionHostStream(
   );
 }
 
-/** How long one attach waits for a restarting child; the caller retries. */
-const ATTACH_WAIT_MS = 5_000;
+/** Includes connect + welcome probes, graceful replacement, TERM/KILL and cleanup. */
+const ATTACH_WAIT_MS = 30_000;
 /** How long a host read waits for a restarting child. */
 const SESSION_READ_WAIT_MS = 15_000;
 

@@ -25,3 +25,6 @@ export const DISTRIBUTION_SCRUB_ENV = {
     "AZURE_OPENAI_API_KEY",
   ],
 };
+
+/** Exact capability prefix used by local hosts before the runner boundary. */
+export const LEGACY_LOCAL_HOST_OWNERSHIP_PREFIX = "DISPATCH_OWNED_";

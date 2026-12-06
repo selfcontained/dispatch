@@ -326,8 +326,8 @@ export function liveHost(dir: string) {
 
 /**
  * Whether a host for `dir` carrying `marker` is running, recorded or not
- * (a starting host writes its pid only once it runs). A failed scan is yes:
- * nothing is cleaned on a guess.
+ * (a starting host writes its pid only once it runs). An inconclusive scan
+ * refuses the operation as unavailable; it never claims the host is alive.
  */
 export function markedHostRunning(
   entry: PosixHostEntry,
@@ -337,7 +337,10 @@ export function markedHostRunning(
   try {
     return scanMarkedHost(entry, marker, dir);
   } catch {
-    return true;
+    throw new RunnerCallError({
+      code: "unavailable",
+      message: "Unable to verify the session host's processes. Try again.",
+    });
   }
 }
 
@@ -353,10 +356,13 @@ export function scanMarkedHost(
   const running = hostArgsRunning(dir);
   if (running === null) throw new Error("Unable to enumerate owned processes");
   if (running) return true;
-  // A member `ps` cannot identify counts as the host.
-  return entry.ownership
+  const states = entry.ownership
     .members(marker)
-    .some((pid) => hostPidState(pid, dir) !== false);
+    .map((pid) => hostPidState(pid, dir));
+  if (states.includes(true)) return true;
+  if (states.includes(null))
+    throw new Error("Unable to identify owned processes");
+  return false;
 }
 
 export function posixUserProcesses(

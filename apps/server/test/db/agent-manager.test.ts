@@ -4489,6 +4489,24 @@ describe("AgentManager", () => {
       expect(runtime.stop).not.toHaveBeenCalled();
     });
 
+    it("reconciles a recovered stopped agent through the runner on force Stop", async () => {
+      const agent = await manager.createAgent({
+        cwd: "/tmp",
+        useWorktree: false,
+      });
+      await pool.query(
+        "UPDATE agents SET status = 'stopped', last_error = 'lost host' WHERE id = $1",
+        [agent.id]
+      );
+      runtime.stop.mockClear();
+      const result = await manager.stopAgent(agent.id, { force: true });
+      expect(runtime.stop).toHaveBeenCalledExactlyOnceWith(agent.id, true);
+      expect(result.status).toBe("stopped");
+      expect(result.lastError).toBeNull();
+      await manager.startAgent(agent.id);
+      expect((await manager.getAgent(agent.id))!.status).toBe("running");
+    });
+
     it("should put the agent into error when the host will not stop", async () => {
       const agent = await manager.createAgent({
         cwd: "/tmp",
