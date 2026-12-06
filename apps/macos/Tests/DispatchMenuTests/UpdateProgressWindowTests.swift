@@ -325,13 +325,22 @@ final class UpdateProgressWindowTests: XCTestCase {
         try await waitUntil { dismissals == 1 }
         XCTAssertEqual(dismissals, 1)
     }
-    @MainActor func testPreparationFailureSurvivesAutomaticOfferAndRemainsDismissible() throws {
+    @MainActor func testPreparationFailureSurvivesAutomaticOfferAndRemainsDismissible() async throws {
         _ = NSApplication.shared
         let suite = "dispatch-auto-failure-ui-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let gate = UpdatePreparationRetryGate(defaults: defaults)
-        let message = "Cannot read recovery file: /state/repository/pack."
+        let cause = "Cannot read recovery file: /state/agents/unreadable-case4.txt."
+        let handoff = UpdateHandoff()
+        handoff.begin(UpdateRecovery(wasRunning: true, targetBuild: "2"))
+        var message = ""
+        do {
+            try await handoff.cancelPreparation(reason: cause, withdraw: { true }, release: {}, restore: {
+                throw ConfigurationError("The updated server could not start. Your settings and database are preserved. Resolve the problem in server.log, then choose Retry Update Recovery.")
+            })
+            XCTFail("Expected restart failure")
+        } catch { message = error.localizedDescription }
         gate.stopAfterFailure(target: "2", error: ConfigurationError(message))
         let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)
         driver.activateApp = {}

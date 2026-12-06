@@ -38,7 +38,7 @@ public final class UpdateHandoff {
         abort()
         do { try await restore() }
         catch {
-            throw ConfigurationError("\(reason) The Dispatch server did not restart: \(error.localizedDescription) Use Start Server or Retry Update Recovery.")
+            throw ConfigurationError("\(reason)\nDispatch didn't restart. Choose Start Server.")
         }
     }
     public func resume() {

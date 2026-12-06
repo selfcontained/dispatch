@@ -139,12 +139,10 @@ final class UpdateHandoffTests: XCTestCase {
         try intent.save(root: root)
         handoff.begin(intent)
         do {
-            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { true }, release: {}, restore: { throw Failure.timeout })
+            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { true }, release: {}, restore: { throw ConfigurationError("The updated server could not start. Resolve the problem in server.log, then choose Retry Update Recovery.") })
             XCTFail("Expected visible restart failure")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("backup failed"))
-            XCTAssertTrue(error.localizedDescription.contains("server did not restart"))
-            XCTAssertTrue(error.localizedDescription.contains("Start Server or Retry Update Recovery"))
+            XCTAssertEqual(error.localizedDescription, "backup failed\nDispatch didn't restart. Choose Start Server.")
         }
         XCTAssertFalse(handoff.active)
         XCTAssertNil(handoff.intent)
