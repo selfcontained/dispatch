@@ -1096,6 +1096,19 @@ export class AgentManager {
    * "record it, nothing to deliver to".
    */
   async getTerminalAccess(id: string): Promise<AgentTerminalAccess> {
+    // Recycling keeps the existing Dispatch queue open while its lifecycle
+    // lock owns the replacement. A positive probe is read-only and may admit
+    // chat to that queue; missing-host decisions still take the lock below.
+    if (this.recyclingHosts.has(id) && !this.stoppingOrArchiving.has(id)) {
+      const agent = await this.getRequiredAgent(id);
+      if (
+        agent.status === "running" &&
+        (await this.runtime.isAlive(id)) &&
+        this.recyclingHosts.has(id) &&
+        !this.stoppingOrArchiving.has(id)
+      )
+        return { mode: "live" };
+    }
     return this.serializeLifecycle(id, async () => {
       const agent = await this.getRequiredAgent(id);
       if (agent.status !== "running" && agent.status !== "creating") {

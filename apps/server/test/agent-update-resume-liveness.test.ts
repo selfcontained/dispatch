@@ -89,6 +89,7 @@ function fixture() {
       updateRecoveryClaims: claims,
       lifecycleOperations: new Map(),
       stoppingOrArchiving: new Set(),
+      recyclingHosts: new Set(),
       logger: { warn: vi.fn(), info: vi.fn() },
       getAgent: async (id: string) => ({ ...rows.get(id)! }),
       setAgentStatus: async (id: string, status: string, error: string) => {
@@ -289,4 +290,30 @@ it("lets an explicit Stop or microsecond-new work supersede resume", async () =>
   f.rows.get("agt_b")!.updatedAt = "2026-01-01 00:00:00.123457+00";
   await f.manager.resumeAgentsAfterUpdate(f.entries, "running");
   expect(f.starts).toEqual(["original-agt_c", "original-agt_z_first_created"]);
+});
+
+it("admits read-only live access to a recycle queue while replacement owns the lock", async () => {
+  const f = fixture();
+  const entered = deferred();
+  const release = deferred();
+  const internal = f.manager as unknown as {
+    recyclingHosts: Set<string>;
+    serializeLifecycle(id: string, action: () => Promise<void>): Promise<void>;
+  };
+  internal.recyclingHosts.add("agt_a");
+  f.alive.add("agt_a");
+  const replacement = internal.serializeLifecycle("agt_a", async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  try {
+    expect(await f.manager.getTerminalAccess("agt_a")).toEqual({
+      mode: "live",
+    });
+    expect(f.writes).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await replacement;
+  }
 });
