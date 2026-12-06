@@ -1,4 +1,5 @@
 import AppKit
+import DispatchCore
 @testable import DispatchMenu
 import XCTest
 #if SPARKLE_UPDATES
@@ -323,6 +324,36 @@ final class UpdateProgressWindowTests: XCTestCase {
         driver.progress?.close()
         try await waitUntil { dismissals == 1 }
         XCTAssertEqual(dismissals, 1)
+    }
+    @MainActor func testPreparationFailureSurvivesAutomaticOfferAndRemainsDismissible() throws {
+        _ = NSApplication.shared
+        let suite = "dispatch-auto-failure-ui-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gate = UpdatePreparationRetryGate(defaults: defaults)
+        let message = "Cannot read recovery file: /state/repository/pack."
+        gate.stopAfterFailure(target: "2", error: ConfigurationError(message))
+        let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)
+        driver.activateApp = {}
+        defer { driver.progress?.close() }
+        driver.preparing()
+        XCTAssertTrue(driver.stopped(message))
+        let stoppedWindow = try XCTUnwrap(driver.progress)
+        driver.beginUpdateCycle()
+        XCTAssertNotNil(gate.stoppedFailure(for: "2"))
+        var acknowledged = false
+        let stopped = NSError(domain: AppUpdater.preparationStoppedDomain, code: 1)
+        driver.showUpdaterError(NSError(domain: "Sparkle", code: 1, userInfo: [NSUnderlyingErrorKey: stopped]), acknowledgement: { acknowledged = true })
+        driver.dismissUpdateInstallation()
+        XCTAssertTrue(acknowledged)
+        XCTAssertTrue(driver.progress === stoppedWindow)
+        XCTAssertEqual(driver.progress?.phase, .stopped(message))
+        let controls = descendants(try XCTUnwrap(stoppedWindow.window?.contentView))
+        try XCTUnwrap(controls.compactMap { $0 as? NSButton }.first { $0.title == "Show Details" }).performClick(nil)
+        try capture(stoppedWindow, name: "preparation-failed-auto-stopped")
+        try XCTUnwrap(controls.compactMap { $0 as? NSButton }.first { $0.title == "OK" && !$0.isHidden }).performClick(nil)
+        XCTAssertNil(driver.progress)
+        XCTAssertNotNil(gate.failure, "Dismissing the dialog must retain the menu/web failure state")
     }
     @MainActor func testIntentionalWithdrawalErrorDoesNotReplaceBusyReason() {
         _ = NSApplication.shared

@@ -517,3 +517,22 @@ restores the original service intent, and clears recovery on successful restorat
 A failed restart is surfaced with the backup error; its durable recovery intent
 remains available for Retry Update Recovery, and Start Server remains accessible.
 If withdrawal cannot be proven, protection and the pending handoff remain intact.
+
+### Automatic retry after preparation failure
+
+An authenticated busy deferral retries after five minutes, with the existing
+12-attempt budget; a blocked reservation waits another five minutes without
+consuming a new slot. Packaged Sparkle checks are scheduled hourly by default.
+These checks previously had no per-version preparation-failure stop.
+
+A deterministic preparation, snapshot, or backup failure now persists the target
+build and error in the menu app's preferences. Automatic offers of that same build
+are vetoed before staging, fencing, or stopping hosts; an already downloaded
+resume is also checked before preparation. Pending busy/snapshot retries are
+cancelled. The menu retains “Update failed” with the cause in its tooltip, and the
+web state retains the error across later checks and app relaunches. A manual
+Check for Updates, web check/install, Retry, or explicit install permits a fresh
+attempt; a different offered build clears the old failure. Automatic-update
+preferences are preserved. Busy deferrals retain their existing retry behavior;
+unverified activity, changed preparation state, and missing protection stop with
+an error instead of being presented as agents busy.

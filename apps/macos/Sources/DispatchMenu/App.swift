@@ -161,7 +161,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let automatic = item("Install Updates Automatically", #selector(toggleAutomaticUpdates), enabled: !controlsLocked)
             automatic.state = updater.automatic ? .on : .off
             menu.addItem(automatic)
-            if let note = updater.deferredNote { menu.addItem(item(note, nil, enabled: false)) }
+            if let failure = updater.preparationError {
+                let notice = item("Update failed", nil, enabled: false)
+                notice.toolTip = failure; menu.addItem(notice)
+            } else if let note = updater.deferredNote { menu.addItem(item(note, nil, enabled: false)) }
             if updater.needsRecovery { menu.addItem(item("Retry Update Recovery", #selector(retryUpdate), enabled: !updater.busy)) }
         }
         #endif

@@ -15,6 +15,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private let build: String
     private var recovery: UpdateRecovery?
     private let handoff = UpdateHandoff()
+    private let retryGate = UpdatePreparationRetryGate()
+    var preparationError: String? { retryGate.failure?.message }
     private let crossingGate = V2CrossingGate()
     /// A background check found a v2 update and declined it; ask once when its cycle ends.
     private var pendingCrossingOffer: String?
@@ -60,6 +62,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var settlingPreparation = false
     private var preparingSnapshot = false
     private var snapshotRetry = false
+    private var snapshotRetryTarget: String?
     /// Extraction began without staged protection (resume path whose staging failed).
     /// Its installer is withdrawn at the install hook instead of being fenced.
     private var unprotectedExtraction = false
@@ -87,6 +90,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     init(service: SMAppService, root: URL = AppPaths.root, build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") {
         self.service = service; self.root = root; self.build = build
         super.init()
+        remoteError = preparationError
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
             wakeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -114,7 +118,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         }
         // Sparkle's final ready prompt does not emit userDidMakeChoice; record
         // its accepted human reply directly. Silent automatic installs never use it.
-        userDriver.explicitInstall = { [weak self] in self?.attemptPolicy.userInstall() }
+        userDriver.explicitInstall = { [weak self] in
+            self?.beginExplicitRetry(); self?.attemptPolicy.userInstall()
+        }
         userDriver.checkActivity = { [weak self] in
             guard let self, self.wasRunning() else { return false }
             return try await RecoveryProtocol.updateBusy(root: self.root)
@@ -169,7 +175,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         guard !preparingSnapshot, !busy, !handoff.active, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) == nil,
               (try? Configuration.read(from: root.appendingPathComponent("configuration.json")))?.usesManagedDatabase == true,
               (try? NativeRecoveryStore.requireCompatibleApp(Bundle.main.bundleURL)) != nil else {
-            if snapshotRetry, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) != nil { snapshotRetry = false; retryDeferredInstall() }
+            if snapshotRetry, nativeStore.readySnapshot(app: Bundle.main.bundleURL, build: build) != nil { snapshotRetry = false; snapshotRetryTarget = nil; retryDeferredInstall() }
             return
         }
         preparingSnapshot = true
@@ -180,7 +186,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             }.value
             preparingSnapshot = false
             log(error.map { "update protection snapshot failed: \($0)" } ?? "update protection snapshot ready")
-            if error == nil, snapshotRetry { snapshotRetry = false; retryDeferredInstall() }
+            if let error, let target = snapshotRetryTarget {
+                stopAutomaticRetry(target: target, error: ConfigurationError(error))
+                if !userDriver.stopped(error) { onError?(error) }
+            } else if error == nil, snapshotRetry {
+                snapshotRetry = false; snapshotRetryTarget = nil; retryDeferredInstall()
+            }
         }
     }
     /// Checks every refusal before Sparkle may download, fence, or stop anything.
@@ -225,8 +236,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         try Self.declarationGate(item, host: Bundle.main)
         let config = try protectionPreflight(identity: identity)
         guard store.readySnapshot(app: Bundle.main.bundleURL, build: build) != nil else {
-            snapshotRetry = true; prepareSnapshot()
-            throw ConfigurationError("Dispatch is preparing update protection and will continue this update automatically.")
+            snapshotRetry = true; snapshotRetryTarget = item.versionString; prepareSnapshot()
+            throw NSError(domain: Self.snapshotPreparingDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "Dispatch is preparing update protection and will continue this update automatically."])
         }
         var journal = NativeRecoveryJournal(instanceID: config.instanceID, appPath: Bundle.main.bundleURL.path, oldBuild: build, targetBuild: item.versionString, targetIdentity: identity, wasRunning: wasRunning())
         journal.declaredProtocol = 1
@@ -291,7 +302,19 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             try await Task.sleep(for: .seconds(1))
         }
     }
-    func check() { if canCheck { updater.checkForUpdates() } }
+    private func beginExplicitRetry() {
+        retryGate.userRequestedRetry(); remoteError = nil
+        clearDeferral(); snapshotRetry = false; snapshotRetryTarget = nil
+    }
+    private func stopAutomaticRetry(target: String?, error: Error) {
+        guard let target, retryGate.stopAfterFailure(target: target, error: error) else { return }
+        clearDeferral(); snapshotRetry = false; snapshotRetryTarget = nil
+        userDriver.clearBusyDeferral()
+        remoteError = error.localizedDescription
+    }
+    func check() {
+        if canCheck { beginExplicitRetry(); updater.checkForUpdates() }
+    }
     func setAutomatic(_ value: Bool) {
         // An explicit choice replaces whatever a remote install would have restored.
         UserDefaults.standard.removeObject(forKey: Self.restoreAutomaticKey)
@@ -326,7 +349,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             remoteError = "An update window is open on the Mac. Close it, then try again."
             onChange?(); return
         }
-        remoteError = nil
+        guard action == "check" || action == "install" else { return }
+        beginExplicitRetry()
         switch action {
         case "check":
             checking = true
@@ -348,6 +372,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     }
     func retry() async {
         guard !busy, !maintainingArtifacts else { return }
+        beginExplicitRetry(); attemptPolicy.userInstall()
         do {
             if handoff.active {
                 if await prepareTermination() { handoff.resume() }
@@ -459,6 +484,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             handoff.begin(UpdateRecovery(wasRunning: wasRunning(), targetBuild: staged.targetBuild))
             targetIdentity = staged.targetIdentity
         }
+        let preparationTarget = handoff.intent?.targetBuild
         busy = true; userDriver.preparing(); onChange?()
         defer { userDriver.preparationFinished(); busy = false; onChange?() }
         do {
@@ -474,11 +500,17 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             // Nothing was stopped or fenced: clear the intent before any await so a
             // concurrent Sparkle abort cannot "restore" (restart) a server mid-turn.
             recovery = nil
-            return await withdrawStagedInstall(error, retry: true)
+            let retry = UpdatePreparationRetryGate.retriesAutomatically(after: error)
+            if !retry { stopAutomaticRetry(target: preparationTarget, error: error) }
+            return await withdrawStagedInstall(error, retry: retry)
         } catch let error as RecoveryRefusal {
+            stopAutomaticRetry(target: preparationTarget, error: error)
             recovery = nil
             return await withdrawStagedInstall(error, retry: false, disableAutomatic: error.disablesAutomatic)
-        } catch { fail(error); return false }
+        } catch {
+            stopAutomaticRetry(target: preparationTarget, error: error)
+            fail(error); return false
+        }
     }
     /// Sparkle's staged installer would install on any termination (see
     /// docs/macos-native-recovery.md). Remove it and prove it is gone before releasing
@@ -519,6 +551,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         return true
     }
     private func scheduleDeferredRetry() {
+        guard preparationError == nil else { clearDeferral(); return }
         guard deferralTask == nil else { return }
         guard let retry = deferral.schedule(after: Date()) else {
             clearDeferral()
@@ -534,6 +567,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         }
     }
     private func retryDeferredInstall(timerID: UUID? = nil) {
+        guard preparationError == nil else { clearDeferral(); return }
         let eligible = started && !controlsLocked && !needsRecovery && !updater.sessionInProgress
         if let pending = deferral.pending {
             guard timerID == nil || timerID == pending.id else { return }
@@ -563,6 +597,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         let assertion = RecoverySleepAssertion()
         defer { withExtendedLifetime(assertion) {} }
         guard let intent = handoff.intent else { throw ConfigurationError("No pending installation.") }
+        if let failure = retryGate.stoppedFailure(for: intent.targetBuild, explicit: attemptPolicy.explicit) {
+            throw RecoveryRefusal(failure.message, disablesAutomatic: false)
+        }
         if unprotectedExtraction { throw RecoveryDeferral(code: "UNPROTECTED_STAGE", reasons: ["update protection was not staged before extraction"]) }
         let config = try protectionPreflight(identity: targetIdentity)
         let store = nativeStore
@@ -729,15 +766,33 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// and submits its installer job. Information-only checks never stage anything.
     func updater(_ updater: SPUUpdater, shouldProceedWithUpdate item: SUAppcastItem, updateCheck: SPUUpdateCheck) throws {
         guard updateCheck != .updateInformation else { return }
+        if let failure = retryGate.stoppedFailure(for: item.versionString, explicit: attemptPolicy.explicit) {
+            remoteError = failure.message; onChange?()
+            throw NSError(domain: Self.preparationStoppedDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: failure.message])
+        }
+        remoteError = preparationError
         try gateV2Crossing(item, updateCheck: updateCheck)
-        do { try stageProtection(item) } catch let refusal as RecoveryRefusal {
-            remoteError = refusal.message
-            if refusal.disablesAutomatic {
+        do { try stageProtection(item) } catch {
+            if (error as NSError).domain != Self.snapshotPreparingDomain {
+                stopAutomaticRetry(target: item.versionString, error: error)
+            }
+            if let refusal = error as? RecoveryRefusal, refusal.disablesAutomatic {
                 UserDefaults.standard.removeObject(forKey: Self.restoreAutomaticKey)
                 updater.automaticallyDownloadsUpdates = false
             }
-            onChange?(); throw refusal
+            onChange?(); throw error
         }
+    }
+    static let snapshotPreparingDomain = "DispatchUpdateSnapshotPreparing"
+    static let preparationStoppedDomain = "DispatchUpdatePreparationStopped"
+    static func isPreparationStopped(_ error: Error?) -> Bool {
+        var next = error as NSError?
+        for _ in 0..<8 {
+            guard let value = next else { return false }
+            if value.domain == preparationStoppedDomain { return true }
+            next = value.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
     static let crossingDeclinedDomain = "DispatchV2Crossing"
     static func isCrossingDecline(_ error: Error?) -> Bool { (error as NSError?)?.domain == crossingDeclinedDomain }
@@ -786,7 +841,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         if !protected { log("extraction without staged protection; the installer will be withdrawn at the install hook") }
     }
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem, state: SPUUserUpdateState) {
-        if choice == .install { attemptPolicy.userInstall() }
+        if choice == .install { beginExplicitRetry(); attemptPolicy.userInstall() }
         resumableDownload = choice == .dismiss && state.stage == .downloaded
     }
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
@@ -795,11 +850,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     }
     // Any successful check, remote or not, supersedes an earlier remote failure.
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        availableVersion = item.displayVersionString; checkedAt = Date(); remoteError = nil; onChange?()
+        availableVersion = item.displayVersionString; checkedAt = Date()
+        remoteError = retryGate.stoppedFailure(for: item.versionString)?.message; onChange?()
     }
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
         clearDeferral()
-        availableVersion = nil; checkedAt = Date(); remoteError = nil; onChange?()
+        availableVersion = nil; checkedAt = Date(); remoteError = preparationError; onChange?()
     }
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         attemptPolicy.end(); remoteInstallRequest = false
@@ -808,7 +864,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         checking = false; installing = false; remoteInstallTarget = nil
         // Sparkle has handed off (or given up on) any install by now.
         restoreAutomatic()
-        if wasRemote, !needsRecovery, let error = error as NSError?, error.code != Int(SUError.noUpdateError.rawValue) {
+        if let failure = preparationError { remoteError = failure }
+        else if wasRemote, !needsRecovery, let error = error as NSError?, error.code != Int(SUError.noUpdateError.rawValue) {
             remoteError = userDriver.busyDeferral ?? error.localizedDescription
         }
         // A cycle that ended with no installer (failed download, veto) releases staging;
