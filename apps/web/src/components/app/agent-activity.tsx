@@ -62,10 +62,10 @@ function ReconnectActivity({
   const reconnect = agent.reconnect!;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (reconnect.phase !== "waiting") return;
+    if (reconnect.reason === "update" || reconnect.phase !== "waiting") return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [reconnect.phase]);
+  }, [reconnect.phase, reconnect.reason]);
   const seconds = reconnect.nextRetryAt
     ? Math.max(0, Math.ceil((Date.parse(reconnect.nextRetryAt) - now) / 1_000))
     : null;
@@ -78,7 +78,13 @@ function ReconnectActivity({
           ? `Next try in ${seconds}s`
           : "Checking soon";
   return (
-    <Hint label="The agent host is running; Dispatch is retrying its connection.">
+    <Hint
+      label={
+        reconnect.reason === "update"
+          ? "Resumes after the Local runner recovers."
+          : "The agent host is running; Dispatch is retrying its connection."
+      }
+    >
       <div
         className={cn("flex min-w-0 items-center gap-1.5", className)}
         data-testid={`agent-activity-${agent.id}`}
@@ -92,9 +98,13 @@ function ReconnectActivity({
           />
         )}
         <span className="shrink-0 font-medium text-status-waiting">
-          Reconnecting
+          {reconnect.reason === "update" ? "Waiting to resume" : "Reconnecting"}
         </span>
-        <span className="min-w-0 truncate text-muted-foreground">{detail}</span>
+        {reconnect.reason !== "update" && (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {detail}
+          </span>
+        )}
       </div>
     </Hint>
   );

@@ -76,12 +76,8 @@ export type TakenResumeReceipt =
   | { status: "rejected"; reason: "invalid" | "expired" | "unsafe" }
   | { status: "ok"; receipt: ResumeReceipt };
 
-/**
- * Take the receipt at most once: it is removed (durably) before the caller
- * acts on it, so a crash mid-resume never resumes twice. Anything uncertain
- * is set aside as `<file>.rejected-<ms>` for inspection and resumes nothing.
- */
-export async function takeResumeReceipt(
+/** Validate without consuming: late Local startup must not lose durable intent. */
+export async function readResumeReceipt(
   file: string,
   options: { now?: number; maxAgeMs?: number } = {}
 ): Promise<TakenResumeReceipt> {
@@ -104,9 +100,50 @@ export async function takeResumeReceipt(
   const age = now - Date.parse(parsed.data.createdAt);
   if (!(age >= 0 && age <= (options.maxAgeMs ?? RESUME_RECEIPT_MAX_AGE_MS)))
     return setAside(file, now, "expired");
-  await unlink(file);
-  await syncDirectory(path.dirname(file));
   return { status: "ok", receipt: parsed.data };
+}
+
+/** Legacy at-most-once take, retained for callers that act immediately. */
+export async function takeResumeReceipt(
+  file: string,
+  options: { now?: number; maxAgeMs?: number } = {}
+): Promise<TakenResumeReceipt> {
+  const result = await readResumeReceipt(file, options);
+  if (result.status === "ok") {
+    await unlink(file);
+    await syncDirectory(path.dirname(file));
+  }
+  return result;
+}
+
+/**
+ * Retire one terminal claim after its row was conditionally claimed or found
+ * changed by the user. The caller serializes these writes. A crash leaves every
+ * unattempted entry on disk; the row timestamp prevents repeating an attempted
+ * start even if the crash happened before this fsync.
+ */
+export async function settleResumeReceiptEntry(
+  file: string,
+  transactionId: string,
+  entry: ResumeReceipt["agents"][number]
+): Promise<void> {
+  const current = await readResumeReceipt(file, { maxAgeMs: Infinity });
+  if (
+    current.status !== "ok" ||
+    current.receipt.transactionId !== transactionId
+  )
+    return;
+  const agents = current.receipt.agents.filter(
+    (candidate) =>
+      candidate.id !== entry.id || candidate.updatedAt !== entry.updatedAt
+  );
+  if (agents.length === current.receipt.agents.length) return;
+  if (agents.length)
+    await writeResumeReceipt(file, { ...current.receipt, agents });
+  else {
+    await unlink(file);
+    await syncDirectory(path.dirname(file));
+  }
 }
 
 async function setAside(

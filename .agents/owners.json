@@ -600,6 +600,7 @@
         "docs/macos-notification-validation.md",
         "scripts/fixtures/NotificationValidation.swift",
         "apps/server/src/update-recovery/**",
+        "apps/server/test/update-resume-*.test.ts",
         "apps/server/src/server/request-lifecycle.ts",
         "apps/server/test/request-lifecycle.test.ts",
         "apps/server/test/fixtures/request-lifecycle-fixture.ts",

@@ -948,6 +948,7 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
   log: app.log,
   shutdown,
   runnerWriters: () => runnerLifecycle.writers,
+  localRunnerReady: () => runnerLifecycle.status().state === "ready",
   stopWriters: async () => {
     jobService.stopAllSchedulers();
     agentLifecycleRuntime.stopReconcileLoop();
@@ -1972,6 +1973,7 @@ function startRunnerSupervision(command?: string[]) {
         "built-in runner connected"
       );
       agentManager.retryStopsOnReconnect();
+      updateRecoveryRuntime.runnerReady();
       backfillRepositoriesWhenReady();
       runnerConnectionChanged?.();
     },
@@ -2058,6 +2060,7 @@ async function cleanupAppResources(): Promise<void> {
     return;
   }
   shuttingDown = true;
+  updateRecoveryRuntime.close();
   checkoutObservers.close();
   runnerManagement?.close();
   runnerUpdates?.close();

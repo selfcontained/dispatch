@@ -102,10 +102,11 @@ export type AgentRecord = {
   archivePhase: ArchivePhase;
   archiveCleanupMode: WorktreeCleanupMode | null;
   lastError: string | null;
-  /** Live host reattachment progress; absent for agents with a healthy connection. */
+  /** Reattachment or durable update-resume progress; absent when connected. */
   reconnect?: {
     phase: "trying" | "waiting";
     nextRetryAt: string | null;
+    reason?: "update";
   } | null;
   activity: AgentActivity;
   /**

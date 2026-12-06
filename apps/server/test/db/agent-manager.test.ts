@@ -5130,6 +5130,83 @@ describe("AgentManager", () => {
       expect(runtime.launch).toHaveBeenCalledOnce();
     });
 
+    it("keeps controller-update claims running and waiting until readiness, then resumes exactly once", async () => {
+      const agent = await running();
+      const snapshot = await manager.updateResumeSnapshot([agent.id]);
+      hostGone();
+      await manager.setUpdateRecoveryClaims(snapshot);
+      expect(await manager.restoreRunningAgents()).toMatchObject({
+        attached: [],
+        lost: [],
+        resumes: [],
+      });
+      await manager.reconcileAgents();
+      await manager.reconcileAgentStatuses();
+      expect(await manager.updateResumeSnapshot([agent.id])).toEqual(snapshot);
+      expect(await manager.getAgent(agent.id)).toMatchObject({
+        status: "running",
+        reconnect: { phase: "waiting", nextRetryAt: null, reason: "update" },
+      });
+      runtime.launch.mockClear();
+      runtime.prompt.mockClear();
+      const outcomes = await Promise.all([
+        manager.resumeAgentsAfterUpdate(snapshot, "running"),
+        manager.resumeAgentsAfterUpdate(snapshot, "running"),
+      ]);
+      expect(outcomes.flat()).toEqual([agent.id]);
+      expect(runtime.launch).toHaveBeenCalledOnce();
+      expect(runtime.prompt).not.toHaveBeenCalled();
+      await manager.setUpdateRecoveryClaims([]);
+      expect(await manager.getAgent(agent.id)).toMatchObject({
+        status: "running",
+        reconnect: null,
+      });
+    });
+
+    it("does not hide already-claimed or superseded starts from ordinary restoration", async () => {
+      const agent = await running();
+      const snapshot = await manager.updateResumeSnapshot([agent.id]);
+      await pool.query(
+        "UPDATE agents SET status = 'creating', updated_at = updated_at + interval '1 millisecond' WHERE id = $1",
+        [agent.id]
+      );
+      await manager.setUpdateRecoveryClaims(snapshot);
+      hostGone();
+      expect((await manager.restoreRunningAgents()).lost).toEqual([agent.id]);
+      expect((await manager.getAgent(agent.id))!.reconnect).toBeNull();
+      runtime.launch.mockClear();
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual([]);
+      expect(runtime.launch).not.toHaveBeenCalled();
+    });
+
+    it("lets user Stop and new work win over a pending running-row update claim", async () => {
+      const stopped = await running();
+      const changed = await running();
+      const wanted = await running();
+      const snapshot = await manager.updateResumeSnapshot([
+        stopped.id,
+        changed.id,
+        wanted.id,
+      ]);
+      await manager.setUpdateRecoveryClaims(snapshot);
+      hostGone();
+      await manager.stopAgent(stopped.id);
+      // Even a sub-millisecond edit invalidates the saved SQL claim.
+      await pool.query(
+        "UPDATE agents SET updated_at = updated_at + interval '1 microsecond' WHERE id = $1",
+        [changed.id]
+      );
+      runtime.launch.mockClear();
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual([wanted.id]);
+      expect(runtime.launch).toHaveBeenCalledOnce();
+      expect((await manager.getAgent(stopped.id))!.status).toBe("stopped");
+      await manager.setUpdateRecoveryClaims([]);
+    });
+
     it("never resumes rows that changed after the receipt or are uncertain", async () => {
       const edited = await running();
       const stoppedByUser = await running();

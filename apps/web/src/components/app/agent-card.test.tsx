@@ -505,6 +505,22 @@ describe("AgentCardHeader wiring", () => {
     expect(screen.queryByTestId(`agent-prompt-rename-${AGENT_ID}`)).toBeNull();
   });
 
+  it("keeps an update-interrupted agent waiting to resume without a host-alive claim or countdown", () => {
+    const { rerender } = renderCard({
+      agent: makeAgent({
+        status: "running",
+        reconnect: { phase: "waiting", nextRetryAt: null, reason: "update" },
+      }),
+    });
+    expect(screen.getByText("Waiting to resume")).toBeTruthy();
+    expect(hintText(screen.getByText("Waiting to resume"))).toBe(
+      "Resumes after the Local runner recovers."
+    );
+    expect(screen.queryByText("Checking soon")).toBeNull();
+    rerender({ agent: makeAgent({ status: "running", reconnect: null }) });
+    expect(screen.queryByText("Waiting to resume")).toBeNull();
+  });
+
   it("badges agents that need attention, come from a job, or are updaters", () => {
     const { rerender } = renderCard({
       agent: makeAgent({ status: "error", lastError: "tmux session died" }),

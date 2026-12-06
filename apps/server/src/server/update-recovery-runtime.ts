@@ -1,3 +1,4 @@
+import { createUpdateResumeRecovery } from "../update-recovery/resume-runtime.js";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import type { AgentManager } from "../agents/manager.js";
@@ -15,10 +16,7 @@ import {
   RecoveryMaintenance,
   type BusyReason,
 } from "../update-recovery/maintenance.js";
-import {
-  takeResumeReceipt,
-  writeResumeReceipt,
-} from "../update-recovery/resume-receipt.js";
+import { writeResumeReceipt } from "../update-recovery/resume-receipt.js";
 
 export function createUpdateRecoveryRuntime(deps: {
   pool: Pool;
@@ -36,6 +34,7 @@ export function createUpdateRecoveryRuntime(deps: {
   shutdown(code: number): Promise<void>;
   /** The local runner child, once started (none in processes that run none). */
   runnerWriters?: () => RunnerWriterFence | undefined;
+  localRunnerReady?: () => boolean;
   env?: NodeJS.ProcessEnv;
 }) {
   const {
@@ -65,35 +64,28 @@ export function createUpdateRecoveryRuntime(deps: {
   let preservation: Promise<boolean> | undefined;
   let pendingUpdateResumes: { id: string; updatedAt: string }[] = [];
 
-  /** Agents from the fence's receipt whose rows are exactly as it left them. */
-  async function takeUpdateResumes(): Promise<Set<string>> {
-    let taken: Awaited<ReturnType<typeof takeResumeReceipt>>;
-    try {
-      taken = await takeResumeReceipt(recoveryResumeFile);
-    } catch (err) {
-      // Could not remove it durably: resume nothing rather than risk twice.
-      log.error({ err }, "Could not take the update resume receipt");
-      return new Set();
-    }
-    if (taken.status === "rejected") {
-      log.warn(
-        { reason: taken.reason },
-        "Set aside an uncertain update resume receipt; no agents will be resumed"
-      );
-    }
-    if (taken.status !== "ok") return new Set();
-    const eligible = await agentManager.eligibleUpdateResumes(
-      taken.receipt.agents
-    );
-    log.info(
-      {
-        transactionId: taken.receipt.transactionId,
-        recorded: taken.receipt.agents.length,
-        eligible: eligible.size,
-      },
-      "Read update resume receipt"
-    );
-    return eligible;
+  let normalListening = false;
+  const localReady = deps.localRunnerReady ?? (() => false);
+  const updateResumes = createUpdateResumeRecovery({
+    file: recoveryResumeFile,
+    localReady,
+    hold: (entries) => agentManager.setUpdateRecoveryClaims(entries),
+    resume: async (entry) => {
+      await agentManager.resumeAgentsAfterUpdate([entry], "running");
+    },
+    log,
+  });
+
+  function resumeLegacyPending() {
+    if (!normalListening || !localReady()) return;
+    const resumes = pendingUpdateResumes;
+    pendingUpdateResumes = [];
+    if (resumes.length)
+      void agentManager
+        .resumeAgentsAfterUpdate(resumes)
+        .catch((err) =>
+          log.error({ err }, "Resuming replaced hosts after the update failed")
+        );
   }
 
   const ACTIVE_JOB_RUN_SQL = `SELECT count(*)::int AS count FROM job_runs
@@ -101,6 +93,8 @@ export function createUpdateRecoveryRuntime(deps: {
 
   async function recoveryBusyReasons(): Promise<BusyReason[]> {
     const reasons: BusyReason[] = [];
+    if (updateResumes.pending())
+      reasons.push({ kind: "resume-receipt", detail: "resume pending" });
     for (const agent of await agentManager.listAgents()) {
       if (["creating", "stopping", "archiving"].includes(agent.status)) {
         reasons.push({
@@ -303,24 +297,21 @@ export function createUpdateRecoveryRuntime(deps: {
       return maintenance.mode === "probation";
     },
     async restoreAgents() {
-      const updateResumes = await takeUpdateResumes();
-      const { resumes } = await agentManager.restoreRunningAgents({
-        resumeAfterUpdate: updateResumes,
-      });
+      await updateResumes.load();
+      const { resumes } = await agentManager.restoreRunningAgents();
       pendingUpdateResumes = resumes;
     },
     resumePending() {
-      const resumes = pendingUpdateResumes;
-      pendingUpdateResumes = [];
-      if (resumes.length > 0)
-        void agentManager
-          .resumeAgentsAfterUpdate(resumes)
-          .then((resumed) =>
-            log.info({ resumed }, "Resumed idle agents stopped for the update")
-          )
-          .catch((err) =>
-            log.error({ err }, "Resuming agents after the update failed")
-          );
+      normalListening = true;
+      resumeLegacyPending();
+      void updateResumes.start();
+    },
+    runnerReady() {
+      resumeLegacyPending();
+      void updateResumes.ready();
+    },
+    close() {
+      updateResumes.close();
     },
   };
 }

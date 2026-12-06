@@ -59,6 +59,7 @@ export const AgentManager = new Proxy(ActualAgentManager, {
 /** Constructor-free admission fixtures still need the same explicit directory. */
 export function managerFixture<T extends Record<string, any>>(fields: T) {
   return Object.assign(Object.create(AgentManager.prototype), {
+    updateRecoveryClaims: new Map(),
     ...fields,
     directory:
       fields.directory ??

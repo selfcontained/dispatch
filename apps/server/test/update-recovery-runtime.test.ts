@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createUpdateRecoveryRuntime } from "../src/server/update-recovery-runtime.js";
 import {
   takeResumeReceipt,
+  readResumeReceipt,
   writeResumeReceipt,
 } from "../src/update-recovery/resume-receipt.js";
 const roots: string[] = [];
@@ -82,4 +83,70 @@ it("preserves earlier stopped agents when probation retries after a process rest
       ],
     },
   });
+});
+
+it("registers the durable receipt before restoration and resumes after late Local readiness and HTTP startup", async () => {
+  const root = await mkdtemp("/tmp/dispatch-runtime-late-local-");
+  roots.push(root);
+  vi.stubEnv("DISPATCH_STATE_DIR", root);
+  const file = path.join(root, "update-recovery/resume-hosts.json");
+  const agents = [{ id: "agt_waiting", updatedAt: "2026-01-01 00:00:00+00" }];
+  await writeResumeReceipt(file, {
+    formatVersion: 1,
+    transactionId: "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11",
+    createdAt: new Date().toISOString(),
+    agents,
+  });
+  const order: string[] = [];
+  let ready = false;
+  const manager = {
+    setUpdateRecoveryClaims: vi.fn((entries) => {
+      if (entries.length) order.push("hold");
+    }),
+    restoreRunningAgents: vi.fn(async () => {
+      order.push("restore");
+      return { resumes: [] };
+    }),
+    resumeAgentsAfterUpdate: vi.fn(async () => ["agt_waiting"]),
+  };
+  const runtime = createUpdateRecoveryRuntime({
+    pool: {} as never,
+    agentManager: manager as never,
+    streamService: { inFlightDeliveryCount: 0 },
+    releaseRuntime: { hasActiveCreateJob: () => false },
+    config: { port: 12345, filesRoot: root, agentStateRoot: root },
+    serverDir: root,
+    version: "2.0.0",
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    stopWriters: vi.fn(async () => {}),
+    shutdown: vi.fn(async () => {}),
+    localRunnerReady: () => ready,
+  });
+  try {
+    await runtime.restoreAgents();
+    expect(order).toEqual(["hold", "restore"]);
+    ready = true;
+    runtime.runnerReady();
+    expect(manager.resumeAgentsAfterUpdate).not.toHaveBeenCalled();
+    ready = false;
+    runtime.resumePending();
+    expect(manager.resumeAgentsAfterUpdate).not.toHaveBeenCalled();
+    expect(await readResumeReceipt(file)).toMatchObject({
+      status: "ok",
+      receipt: { agents },
+    });
+    ready = true;
+    runtime.runnerReady();
+    runtime.runnerReady();
+    await vi.waitFor(async () =>
+      expect(await readResumeReceipt(file)).toEqual({ status: "none" })
+    );
+    expect(manager.resumeAgentsAfterUpdate).toHaveBeenCalledExactlyOnceWith(
+      agents,
+      "running"
+    );
+    expect(manager.setUpdateRecoveryClaims).toHaveBeenLastCalledWith([]);
+  } finally {
+    runtime.close();
+  }
 });

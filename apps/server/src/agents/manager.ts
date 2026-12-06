@@ -581,6 +581,8 @@ export class AgentManager {
     string,
     NonNullable<AgentRecord["reconnect"]>
   >();
+  /** Durable controller-update claims; never a replacement for row CAS guards. */
+  private readonly updateRecoveryClaims = new Map<string, string>();
   private nextReconcileAt: string | null = null;
   private diffStatsRefresher: DiffStatsRefresherHandle | null = null;
   private launchContextRecorder: LaunchContextRecorder | null = null;
@@ -744,9 +746,10 @@ export class AgentManager {
       setReconnectProgress: (id, phase) => this.setReconnectProgress(id, phase),
       settleStream: async (id, reason) =>
         (await this.streamStore.settleInterrupted(id, reason)).length,
+      updateResumePending: (id: string) =>
+        this.updateRecoveryClaims.has(id) || this.hasRunnerDrainReceipt(id),
       ...(this.holds && {
         launchHeld: (id: string) => this.holds!.hasLaunch(id),
-        updateResumePending: (id: string) => this.hasRunnerDrainReceipt(id),
       }),
     });
     this.holds?.onRelease((release) => {
@@ -1404,25 +1407,61 @@ export class AgentManager {
     return eligible;
   }
 
+  /** Register the durable receipt before restoration can classify hosts as lost. */
+  async setUpdateRecoveryClaims(
+    entries: { id: string; updatedAt: string }[]
+  ): Promise<void> {
+    const valid = entries.filter((entry) =>
+      Number.isFinite(Date.parse(entry.updatedAt))
+    );
+    const next = new Map<string, string>();
+    if (valid.length) {
+      // Do not hold new work or an already-claimed start across restoration.
+      // A database error propagates; it cannot be mistaken for stale intent.
+      const { rows } = await this.pool.query<{ id: string }>(
+        `SELECT a.id FROM agents a
+         JOIN jsonb_to_recordset($1::jsonb) AS claim(id text, "updatedAt" timestamptz)
+           ON a.id = claim.id AND a.updated_at = claim."updatedAt"
+         WHERE a.status = 'running' AND a.deleted_at IS NULL`,
+        [JSON.stringify(valid)]
+      );
+      const eligible = new Set(rows.map((row) => row.id));
+      for (const entry of valid)
+        if (eligible.has(entry.id)) next.set(entry.id, entry.updatedAt);
+    }
+    this.updateRecoveryClaims.clear();
+    for (const [id, stamp] of next) this.updateRecoveryClaims.set(id, stamp);
+  }
+
   /**
    * Start the idle hosts an update stopped, one at a time. Each must still
-   * be in the state `restoreRunningAgents` left it in, so a user who stopped,
+   * match the saved status and timestamp, so a user who stopped,
    * started or archived it in the meantime wins. No prompt is replayed: the
    * fence only stopped hosts with no turn running and nothing queued.
    */
   async resumeAgentsAfterUpdate(
-    entries: { id: string; updatedAt: string }[]
+    entries: { id: string; updatedAt: string }[],
+    expectedStatus: "stopped" | "running" = "stopped"
   ): Promise<string[]> {
     const resumed: string[] = [];
     for (const { id, updatedAt } of entries) {
+      if (!Number.isFinite(Date.parse(updatedAt))) {
+        this.logger.warn(
+          { agentId: id },
+          "Ignoring an invalid update resume timestamp"
+        );
+        continue;
+      }
       const started = await this.serializeLifecycle(id, async () => {
+        if (this.stoppingOrArchiving.has(id)) return false;
         const current = await this.pool.query(
           `UPDATE agents SET status = 'creating', last_error = NULL, updated_at = NOW()
-          WHERE id = $1 AND status = 'stopped' AND deleted_at IS NULL
+          WHERE id = $1 AND status = $3 AND deleted_at IS NULL
             AND updated_at = $2::timestamptz RETURNING id`,
-          [id, updatedAt]
+          [id, updatedAt, expectedStatus]
         );
-        if (current.rows.length !== 1) return false;
+        if (current.rows.length !== 1 || this.stoppingOrArchiving.has(id))
+          return false;
         try {
           await this.startAgentClaimed(id);
           return true;
@@ -1584,7 +1623,11 @@ export class AgentManager {
       // update gives up resuming it.
       this.streamRecorder.setCwd(row.id, agentStreamDirectory(row));
       // Its launch is held for a runner update and runs when that opens.
-      if (this.holds?.hasLaunch(row.id) || this.hasRunnerDrainReceipt(row.id))
+      if (
+        this.updateRecoveryClaims.has(row.id) ||
+        this.holds?.hasLaunch(row.id) ||
+        this.hasRunnerDrainReceipt(row.id)
+      )
         continue;
       // One agent's runner answering with an error must not stop the rest
       // from being restored. Its state is unknown, not exited: the
@@ -1862,8 +1905,18 @@ export class AgentManager {
    * right now only the runtime knows, and it outranks what the rows say.
    */
   private withLiveActivity(agent: AgentRecord): AgentRecord {
-    const reconnect =
-      agent.status === "running" && agent.lastError === RECONNECT_WARNING
+    const updateClaim = this.updateRecoveryClaims.get(agent.id);
+    const waitingForUpdate =
+      agent.status === "running" &&
+      updateClaim !== undefined &&
+      new Date(updateClaim).getTime() === new Date(agent.updatedAt).getTime();
+    const reconnect = waitingForUpdate
+      ? {
+          phase: "waiting" as const,
+          nextRetryAt: null,
+          reason: "update" as const,
+        }
+      : agent.status === "running" && agent.lastError === RECONNECT_WARNING
         ? (this.reconnectProgress.get(agent.id) ?? {
             phase: "waiting" as const,
             nextRetryAt: this.nextReconcileAt,
