@@ -47,6 +47,11 @@ export type ReconcilerDeps = {
   ) => Promise<void>;
   /** Settle stream rows a dead host left open. */
   settleStream: (id: string, reason: string) => Promise<number>;
+  withCurrentHostObservation?: (
+    id: string,
+    stamp: string,
+    action: () => Promise<void>
+  ) => Promise<void>;
   updateResumePending?: (id: string, stamp: string) => boolean;
 };
 
@@ -140,84 +145,89 @@ async function reconcileAgentStatuses(
 
   for (const row of result.rows) {
     if (heldRows.has(row.id)) continue;
-    const stuckSeconds =
-      (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
+    const apply = async () => {
+      const stuckSeconds =
+        (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
 
-    if (row.status === "archiving") {
-      if (stuckSeconds > STUCK_ARCHIVING_TIMEOUT_S) {
-        logger.info(
-          { id: row.id, stuckSeconds },
-          "Found agent stuck in archiving state — will be resumed"
+      if (row.status === "archiving") {
+        if (stuckSeconds > STUCK_ARCHIVING_TIMEOUT_S) {
+          logger.info(
+            { id: row.id, stuckSeconds },
+            "Found agent stuck in archiving state — will be resumed"
+          );
+          const agent = await deps.getAgent(row.id);
+          if (agent) reconciled.push(agent);
+        }
+        return;
+      }
+
+      // Missing-host reconciliation only makes sense when the runtime has
+      // real processes. Inert mode has nothing to lose.
+      if (!runtime.tracksProcesses()) return;
+
+      // The host is spawned at the end of `creating`; before that there is
+      // legitimately nothing to find.
+      if (row.status === "creating" && stuckSeconds < CREATING_GRACE_S) {
+        return;
+      }
+
+      // A running/creating row gets a reconnect attempt, not just a pid
+      // check: a host that is alive but didn't answer `hello` in time (busy
+      // journal replay, boot contention) must not read as gone. Falling back
+      // to isAlive keeps a merely-unreachable host "running" so the next
+      // reconcile pass can retry attach — it never mistakes "not attached
+      // yet" for "not there".
+      const probe = attachResults.get(row.id);
+      const alive =
+        row.status === "running" || row.status === "creating"
+          ? (probe?.alive ?? false)
+          : await runtime.isAlive(row.id);
+      if (!alive) {
+        const logTail = await runtime.readLogTail(row.id);
+        const launchFailed = row.status === "creating";
+        const nextStatus: AgentStatus = launchFailed ? "error" : "stopped";
+        const baseMessage = launchFailed
+          ? "Launch failed before the agent became ready."
+          : "The agent is no longer running.";
+        await deps.settleStream(row.id, "the agent stopped");
+        await deps.setAgentStatus(row.id, nextStatus, logTail || null);
+        await deps.setReconnectProgress(row.id, null);
+        if (launchFailed) {
+          await deps.notifyBlocked(
+            row.id,
+            logTail ? `${baseMessage}\n${logTail}` : baseMessage
+          );
+        }
+        const agent = await deps.getAgent(row.id);
+        if (agent) reconciled.push(agent);
+      } else if (row.status === "running" && probe) {
+        // Keep a reconnect warning visible without treating a live host as
+        // stopped. Only write when it changes, so periodic probes stay quiet.
+        if (!probe.attached && row.lastError !== RECONNECT_WARNING) {
+          await deps.setAgentStatus(row.id, "running", RECONNECT_WARNING);
+        } else if (probe.attached && row.lastError === RECONNECT_WARNING) {
+          await deps.setAgentStatus(row.id, "running", null);
+        }
+        await deps.setReconnectProgress(
+          row.id,
+          probe.attached ? null : "waiting"
         );
+      } else if (
+        row.status === "stopping" &&
+        stuckSeconds > STUCK_STOPPING_TIMEOUT_S
+      ) {
+        logger.warn(
+          { id: row.id, stuckSeconds },
+          "Agent stuck in stopping state, reverting to running"
+        );
+        await deps.setAgentStatus(row.id, "running", null);
         const agent = await deps.getAgent(row.id);
         if (agent) reconciled.push(agent);
       }
-      continue;
-    }
-
-    // Missing-host reconciliation only makes sense when the runtime has
-    // real processes. Inert mode has nothing to lose.
-    if (!runtime.tracksProcesses()) continue;
-
-    // The host is spawned at the end of `creating`; before that there is
-    // legitimately nothing to find.
-    if (row.status === "creating" && stuckSeconds < CREATING_GRACE_S) {
-      continue;
-    }
-
-    // A running/creating row gets a reconnect attempt, not just a pid
-    // check: a host that is alive but didn't answer `hello` in time (busy
-    // journal replay, boot contention) must not read as gone. Falling back
-    // to isAlive keeps a merely-unreachable host "running" so the next
-    // reconcile pass can retry attach — it never mistakes "not attached
-    // yet" for "not there".
-    const probe = attachResults.get(row.id);
-    const alive =
-      row.status === "running" || row.status === "creating"
-        ? (probe?.alive ?? false)
-        : await runtime.isAlive(row.id);
-    if (!alive) {
-      const logTail = await runtime.readLogTail(row.id);
-      const launchFailed = row.status === "creating";
-      const nextStatus: AgentStatus = launchFailed ? "error" : "stopped";
-      const baseMessage = launchFailed
-        ? "Launch failed before the agent became ready."
-        : "The agent is no longer running.";
-      await deps.settleStream(row.id, "the agent stopped");
-      await deps.setAgentStatus(row.id, nextStatus, logTail || null);
-      await deps.setReconnectProgress(row.id, null);
-      if (launchFailed) {
-        await deps.notifyBlocked(
-          row.id,
-          logTail ? `${baseMessage}\n${logTail}` : baseMessage
-        );
-      }
-      const agent = await deps.getAgent(row.id);
-      if (agent) reconciled.push(agent);
-    } else if (row.status === "running" && probe) {
-      // Keep a reconnect warning visible without treating a live host as
-      // stopped. Only write when it changes, so periodic probes stay quiet.
-      if (!probe.attached && row.lastError !== RECONNECT_WARNING) {
-        await deps.setAgentStatus(row.id, "running", RECONNECT_WARNING);
-      } else if (probe.attached && row.lastError === RECONNECT_WARNING) {
-        await deps.setAgentStatus(row.id, "running", null);
-      }
-      await deps.setReconnectProgress(
-        row.id,
-        probe.attached ? null : "waiting"
-      );
-    } else if (
-      row.status === "stopping" &&
-      stuckSeconds > STUCK_STOPPING_TIMEOUT_S
-    ) {
-      logger.warn(
-        { id: row.id, stuckSeconds },
-        "Agent stuck in stopping state, reverting to running"
-      );
-      await deps.setAgentStatus(row.id, "running", null);
-      const agent = await deps.getAgent(row.id);
-      if (agent) reconciled.push(agent);
-    }
+    };
+    if (deps.withCurrentHostObservation)
+      await deps.withCurrentHostObservation(row.id, row.updateStamp, apply);
+    else await apply();
   }
 
   return reconciled;
@@ -228,21 +238,35 @@ async function cleanupOrphanedHosts(deps: ReconcilerDeps): Promise<void> {
   const hosted = await runtime.listHosted();
   if (hosted.length === 0) return;
 
-  const dbResult = await pool.query<{ id: string; status: string }>(
-    `SELECT id, status FROM agents WHERE deleted_at IS NULL AND id = ANY($1::text[])`,
+  const dbResult = await pool.query<{
+    id: string;
+    status: string;
+    updateStamp: string;
+  }>(
+    `SELECT id, status, EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp" FROM agents WHERE deleted_at IS NULL AND id = ANY($1::text[])`,
     [hosted]
   );
-  const statuses = new Map(dbResult.rows.map((row) => [row.id, row.status]));
+  const records = new Map(dbResult.rows.map((row) => [row.id, row]));
 
   for (const agentId of hosted) {
-    const status = statuses.get(agentId);
+    const record = records.get(agentId);
+    const status = record?.status;
     // Agent in a terminal state: the host is definitely orphaned.
     if (status === "stopped" || status === "error") {
-      logger.info(
-        { agentId, status },
-        "Stopping orphaned agent host (agent in terminal state)"
-      );
-      await runtime.stop(agentId, true).catch(() => {});
+      const stop = async () => {
+        logger.info(
+          { agentId, status },
+          "Stopping orphaned agent host (agent in terminal state)"
+        );
+        await runtime.stop(agentId, true).catch(() => {});
+      };
+      if (deps.withCurrentHostObservation && record)
+        await deps.withCurrentHostObservation(
+          agentId,
+          record.updateStamp,
+          stop
+        );
+      else await stop();
       continue;
     }
     // No DB record: leave it alone. The host may belong to another server
