@@ -14,12 +14,18 @@ export function useMacAppUpdate() {
     queryKey: MAC_APP_UPDATE_QUERY_KEY,
     queryFn: () => api<MacAppUpdateSnapshot>("/api/v1/mac-app/update"),
     staleTime: Infinity,
-    // Installing stops this server and with it the UI stream. Failed polls keep
-    // the last data, so this polls until the updated server answers.
-    refetchInterval: (query) =>
-      ["installing", "recovery"].includes(query.state.data?.state?.phase ?? "")
+    // Maintenance can block UI SSE before the Mac reconnects or reports state.
+    // Keep successful empty snapshots live too; non-Mac servers return 404 and
+    // have no snapshot, so they do not start polling.
+    refetchInterval: (query) => {
+      const snapshot = query.state.data;
+      return snapshot &&
+        (!snapshot.connected ||
+          !snapshot.state ||
+          ["installing", "recovery"].includes(snapshot.state.phase))
         ? 3_000
-        : false,
+        : false;
+    },
     retry: false,
   });
 }
