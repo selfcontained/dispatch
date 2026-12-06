@@ -2,13 +2,8 @@
 import { useRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { MemoryRouter } from "react-router-dom";
 import type { Template } from "@/hooks/use-templates";
 import type { TaskColumn } from "@/hooks/use-tasks";

@@ -12,8 +12,8 @@ import {
   render,
   renderHook,
   screen,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
