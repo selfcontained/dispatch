@@ -7,7 +7,6 @@ import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
  * after a controller restart mid-hold.
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -20,6 +19,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
@@ -31,11 +31,7 @@ import {
 import type { StreamService } from "../src/chat/service.js";
 import { ScheduledMessageService } from "../src/scheduled-messages/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
-import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
-import {
-  publicSessionRunnerFor,
-  stopPublicSessionRunners,
-} from "./helpers/public-session-runner.js";
+import { scriptedHost } from "./runner-update-hold-fixtures.js";
 
 const logger = {
   info: () => {},
@@ -67,13 +63,27 @@ afterAll(teardownTestDb);
 beforeEach(async () => {
   await pool.query("DELETE FROM scheduled_messages");
   saved = { holds: [], resuming: [] };
+  vi.useFakeTimers({
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
 });
 afterEach(() => {
   for (const run of cleanup.splice(0).reverse()) run();
+  vi.useRealTimers();
 });
 
 /** One controller process: holds read from the shared record, a runtime, a scheduler. */
-async function controller(socket: string, stateRoot: string) {
+async function controller(
+  host: Awaited<ReturnType<typeof scriptedHost>>,
+  stateRoot: string
+) {
   const holds = createTestRunnerHolds({
     store: {
       read: async () => saved,
@@ -87,7 +97,9 @@ async function controller(socket: string, stateRoot: string) {
   holds.start();
   cleanup.push(() => holds.close());
   const runtime = createAcpRuntime({
-    localRunner: () => publicSessionRunnerFor(stateRoot).session,
+    localRunner: () => {
+      throw new Error("Scheduled remote work must not select the local runner");
+    },
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",
@@ -100,7 +112,7 @@ async function controller(socket: string, stateRoot: string) {
     remote: {
       available: () => true,
       call: async () => ({ state: "live" }),
-      openStream: async () => attachedHost(net.createConnection(socket), id),
+      openStream: () => host.open(),
     } as never,
     holds,
   });
@@ -159,8 +171,9 @@ const recurring = () => ({
 
 describe("scheduled occurrences on a held runner", () => {
   it("keeps one pending occurrence across recurring ticks and delivers it once on release", async () => {
-    const { prompts, socket, stateRoot } = await host();
-    const { holds, service, delivered } = await controller(socket, stateRoot);
+    const fixture = await host();
+    const { prompts, stateRoot } = fixture;
+    const { holds, service, delivered } = await controller(fixture, stateRoot);
     await holds.begin("r1", ATTEMPT);
     const s = await service.create(id, recurring());
     const due = Date.parse(s.deliverAt);
@@ -185,8 +198,9 @@ describe("scheduled occurrences on a held runner", () => {
   });
 
   it("expires a held occurrence and never sends it", async () => {
-    const { prompts, socket, stateRoot } = await host();
-    const { holds, service, delivered } = await controller(socket, stateRoot);
+    const fixture = await host();
+    const { prompts, stateRoot } = fixture;
+    const { holds, service, delivered } = await controller(fixture, stateRoot);
     await holds.begin("r1", ATTEMPT);
     const s = await service.create(id, recurring());
     await service.tick(Date.parse(s.deliverAt));
@@ -209,8 +223,9 @@ describe("scheduled occurrences on a held runner", () => {
   });
 
   it("delivers a held occurrence once after a controller restart mid-hold", async () => {
-    const { prompts, socket, stateRoot } = await host();
-    const before = await controller(socket, stateRoot);
+    const fixture = await host();
+    const { prompts, stateRoot } = fixture;
+    const before = await controller(fixture, stateRoot);
     await before.holds.begin("r1", ATTEMPT);
     const s = await before.service.create(id, recurring());
     await before.service.tick(Date.parse(s.deliverAt));
@@ -220,7 +235,7 @@ describe("scheduled occurrences on a held runner", () => {
     before.service.stop();
     before.holds.close();
 
-    const after = await controller(socket, stateRoot);
+    const after = await controller(fixture, stateRoot);
     expect(after.holds.isHeld("r1")).toBe(true);
     await after.service.start();
     after.service.stop();

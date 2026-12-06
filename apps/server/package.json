@@ -14,7 +14,7 @@
     "test:watch": "bun run prepare:runtime-assets && bash ../../scripts/server-tests-isolated.sh",
     "db:migrate": "bun run prepare:runtime-assets && bun src/db/migrate.ts",
     "test:unit": "vitest run --config vitest.unit.config.ts",
-    "test:native": "bun run prepare:runtime-assets && vitest run --config vitest.native.config.ts --passWithNoTests"
+    "test:native": "bun run prepare:runtime-assets && bash ../../scripts/server-tests-isolated.sh run --config vitest.native.config.ts --passWithNoTests"
   },
   "dependencies": {
     "@dispatch/runner-protocol": "workspace:*",

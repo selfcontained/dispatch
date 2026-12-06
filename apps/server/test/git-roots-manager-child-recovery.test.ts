@@ -9,7 +9,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { AgentManager } from "./helpers/agent-manager.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 it("manager maps an unavailable roots observation to 503 and reads the recovered public host", async () => {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "manager-root-recovery-"))
@@ -24,12 +24,9 @@ it("manager maps an unavailable roots observation to 503 and reads the recovered
     workspacePath: null,
     worktreePath: null,
   };
-  const host = await startPublicRunner({
-    env: { HOME: root, PATH: process.env.PATH! },
-    agents: [agent],
-  });
+  const host = await startInProcessCheckoutRunner({ agents: [agent] });
   try {
-    const publicPeer = host.lifecycle.connection()!;
+    const publicPeer = host.session;
     let available = true;
     const peer = {
       ...publicPeer,
@@ -48,14 +45,11 @@ it("manager maps an unavailable roots observation to 503 and reads the recovered
         agent as never,
         { kind: "roots" }
       );
-    const { vi } = await import("vitest");
-    await vi.waitFor(async () =>
-      expect(await read()).toEqual({
-        kind: "roots",
-        checkoutRoot: repo,
-        repositoryRoot: repo,
-      })
-    );
+    expect(await read()).toEqual({
+      kind: "roots",
+      checkoutRoot: repo,
+      repositoryRoot: repo,
+    });
     const expected = await read();
     available = false;
     await expect(read()).rejects.toMatchObject({ statusCode: 503 });

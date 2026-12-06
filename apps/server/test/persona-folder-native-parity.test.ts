@@ -1,6 +1,4 @@
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
-import { writeFifo } from "./helpers/fifo.js";
-import { execFileSync } from "node:child_process";
 import {
   chmod,
   mkdtemp,
@@ -81,38 +79,6 @@ it.each([mainLoad, runnerLoad, controllerLoad])(
         "Could not load persona .agents/personas/b.md: EISDIR: illegal operation on a directory, read",
         'Could not load persona .agents/personas/c.md: Invalid persona type "invalid" in c. Expected review or task.',
       ],
-    });
-  }
-);
-
-it.each([mainLoad, runnerLoad, controllerLoad])(
-  "lists FIFO names without opening them and blocks the read until a writer appears (%#)",
-  async (load) => {
-    const root = await fixture();
-    const fifo = path.join(root, ".agents/personas/fifo.md");
-    execFileSync("mkfifo", [fifo]);
-    expect(await readdir(path.dirname(fifo))).toEqual(["fifo.md"]);
-    let settled = false;
-    const pending = load(root).finally(() => {
-      settled = true;
-    });
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      expect(settled).toBe(false);
-    } finally {
-      await writeFifo(fifo, "fifo content");
-    }
-    expect(await pending).toEqual({
-      personas: [
-        {
-          type: "review",
-          slug: "fifo",
-          name: "fifo",
-          description: "",
-          body: "fifo content",
-        },
-      ],
-      warnings: [],
     });
   }
 );
@@ -219,3 +185,37 @@ it.each([mainLoad, controllerLoad])(
     ]);
   }
 );
+
+it("waits for the selected persona read before publishing it", async () => {
+  const started = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<string>();
+  const warnings: string[] = [];
+  let settled = false;
+  const pending = loadCheckoutPersonas(
+    async (dir) => (dir === ".agents/personas" ? ["fifo.md"] : []),
+    async (file) => {
+      expect(file).toBe(".agents/personas/fifo.md");
+      started.resolve();
+      return read.promise;
+    },
+    warnings
+  ).finally(() => {
+    settled = true;
+  });
+  try {
+    await started.promise;
+    expect(settled).toBe(false);
+  } finally {
+    read.resolve("fifo content");
+  }
+  expect(await pending).toEqual([
+    {
+      type: "review",
+      slug: "fifo",
+      name: "fifo",
+      description: "",
+      body: "fifo content",
+    },
+  ]);
+  expect(warnings).toEqual([]);
+});

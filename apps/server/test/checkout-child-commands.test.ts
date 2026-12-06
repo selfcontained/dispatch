@@ -1,25 +1,17 @@
-import { startPublicRunner } from "./helpers/public-runner.js";
-import type { RunnerLifecycle } from "@dispatch/runner-host";
-/*
- * T14: a local agent's repo tools and stop hooks run Dispatch → Runners →
- * the local runner session → the child's socket → the core → the workload,
- * when the child holds the session's checkout; otherwise in process with the
- * same workload. The child here is the real socket server, core handlers,
- * binding store, fence and workload, in this process; commands are real
- * child processes.
- */
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
+import type { CheckoutTestCommand } from "@dispatch/runner-host/testing";
+/** Real checkout guards/bindings/fence in-process; command outcomes are explicit test inputs.
+ * OS cancellation ownership is retained in checkout-child-commands.native.test.ts. */
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
-  runnerIdFromWire,
   sessionFromWire as sessionOf,
   type Runner,
+  RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { runLifecycleHook } from "../src/agents/lifecycle-hooks.js";
@@ -28,18 +20,18 @@ import type { AgentRecord } from "../src/agents/types.js";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 };
 
 let repo: string;
 let other: string;
-let running: Awaited<ReturnType<typeof startPublicRunner>>;
-let session: NonNullable<ReturnType<RunnerLifecycle["connection"]>>;
+let running: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
+let session: Runner;
 let fence: { freeze(): Promise<void>; thaw(): Promise<void> };
 const runs: string[] = [];
-const pids: number[] = [];
+const execute = vi.fn<CheckoutTestCommand>();
 const bound = "agt_bound";
 
 const agent = (id: string, cwd = repo) =>
@@ -77,27 +69,27 @@ async function tool(record: AgentRecord, argv: string[], signal?: AbortSignal) {
   );
 }
 
-const alive = (pid: number) => {
-  try {
-    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).trim();
-    return /^[^Z]/.test(stat);
-  } catch {
-    return false;
-  }
-};
-
 beforeAll(async () => {
   repo = temp("child-commands-repo-");
   other = temp("child-commands-other-");
   await manifest(repo, {});
   await manifest(other, {});
-  running = await startPublicRunner({
-    env: { HOME: temp("commands-home-"), PATH: process.env.PATH! },
-    agents: [agent(bound)],
+  execute.mockImplementation(async (input) => {
+    expect(input.directory).toBe(repo);
+    expect(input.env.DISPATCH_AGENT_ID).toBe(bound);
+    expect(input.maxOutput).toBeNull();
+    expect(input.argv).toEqual([
+      "sh",
+      "-c",
+      'printf %200000s "" | tr " " x; printf "$DISPATCH_AGENT_ID" >&2',
+    ]);
+    return { exitCode: 0, stdout: "x".repeat(200_000), stderr: bound };
   });
-  const peer = running.lifecycle.connection()!;
+  running = await startInProcessCheckoutRunner({
+    agents: [agent(bound)],
+    execute,
+  });
+  const peer = running.session;
   const call = peer.call.bind(peer);
   session = {
     ...peer,
@@ -119,8 +111,8 @@ beforeAll(async () => {
     },
   };
   fence = {
-    freeze: () => running.lifecycle.writers.freeze(),
-    thaw: () => running.lifecycle.writers.thaw(),
+    freeze: () => running.freeze(),
+    thaw: () => running.thaw(),
   };
 });
 
@@ -131,12 +123,6 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  for (const pid of pids)
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
   await running?.stop();
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
@@ -201,69 +187,61 @@ it("answers stale through the child when the manifest changed after the read", a
   }
 });
 
-it("leaves a cancelled tool's process running, as main did", async () => {
+it("forwards cancellation to one command without starting another execution", async () => {
   const abort = new AbortController();
-  const pidFile = path.join(repo, "tool.pid");
-  const call = tool(
-    agent(bound),
-    ["sh", "-c", 'sleep 60 & echo "$!" > tool.pid; wait'],
-    abort.signal
-  ).catch((error: unknown) => error);
-  let pid = 0;
-  await vi.waitFor(async () => {
-    pid = Number(await readFile(pidFile, "utf8"));
-    expect(pid).toBeGreaterThan(0);
+  const started = Promise.withResolvers<void>();
+  execute.mockImplementationOnce(async (input) => {
+    expect(input.argv).toEqual(["fixture", "wait"]);
+    expect(input.signal).toBe(abort.signal);
+    started.resolve();
+    return new Promise((_, reject) =>
+      input.signal!.addEventListener(
+        "abort",
+        () =>
+          reject(
+            new RunnerCallError({
+              code: "cancelled",
+              message: "Checkout command cancelled.",
+            })
+          ),
+        { once: true }
+      )
+    );
   });
-  pids.push(pid);
+  const before = execute.mock.calls.length;
+  const pending = tool(agent(bound), ["fixture", "wait"], abort.signal);
+  void pending.catch(() => {});
+  await started.promise;
   abort.abort();
-  await expect(call).resolves.toMatchObject({ code: "cancelled" });
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(alive(pid)).toBe(true);
-  await rm(pidFile, { force: true });
+  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+  expect(execute.mock.calls.length - before).toBe(1);
 });
 
-it("kills only a timed-out stop hook in the child, leaving what it started", async () => {
+it("reports a timed-out stop hook once through the selected checkout", async () => {
   const launch = temp("child-commands-hook-");
-  await manifest(launch, {
-    hooks: {
-      stop: {
-        command: [
-          "sh",
-          "-c",
-          "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; wait",
-        ],
-      },
-    },
+  await manifest(launch, { hooks: { stop: { command: ["fixture", "stop"] } } });
+  const executeHook = vi.fn<CheckoutTestCommand>(async (input) => {
+    expect(input.directory).toBe(launch);
+    expect(input.argv).toEqual(["fixture", "stop"]);
+    expect(input.timeoutMs).toBe(15_000);
+    throw new RunnerCallError({
+      code: "timeout",
+      message: "Checkout command timed out.",
+    });
   });
-  const hookRuns: string[] = [];
-  const hook = await startPublicRunner({
-    env: { HOME: temp("commands-hook-home-"), PATH: process.env.PATH! },
+  const hook = await startInProcessCheckoutRunner({
     agents: [agent("agt_hook", launch)],
+    execute: executeHook,
   });
-  const peer = hook.lifecycle.connection()!;
-  const child = {
-    ...peer,
-    call: async (op: any, input: any, options: any) => {
-      if (op === "checkout.exec") hookRuns.push(op);
-      const result = await peer.call(
-        op,
-        op === "checkout.exec" ? { ...input, timeoutMs: 300 } : input,
-        options
-      );
-      if (op === "checkout.read" && result !== null) hookRuns.push(op);
-      return result;
-    },
-  };
-  const realSetTimeout = globalThis.setTimeout;
   const warn = vi.fn();
   try {
     await runLifecycleHook(
       "stop",
       { ...agent("agt_hook", launch), worktreePath: launch },
       { info: vi.fn(), warn } as unknown as FastifyBaseLogger,
-      { child: () => child }
+      { child: () => hook.session }
     );
-    expect(hookRuns).toEqual(["checkout.read", "checkout.exec"]);
+    expect(executeHook).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         err: expect.objectContaining({
@@ -273,10 +251,6 @@ it("kills only a timed-out stop hook in the child, leaving what it started", asy
       }),
       expect.any(String)
     );
-    const pid = Number(await readFile(path.join(launch, "child.pid"), "utf8"));
-    pids.push(pid);
-    await new Promise((resolve) => realSetTimeout(resolve, 200));
-    expect(alive(pid)).toBe(true);
   } finally {
     await hook.stop();
   }

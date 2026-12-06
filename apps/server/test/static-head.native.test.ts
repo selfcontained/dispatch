@@ -117,7 +117,7 @@ describe("Bun production static HEAD responses", () => {
               : get.body;
         expect(decoded.toString()).toBe(javascript);
       } finally {
-        child.kill("SIGTERM");
+        child.kill("SIGKILL");
         await exited;
       }
     }

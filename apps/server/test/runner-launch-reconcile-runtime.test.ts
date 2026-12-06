@@ -2,15 +2,14 @@ import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
 /**
  * A launch whose reply was lost while its runner was held for an update is
  * sent again with the same launch ID once the runner is back, against the
- * real ACP runtime and a scripted host on a real socket. Without a hold, or
+ * real ACP runtime and a scripted host on a memory carrier. Without a hold, or
  * to a runner that does not reconcile launch IDs, the loss stays uncertain.
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import {
@@ -23,11 +22,7 @@ import {
   type RunnerHoldState,
 } from "./helpers/runner-host-public.js";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
-import { attachedHost, scriptedHost } from "./runner-update-hold-fixtures.js";
-import {
-  publicSessionRunnerFor,
-  stopPublicSessionRunners,
-} from "./helpers/public-session-runner.js";
+import { scriptedHost } from "./runner-update-hold-fixtures.js";
 
 const logger = {
   info: () => {},
@@ -43,9 +38,14 @@ const logger = {
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";
 const LAUNCH = "6f1c2d3e-4a5b-4c6d-8e7f-8091a2b3c4d5";
 
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+});
 let cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const run of cleanup.splice(0).reverse()) run();
+  vi.useRealTimers();
 });
 
 type Outcome = "lost" | "fenced" | "error" | "unavailable" | "ok";
@@ -72,10 +72,12 @@ async function fixture(options: {
   cleanup.push(() => holds.close());
   let offline = 0;
   const launches: { launchId?: string }[] = [];
+  const attempted = Promise.withResolvers<void>();
   const outcomes = [...options.outcomes];
   const call = vi.fn(
     async (_runner: string, op: string, input: { launchId: string }) => {
       if (op !== "session.launch") return {};
+      attempted.resolve();
       const launchId = input.launchId;
       launches.push(launchId === undefined ? {} : { launchId });
       const outcome = outcomes.shift() ?? "ok";
@@ -102,7 +104,9 @@ async function fixture(options: {
     return true;
   });
   const runtime = createAcpRuntime({
-    localRunner: () => publicSessionRunnerFor(stateRoot).session,
+    localRunner: () => {
+      throw new Error("Remote reconciliation must not select the local runner");
+    },
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",
@@ -118,7 +122,7 @@ async function fixture(options: {
         _runner: string,
         _op: string,
         { session }: { session: string }
-      ) => attachedHost(net.createConnection(host.socket), session),
+      ) => host.open(),
       available,
     } as never,
     holds,
@@ -139,7 +143,15 @@ async function fixture(options: {
       ...(launchId !== null && { launchId }),
       beforeLaunchReconcile: options.beforeLaunchReconcile,
     } as RuntimeLaunch);
-  return { runtime, holds, launches, available, launch };
+  // Timers here are deliberate retry inputs, not elapsed-machine-time waits.
+  const advanceLaunch = async (id: string | null = LAUNCH) => {
+    const pending = launch(id);
+    void pending.catch(() => {});
+    await attempted.promise;
+    await vi.advanceTimersByTimeAsync(100);
+    return pending;
+  };
+  return { runtime, holds, launches, available, launch: advanceLaunch };
 }
 
 describe("a launch reply lost across a runner update", () => {

@@ -1,5 +1,5 @@
-import { once } from "node:events";
-import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import {
   mkdtemp,
   mkdir,
@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   BINARY_BYTES,
   JPEG_BYTES,
@@ -27,6 +27,16 @@ import * as controllerPaths from "../src/shared/lib/resolve-tilde.js";
 import * as runnerPaths from "@dispatch/runner-utils/shared/lib/resolve-tilde";
 import * as controllerCommands from "../src/shared/lib/run-command.js";
 import { createCommandRunner } from "@dispatch/runner-utils/shared/lib/run-command";
+const processMock = vi.hoisted(() => ({ spawn: vi.fn() }));
+vi.mock("node:child_process", async (load) => ({
+  ...(await load<typeof import("node:child_process")>()),
+  spawn: processMock.spawn,
+}));
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  processMock.spawn.mockReset();
+});
 const runnerCommands = { runCommand: createCommandRunner(true) };
 import * as controllerTools from "../src/shared/lib/tool-environment.js";
 import * as runnerTools from "@dispatch/runner-utils/shared/lib/tool-environment";
@@ -120,57 +130,68 @@ async function outcome<T>(action: () => Promise<T> | T) {
   }
 }
 it("returns matching process output, exit failures and timeout errors", async () => {
+  vi.useFakeTimers();
   const run = async (fn: typeof controllerCommands.runCommand) => {
-    const script =
-      "process.stdout.write(' '+process.env.SAMPLE+' ');process.stderr.write('diagnostic');process.exit(3)";
-    const opts = { cwd: root, env: { SAMPLE: "sample" } };
-    return [
-      await outcome(() =>
-        fn(process.execPath, ["-e", script], {
+    let timeout = false;
+    const children: Array<{
+      kill: ReturnType<typeof vi.fn>;
+      stdout: PassThrough;
+      stderr: PassThrough;
+      emit: EventEmitter["emit"];
+    }> = [];
+    processMock.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: vi.fn(() => true),
+      });
+      children.push(child);
+      if (!timeout)
+        queueMicrotask(() => {
+          child.stdout.write(" sample ");
+          child.stderr.write("diagnostic");
+          child.emit("close", 3, null);
+        });
+      return child;
+    });
+    try {
+      const opts = { cwd: root, env: { SAMPLE: "sample" } };
+      const accepted = await outcome(() =>
+        fn("fixture", ["result"], {
           ...opts,
           allowedExitCodes: [3],
           trimOutput: false,
         })
-      ),
-      await outcome(() => fn(process.execPath, ["-e", script], opts)),
-      await outcome(() =>
-        fn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-          timeoutMs: 40,
-        })
-      ),
-    ];
+      );
+      const rejected = await outcome(() => fn("fixture", ["result"], opts));
+      timeout = true;
+      const pending = outcome(() =>
+        fn("fixture", ["timeout"], { timeoutMs: 40 })
+      );
+      await vi.advanceTimersByTimeAsync(40);
+      const expired = await pending;
+      expect(children[2]!.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+      children[2]!.emit("close", 1, "SIGTERM");
+      await vi.advanceTimersByTimeAsync(5000);
+      return [accepted, rejected, expired];
+    } finally {
+      for (const child of children) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
+    }
   };
   expect(await run(runnerCommands.runCommand)).toEqual(
     await run(controllerCommands.runCommand)
   );
 });
 
-it("recognizes and cleans up only the fixture's uniquely marked process", async () => {
-  async function exercise(impl: typeof controllerOwned) {
+it("creates the same unguessable ownership capability without inheriting an old marker", () => {
+  for (const impl of [runnerOwned, controllerOwned]) {
     const { env, marker } = impl.ownedEnvironment({ KEEP: "yes" });
     expect(marker).toMatch(/^RUNNER_OWNED_[a-f0-9]{32}=1$/);
-    const [key] = marker.split("=");
-    expect(env).toEqual({ KEEP: "yes", [key]: "1" });
-    const invalid = await outcome(() => impl.killOwnedProcesses("invalid"));
-    if (process.platform === "win32")
-      return [invalid, impl.ownedProcessPids(marker)];
-    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-      env,
-      stdio: "ignore",
-    });
-    const exited = once(child, "exit");
-    try {
-      await once(child, "spawn");
-      const onlyChild = impl.ownedProcessPids(marker);
-      expect(onlyChild).toEqual([child.pid]);
-      impl.killOwnedProcesses(marker);
-      return [invalid, await exited, impl.ownedProcessPids(marker)];
-    } finally {
-      child.kill("SIGKILL");
-      await exited;
-    }
+    expect(env).toEqual({ KEEP: "yes", [marker.split("=")[0]]: "1" });
   }
-  expect(await exercise(runnerOwned)).toEqual(await exercise(controllerOwned));
 });
 
 it("uses the same icon lookup order, skips hidden directories and handles unreadable trees", async () => {

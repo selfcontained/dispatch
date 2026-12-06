@@ -1,6 +1,14 @@
 import child from "node:child_process";
 import net from "node:net";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
@@ -70,6 +78,13 @@ it("imports a binding, serves reads while frozen and retires only a completed ch
   const directory = await root();
   await writeFile(path.join(directory, "note.txt"), "fixture");
   const fixture = createInProcessCheckout(path.join(directory, "state"));
+  const metadata = path.join(directory, "state", "fixture");
+  await mkdir(metadata, { recursive: true });
+  await writeFile(
+    path.join(metadata, "workspace-preparation"),
+    "pending fixture receipt"
+  );
+  await writeFile(path.join(metadata, "host.log"), "old host");
   const session = sessionFromWire("fixture");
   const input = {
     target: { session },
@@ -108,6 +123,12 @@ it("imports a binding, serves reads while frozen and retires only a completed ch
       context as HandlerContext<"session.retire">
     );
     expect(
+      await readFile(path.join(metadata, "workspace-preparation"), "utf8")
+    ).toBe("pending fixture receipt");
+    await expect(access(path.join(metadata, "host.log"))).rejects.toMatchObject(
+      { code: "ENOENT" }
+    );
+    expect(
       await fixture.handlers["workspace.describe"]!(
         { session },
         context as HandlerContext<"workspace.describe">
@@ -117,6 +138,13 @@ it("imports a binding, serves reads while frozen and retires only a completed ch
       { session },
       context as HandlerContext<"session.retire">
     );
+    await expect(access(metadata)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(
+      fixture.handlers["session.discard"]!(
+        { session: sessionFromWire("../outside") },
+        context as HandlerContext<"session.discard">
+      )
+    ).rejects.toMatchObject({ code: "invalid" });
     await expect(
       fixture.handlers["workspace.describe"]!(
         { session },

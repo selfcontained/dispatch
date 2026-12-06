@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -11,9 +12,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const bin = path.resolve(import.meta.dirname, "../../../bin/dispatch-dev");
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 function fixture(running: "true" | "false" | "missing" | "error") {
@@ -87,7 +88,13 @@ function startHost(logs: string): ChildProcess {
     ["-e", "process.on('message', () => process.send('pong'))"],
     { stdio: ["ignore", "ignore", "ignore", "ipc"] }
   );
-  cleanups.push(() => host.kill());
+  const closed = once(host, "close");
+  void closed.catch(() => {});
+  cleanups.push(async () => {
+    if (host.exitCode === null && host.signalCode === null)
+      host.kill("SIGKILL");
+    await closed.catch(() => {});
+  });
   const agentDir = path.join(logs, "agents", "fixture-host");
   mkdirSync(agentDir, { recursive: true });
   writeFileSync(path.join(agentDir, "host.pid"), String(host.pid));

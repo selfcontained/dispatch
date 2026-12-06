@@ -12,7 +12,7 @@ import {
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   resolveCheckoutIntent,
@@ -23,11 +23,12 @@ import { runCommand } from "../src/shared/lib/run-command.js";
 import { resolveTemplateLaunch } from "../src/templates/resolve-launch.js";
 import type { TemplateRecord } from "../src/templates/store.js";
 import { templateWorktreeConfig } from "../src/templates/worktree-config.js";
-import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
+  vi.unstubAllEnvs();
 });
 
 const git = async (cwd: string, ...args: string[]) =>
@@ -128,11 +129,12 @@ it("prepares a Local worktree from the repository's default branch when it is ma
     `url.file://${remote}.insteadOf`,
     repository,
   ]);
-  const child = startPublicSessionRunner(path.join(root, "hosts"), {
-    env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  const child = await startInProcessCheckoutRunner({
+    stateRoot: path.join(root, "hosts"),
   });
   cleanups.push(() => child.stop());
-  await child.ready();
 
   const { checkout } = await launchCheckout(
     template({ runner: "local", projectId: "hello" }, null)

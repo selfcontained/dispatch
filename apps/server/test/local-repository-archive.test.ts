@@ -28,7 +28,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -42,19 +41,20 @@ import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
-import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 const git = async (cwd: string, ...args: string[]) =>
   (await runCommand("git", ["-C", cwd, ...args])).stdout;
 
 async function fixture(
   options: {
-    install?: "done" | "failed" | "timeout";
+    install?: "done";
     interrupt?: boolean;
     pickBranches?: boolean;
     defaultBranch?: string;
@@ -88,9 +88,7 @@ async function fixture(
     );
     await writeFile(
       path.join(source, "fixture-install.sh"),
-      options.install === "timeout"
-        ? "printf 'local install\\n' > .dependency-step\nprintf '%s' \"$$\" > .dependency-pid\nwhile :; do :; done\n"
-        : `printf 'local install\\n' > .dependency-step\nexit ${options.install === "failed" ? 7 : 0}\n`
+      "printf 'local install\\n' > .dependency-step\n"
     );
     await writeFile(
       path.join(source, ".gitignore"),
@@ -98,29 +96,47 @@ async function fixture(
     );
   }
   const { repository, config } = await publishRepository(root, source, remote);
-  const home = path.join(root, "home"),
-    tools = path.join(root, "only-on-path");
+  const home = path.join(root, "home");
   await mkdir(home);
-  await mkdir(tools);
-  await writeFile(
-    path.join(tools, "npm"),
-    '#!/bin/sh\n[ "$*" = install ] || exit 64\nprintf "install\\n" >> "$HOME/npm-invocations"\nexec /bin/sh fixture-install.sh\n',
-    { mode: 0o755 }
-  );
-  const publicChild = startPublicSessionRunner(hosts, {
-    env: {
-      GIT_CONFIG_GLOBAL: config,
-      GIT_CONFIG_NOSYSTEM: "1",
-      HOME: home,
-      GH_CONFIG_DIR: path.join(home, "gh"),
-      XDG_CONFIG_HOME: path.join(home, "config"),
-      PATH: `${tools}:${process.env.PATH}`,
-      NPM_CONFIG_AUDIT: "false",
-      NPM_CONFIG_FUND: "false",
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  const publicChild = await startInProcessCheckoutRunner({
+    stateRoot: hosts,
+    execute: async (input) => {
+      // The actual command manifest/guard and selected directory are validated
+      // by the core before this execution boundary is reached.
+      expect(input.argv.slice(0, 4)).toEqual([
+        "sh",
+        "-c",
+        'printf "%s\\n" "$1" >> "$2"',
+        "sh",
+      ]);
+      expect(input.directory).toBe(checkout);
+      expect(input.env.DISPATCH_AGENT_ID).toBe("agt_archive_repository");
+      const [hook, log] = input.argv.slice(4);
+      expect(["stop", "archive"]).toContain(hook);
+      expect(log).toBe(hookLog);
+      const previous = await readFile(hookLog, "utf8").catch(() => "");
+      await writeFile(hookLog, previous + hook + "\n");
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+    installDependencies: async (directory, report) => {
+      expect(options.install).toBe("done");
+      expect(
+        await readFile(path.join(directory, "package.json"), "utf8")
+      ).toContain("offline-install");
+      await writeFile(
+        path.join(directory, ".dependency-step"),
+        "local install\n"
+      );
+      await report({
+        status: "done",
+        detail: "Scripted fixture dependencies installed",
+      });
     },
   });
+  publicChild.fixture.on("session.stop", async () => ({}));
   cleanups.push(() => publicChild.stop());
-  await publicChild.ready();
   const child = {
     ...publicChild,
     session: {

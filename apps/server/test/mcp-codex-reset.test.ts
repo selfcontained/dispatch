@@ -1,11 +1,8 @@
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { fakeRunner } from "./helpers/fake-runner.js";
 import { createRunnerUsage } from "../src/agents/codex-reset.js";
-import { localLaunchSettings } from "../src/agents/acp/launch-env.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import * as agentModels from "../src/shared/agent-models.js";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -149,95 +146,44 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
 
   it("lists/calls through real scoped-token HTTP, shares UI replay, denies wrong scopes and public access", async () => {
     const app = Fastify();
-    const home = await mkdtemp(
-      path.join(os.tmpdir(), "native-engine-boundary-")
-    );
-    const mockProvider = Fastify();
-    let runner: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
+    const consume = vi.fn();
+    const fake = fakeRunner({ now: () => Date.parse("2026-01-01T00:00:00Z") });
+    let installed = false;
+    const status = (engine: string) => ({
+      installed: engine === "codex" && installed,
+      enabled: engine === "codex" && installed,
+      currentVersion: engine === "codex" && installed ? "1.2.3" : null,
+      latestVersion: "1.2.3",
+      updateAvailable: false,
+      actions: ["install" as const],
+    });
+    fake.on("engine.usage", async () => ({
+      ...report,
+      providers: report.providers.map((plan) => ({
+        ...plan,
+        source: "live" as const,
+      })),
+    }));
+    fake.on("engine.quota.reset", async (request) => {
+      expect(request.engine).toBe("codex");
+      expect(request.account).toBe("");
+      consume(request.requestId);
+      return outcome;
+    });
+    fake.on("engine.plugin.status", async (request) => status(request.engine));
+    fake.on("engine.plugin.apply", async (request) => {
+      expect(request.engine).toBe("codex");
+      expect(request.action).toBe("install");
+      installed = true;
+      return {
+        ...status(request.engine),
+        ranCommands: ["plugin add dispatch@dispatch"],
+        error: null,
+        probeFailed: false,
+      };
+    });
+    const runner = { engines: fake.runner };
     try {
-      const codexBin = path.join(home, "codex");
-      await mkdir(path.join(home, ".codex"));
-      await writeFile(
-        path.join(home, ".codex", "auth.json"),
-        JSON.stringify({
-          tokens: {
-            account_id: "native-fixture-account",
-            access_token: "native-fixture-token",
-          },
-        })
-      );
-      await writeFile(
-        codexBin,
-        `#!/bin/sh
-cd "$(dirname "$0")"
-case "$*" in
-  "plugin list --json")
-    if test -f installed; then
-      echo '{"installed":[{"pluginId":"dispatch@dispatch","version":"1.2.3","enabled":true}]}'
-    else
-      echo '{"installed":[]}'
-    fi ;;
-  "plugin marketplace list --json")
-    printf '{"marketplaces":[{"name":"dispatch","root":"%s"}]}\n' "$PWD" ;;
-  "plugin marketplace upgrade dispatch --json") ;;
-  "plugin add dispatch@dispatch") touch installed ;;
-  *) exit 2 ;;
-esac
-`,
-        { mode: 0o755 }
-      );
-      const consume = vi.fn();
-      mockProvider.all("/*", async (request) => {
-        expect(request.headers.authorization).toBe(
-          "Bearer native-fixture-token"
-        );
-        expect(request.headers["chatgpt-account-id"]).toBe(
-          "native-fixture-account"
-        );
-        const pathname = new URL(request.url, "http://fixture").pathname;
-        if (pathname.endsWith("/consume")) {
-          consume(
-            (request.body as { redeem_request_id: string }).redeem_request_id
-          );
-          return {
-            code: outcome.code,
-            windows_reset: outcome.windowsReset,
-            credit: { id: outcome.credit.id, title: outcome.credit.title },
-          };
-        }
-        if (pathname.endsWith("/usage"))
-          return {
-            plan_type: "plus",
-            rate_limit: {
-              primary_window: {
-                used_percent: 25,
-                limit_window_seconds: 604800,
-              },
-            },
-          };
-        return { available_count: 3, applicable_available_count: 0 };
-      });
-      const providerOrigin = await mockProvider.listen({
-        host: "127.0.0.1",
-        port: 0,
-      });
-      runner = await startPublicRunner({
-        env: {
-          HOME: home,
-          CODEX_HOME: path.join(home, ".codex"),
-          PATH: "/usr/bin:/bin",
-        },
-        providerOrigin,
-        launchEnvironment: JSON.stringify(
-          localLaunchSettings({
-            filesRoot: home,
-            dispatchBinDir: home,
-            claudeBin: "/fixture/missing-claude",
-            codexBin,
-            tls: undefined,
-          } as never)
-        ),
-      });
       const readModels = vi.spyOn(agentModels, "readStoredAgentModelCatalog");
       const readChoices = vi.spyOn(agentModels, "readStoredModelCatalog");
       const { providerPlans, redeemCodexReset } = createRunnerUsage(
@@ -287,7 +233,7 @@ esac
       const transcript: unknown[] = [
         {
           safety:
-            "Loopback HTTP with scoped MCP tokens and the native runner. A public host lifecycle/CLI starts the real runner with a temporary home; real CLI subprocesses implement plugin changes and provider HTTP is redirected to an isolated loopback fixture.",
+            "Loopback HTTP with real scoped MCP authorization and a typed in-process runner. Engine/provider observations are explicitly scripted; the native witness separately covers CLI/provider conversion.",
         },
       ];
       const models = await app.inject({
@@ -485,9 +431,7 @@ esac
         );
     } finally {
       await app.close();
-      await runner?.stop();
-      await mockProvider.close();
-      await rm(home, { recursive: true, force: true });
+      fake.close();
     }
   });
 });

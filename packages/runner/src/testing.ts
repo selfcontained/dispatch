@@ -1,6 +1,7 @@
 /** Test-only checkout/workspace composition. No runner, worker, host or socket carrier. */
 import type { Readable } from "node:stream";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { readdir, rm } from "node:fs/promises";
 import {
   RunnerCallError,
   sessionToWire,
@@ -19,6 +20,8 @@ import {
   workspaceWorkload,
 } from "./workload/agents/checkout-worker.js";
 import { createLaunchFolderProbes } from "./workload/agents/local-workspace-probes.js";
+import { repositoryWorkspaceDisposer } from "./local/workspace.js";
+import type { ConnectionContext } from "./handlers.js";
 import { sessionFileBlob } from "@dispatch/runner-client/session-files";
 
 // The production fence's Git flag is process-wide. Multiple independent test
@@ -97,17 +100,57 @@ export function createInProcessCheckout(
       }),
   };
   const platform = { workspace, workload: native };
+  const workspaceCalls = workspaceHandlers(stateRoot, store, workspace);
+  const discardWorkspace = repositoryWorkspaceDisposer(
+    stateRoot,
+    workspaceCalls
+  );
+  const stateDirectory = (session: string) => {
+    if (
+      !session ||
+      session === "." ||
+      session === ".." ||
+      basename(session) !== session
+    )
+      throw new RunnerCallError({
+        code: "invalid",
+        message: "Invalid session state directory",
+      });
+    return join(stateRoot, session);
+  };
+  const retire = async (session: string, pending = false) => {
+    const directory = stateDirectory(session);
+    if (!pending) {
+      await store.retire(session);
+      await rm(directory, { recursive: true, force: true });
+    } else {
+      for (const name of await readdir(directory).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }))
+        if (name !== "workspace-preparation")
+          await rm(join(directory, name), { recursive: true, force: true });
+    }
+    return {};
+  };
   const calls = {
     ...checkoutHandlers(
       store,
       platform,
       repositoryClone(workspace.repository, join(stateRoot, "repositories"))
     ),
-    ...workspaceHandlers(stateRoot, store, workspace),
+    ...workspaceCalls,
+    async "session.discard"(
+      request: Req<"session.discard">,
+      context: ConnectionContext
+    ) {
+      stateDirectory(sessionToWire(request.session));
+      // Use the same managed-checkout disposal policy as the local supervisor.
+      await discardWorkspace(request.session, context);
+      return retire(sessionToWire(request.session));
+    },
     async "session.retire"(request: Req<"session.retire">) {
-      if (!request.checkoutPending)
-        await store.retire(sessionToWire(request.session));
-      return {};
+      return retire(sessionToWire(request.session), request.checkoutPending);
     },
   };
   const handlers: Partial<RunnerHandlers> = {};

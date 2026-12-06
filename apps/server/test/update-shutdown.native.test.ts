@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { getTestDatabaseUrl, setupTestDb, teardownTestDb } from "./db/setup.js";
+import { nativeDeadline } from "./helpers/native-process-exits.js";
 
 beforeAll(async () => {
   await setupTestDb();
@@ -28,6 +29,15 @@ it("exits cleanly on SIGTERM while a browser event stream is connected", async (
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: {
       ...env,
+      HOME: state,
+      CODEX_HOME: path.join(state, "codex"),
+      CLAUDE_CONFIG_DIR: path.join(state, "claude"),
+      GH_CONFIG_DIR: path.join(state, "gh"),
+      XDG_CONFIG_HOME: path.join(state, "config"),
+      DISPATCH_CODEX_BIN: path.join(state, "missing-codex"),
+      DISPATCH_CLAUDE_BIN: path.join(state, "missing-claude"),
+      DISPATCH_OPENCODE_BIN: path.join(state, "missing-opencode"),
+      DISPATCH_ANTIGRAVITY_BIN: path.join(state, "missing-antigravity"),
       DATABASE_URL: getTestDatabaseUrl(),
       DISPATCH_PORT: "0",
       DISPATCH_HOST: "127.0.0.1",
@@ -42,57 +52,46 @@ it("exits cleanly on SIGTERM while a browser event stream is connected", async (
   });
   const exited = once(child, "exit");
   const controller = new AbortController();
+  const deadline = nativeDeadline();
   let output = "";
-  let timer: ReturnType<typeof setTimeout> | undefined;
   child.stderr.on("data", (chunk) => {
     output += String(chunk);
   });
   try {
-    const origin = await new Promise<string>((resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Startup timed out: ${output}`)),
-        15_000
-      );
-      child.once("error", reject);
-      child.once("exit", () => reject(new Error(`Server exited: ${output}`)));
-      child.stdout.on("data", (chunk) => {
-        output += String(chunk);
-        const address = output.match(
-          /Server listening at (http:\/\/127\.0\.0\.1:\d+)/
-        )?.[1];
-        if (address) {
-          clearTimeout(timer);
-          resolve(address);
-        }
-      });
-    });
+    const origin = await deadline.wait(
+      new Promise<string>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", () => reject(new Error(`Server exited: ${output}`)));
+        child.stdout.on("data", (chunk) => {
+          output += String(chunk);
+          const address = output.match(
+            /Server listening at (http:\/\/127\.0\.0\.1:\d+)/
+          )?.[1];
+          if (address) {
+            resolve(address);
+          }
+        });
+      })
+    );
     const response = await fetch(`${origin}/api/v1/events`, {
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, deadline.signal]),
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/event-stream");
-    const snapshot = await response.body!.getReader().read();
+    const snapshot = await deadline.wait(response.body!.getReader().read());
     expect(new TextDecoder().decode(snapshot.value)).toContain(
       '"type":"snapshot"'
     );
     child.kill("SIGTERM");
-    const result = await Promise.race([
-      exited,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`Shutdown timed out: ${output}`)),
-          5_000
-        );
-      }),
-    ]);
+    const result = await deadline.wait(exited);
     expect(result).toEqual([0, null]);
     expect(output).toContain('"stage":"http","msg":"Shutdown stage completed"');
   } finally {
-    clearTimeout(timer);
     controller.abort();
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
-    await exited;
+    await exited.catch(() => {});
     await rm(state, { recursive: true, force: true });
+    deadline.close();
   }
 });

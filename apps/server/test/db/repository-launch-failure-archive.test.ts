@@ -3,7 +3,7 @@
  * checkout exists (the requested base is not on the remote) leaves a row
  * with no folder. Archive must still preview and remove it: nothing to
  * remove in the preview, then the row, the preparation receipt and the
- * host state go. The database and the Local runner child are real.
+ * host state go. The database and the checkout handlers are real, called in-process.
  */
 import { existsSync } from "node:fs";
 import {
@@ -23,7 +23,7 @@ import { createInertRuntime } from "../../src/agents/runtime.js";
 import type { AgentRuntime } from "../../src/agents/runtime.js";
 import { removeHostState } from "../../src/files/session-directories.js";
 import { runCommand } from "../../src/shared/lib/run-command.js";
-import { startPublicSessionRunner } from "../helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "../helpers/inprocess-checkout-runner.js";
 
 const { AgentManager } = await import("../helpers/agent-manager.js");
 
@@ -45,7 +45,7 @@ const git = async (cwd: string, ...args: string[]) =>
 let pool: Pool;
 let root: string;
 let state: string;
-let child: ReturnType<typeof startPublicSessionRunner>;
+let child: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 const repository = "https://github.com/fixture/hello-world";
 
 beforeAll(async () => {
@@ -75,14 +75,15 @@ beforeAll(async () => {
     `url.file://${remote}.insteadOf`,
     repository,
   ]);
-  child = startPublicSessionRunner(state, {
-    env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
-  });
-  await child.ready();
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  child = await startInProcessCheckoutRunner({ stateRoot: state });
+  child.fixture.on("session.stop", async () => ({}));
 });
 
 afterAll(async () => {
   await child?.stop();
+  vi.unstubAllEnvs();
   await teardownTestDb();
   await rm(root, { recursive: true, force: true });
 });

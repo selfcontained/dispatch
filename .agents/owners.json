@@ -430,6 +430,7 @@
         "apps/server/test/fixtures/mcp-caller-parity-baseline.json",
         "apps/server/test/fixtures/mcp-request-settlement.ts",
         "apps/server/test/repo-tool-environment.test.ts",
+        "apps/server/test/repo-tool-environment.native.test.ts",
         "apps/server/test/repo-tools.test.ts",
         "apps/server/test/shell-environment.test.ts",
         "apps/server/test/helpers/local-repo-tools.ts",
@@ -1005,6 +1006,51 @@
         "apps/server/test/helpers/manager-memory-runner.ts"
       ],
       "personas": ["code-review"]
+    },
+    {
+      "paths": [
+        "apps/server/test/checkout-child-commands.native.test.ts",
+        "apps/server/test/mcp-codex-reset.native.test.ts",
+        "apps/server/test/repo-tool-environment.native.test.ts",
+        "packages/runner/test/checkout-command-directory-slice-g.test.ts"
+      ],
+      "personas": ["code-review"]
+    },
+    {
+      "paths": [
+        "apps/server/test/runner-update-hold-fixtures.ts",
+        "apps/server/test/checkout-child-commands.test.ts",
+        "apps/server/test/checkout-child-commands.native.test.ts"
+      ],
+      "personas": ["agent-runtime-owner"]
+    },
+    {
+      "paths": [
+        "apps/server/test/static-head.test.ts",
+        "apps/server/test/static-head.native.test.ts",
+        "apps/server/test/dispatch-dev-restart.test.ts",
+        "apps/server/test/dispatch-dev-restart.native.test.ts",
+        "apps/server/test/update-shutdown.test.ts",
+        "apps/server/test/update-shutdown.native.test.ts",
+        "apps/server/test/diagnostics-append-writers.native.test.ts",
+        "apps/server/test/persona-folder-fifo.native.test.ts",
+        "apps/server/test/runner-owned-processes.native.test.ts"
+      ],
+      "personas": ["code-review"]
+    },
+    {
+      "paths": [
+        "apps/server/test/dispatch-dev-restart.test.ts",
+        "apps/server/test/dispatch-dev-restart.native.test.ts",
+        "apps/server/test/update-shutdown.test.ts",
+        "apps/server/test/update-shutdown.native.test.ts",
+        "apps/server/test/diagnostics-append-writers.native.test.ts"
+      ],
+      "personas": ["release-update-owner"]
+    },
+    {
+      "paths": ["apps/server/test/runner-owned-processes.native.test.ts"],
+      "personas": ["agent-runtime-owner"]
     }
   ],
   "fallback": ["code-review"]

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { realpathSync, renameSync } from "node:fs";
 import {
   mkdir,
@@ -10,11 +12,20 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createCheckoutWorkload } from "../src/workload/agents/checkout-worker.js";
 vi.mock("node:child_process", async (load) => {
   const actual = await load<typeof import("node:child_process")>();
-  return { ...actual, spawn: vi.fn(actual.spawn) };
+  return {
+    ...actual,
+    spawn: vi.fn(() => {
+      throw new Error("Unscripted checkout spawn");
+    }),
+  };
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 it("spawns in the validated directory when its selected alias resolves elsewhere at launch", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "command-cwd-g-"));
@@ -76,3 +87,90 @@ it("spawns in the validated directory when its selected alias resolves elsewhere
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["deadline", "cancel"] as const)(
+  "keeps checkout %s signaling scoped to the direct child",
+  async (mode) => {
+    vi.useFakeTimers();
+    const root = await realpath(
+      await mkdtemp(path.join(tmpdir(), "checkout-executor-"))
+    );
+    const controller = new AbortController();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 44444,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: vi.fn(() => true),
+    });
+    const globalKill = vi.spyOn(process, "kill").mockReturnValue(true);
+    const launched = Promise.withResolvers<void>();
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      launched.resolve();
+      return child as unknown as ReturnType<typeof spawn>;
+    });
+    try {
+      await writeFile(path.join(root, "manifest"), "{}");
+      const workload = createCheckoutWorkload();
+      const file = await workload.run(
+        "checkout.read",
+        {
+          directory: root,
+          request: {
+            path: "manifest",
+            mode: "native",
+            encoding: "utf8",
+            maxBytes: null,
+            bindRoot: true,
+          } as never,
+        },
+        {}
+      );
+      const pending = workload.run(
+        "checkout.exec",
+        {
+          directory: root,
+          selector: "launch",
+          request: {
+            guard: { root: file!.root!, identity: file!.rootIdentity! },
+            argv: ["fixture", "run"],
+            env: {},
+            timeoutMs: mode === "deadline" ? 100 : null,
+            maxOutput: null,
+            shell: "direct",
+          },
+        },
+        { signal: controller.signal }
+      );
+      void pending.catch(() => {});
+      await launched.promise;
+      expect(spawn).toHaveBeenLastCalledWith(
+        "fixture",
+        ["run"],
+        expect.objectContaining({ cwd: root })
+      );
+      const rejected = expect(pending).rejects.toMatchObject({
+        code: mode === "deadline" ? "timeout" : "cancelled",
+      });
+      if (mode === "cancel") controller.abort();
+      else await vi.advanceTimersByTimeAsync(100);
+      await rejected;
+      expect(child.kill.mock.calls).toEqual(
+        mode === "deadline" ? [["SIGTERM"]] : []
+      );
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(child.kill.mock.calls).toEqual(
+        mode === "deadline" ? [["SIGTERM"]] : []
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      expect(child.kill.mock.calls).toEqual(
+        mode === "deadline" ? [["SIGTERM"], ["SIGKILL"]] : []
+      );
+      expect(globalKill).not.toHaveBeenCalled();
+      child.emit("close", 0);
+    } finally {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);

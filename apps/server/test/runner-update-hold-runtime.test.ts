@@ -1,17 +1,15 @@
 import { createTestRunnerHolds } from "./helpers/runner-host-public.js";
-import { attachedHost } from "./runner-update-hold-fixtures.js";
 /**
  * A runner update hold against the real ACP runtime and scripted hosts on
- * real sockets: new work for a held runner waits in the runtime's own queue
+ * memory streams: new work for a held runner waits in the runtime's own queue
  * and goes out once, in order, when the hold opens. Other runners and local
  * agents are untouched.
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PromptImage } from "../src/agents/acp/prompt-source.js";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
@@ -21,10 +19,6 @@ import {
   type RunnerUpdateHolds,
   type RunnerHoldState,
 } from "./helpers/runner-host-public.js";
-import {
-  publicSessionRunnerFor,
-  stopPublicSessionRunners,
-} from "./helpers/public-session-runner.js";
 
 const logger = {
   info: () => {},
@@ -41,9 +35,13 @@ const ATTEMPT = "11111111-1111-4111-8111-111111111111";
 const OTHER_ATTEMPT = "22222222-2222-4222-8222-222222222222";
 
 let cleanup: Array<() => void | Promise<void>> = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+});
 afterEach(async () => {
-  await stopPublicSessionRunners();
   for (const run of cleanup.splice(0).reverse()) await run();
+  vi.useRealTimers();
 });
 
 function memoryHolds() {
@@ -63,7 +61,7 @@ function memoryHolds() {
 
 /**
  * Agents `agt_held` on runner r1, `agt_other` on runner r2, `agt_local`
- * native. The runner request seam records every operation by agent.
+ * in-process. The runner request seam records every operation by agent.
  */
 async function fixture(
   options: {
@@ -80,10 +78,7 @@ async function fixture(
   const held = await scriptedHost(cleanup, stateRoot, "agt_held");
   const other = await scriptedHost(cleanup, stateRoot, "agt_other");
   const local = await scriptedHost(cleanup, stateRoot, "agt_local");
-  const sockets: Record<string, string> = {
-    agt_held: held.socket,
-    agt_other: other.socket,
-  };
+  const hosts = { agt_held: held, agt_other: other };
   const placements: Record<string, string> = {
     agt_held: "r1",
     agt_other: "r2",
@@ -110,13 +105,40 @@ async function fixture(
   const openStream = vi.fn(
     async (_id: string, op: string, { session }: { session: string }) => {
       await observe(op, session);
-      return attachedHost(net.createConnection(sockets[session]!), session);
+      return hosts[session as keyof typeof hosts].open();
     }
   );
   const holds = memoryHolds();
-  await publicSessionRunnerFor(stateRoot).ready();
+  const checks = new Set<() => void>();
+  const notify = () => {
+    for (const check of checks) check();
+  };
+  const isHeld = holds.isHeld.bind(holds);
+  vi.spyOn(holds, "isHeld").mockImplementation((id) => {
+    const held = isHeld(id);
+    notify();
+    return held;
+  });
+  const wait = holds.wait.bind(holds);
+  const waiting = vi.spyOn(holds, "wait").mockImplementation((id, kind) => {
+    const pending = wait(id, kind);
+    notify();
+    return pending;
+  });
+  const checkpoint = (condition: () => boolean) => {
+    if (condition()) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const check = () => {
+        if (condition()) {
+          checks.delete(check);
+          resolve();
+        }
+      };
+      checks.add(check);
+    });
+  };
   const runtime = createAcpRuntime({
-    localRunner: () => publicSessionRunnerFor(stateRoot).session,
+    localRunner: () => local.host.session,
     config: {
       agentStateRoot: stateRoot,
       agentRuntime: "acp",
@@ -135,11 +157,18 @@ async function fixture(
   if (options.attach !== false)
     for (const id of ["agt_held", "agt_other", "agt_local"])
       expect(await runtime.attach(id)).toBe(true);
-  return { runtime, holds, held, other, local, operations, refuse };
+  return {
+    runtime,
+    holds,
+    held,
+    other,
+    local,
+    operations,
+    refuse,
+    checkpoint,
+    waiting,
+  };
 }
-
-/** Let sockets and microtasks run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 
 describe("runner update hold in the runtime queue", () => {
   it("lets only replies scoped to the open turn through a drain", async () => {
@@ -150,8 +179,21 @@ describe("runner update hold in the runtime queue", () => {
       chatMessageId: "question",
       conversation,
     } as const;
+    const opened = new Promise<void>((resolve) => {
+      const off = runtime.onEvent((agentId, event) => {
+        if (
+          agentId === "agt_held" &&
+          event.type === "turn" &&
+          event.state === "started"
+        ) {
+          off();
+          resolve();
+        }
+      });
+    });
     held.turn("started", chat);
-    await vi.waitFor(() => expect(runtime.hasOpenTurn("agt_held")).toBe(true));
+    await opened;
+    expect(runtime.hasOpenTurn("agt_held")).toBe(true);
     await holds.begin("r1", ATTEMPT, { draining: true });
     const enqueue = (
       text: string,
@@ -205,7 +247,6 @@ describe("runner update hold in the runtime queue", () => {
     const elsewhere = runtime.prompt("agt_other", "on r2");
     const native = runtime.prompt("agt_local", "local");
     await Promise.all([elsewhere.settled, native.settled]);
-    await settle();
 
     expect(other.prompts.map((p) => p.text)).toEqual(["on r2"]);
     expect(local.prompts.map((p) => p.text)).toEqual(["local"]);
@@ -215,7 +256,6 @@ describe("runner update hold in the runtime queue", () => {
 
     expect(await holds.release("r1", ATTEMPT, "committed")).toBe(true);
     await Promise.all(queued.map((d) => d.settled));
-    await settle();
     expect(held.prompts.map((p) => p.text)).toEqual([
       "first",
       "second",
@@ -225,16 +265,19 @@ describe("runner update hold in the runtime queue", () => {
   });
 
   it("does not reach for a host on a held runner before release", async () => {
-    const { runtime, holds, held, operations } = await fixture({
-      attach: false,
-    });
+    const { runtime, holds, held, operations, checkpoint, waiting } =
+      await fixture({
+        attach: false,
+      });
     await holds.begin("r1", ATTEMPT);
+    const blocked = checkpoint(() =>
+      waiting.mock.calls.some(([id]) => id === "r1")
+    );
     const delivery = runtime.prompt("agt_held", "first contact");
-    await settle();
+    await blocked;
     expect(operations).toEqual([]);
     await holds.release("r1", ATTEMPT, "committed");
     await delivery.settled;
-    await settle();
     expect(operations).toEqual(["attach:agt_held"]);
     expect(held.prompts.map((p) => p.text)).toEqual(["first contact"]);
   });
@@ -245,10 +288,8 @@ describe("runner update hold in the runtime queue", () => {
     const listener = vi.fn();
     holds.onRelease(listener);
     const delivery = runtime.prompt("agt_held", "once");
-    await settle();
 
     expect(await holds.release("r1", OTHER_ATTEMPT, "committed")).toBe(false);
-    await settle();
     expect(held.prompts).toEqual([]);
 
     const [a, b] = await Promise.all([
@@ -257,7 +298,6 @@ describe("runner update hold in the runtime queue", () => {
     ]);
     expect([a, b]).toEqual([true, false]);
     await delivery.settled;
-    await settle();
     expect(listener).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledWith(
       expect.objectContaining({ runnerId: "r1", outcome: "rolled_back" })
@@ -285,7 +325,6 @@ describe("runner update hold in the runtime queue", () => {
       chatMessageId: "blk_post",
     });
     const kept = runtime.prompt("agt_held", "kept");
-    await settle();
     expect(holds.counts("r1")).toMatchObject({ prompts: 2, scheduled: 1 });
 
     controller.abort();
@@ -301,7 +340,6 @@ describe("runner update hold in the runtime queue", () => {
 
     await holds.release("r1", ATTEMPT, "cancelled");
     await kept.settled;
-    await settle();
     expect(held.prompts.map((p) => p.text)).toEqual(["kept"]);
   });
 
@@ -315,22 +353,22 @@ describe("runner update hold in the runtime queue", () => {
         text,
       })
     );
-    const { runtime, holds, held } = await fixture({
+    const { runtime, holds, held, checkpoint } = await fixture({
       preparePromptFiles: prepared,
     });
     await holds.begin("r1", ATTEMPT);
+    const blocked = checkpoint(() => holds.counts("r1").prompts === 1);
     const delivery = runtime.prompt("agt_held", "see attached", undefined, {
       images: [
         { path: "/local/shot.png", mimeType: "image/png", runnerName: "a.png" },
       ],
     });
-    await settle();
+    await blocked;
     expect(prepared).not.toHaveBeenCalled();
     expect(held.prompts).toEqual([]);
 
     await holds.release("r1", ATTEMPT, "committed");
     await delivery.settled;
-    await settle();
     expect(prepared).toHaveBeenCalledTimes(1);
     expect(held.prompts).toEqual([
       {
@@ -349,8 +387,21 @@ describe("runner update hold in the runtime queue", () => {
     );
     const { runtime, held } = await fixture({ preparePromptFiles: prepared });
     const chat = { source: "chat", chatMessageId: "question" } as const;
+    const opened = new Promise<void>((resolve) => {
+      const off = runtime.onEvent((agentId, event) => {
+        if (
+          agentId === "agt_held" &&
+          event.type === "turn" &&
+          event.state === "started"
+        ) {
+          off();
+          resolve();
+        }
+      });
+    });
     held.turn("started", chat);
-    await vi.waitFor(() => expect(runtime.hasOpenTurn("agt_held")).toBe(true));
+    await opened;
+    expect(runtime.hasOpenTurn("agt_held")).toBe(true);
     const steer = runtime.prompt(
       "agt_held",
       "- file: /local/notes.txt (text/plain, 5 B)",
@@ -397,6 +448,9 @@ describe("runner update hold in the runtime queue", () => {
     );
     const built = await fixture({ preparePromptFiles: prepared });
     holds = built.holds;
+    const queued = built.checkpoint(
+      () => prepared.mock.calls.length === 1 && holds.counts("r1").prompts === 1
+    );
     const delivery = built.runtime.prompt("agt_held", "fenced", undefined, {
       images: [
         { path: "/local/x.png", mimeType: "image/png", runnerName: "x.png" },
@@ -408,17 +462,15 @@ describe("runner update hold in the runtime queue", () => {
       () => outcome("rejected")
     );
     // Refused, then back in the queue.
-    await vi.waitFor(() => {
-      expect(prepared).toHaveBeenCalledTimes(1);
-      expect(holds.counts("r1")).toMatchObject({ prompts: 1 });
-    });
+    await queued;
+    expect(prepared).toHaveBeenCalledTimes(1);
+    expect(holds.counts("r1")).toMatchObject({ prompts: 1 });
     expect(outcome).not.toHaveBeenCalled();
     expect(built.held.prompts).toEqual([]);
     expect(holds.counts("r1")).toMatchObject({ prompts: 1 });
 
     await holds.release("r1", ATTEMPT, "committed");
     await delivery.settled;
-    await settle();
     expect(outcome).toHaveBeenCalledWith("accepted");
     expect(prepared).toHaveBeenCalledTimes(2);
     expect(built.held.prompts.map((p) => p.text)).toEqual(["fenced"]);
@@ -439,17 +491,17 @@ describe("runner update hold in the runtime queue", () => {
   });
 
   it("holds stop and discard until release and retries one the fence refused", async () => {
-    const { runtime, holds, operations, refuse } = await fixture();
+    const { runtime, holds, operations, refuse, checkpoint } = await fixture();
     await holds.begin("r1", ATTEMPT);
     let stopped = false;
+    const stopQueued = checkpoint(() => holds.counts("r1").stops === 1);
     const stop = runtime.stop("agt_held", false).then(() => {
       stopped = true;
     });
     const otherStop = runtime.stop("agt_other", false);
     await otherStop;
-    await vi.waitFor(() =>
-      expect(holds.counts("r1")).toMatchObject({ stops: 1 })
-    );
+    await stopQueued;
+    expect(holds.counts("r1")).toMatchObject({ stops: 1 });
     expect(operations).toContain("stop:agt_other");
     expect(operations).not.toContain("stop:agt_held");
     expect(stopped).toBe(false);
@@ -468,12 +520,12 @@ describe("runner update hold in the runtime queue", () => {
     // A refusal that arrives once a hold is on waits for it, then goes once.
     refuse.set("discard", () => holds.begin("r2", ATTEMPT).then(() => {}));
     let discarded = false;
+    const discardQueued = checkpoint(() => holds.counts("r2").stops === 1);
     const heldDiscard = runtime.discard("agt_other").then(() => {
       discarded = true;
     });
-    await vi.waitFor(() =>
-      expect(holds.counts("r2")).toMatchObject({ stops: 1 })
-    );
+    await discardQueued;
+    expect(holds.counts("r2")).toMatchObject({ stops: 1 });
     expect(discarded).toBe(false);
     await holds.release("r2", ATTEMPT, "fence_released");
     await heldDiscard;
