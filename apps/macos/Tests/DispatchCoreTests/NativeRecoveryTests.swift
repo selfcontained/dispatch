@@ -27,6 +27,53 @@ final class NativeRecoveryTests: XCTestCase {
         let journal = NativeRecoveryJournal(instanceID: config.instanceID, appPath: app.path, oldBuild: "1", targetBuild: "2", targetIdentity: "signed-artifact-2", wasRunning: true)
         return (base, store, journal)
     }
+    func testAppSnapshotWithReadOnlyDirectoryAndReplacementFailureKeepsPrevious() throws {
+        let (base, store, initial) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
+        let app = URL(fileURLWithPath: initial.appPath)
+        let executableDirectory = app.appendingPathComponent("Contents/MacOS")
+        chmod(executableDirectory.appendingPathComponent("Dispatch").path, 0o555)
+        chmod(executableDirectory.path, 0o555)
+        try store.prepareSnapshot(app: app, build: "1")
+        let before = try NativeRecoveryStore.digest(store.snapshotSlot, app: true)
+        XCTAssertNotNil(store.readySnapshot(app: app, build: "1"))
+        // A different requested build fails validation; the published snapshot remains intact.
+        XCTAssertThrowsError(try store.prepareSnapshot(app: app, build: "2"))
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.snapshotSlot, app: true), before)
+    }
+    func testBackupAndRestorePreserveReadOnlyState() throws {
+        let (base, store, initial) = try fixture()
+        defer { try? NativeRecoveryStore.removeArtifact(base) }
+        let pack = store.root.appendingPathComponent("pack")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: false)
+        try Data("pack".utf8).write(to: pack.appendingPathComponent("data.pack"))
+        chmod(pack.appendingPathComponent("data.pack").path, 0o444); chmod(pack.path, 0o555)
+        var journal = initial
+        try store.backup(&journal, verifyCluster: { _, _ in })
+        let expected = try NativeRecoveryStore.digest(store.root) // Backup creates the stopped-service lease files.
+        XCTAssertEqual(journal.stateDigest, expected)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: pack.path)[.posixPermissions] as? Int, 0o555)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: pack.appendingPathComponent("data.pack").path)[.posixPermissions] as? Int, 0o444)
+        journal.phase = .probation
+        try store.restore(&journal, verifyCluster: { _, _ in })
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.root), expected)
+    }
+    func testUnreadableStateLeavesLiveAndPreviousBackupUntouched() throws {
+        let (base, store, initial) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
+        var previous = initial
+        try store.backup(&previous, verifyCluster: { _, _ in })
+        let previousDigest = try NativeRecoveryStore.digest(store.transaction(previous))
+        let file = store.root.appendingPathComponent("session")
+        chmod(file.path, 0)
+        var next = NativeRecoveryJournal(instanceID: initial.instanceID, appPath: initial.appPath, oldBuild: "1", targetBuild: "3", targetIdentity: "3", wasRunning: true)
+        XCTAssertThrowsError(try store.backup(&next, verifyCluster: { _, _ in XCTFail("Unreadable data must fail before validation") })) {
+            XCTAssertTrue($0.localizedDescription.contains(file.path))
+        }
+        XCTAssertEqual(try store.read(), previous)
+        XCTAssertEqual(try NativeRecoveryStore.digest(store.transaction(previous)), previousDigest)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.transaction(next).path))
+        chmod(file.path, 0o600)
+        XCTAssertEqual(try String(contentsOf: file), "previous-session")
+    }
     func testTimeoutRestoreDoesNotQuarantineAndCompletedRollbackCanRetry() throws {
         let (base, store, initial) = try fixture(); defer { try? FileManager.default.removeItem(at: base) }
         var journal = initial

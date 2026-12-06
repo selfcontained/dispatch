@@ -462,3 +462,37 @@ launch); configuration, PostgreSQL, and API startup diagnostics land in
 `server.log`. A failed rollback's `recoveryRequired` error names both files.
 Either may contain private server diagnostics; retain them with the other
 recovery evidence.
+
+### Read-only recovery data
+
+Recovery preserves permissions on live data and verified copies. A readable file
+such as a `0444` Git pack needs no write permission to hash, copy, or flush: macOS
+accepts `fsync` on a read descriptor. Directory enumeration errors abort the
+operation instead of silently omitting a subtree. Read/flush errors name the path.
+
+| Step                                                     | Read-only regular file             | Readable/searchable `0555` directory                          | Unreadable `0000` file or directory                                                                                             |
+| -------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| State/app copy (`ditto`, `copyState`)                    | Copies with mode preserved         | Copies with mode preserved                                    | Fails; partial destination is never verified/published                                                                          |
+| Digest                                                   | Reads and hashes mode/content      | Traverses and hashes mode                                     | Fails with path; no skipped data                                                                                                |
+| Size estimate                                            | Reads metadata                     | Traverses                                                     | File metadata needs no read access; inaccessible directory fails; digest rejects unreadable files before backup size estimation |
+| Flush / app snapshot                                     | Opens for reading and syncs        | Syncs directory after children                                | Fails with path before publication                                                                                              |
+| Restore / `switchCopy`                                   | Verifies and flushes staged copy   | Nested directories preserved                                  | Verification fails before live rename; backup stays intact                                                                      |
+| Completed transactions / failed copies / installer cache | Unlinks without changing file mode | Adds owner access only to directories authorized for deletion | Unreadable regular files can be unlinked; inaccessible directories defer cleanup with manifest retained for retry               |
+
+A read-only state **root** with media cannot carry media by rename; restore fails
+and retains all copies. PostgreSQL validation still requires a usable stopped
+cluster; this change does not repair database permissions or skip validation.
+Unknown or unfinished transactions remain protected by the existing pruning gates.
+Snapshot staging cleanup uses the same directory-aware removal as completed
+transactions. There is no separate pre-v2 Mac retention implementation in this
+checkout; the pre-existing `pruneHistory` path is covered directly.
+
+The updater executes from the installed app. Hosts already affected need a
+one-time manual permission repair before retrying, even after a fixed release is
+published. List candidate files with:
+
+```sh
+find ~/.dispatch-mac -type f ! -perm -u+w -not -path '*/files/*' -not -path '*/postgres/*'
+```
+
+Make the identified offending files owner-writable, then retry the update.

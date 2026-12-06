@@ -151,9 +151,9 @@ public final class NativeRecoveryStore {
     }
     public static func syncDirectory(_ url: URL) throws {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard fd >= 0 else { throw ConfigurationError("Cannot flush recovery directory.") }
+        guard fd >= 0 else { throw ConfigurationError("Cannot flush recovery directory: \(url.path).") }
         defer { close(fd) }
-        guard fsync(fd) == 0 else { throw ConfigurationError("Cannot flush recovery directory.") }
+        guard fsync(fd) == 0 else { throw ConfigurationError("Cannot flush recovery directory: \(url.path).") }
     }
     public func transaction(_ j: NativeRecoveryJournal) -> URL { directory.appendingPathComponent(j.id, isDirectory: true) }
     public func requireStopped() throws -> [RecoveryLease] {
@@ -180,11 +180,8 @@ public final class NativeRecoveryStore {
     /// Hash contents, relative names, permissions, and link targets. Reject special files.
     public static func digest(_ tree: URL, app: Bool = false) throws -> String {
         let fm = FileManager.default
-        guard let files = fm.enumerator(atPath: tree.path) else { throw ConfigurationError("Cannot inspect recovery data.") }
-        var paths = [String]()
-        for case let relative as String in files {
-            if !app, relative == media { files.skipDescendants(); continue }
-            paths.append(relative)
+        let paths = try recoveryEntries(tree, excludingMedia: !app).map {
+            String($0.path.dropFirst(tree.path.count + 1))
         }
         var hash = SHA256()
         for name in paths.sorted() {
@@ -195,8 +192,10 @@ public final class NativeRecoveryStore {
             switch type {
             case .typeDirectory: hash.update(data: Data("directory".utf8))
             case .typeRegular:
-                let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
-                while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty { hash.update(data: data) }
+                do {
+                    let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
+                    while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty { hash.update(data: data) }
+                } catch { throw ConfigurationError("Cannot read recovery file: \(url.path).") }
             case .typeSymbolicLink:
                 guard app, url.resolvingSymlinksInPath().path.hasPrefix(tree.path + "/") else { throw ConfigurationError("Recovery does not support external state links: \(name).") }
                 hash.update(data: Data(try fm.destinationOfSymbolicLink(atPath: url.path).utf8))
@@ -252,25 +251,25 @@ public final class NativeRecoveryStore {
         try save(j)
     }
     public static func flushTree(_ tree: URL) throws {
-        guard let files = FileManager.default.enumerator(at: tree, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]) else { throw ConfigurationError("Cannot flush recovery snapshot.") }
         var directories = [tree]
-        for case let url as URL in files {
-            // A resumed stage may already hold carried media, which was never part of the snapshot.
-            if files.level == 1, url.lastPathComponent == media { files.skipDescendants(); continue }
+        for url in try recoveryEntries(tree, excludingMedia: true) {
             let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
             if info.isSymbolicLink == true { continue }
             if info.isDirectory == true { directories.append(url) }
             if info.isRegularFile == true {
-                let file = try FileHandle(forWritingTo: url); try file.synchronize(); try file.close()
+                do {
+                    // Darwin fsync accepts a read descriptor. Preserve snapshot modes.
+                    let file = try FileHandle(forReadingFrom: url)
+                    defer { try? file.close() }
+                    try file.synchronize()
+                } catch { throw ConfigurationError("Cannot flush recovery file: \(url.path).") }
             }
         }
         for url in directories.reversed() { try syncDirectory(url) }
     }
     private func allocatedSize(_ path: URL, state: Bool = false) throws -> Int64 {
-        guard let files = fm.enumerator(at: path, includingPropertiesForKeys: [.fileSizeKey]) else { throw ConfigurationError("Cannot measure recovery size.") }
         var total: Int64 = 0
-        for case let url as URL in files {
-            if state, files.level == 1, url.lastPathComponent == Self.media { files.skipDescendants(); continue }
+        for url in try Self.recoveryEntries(path, excludingMedia: state) {
             total += Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
         return total

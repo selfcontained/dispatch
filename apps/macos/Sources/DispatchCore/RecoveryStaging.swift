@@ -68,7 +68,7 @@ extension NativeRecoveryStore {
         let temp = directory.appendingPathComponent(".snapshot-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var published = false
-        defer { if !published { try? fm.removeItem(at: temp) } }
+        defer { if !published { try? Self.removeArtifact(temp) } }
         let copy = temp.appendingPathComponent(app.lastPathComponent)
         try self.copy(app, copy)
         let digest = try Self.digest(app, app: true)
@@ -77,7 +77,7 @@ extension NativeRecoveryStore {
         try Self.flushTree(temp)
         if fm.fileExists(atPath: snapshotSlot.path) {
             let old = directory.appendingPathComponent(".snapshot-old-\(UUID().uuidString)")
-            try fm.moveItem(at: snapshotSlot, to: old); try? fm.removeItem(at: old)
+            try fm.moveItem(at: snapshotSlot, to: old); try? Self.removeArtifact(old)
         }
         guard rename(temp.path, snapshotSlot.path) == 0 else { throw ConfigurationError("Cannot publish the update protection snapshot.") }
         published = true

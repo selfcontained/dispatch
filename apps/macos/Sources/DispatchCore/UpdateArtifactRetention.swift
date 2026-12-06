@@ -25,14 +25,15 @@ extension NativeRecoveryStore {
                       let journal = try? JSONDecoder().decode(NativeRecoveryJournal.self, from: data),
                       journal.id == url.lastPathComponent, journal.instanceID == current.instanceID,
                       journal.appPath == current.appPath, journal.terminal else { continue }
+                try Self.makeArtifactDirectoryRemovable(url)
                 // A completed rollback no longer needs either displaced copy. Remove the
                 // manifest last so an interrupted cleanup can discover and retry the rest.
                 for artifact in [directory.appendingPathComponent("failed-state-" + journal.id),
                                  URL(fileURLWithPath: journal.appPath + ".failed-" + journal.id)] {
-                    if fm.fileExists(atPath: artifact.path) { try fm.removeItem(at: artifact) }
+                    if fm.fileExists(atPath: artifact.path) { try Self.removeArtifact(artifact) }
                 }
                 for child in try fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) where child.lastPathComponent != "manifest.json" {
-                    try fm.removeItem(at: child)
+                    try Self.removeArtifact(child)
                 }
                 try fm.removeItem(at: manifest)
                 try fm.removeItem(at: url)
@@ -73,7 +74,7 @@ public struct SparkleInstallationCache {
                   let modified = attrs[.modificationDate] as? Date, modified <= started else { continue }
             // Recheck before every removal; an unknown launchctl result is not absence.
             guard installerAbsent() else { break }
-            try fm.removeItem(at: url)
+            try NativeRecoveryStore.removeArtifact(url)
             removed += 1
         }
         return removed
