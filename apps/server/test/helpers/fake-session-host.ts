@@ -14,6 +14,7 @@ export function fakeSessionHost(agentId: string, now: () => number = () => 0) {
   const entries: Extract<HostMessage, { type: "event" }>[] = [];
   const prompts: Extract<ClientMessage, { type: "prompt" }>[] = [];
   const received: Extract<ClientMessage, { type: "prompt" }>[] = [];
+  const receipts = new Set<string>();
   let seq = 0;
   fake.on("session.list", async () => ({
     sessions: [{ session: agentId as never, state }],
@@ -77,11 +78,20 @@ export function fakeSessionHost(agentId: string, now: () => number = () => 0) {
           send({ type: "replay_complete" });
         } else if (message.type === "prompt") {
           received.push(message);
-          if (prompts.some((p) => p.id === message.id)) {
+          if (message.journalId && message.journalId !== "journal") {
+            send({
+              type: "error",
+              id: message.id,
+              message: "Prompt execution is unknown; do not resubmit.",
+            });
+            continue;
+          }
+          if (message.journalId && receipts.has(message.id)) {
             send({ type: "prompt_accepted", id: message.id });
             continue;
           }
           prompts.push(message);
+          if (message.journalId) receipts.add(message.id);
           send({ type: "prompt_accepted", id: message.id });
           event({
             type: "turn",
@@ -95,6 +105,18 @@ export function fakeSessionHost(agentId: string, now: () => number = () => 0) {
             part: { type: "text", text: message.text },
           });
           event({ type: "turn", state: "settled", stopReason: "end_turn" });
+        } else if (message.type === "prompt_receipt") {
+          send({
+            type: "prompt_receipt_result",
+            id: message.id,
+            journalId: "journal",
+            state:
+              message.journalId !== "journal"
+                ? "rotated"
+                : receipts.has(message.id)
+                  ? "accepted"
+                  : "unclaimed",
+          });
         } else if (message.type === "ping") send({ type: "pong" });
       }
     });

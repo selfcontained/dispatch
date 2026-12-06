@@ -52,6 +52,7 @@ describe("scripted runner boundary", () => {
       const prompt: Infer<typeof clientMessage> = {
         type: "prompt",
         id: "p1",
+        journalId: "journal",
         text: "hello",
       };
       opened.channel.write(prompt);
@@ -93,6 +94,65 @@ describe("scripted runner boundary", () => {
       // Same prompt ID is acknowledged without another turn/journal append.
       expect(host.prompts).toHaveLength(1);
       expect(host.entries).toHaveLength(3);
+    } finally {
+      host.close();
+    }
+  });
+  it("scopes receipts to a journal and executes journal-less prompts independently", async () => {
+    const host = fakeSessionHost("agt_receipts");
+    try {
+      const { channel } = await host.runner.open("session.attach", {
+        session: sessionFromWire("agt_receipts"),
+      });
+      const exchange = (message: Infer<typeof clientMessage>, type: string) =>
+        new Promise<unknown>((resolve) => {
+          const off = channel.onData((frame) => {
+            if (frame.type === type) {
+              off();
+              resolve(frame);
+            }
+          });
+          channel.write(message);
+        });
+      const receipt = (id: string, journalId = "journal") =>
+        exchange(
+          { type: "prompt_receipt", id, journalId },
+          "prompt_receipt_result"
+        );
+      expect(await receipt("missing")).toMatchObject({
+        state: "unclaimed",
+        journalId: "journal",
+      });
+      for (let i = 0; i < 2; i++) {
+        await exchange(
+          { type: "prompt", id: "legacy", text: "without journal" },
+          "prompt_accepted"
+        );
+      }
+      expect(host.prompts).toHaveLength(2);
+      expect(await receipt("legacy")).toMatchObject({ state: "unclaimed" });
+      expect(
+        await exchange(
+          { type: "prompt", id: "wrong", text: "reject", journalId: "old" },
+          "error"
+        )
+      ).toMatchObject({
+        id: "wrong",
+        message: "Prompt execution is unknown; do not resubmit.",
+      });
+      expect(await receipt("wrong", "old")).toMatchObject({
+        state: "rotated",
+        journalId: "journal",
+      });
+      expect(host.prompts).toHaveLength(2);
+      await exchange(
+        { type: "prompt", id: "current", text: "accept", journalId: "journal" },
+        "prompt_accepted"
+      );
+      expect(await receipt("current")).toMatchObject({ state: "accepted" });
+      expect(await receipt("current", "old")).toMatchObject({
+        state: "rotated",
+      });
     } finally {
       host.close();
     }
