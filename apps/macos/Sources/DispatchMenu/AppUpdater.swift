@@ -667,8 +667,11 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             let runtime = ServiceRuntime.read(root: root)
             if runtime?.acknowledges(command) == true {
                 var healthy = !recovery.wasRunning
+                var runner: LocalRunnerPresentation?
                 if recovery.wasRunning, let config = runtime?.configuration {
-                    healthy = await LocalServerTrust.isHealthy(configuration: config, root: root)
+                    let health = await LocalServerTrust.health(configuration: config, root: root)
+                    healthy = health != nil
+                    runner = health.flatMap { LocalRunnerPresentation(body: $0) }
                 }
                 if healthy {
                     if let native = try nativeStore.read(), native.phase == .rolledBack {
@@ -685,7 +688,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     if let native, native.terminal { try nativeStore.markHandoffHandled(native) }
                     needsRecovery = false
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
-                    if confirmed { UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning) }
+                    if confirmed { UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning, runner: runner) }
                     return
                 }
             }

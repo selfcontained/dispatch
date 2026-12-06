@@ -1,3 +1,4 @@
+import DispatchCore
 import Foundation
 import UserNotifications
 
@@ -45,11 +46,11 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async { self?.fallback?(message) }
         }
     }
-    func notifyUpdated(serverRunning: Bool) {
+    func notifyUpdated(serverRunning: Bool, runner: LocalRunnerPresentation? = nil) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         notify(Message(kind: .completed,
                        title: version.map { "Dispatch updated to \($0)" } ?? "Dispatch updated",
-                       body: serverRunning ? "The server restarted and is running." : "The update is installed."))
+                       body: runner.map { $0.label + ($0.reason.map { ": " + $0 } ?? "") } ?? (serverRunning ? "The server restarted and is running." : "The update is installed.")))
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

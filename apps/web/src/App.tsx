@@ -1,3 +1,4 @@
+import { LocalRunnerNotice } from "@/components/app/local-runner-notice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useMatches } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -187,6 +188,7 @@ export function DashboardLayout(): JSX.Element {
       <UserAvatarProvider>
         <div className="flex h-full min-h-0 flex-col">
           <ExposureBanner />
+          <LocalRunnerNotice />
           <div className="min-h-0 flex-1">
             <Outlet context={context} />
           </div>

@@ -261,6 +261,47 @@ describe("useReleaseStream", () => {
     expect(reloadApp).toHaveBeenCalledTimes(1);
   });
 
+  it("does not finish an update on HTTP liveness while Local is failed", async () => {
+    vi.useFakeTimers();
+    let runnerState = "failed";
+    fetchMock.mockImplementation(async (url) => ({
+      ok: true,
+      headers: { get: () => "9.9.9" },
+      json: async () =>
+        String(url).includes("/health")
+          ? {
+              status: "ok",
+              db: "ok",
+              localRunner: {
+                state: runnerState,
+                reason: "Runner state is in use",
+              },
+            }
+          : { tag: "v9.9.9" },
+    }));
+    const { result } = renderHook(() => useReleaseStream("update"));
+    act(() =>
+      lastSource().emit({
+        type: "snapshot",
+        job: updateJob({ phase: "deploying", tag: "v9.9.9" }),
+      })
+    );
+    act(() => lastSource().onerror?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.job?.phase).toBe("restarting");
+    expect(result.current.job?.progress?.label).toBe(
+      "Local runner unavailable"
+    );
+    expect(reloadApp).not.toHaveBeenCalled();
+    runnerState = "ready";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.job?.phase).toBe("done");
+  });
+
   it("finishes and reloads even when SSE never reports a disconnect", async () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useReleaseStream("update"));
@@ -281,7 +322,7 @@ describe("useReleaseStream", () => {
     expect(result.current.job?.phase).toBe("done");
     expect(source.close).toHaveBeenCalled();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/release/status",
+      "/api/v1/health",
       expect.objectContaining({ cache: "no-store" })
     );
     await act(async () => {

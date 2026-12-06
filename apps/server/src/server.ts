@@ -1439,6 +1439,7 @@ async function registerRoutes() {
     validIconColors: VALID_ICON_COLORS,
     getCachedIconColor: staticTheme.getCachedIconColor,
     rewriteForColor: (color) => staticTheme.rewriteForColor(color as IconColor),
+    localRunnerStatus: () => runnerLifecycle.status(),
     maintenanceMode: () => recoveryMaintenance.mode,
     runnerDownloads: () => runnerUpdateArtifacts?.downloadCheck(),
     engineBins: {
