@@ -150,6 +150,7 @@ it("keeps signed-out maintenance clients out of login and accepts existing sessi
 
 it("leaves the updating screen when maintenance ends", async () => {
   vi.useFakeTimers();
+  focusManager.setFocused(true);
   let updating = true;
   vi.stubGlobal(
     "fetch",
@@ -170,8 +171,10 @@ it("leaves the updating screen when maintenance ends", async () => {
   updating = false;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3_000);
-    // React Query batches the completed fetch notification on the next tick.
-    await vi.advanceTimersByTimeAsync(1);
+  });
+  // Flush the query notification in its own React update.
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
   });
   expect(result.current.authState).toBe("needs-login");
 });
