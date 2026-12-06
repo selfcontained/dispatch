@@ -1,9 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Pool } from "pg";
 import type { RunnerSnapshotsService } from "@dispatch/runner-host";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
-import { fileURLToPath } from "node:url";
+import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
+import { fakeRunner } from "../helpers/fake-runner.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -20,7 +19,7 @@ afterEach(async () => {
   await teardownTestDb();
 });
 
-it("imports main-era live rows only after the opaque runner identity has migrated", async () => {
+it("opens the runner database gate only after migrating legacy live rows", async () => {
   const pool = await setupTestDb();
   root = mkdtempSync(join(tmpdir(), "dispatch-startup-upgrade-"));
   vi.stubEnv("DATABASE_URL", getTestDatabaseUrl());
@@ -56,8 +55,25 @@ it("imports main-era live rows only after the opaque runner identity has migrate
       stopTimes.push(migrated);
     }
   );
-  const requested = Promise.withResolvers<void>();
-  const healthy = Promise.withResolvers<void>();
+  const fake = fakeRunner({ now: () => 0 });
+  fake.on("git.roots", async () => ({
+    repositoryRoot: null,
+    checkoutRoot: null,
+  }));
+  fake.on("git.context", async () => null);
+  fake.on("git.origin", async () => ({ url: null }));
+  let opening: Promise<void> | undefined;
+  let publishReady: (() => void) | undefined;
+  let connected = false;
+  const legacyRows: Array<{
+    id: string;
+    runner_id: string;
+    cwd: string;
+    status: string;
+  }> = [];
+  const backfillModule =
+    await import("../../src/projects/repository-backfill.js");
+  const backfill = vi.spyOn(backfillModule, "backfillProjectRepositories");
   const compose = publicHost.createRunnerDirectory;
   let lifecycle: ReturnType<typeof compose>["lifecycle"];
   let snapshots: RunnerSnapshotsService;
@@ -73,28 +89,40 @@ it("imports main-era live rows only after the opaque runner identity has migrate
       }
       return directory;
     }
-    const databaseReady = ports.lifecycle.databaseReady;
-    const directory = compose({
-      ...ports,
-      lifecycle: {
-        ...ports.lifecycle,
-        databaseReady: async () => {
-          requested.resolve();
-          await databaseReady();
-          databaseReadyTimes.push(migrated);
-        },
-      },
-    });
+    const directory = compose(ports);
     lifecycle = directory.lifecycle;
-    const start = directory.lifecycle!.start.bind(directory.lifecycle!);
-    directory.lifecycle!.start = (input) =>
-      start({
-        ...input,
-        onReady: () => {
-          input.onReady();
-          healthy.resolve();
-        },
-      });
+    const connection = {
+      ...fake.session,
+      describe: () => ({
+        ...fake.runner.describe(),
+        runnerId: runnerIdFromWire(directory.defaultRunnerId()),
+      }),
+    };
+    lifecycle!.connection = () => (connected ? connection : undefined);
+    lifecycle!.start = (input) => {
+      expect(migrated).toBe(true);
+      opening = (async () => {
+        await ports.lifecycle!.databaseReady();
+        databaseReadyTimes.push(migrated);
+        const result = await ports.lifecycle!.pool.query<{
+          id: string;
+          runner_id: string;
+          cwd: string;
+          status: string;
+        }>("SELECT id,runner_id,cwd,status FROM agents WHERE id='legacy-live'");
+        legacyRows.push(...result.rows);
+      })();
+      publishReady = () => {
+        connected = true;
+        input.onReady();
+      };
+    };
+    const stop = lifecycle!.stop.bind(lifecycle);
+    lifecycle!.stop = async () => {
+      connected = false;
+      fake.close();
+      await stop();
+    };
     return directory;
   });
   const migrate = migration.runMigrations;
@@ -107,54 +135,38 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   const server = await import("../../src/server.js");
   close = server.closeApp;
 
-  const configuration = join(root, "public-runner.json");
-  const { embeddedBuild } = await import("../../src/agents/build-identity.js");
-  writeFileSync(
-    configuration,
-    JSON.stringify({
-      env: {
-        HOME: root,
-        // Workspace import needs system tools, not ambient engine CLIs whose
-        // version probes can outlive the runner and write into this HOME.
-        PATH: "/usr/bin:/bin",
-        CODEX_HOME: join(root, ".codex"),
-      },
-      build: embeddedBuild,
-    }),
-    { mode: 0o600 }
-  );
   await server.initializeApp({
     reconcileState: false,
-    superviseRunners: {
-      command: [
-        process.env.BUN_BINARY ??
-          execFileSync("/usr/bin/which", ["bun"], { encoding: "utf8" }).trim(),
-        fileURLToPath(
-          new URL("../fixtures/public-runner-entry.ts", import.meta.url)
-        ),
-        configuration,
-        "local-runner",
-      ],
-    },
+    superviseRunners: { command: ["scripted-runner"] },
   });
-  await expect
-    .poll(
-      async () => {
-        try {
-          return await lifecycle!.connection()!.call("workspace.describe", {
-            session: sessionFromWire("legacy-live"),
-          });
-        } catch {
-          return null;
-        }
-      },
-      { timeout: 5000 }
-    )
-    .toMatchObject({ path: root });
-  // The public session observation proves the migrated row was imported.
-  await healthy.promise;
-  expect(databaseReadyTimes).toEqual([true, true]);
+  expect(opening).toBeDefined();
+  await opening;
+  expect(databaseReadyTimes).toEqual([true]);
+  expect(stopTimes).toEqual([]);
+  expect(legacyRows).toEqual([
+    {
+      id: "legacy-live",
+      runner_id: defaultRunnerId!(),
+      cwd: root,
+      status: "running",
+    },
+  ]);
+  expect(defaultRunnerId!()).not.toBe("local");
+  expect(
+    (
+      await pool.query(
+        "SELECT id,built_in FROM runner_registrations WHERE id=$1",
+        [defaultRunnerId!()]
+      )
+    ).rows
+  ).toEqual([{ id: defaultRunnerId!(), built_in: true }]);
+  expect(lifecycle!.connection()).toBeUndefined();
+  publishReady!();
   expect(stopTimes).toEqual([true]);
+  expect(backfill).toHaveBeenCalledOnce();
+  await backfill.mock.results[0]!.value;
+  // Native import query/filter/ownership proof remains in runner-conformance's
+  // local-bindings-database test; this spec verifies the app's migration gate.
 
   // Reproduce the pg-pool race without depending on host speed: a report
   // arriving at pool.end queues its checkout for nextTick. Ending the pool
