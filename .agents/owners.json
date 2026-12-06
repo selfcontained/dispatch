@@ -139,6 +139,7 @@
         "apps/server/test/helpers/recycle-acp-fixture.ts",
         "apps/server/test/helpers/test-workspace-runner.ts",
         "apps/server/test/lifecycle-hooks.test.ts",
+        "apps/server/test/lifecycle-hook-fifo.native.test.ts",
         "apps/server/test/runner-*.test.ts",
         "packages/runner-host/test/session-runner-directory.test.ts",
         "apps/server/test/helpers/remote-acp-fixture.ts",
@@ -220,6 +221,7 @@
         "apps/server/test/usage-watches.test.ts",
         "apps/server/test/lifecycle-routes.test.ts",
         "apps/server/test/lifecycle-hooks.test.ts",
+        "apps/server/test/lifecycle-hook-fifo.native.test.ts",
         "docs/04-agent-lifecycle.md",
         "apps/server/test/*worktree*",
         "apps/server/test/workspace-target.test.ts",
@@ -970,6 +972,10 @@
     {
       "paths": [
         "apps/server/test/helpers/file-checkout-runner.ts",
+        "apps/server/test/helpers/inprocess-checkout-runner.ts",
+        "packages/runner-host/src/testing.ts",
+        "packages/runner-host/src/testing.test.ts",
+        "apps/server/test/pack-release.native.test.ts",
         "apps/server/test/helpers/manager-memory-runner.ts"
       ],
       "personas": ["code-review"]
