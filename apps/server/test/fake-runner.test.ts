@@ -157,4 +157,45 @@ describe("scripted runner boundary", () => {
       host.close();
     }
   });
+  it("acknowledges stale interrupts without settling the active turn", async () => {
+    const host = fakeSessionHost("agt_interrupt_target");
+    host.controls.autoSettle = false;
+    try {
+      const { channel } = await host.runner.open("session.attach", {
+        session: sessionFromWire("agt_interrupt_target"),
+      });
+      const interrupt = (id: string, turnSeq: number) =>
+        new Promise<void>((resolve) => {
+          const off = channel.onData((frame) => {
+            if (frame.type === "interrupt_result" && frame.id === id) {
+              off();
+              resolve();
+            }
+          });
+          channel.write({ type: "interrupt", id, turnSeq });
+        });
+      const started = host.event({
+        type: "turn",
+        state: "started",
+        origin: "prompt",
+        text: "active",
+      });
+      await interrupt("stale", started.seq + 1);
+      expect(
+        host.entries
+          .filter((entry) => entry.event.type === "turn")
+          .map((entry) => entry.event.type === "turn" && entry.event.state)
+      ).toEqual(["started"]);
+      await interrupt("current", started.seq);
+      expect(
+        host.entries
+          .filter((entry) => entry.event.type === "turn")
+          .map((entry) => entry.event.type === "turn" && entry.event.state)
+      ).toEqual(["started", "settled"]);
+      await interrupt("already-settled", started.seq);
+      expect(host.entries).toHaveLength(2);
+    } finally {
+      host.close();
+    }
+  });
 });

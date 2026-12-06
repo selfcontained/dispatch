@@ -292,7 +292,7 @@ export function fakeSessionHost(agentId: string, now: () => number = () => 0) {
             break;
           case "interrupt":
             sendHere({ type: "interrupt_result", id: message.id });
-            settle();
+            if (state === "live" && openTurn?.seq === message.turnSeq) settle();
             break;
           case "cancel":
             event({ type: "permissions", requests: [] });
