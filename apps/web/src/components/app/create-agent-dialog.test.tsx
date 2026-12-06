@@ -7,8 +7,14 @@ import {
   render,
   screen,
   within,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
+
+async function advanceTimers(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
 import { createStore, Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -47,6 +53,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
   vi.resetAllMocks();
 });
@@ -364,6 +371,7 @@ it("requires a runner project and loads branches from its repository", async () 
 it.each([true, false])(
   "selects a searched repository by project (existing: %s)",
   async (existing) => {
+    vi.useFakeTimers();
     mount("codex", catalog, true, "/agents");
     const original = vi.mocked(api).getMockImplementation()!;
     const repository = "https://github.com/example/new-repo";
@@ -408,15 +416,13 @@ it.each([true, false])(
         response.targets[1].location.projects.push(picked);
       return response;
     });
-    const machine = await screen.findByRole("combobox", { name: "Runs on" });
+    await advanceTimers(0);
+    const machine = screen.getByRole("combobox", { name: "Runs on" });
     fireEvent.keyDown(machine, { key: "ArrowDown" });
     fireEvent.click(screen.getByRole("option", { name: /Runner A/ }));
-    await act(async () => {});
+    await advanceTimers(0);
     fireEvent.click(
       screen.getByRole("combobox", { name: "Project or repository" })
-    );
-    await screen.findByPlaceholderText(
-      "Search projects or your repos, or paste a URL"
     );
     fireEvent.change(
       screen.getByPlaceholderText(
@@ -424,15 +430,14 @@ it.each([true, false])(
       ),
       { target: { value: "new-repo" } }
     );
-    fireEvent.click(
-      await screen.findByRole("option", { name: "example/new-repo" })
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("combobox", { name: "Project or repository" })
-          .textContent
-      ).toContain("new-repo")
-    );
+    await advanceTimers(300);
+    await advanceTimers(0);
+    fireEvent.click(screen.getByRole("option", { name: "example/new-repo" }));
+    await advanceTimers(0);
+    expect(
+      screen.getByRole("combobox", { name: "Project or repository" })
+        .textContent
+    ).toContain("new-repo");
     const posts = vi
       .mocked(api)
       .mock.calls.filter(
@@ -480,6 +485,7 @@ function mountRepositoryPicker() {
 }
 
 it("shows project repository details and annotates linked repository rows without changing selection", async () => {
+  vi.useFakeTimers();
   vi.mocked(api).mockResolvedValue({
     repositories: [
       { name: "acme/repo", url: "https://github.com/acme/repo" },
@@ -502,7 +508,9 @@ it("shows project repository details and annotates linked repository rows withou
     ),
     { target: { value: "repo" } }
   );
-  const linked = await screen.findByRole("option", { name: "acme/repo" });
+  await advanceTimers(300);
+  await advanceTimers(0);
+  const linked = screen.getByRole("option", { name: "acme/repo" });
   expect(within(linked).getByLabelText("Repo project")).toBeTruthy();
   expect(within(linked).getByLabelText("Selected")).toBeTruthy();
   const fresh = screen.getByRole("option", {
@@ -537,9 +545,10 @@ it("displays a pasted URL as owner/repo while selecting its original URL", async
 });
 
 it("presents search failures as status text rather than selectable rows", async () => {
+  vi.useFakeTimers();
   vi.mocked(api).mockRejectedValue(new Error("offline"));
   mountRepositoryPicker();
-  await act(async () => {});
+  await advanceTimers(0);
   fireEvent.click(
     screen.getByRole("combobox", { name: "Project or repository" })
   );
@@ -549,15 +558,16 @@ it("presents search failures as status text rather than selectable rows", async 
     ),
     { target: { value: "missing" } }
   );
-  await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
-      "Couldn’t search repositories."
-    )
+  await advanceTimers(300);
+  await advanceTimers(0);
+  expect(screen.getByRole("status").textContent).toBe(
+    "Couldn’t search repositories."
   );
   expect(screen.queryByRole("option")).toBeNull();
 });
 
 it("keeps the list height fixed across loading, results, empty and error states", async () => {
+  vi.useFakeTimers();
   let finish!: (value: {
     repositories: { name: string; url: string }[];
   }) => void;
@@ -568,7 +578,7 @@ it("keeps the list height fixed across loading, results, empty and error states"
       })
   );
   mountRepositoryPicker();
-  await act(async () => {});
+  await advanceTimers(0);
   fireEvent.click(
     screen.getByRole("combobox", { name: "Project or repository" })
   );
@@ -579,7 +589,8 @@ it("keeps the list height fixed across loading, results, empty and error states"
     "Search projects or your repos, or paste a URL"
   );
   fireEvent.change(search, { target: { value: "repo" } });
-  await waitFor(() => expect(api).toHaveBeenCalled());
+  await advanceTimers(300);
+  expect(api).toHaveBeenCalled();
   expect(screen.getByText("Your GitHub repositories")).toBeTruthy();
   expect(screen.getByRole("listbox").className).toBe(fixedClass);
   await act(async () => {
@@ -589,25 +600,27 @@ it("keeps the list height fixed across loading, results, empty and error states"
       ],
     });
   });
-  await screen.findByRole("option", { name: "acme/repo" });
+  await advanceTimers(0);
+  screen.getByRole("option", { name: "acme/repo" });
   expect(screen.getByRole("listbox").className).toBe(fixedClass);
   vi.mocked(api).mockResolvedValue({ repositories: [] });
   fireEvent.change(search, { target: { value: "nothing" } });
-  await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe("No matches.")
-  );
+  await advanceTimers(300);
+  await advanceTimers(0);
+  expect(screen.getByRole("status").textContent).toBe("No matches.");
   expect(screen.getByRole("listbox").className).toBe(fixedClass);
   vi.mocked(api).mockRejectedValue(new Error("offline"));
   fireEvent.change(search, { target: { value: "offline" } });
-  await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
-      "Couldn’t search repositories."
-    )
+  await advanceTimers(300);
+  await advanceTimers(0);
+  expect(screen.getByRole("status").textContent).toBe(
+    "Couldn’t search repositories."
   );
   expect(screen.getByRole("listbox").className).toBe(fixedClass);
 });
 
 it("adds Local repository search alongside the unchanged folder path and history", async () => {
+  vi.useFakeTimers();
   mount("codex", catalog, false, "/agents", true);
   const original = vi.mocked(api).getMockImplementation()!;
   const repo = {
@@ -640,10 +653,12 @@ it("adds Local repository search alongside the unchanged folder path and history
     }
     return value;
   });
-  const folder = await screen.findByTestId("create-agent-cwd");
+  await advanceTimers(0);
+  const folder = screen.getByTestId("create-agent-cwd");
   fireEvent.change(folder, { target: { value: "/local/custom-folder" } });
   fireEvent.click(screen.getByRole("radio", { name: "Project" }));
-  const picker = await screen.findByRole("combobox", {
+  await advanceTimers(0);
+  const picker = screen.getByRole("combobox", {
     name: "Project or repository",
   });
   fireEvent.click(picker);
@@ -653,21 +668,21 @@ it("adds Local repository search alongside the unchanged folder path and history
     ),
     { target: { value: "local-repo" } }
   );
-  fireEvent.click(
-    await screen.findByRole("option", { name: "org/local-repo" })
-  );
-  await waitFor(() => expect(picker.textContent).toContain("local-repo"));
+  await advanceTimers(300);
+  await advanceTimers(0);
+  fireEvent.click(screen.getByRole("option", { name: "org/local-repo" }));
+  await advanceTimers(0);
+  expect(picker.textContent).toContain("local-repo");
   expect(folder.closest("[hidden]")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
-  await waitFor(() =>
-    expect(
-      vi
-        .mocked(api)
-        .mock.calls.some(
-          ([path, init]) => path === "/api/v1/agents" && init?.method === "POST"
-        )
-    ).toBe(true)
-  );
+  await advanceTimers(0);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.some(
+        ([path, init]) => path === "/api/v1/agents" && init?.method === "POST"
+      )
+  ).toBe(true);
   const launch = vi
     .mocked(api)
     .mock.calls.find(

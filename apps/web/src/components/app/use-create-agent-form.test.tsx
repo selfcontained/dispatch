@@ -1,7 +1,8 @@
 import { localAgentPlacement } from "@/test-utils/__fixtures__/agent-placement";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { createStore, Provider as JotaiProvider } from "jotai";
 import type { ClipboardEvent, FormEvent, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

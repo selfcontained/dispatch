@@ -8,7 +8,10 @@ vi.mock("jotai", async (original) => ({
   ...(await original<typeof import("jotai")>()),
   useAtom: () => [null, vi.fn()],
 }));
-vi.mock("react-router-dom", () => ({ useLocation: () => ({ key: "test" }) }));
+vi.mock("react-router-dom", () => {
+  const useLocation = () => ({ key: "test" });
+  return { default: { useLocation }, useLocation };
+});
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 vi.mock("@/hooks/use-projects", () => ({
   useProjectNavigate: () => navigate,

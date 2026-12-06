@@ -17,6 +17,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { taskKeys, type TaskDetail } from "@/hooks/use-tasks";
 import type { Agent } from "@/components/app/types";
+import { SHEET_SETTLE_FALLBACK_MS } from "@/components/ui/sheet";
 import { TaskDrawer } from "./task-drawer";
 import { assigneeOptions } from "./task-utils";
 
@@ -56,6 +57,7 @@ vi.mock("@/hooks/use-chat-unread-summary", () => ({
 }));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   summary.unread = 0;
 });
 
@@ -568,7 +570,8 @@ it("keeps the shared sliding frame mounted across task open and close", async ()
   expect(frame.style.transform).toBe(closedTransform);
 });
 
-it("retains board task content inert through the closing slide", async () => {
+it("retains board task content inert through the closing slide", () => {
+  vi.useFakeTimers();
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
@@ -599,12 +602,14 @@ it("retains board task content inert through the closing slide", async () => {
   const drawer = screen.getByTestId("task-drawer");
   expect(drawer.textContent).toContain("Original description");
   expect(drawer.hasAttribute("inert")).toBe(true);
-  await waitFor(() =>
-    expect(drawer.textContent).not.toContain("Original description")
-  );
+  act(() => {
+    vi.advanceTimersByTime(SHEET_SETTLE_FALLBACK_MS);
+  });
+  expect(drawer.textContent).not.toContain("Original description");
 });
 
-it("keeps Conversation selected when closing clears its URL pane", async () => {
+it("keeps Conversation selected when closing clears its URL pane", () => {
+  vi.useFakeTimers();
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   });
@@ -647,7 +652,8 @@ it("keeps Conversation selected when closing clears its URL pane", async () => {
     conversation.closest('section[aria-label="Conversation"]')?.className
   ).not.toMatch(/(^| )hidden( |$)/);
   expect(conversation.getAttribute("data-active")).toBe("false");
-  await waitFor(() =>
-    expect(screen.queryByTestId("task-conversation")).toBeNull()
-  );
+  act(() => {
+    vi.advanceTimersByTime(SHEET_SETTLE_FALLBACK_MS);
+  });
+  expect(screen.queryByTestId("task-conversation")).toBeNull();
 });

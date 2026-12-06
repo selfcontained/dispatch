@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import {
   afterEach,
   beforeEach,

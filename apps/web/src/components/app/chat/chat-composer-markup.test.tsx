@@ -114,6 +114,7 @@ async function markUp(name: string, notes: string[]) {
   );
   const lightbox = await screen.findByTestId("file-lightbox");
   fireEvent.load(lightbox.querySelector("img")!);
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   const surface = screen.getByLabelText(
     "Image callouts. Press Enter to add a centered note."
   );

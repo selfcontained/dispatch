@@ -11,8 +11,9 @@ type _ScopeKind = EngineScope["kind"];
 type _RunnerKind = RunnerView["kind"];
 
 function runtimeImports(source: string, file: string): string[] {
+  if (!/\b(?:import|export|require)\b/.test(source)) return [];
   const imports: string[] = [];
-  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false);
   function visit(node: ts.Node) {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
@@ -137,6 +138,15 @@ it("exposes opaque runner destinations without implementation constants", () => 
   );
   const root = new URL("../", import.meta.url).pathname;
   const entries: string[] = [];
+  const sources = new Map<string, string>();
+  function readCached(file: string): string {
+    let source = sources.get(file);
+    if (source === undefined) {
+      source = readFileSync(file, "utf8");
+      sources.set(file, source);
+    }
+    return source;
+  }
   function inspect(dir: string) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const file = join(dir, entry.name);
@@ -145,7 +155,7 @@ it("exposes opaque runner destinations without implementation constants", () => 
         /\.[jt]sx?$/.test(file) &&
         !file.endsWith("runner-public-surface.test.ts")
       ) {
-        const source = readFileSync(file, "utf8");
+        const source = readCached(file);
         entries.push(file);
         expect(source, file).not.toMatch(
           /@dispatch\/runner(?:-(?:protocol|host|client))?(?:\/|["'])/
@@ -164,33 +174,29 @@ it("exposes opaque runner destinations without implementation constants", () => 
   // Follow runtime imports/re-exports across the workspace boundary. Checking
   // only web text misses a server barrel that imports a runner package.
   expect(
-    runnerPaths(
-      entries,
-      (file) => readFileSync(file, "utf8"),
-      (file, specifier) => {
-        if (!specifier.startsWith(".")) return undefined;
-        const base = resolve(dirname(file), specifier);
-        if (extname(base) && !/\.[cm]?[jt]sx?$/.test(base)) return undefined;
-        const candidates = /\.[cm]?jsx?$/.test(base)
-          ? [
-              base,
-              base.replace(/\.[cm]?jsx?$/, ".ts"),
-              base.replace(/\.[cm]?jsx?$/, ".tsx"),
-            ]
-          : [
-              base + ".ts",
-              base + ".tsx",
-              base + ".js",
-              join(base, "index.ts"),
-              base,
-            ];
-        const next = candidates.find(existsSync);
-        if (!next)
-          throw new Error(
-            `Unresolved relative runtime import: ${file} → ${specifier}`
-          );
-        return next;
-      }
-    )
+    runnerPaths(entries, readCached, (file, specifier) => {
+      if (!specifier.startsWith(".")) return undefined;
+      const base = resolve(dirname(file), specifier);
+      if (extname(base) && !/\.[cm]?[jt]sx?$/.test(base)) return undefined;
+      const candidates = /\.[cm]?jsx?$/.test(base)
+        ? [
+            base,
+            base.replace(/\.[cm]?jsx?$/, ".ts"),
+            base.replace(/\.[cm]?jsx?$/, ".tsx"),
+          ]
+        : [
+            base + ".ts",
+            base + ".tsx",
+            base + ".js",
+            join(base, "index.ts"),
+            base,
+          ];
+      const next = candidates.find(existsSync);
+      if (!next)
+        throw new Error(
+          `Unresolved relative runtime import: ${file} → ${specifier}`
+        );
+      return next;
+    })
   ).toEqual([]);
 });
