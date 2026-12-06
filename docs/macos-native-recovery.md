@@ -498,3 +498,20 @@ find ~/.dispatch-mac -type f ! -perm -u+w -not -path '*/files/*' -not -path '*/p
 ```
 
 Make the identified offending files owner-writable, then retry the update.
+
+### Ephemeral IPC and failed preparation
+
+State snapshots omit sockets and FIFOs only after a bounded `lsof` descriptor
+inspection finds no owner. Names and stale PID files are not evidence of absence.
+Open sockets, including bound sockets that are not listening, and open FIFOs block
+the backup. Inspection failures or diagnostics also block it. Each state traversal
+uses one inspection result; copying rechecks independently. Other special files
+remain unsupported. State copying preserves directory metadata and never removes
+source IPC paths. Restored hosts recreate their sockets/FIFOs during normal startup.
+
+When preparation fails, Dispatch proves the installer is withdrawn before releasing
+its staged recovery protection. It drops the failed handoff and continuation,
+restores the original service intent, and clears recovery on successful restoration.
+A failed restart is surfaced with the backup error; its durable recovery intent
+remains available for Retry Update Recovery, and Start Server remains accessible.
+If withdrawal cannot be proven, protection and the pending handoff remain intact.

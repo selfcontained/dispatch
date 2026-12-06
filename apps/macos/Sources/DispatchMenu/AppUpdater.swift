@@ -57,6 +57,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// Held for the whole life of a `staged` journal this menu owns, so the helper can
     /// tell a live menu from a dead one. Reused by preparation; released at activation.
     private var stagedLease: RecoveryLease?
+    private var settlingPreparation = false
     private var preparingSnapshot = false
     private var snapshotRetry = false
     /// Extraction began without staged protection (resume path whose staging failed).
@@ -617,12 +618,23 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             stagedLease = nil
         } catch {
             if let preparationWorker { try? await stopPreparationWorker(preparationWorker) }
-            // A staged transaction returns to staged: Sparkle's installer may still exist,
-            // so protection stays until a withdrawal is proven.
-            if try store.revertToStaged(&journal, error: error.localizedDescription) {
-                _ = try? await RecoveryProtocol.request("abort", journal: journal, root: root)
-                if fenced { try? await restore() }
-            }
+            // Keep the app snapshot protected until the installer is proven absent.
+            guard try store.revertToStaged(&journal, error: error.localizedDescription) else { throw error }
+            settlingPreparation = true
+            defer { settlingPreparation = false }
+            let probe = withdrawal
+            try await handoff.cancelPreparation(reason: error.localizedDescription, withdraw: {
+                await Task.detached { probe.withdraw() }.value
+            }, release: {
+                try store.unstage(&journal, reason: error.localizedDescription, installerAbsent: { !probe.staged() })
+                stagedLease = nil
+                resumableDownload = false; unprotectedExtraction = false
+                clearDeferral(); restoreAutomatic()
+            }, restore: {
+                if fenced { try await restore() }
+                else { recovery = nil }
+                needsRecovery = false
+            })
             throw error
         }
     }
@@ -817,6 +829,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     }
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         attemptPolicy.end(); remoteInstallRequest = false
+        if settlingPreparation { return }
         if Self.isSleepVeto(error) { return }
         guard handoff.abort() else { releaseStaged("Update cycle aborted without a staged installer."); onChange?(); return }
         Task {

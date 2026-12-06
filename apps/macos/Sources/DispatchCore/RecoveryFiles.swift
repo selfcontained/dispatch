@@ -3,9 +3,10 @@ import Darwin
 
 extension NativeRecoveryStore {
     /// Enumeration errors must never turn an incomplete tree into a valid snapshot.
-    static func recoveryEntries(_ tree: URL, excludingMedia: Bool) throws -> [URL] {
+    static func recoveryEntries(_ tree: URL, excludingMedia: Bool, excludingInactiveIPC: Bool = false) throws -> [URL] {
         let fm = FileManager.default
         var entries = [URL]()
+        var ipcUse: RecoveryIPCUse?
         func visit(_ directory: URL) throws {
             let names: [String]
             do { names = try fm.contentsOfDirectory(atPath: directory.path) }
@@ -13,6 +14,7 @@ extension NativeRecoveryStore {
             for name in names {
                 if excludingMedia, directory == tree, name == media { continue }
                 let url = directory.appendingPathComponent(name)
+                if excludingInactiveIPC, try inactiveRecoveryIPC(url, use: &ipcUse) { continue }
                 entries.append(url)
                 let type: FileAttributeType?
                 do { type = try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType }
@@ -22,6 +24,45 @@ extension NativeRecoveryStore {
         }
         try visit(tree)
         return entries
+    }
+
+    struct RecoveryIPCUse {
+        var paths = Set<String>()
+        var fifoInodes = Set<UInt64>()
+    }
+    /// lsof's pathname selector misses open FIFOs on macOS. Inspect a complete,
+    /// bounded descriptor listing instead; cache once per stopped-tree traversal.
+    /// FIFOs also match inode, covering alternate hard-link names conservatively.
+    static func inactiveRecoveryIPC(_ url: URL, use: inout RecoveryIPCUse?) throws -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw ConfigurationError("Cannot inspect recovery path: \(url.path).") }
+        let kind = info.st_mode & S_IFMT
+        guard [S_IFSOCK, S_IFIFO].contains(kind) else { return false }
+        let message = "Recovery cannot omit an active or unverified socket or FIFO: \(url.path). Stop all hosts before retrying."
+        if use == nil {
+            let (status, output) = RecoveryCommand.status(URL(fileURLWithPath: "/usr/sbin/lsof"), ["-nP", "-F", "pftin"], timeout: 15)
+            let lines = output.split(separator: "\n")
+            guard status == 0, !lines.isEmpty, lines.allSatisfy({ "pftin".contains($0.first!) }) else { throw ConfigurationError(message) }
+            var result = RecoveryIPCUse()
+            var type = ""
+            for line in lines {
+                let value = String(line.dropFirst())
+                switch line.first {
+                case "p", "f": type = ""
+                case "t": type = value
+                case "n" where ["unix", "FIFO"].contains(type):
+                    result.paths.insert(URL(fileURLWithPath: value).resolvingSymlinksInPath().path)
+                case "i" where type == "FIFO":
+                    guard let inode = UInt64(value) else { throw ConfigurationError(message) }
+                    result.fifoInodes.insert(inode)
+                default: break
+                }
+            }
+            use = result
+        }
+        guard let use, !use.paths.contains(url.resolvingSymlinksInPath().path),
+              kind != S_IFIFO || !use.fifoInodes.contains(UInt64(info.st_ino)) else { throw ConfigurationError(message) }
+        return true
     }
 
     /// Only for artifacts already authorized for deletion, never live state or a

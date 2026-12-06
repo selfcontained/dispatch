@@ -180,7 +180,7 @@ public final class NativeRecoveryStore {
     /// Hash contents, relative names, permissions, and link targets. Reject special files.
     public static func digest(_ tree: URL, app: Bool = false) throws -> String {
         let fm = FileManager.default
-        let paths = try recoveryEntries(tree, excludingMedia: !app).map {
+        let paths = try recoveryEntries(tree, excludingMedia: !app, excludingInactiveIPC: !app).map {
             String($0.path.dropFirst(tree.path.count + 1))
         }
         var hash = SHA256()
@@ -209,15 +209,45 @@ public final class NativeRecoveryStore {
         guard !fm.fileExists(atPath: destination.path) else { throw ConfigurationError("Recovery destination already exists; retained for inspection.") }
         try RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["--noqtn", source.path, destination.path], timeout: 1800)
     }
-    /// Copies state without media, entry by entry, so media is never read or duplicated.
+    /// Copy durable state only. Media is carried by rename; unowned sockets/FIFOs
+    /// are recreated by their hosts after restore and are never copied or unlinked here.
     func copyState(_ source: URL, _ destination: URL) throws {
         guard !fm.fileExists(atPath: destination.path) else { throw ConfigurationError("Recovery destination already exists; retained for inspection.") }
-        let mode = try fm.attributesOfItem(atPath: source.path)[.posixPermissions] as? Int ?? 0o700
-        try fm.createDirectory(at: destination, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        for name in try fm.contentsOfDirectory(atPath: source.path) where name != Self.media {
-            try copy(source.appendingPathComponent(name), destination.appendingPathComponent(name))
+        // Inspect before copying; recurse only along paths containing omitted IPC.
+        // Ordinary subtrees still use one ditto, preserving metadata and copy speed.
+        var ipcUse: RecoveryIPCUse?
+        var omitted = Set<String>()
+        var splitDirectories = Set<String>()
+        for url in try Self.recoveryEntries(source, excludingMedia: true) {
+            if try Self.inactiveRecoveryIPC(url, use: &ipcUse) {
+                omitted.insert(url.path)
+                var parent = url.deletingLastPathComponent()
+                while parent.path != source.path {
+                    splitDirectories.insert(parent.path)
+                    parent = parent.deletingLastPathComponent()
+                }
+            }
         }
-        try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: destination.path)
+        func copyDirectory(_ from: URL, _ to: URL, top: Bool) throws {
+            try fm.createDirectory(at: to, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            for name in try fm.contentsOfDirectory(atPath: from.path) where !top || name != Self.media {
+                let child = from.appendingPathComponent(name)
+                if omitted.contains(child.path) {
+                    var info = stat()
+                    guard lstat(child.path, &info) == 0, [S_IFSOCK, S_IFIFO].contains(info.st_mode & S_IFMT) else {
+                        throw ConfigurationError("Recovery IPC changed while copying: \(child.path). Retry the update.")
+                    }
+                    continue
+                }
+                let target = to.appendingPathComponent(name)
+                if splitDirectories.contains(child.path) { try copyDirectory(child, target, top: false) }
+                else { try copy(child, target) }
+            }
+            guard copyfile(from.path, to.path, nil, copyfile_flags_t(COPYFILE_METADATA | COPYFILE_NOFOLLOW)) == 0 else {
+                throw ConfigurationError("Cannot copy recovery directory metadata: \(from.path).")
+            }
+        }
+        try copyDirectory(source, destination, top: true)
     }
     public func backup(_ j: inout NativeRecoveryJournal, verifyCluster: (URL, URL) throws -> Void = NativeRecoveryStore.verifyCluster) throws {
         guard j.phase == .preparing else { throw ConfigurationError("Recovery is not in preparation.") }
@@ -311,7 +341,9 @@ public final class NativeRecoveryStore {
             guard try Self.digest(live, app: app) == expected else { throw ConfigurationError("Interrupted restore has unexpected live contents; operator recovery is required.") }
             return
         }
-        if !fm.fileExists(atPath: stage.path) { try copy(source, stage) }
+        if !fm.fileExists(atPath: stage.path) {
+            if app { try copy(source, stage) } else { try copyState(source, stage) }
+        }
         guard try Self.digest(stage, app: app) == expected else { throw ConfigurationError("Restore staging verification failed.") }
         try Self.flushTree(stage)
         if !app { try carryMedia(into: stage, from: [live, failed]) }

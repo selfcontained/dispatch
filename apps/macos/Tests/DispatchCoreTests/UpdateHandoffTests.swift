@@ -75,4 +75,73 @@ final class UpdateHandoffTests: XCTestCase {
         XCTAssertEqual(ServiceRequest.take(root: root)?.id, userStop.id)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("app-update-history.json").path))
     }
+    func testBackupFailureCleansAttemptAndSecondAttemptSucceedsAfterCauseFixed() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dispatch-failed-prepare-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = UpdateHandoff()
+        let intent = UpdateRecovery(wasRunning: true, targetBuild: "2")
+        var staged = true
+        var running = true
+        var resumed = 0
+        var causeFixed = false
+        func attempt() async throws {
+            handoff.begin(intent)
+            handoff.postpone { resumed += 1 }
+            try await handoff.prepare(save: { try $0.save(root: root) }, stop: {
+                running = false
+                if !causeFixed {
+                    try await handoff.cancelPreparation(reason: "backup failed", withdraw: {
+                        staged = false; return true
+                    }, release: { XCTAssertFalse(staged) }, restore: {
+                        running = true
+                        let command = ServiceRequest(start: true)
+                        try intent.completeRestoration(root: root, installedBuild: "1", request: command,
+                            runtime: ServiceRuntime(phase: "running", requestID: command.id), healthy: true)
+                    })
+                    throw Failure.disk
+                }
+            })
+            handoff.resume()
+        }
+        do { try await attempt(); XCTFail("Expected backup failure") } catch {}
+        XCTAssertTrue(running)
+        XCTAssertFalse(staged)
+        XCTAssertNil(try UpdateRecovery.read(root: root))
+        XCTAssertFalse(handoff.active); XCTAssertFalse(handoff.busy); XCTAssertFalse(handoff.prepared)
+        XCTAssertNil(handoff.intent)
+        handoff.resume(); XCTAssertEqual(resumed, 0, "Failed attempt continuation must be gone")
+        causeFixed = true; staged = true
+        try await attempt()
+        XCTAssertTrue(handoff.prepared); XCTAssertEqual(resumed, 1)
+    }
+    func testFailedRestartIsVisibleAndDropsStaleHandoffButRetainsRecoveryIntent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dispatch-failed-restart-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = UpdateHandoff()
+        let intent = UpdateRecovery(wasRunning: true, targetBuild: "2")
+        try intent.save(root: root)
+        handoff.begin(intent)
+        do {
+            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { true }, release: {}, restore: { throw Failure.timeout })
+            XCTFail("Expected visible restart failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("backup failed"))
+            XCTAssertTrue(error.localizedDescription.contains("server did not restart"))
+            XCTAssertTrue(error.localizedDescription.contains("Start Server or Retry Update Recovery"))
+        }
+        XCTAssertFalse(handoff.active)
+        XCTAssertNil(handoff.intent)
+        XCTAssertNotNil(try UpdateRecovery.read(root: root), "Retry retains the durable service intent")
+    }
+    func testFailedInstallerWithdrawalRetainsProtectionAndContinuation() async throws {
+        let handoff = UpdateHandoff()
+        handoff.begin(UpdateRecovery(wasRunning: true, targetBuild: "2"))
+        do {
+            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { false }, release: { XCTFail("Protection must remain") }, restore: { XCTFail("Not yet released") })
+            XCTFail("Expected withdrawal failure")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("protection was retained")) }
+        XCTAssertTrue(handoff.active)
+        XCTAssertNotNil(handoff.intent)
+    }
+
 }
