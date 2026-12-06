@@ -4890,7 +4890,8 @@ export class AgentManager {
       );
       await Promise.all(
         rows.map(async ({ agent_id: id }) => {
-          if (this.lifecycleOperations.has(id)) return;
+          // A reconcile observation may briefly own this lock. Keep durable
+          // Stop intent queued behind it instead of dropping this replay pass.
           await this.serializeLifecycle(id, () =>
             this.retryPendingStop(id)
           ).catch((err) => {

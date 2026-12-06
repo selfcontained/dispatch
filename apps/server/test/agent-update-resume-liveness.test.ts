@@ -317,3 +317,88 @@ it("admits read-only live access to a recycle queue while replacement owns the l
     await replacement;
   }
 });
+
+it("queues durable stop replay behind a transient reconcile observation guard", async () => {
+  const id = "agt_pending_stop";
+  let pending = true;
+  const intent = {
+    agent_id: id,
+    runner_id: "r1",
+    launch_id: "old-launch",
+    force: true,
+  };
+  const retryStop = vi.fn(async () => {});
+  const pool = {
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes("AS stamp")) return { rows: [{ stamp: "100" }] };
+      if (sql.includes("DELETE FROM pending_agent_stops")) {
+        pending = false;
+        return { rows: [] };
+      }
+      if (sql.includes("FROM pending_agent_stops"))
+        return { rows: pending ? [intent] : [] };
+      throw new Error(`Unexpected query: ${sql}`);
+    }),
+  };
+  const manager = Object.assign(Object.create(AgentManager.prototype), {
+    pool,
+    runtime: { retryStop },
+    logger: { warn: vi.fn() },
+    lifecycleOperations: new Map(),
+    updateRecoveryClaims: new Map(),
+    hasRunnerDrainReceipt: () => false,
+    retryingStops: false,
+    getAgent: async () => ({
+      id,
+      status: "running",
+      hostLaunchId: "newer-launch",
+    }),
+  }) as AgentManager;
+  const internal = manager as unknown as {
+    withCurrentHostObservation(
+      id: string,
+      stamp: string,
+      action: () => Promise<void>
+    ): Promise<void>;
+    serializeLifecycle<T>(id: string, action: () => Promise<T>): Promise<T>;
+    retryPendingStops(): Promise<void>;
+  };
+  const entered = deferred();
+  const release = deferred();
+  const queued = deferred();
+  const guard = internal.withCurrentHostObservation(id, "100", async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  const serialize = internal.serializeLifecycle.bind(internal);
+  const spy = vi
+    .spyOn(internal, "serializeLifecycle")
+    .mockImplementation((agentId, action) => {
+      const work = serialize(agentId, action);
+      queued.resolve();
+      return work;
+    });
+  const replay = internal.retryPendingStops();
+  try {
+    // A skipped stop completes immediately. A correctly queued stop signals
+    // admission but cannot finish until this test releases the observation.
+    const outcome = await Promise.race([
+      replay.then(() => "finished"),
+      queued.promise.then(() => "queued"),
+    ]);
+    expect(outcome).toBe("queued");
+    expect(retryStop).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await Promise.all([guard, replay]);
+    spy.mockRestore();
+  }
+  expect(retryStop).toHaveBeenCalledExactlyOnceWith(
+    id,
+    true,
+    "r1",
+    "old-launch"
+  );
+  expect(pending).toBe(false);
+});
