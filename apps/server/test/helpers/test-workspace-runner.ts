@@ -1,12 +1,14 @@
-/** App manager fixtures cross the public host facade; synthetic ownership is explicit fixture data. */
+/** Manager policy uses the shared typed fake; filesystem/Git fixture data is read in-process. */
 import { afterEach } from "vitest";
-import type { CheckoutSession, CheckoutDirectory } from "@dispatch/runner-host";
+import {
+  managerMemoryRunner,
+  type ManagerMemoryState,
+} from "./manager-memory-runner.js";
+import type { CheckoutDirectory } from "@dispatch/runner-host";
 import {
   operationOutcome,
-  applied,
   displayPath,
   pathFromWire,
-  placementOf,
   type CallName,
   type CallOptions,
   type CallResult,
@@ -17,19 +19,14 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import type { CheckoutState } from "@dispatch/runner-protocol";
 import type { AgentManager } from "./agent-manager.js";
-import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
-import {
-  publicSessionRunnerFor,
-  stopPublicSessionRunners,
-} from "./public-session-runner.js";
-import { runnerDirectory } from "./runner-host-public.js";
+const memoryStates = new Map<string, ManagerMemoryState>();
 const preparationReceipts = new Map<
   string,
   Map<string, Res<"workspace.prepare">>
 >();
-afterEach(async () => {
-  await stopPublicSessionRunners();
+afterEach(() => {
   preparationReceipts.clear();
+  memoryStates.clear();
 });
 export type ManagerWorkspaceFixtureOptions = {
   recordedArchiveFixture?: boolean;
@@ -53,47 +50,15 @@ export function withTestWorkspaceRunner(
       let prepared = preparationReceipts.get(config.agentStateRoot);
       if (!prepared)
         preparationReceipts.set(config.agentStateRoot, (prepared = new Map()));
-      const child = () =>
-        publicSessionRunnerFor(
+      let memoryState = memoryStates.get(config.agentStateRoot);
+      if (!memoryState)
+        memoryStates.set(
           config.agentStateRoot,
-          localLaunchSettings(config),
-          pool
+          (memoryState = { retired: new Set(), launches: new Map() })
         );
-      const peerFor = async (request: unknown) => {
-        const connection = await child().connection();
-        const input = request as {
-          session?: string;
-          target?: { session?: string };
-        };
-        const id = input.session ?? input.target?.session;
-        const row = id
-          ? (
-              await pool.query<CheckoutSession>(
-                `SELECT id, cwd, worktree_path AS "worktreePath", worktree_branch AS "worktreeBranch", base_branch AS "baseBranch", workspace_path AS "workspacePath", launch_cwd AS "launchCwd", git_context AS "gitContext" FROM agents WHERE id=$1`,
-                [String(id)]
-              )
-            ).rows[0]
-          : undefined;
-        const directory = runnerDirectory({ child: () => connection });
-        const selected = placementOf(connection.describe().runnerId);
-        return (
-          row ? directory.bind({ ...row, placement: selected }) : directory
-        ).for(selected);
-      };
+      const memory = managerMemoryRunner(pool, prepared, memoryState);
       const runner = {
-        connection: {
-          get state() {
-            return "ready" as const;
-          },
-          epoch: 1,
-          onChange: () => () => {},
-        },
-        describe: () => child().session.describe(),
-        open: async (...args: Parameters<Runner["open"]>) =>
-          (await peerFor(args[1])).open(...args),
-        openStream: async (
-          ...args: Parameters<ReturnType<typeof child>["session"]["openStream"]>
-        ) => child().session.openStream(...args),
+        ...memory.session,
         async call<K extends CallName>(
           op: K,
           request: Req<K>,
@@ -174,25 +139,20 @@ export function withTestWorkspaceRunner(
                 opts?.onEvent?.({ phase: "workspace" } as never);
                 const observation =
                   await fixtureOptions.prepareWorktree!(input);
-                const peer = await peerFor(request);
-                const native = applied(
-                  await peer.call(
-                    "workspace.prepare",
-                    {
-                      ...input,
-                      source: { directory: observation.path },
-                      worktree: undefined,
-                      installDependencies: false,
-                    },
-                    opts as never
-                  )
+                memory.state.retired.delete(String(input.session));
+                memory.state.launches.set(
+                  String(input.session),
+                  displayPath(observation.path)
                 );
-                const result = { ...native, ...observation };
+                const result = {
+                  git: await memory.context(displayPath(observation.path)),
+                  ...observation,
+                };
                 prepared.set(String(input.session), result);
                 return result as Res<K>;
               }) as Promise<CallResult<K>>;
             }
-            const peer = await peerFor(request);
+            const peer = memory.runner;
             return peer.call(
               op,
               { ...input, installDependencies: false } as Req<K>,
@@ -211,7 +171,7 @@ export function withTestWorkspaceRunner(
                 )! as Res<K>
             ) as Promise<CallResult<K>>;
           }
-          const peer = await peerFor(request);
+          const peer = memory.runner;
           // A failed preparation can leave an app row with no runner binding. This
           // fixture imports that row through the public preparation operation.
           if (op === "workspace.select") {

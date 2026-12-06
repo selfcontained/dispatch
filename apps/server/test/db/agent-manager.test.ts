@@ -22,6 +22,8 @@ import {
 } from "@dispatch/runner-host";
 
 import { withTestWorkspaceRunner } from "../helpers/test-workspace-runner.js";
+import { createAcpRuntime } from "../helpers/acp-runtime.js";
+import { fakeSessionHost } from "../helpers/fake-session-host.js";
 import { createMcpHandlers } from "../../src/server/mcp-handlers.js";
 import { TemplateService } from "../../src/templates/service.js";
 import { personaCatalog } from "../../src/personas/catalog.js";
@@ -46,6 +48,7 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
+  afterEach,
   vi,
 } from "vitest";
 import type { Pool } from "pg";
@@ -178,6 +181,18 @@ function createSpyRuntime(): SpyRuntime {
   };
 }
 
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+afterEach(() => {
+  vi.useRealTimers();
+});
 let runtime: SpyRuntime;
 let manager: InstanceType<typeof AgentManager>;
 
@@ -719,23 +734,27 @@ describe("AgentManager", () => {
           0
         );
 
+      const refresh = vi.spyOn(first, "populateGitContext");
       branch = "after-turn";
       await settle();
-      await vi.waitFor(async () => {
+      await refresh.mock.results.at(-1)!.value;
+      {
         expect(await first.getAgent(agent.id)).toMatchObject({
           gitContext: { branch },
           gitContextStale: false,
         });
-      });
+      }
 
       call.mockRejectedValueOnce(new Error("runner offline"));
       await settle();
-      await vi.waitFor(async () => {
+      await refresh.mock.results.at(-1)!.value;
+      {
         expect(await first.getAgent(agent.id)).toMatchObject({
           gitContext: { branch },
           gitContextStale: true,
         });
-      });
+      }
+      refresh.mockRestore();
     });
 
     it("records a runner selection only after acknowledgement and binds independent children to the selected origin", async () => {
@@ -1259,9 +1278,13 @@ describe("AgentManager", () => {
       let online = true;
       // The launch reads its persona from the repository on the runner; the
       // first read never answers, so the create stops before preparing.
+      const personaRead = deferred();
       const personaFiles = vi
         .fn()
-        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockImplementationOnce(() => {
+          personaRead.resolve();
+          return new Promise(() => {});
+        })
         .mockImplementation(() => ({
           hasOrigin: true,
           files: [
@@ -1303,7 +1326,8 @@ describe("AgentManager", () => {
         { detachLaunch: true }
       );
       expect(created.status).toBe("creating");
-      await vi.waitFor(() => expect(personaFiles).toHaveBeenCalled());
+      await personaRead.promise;
+      expect(personaFiles).toHaveBeenCalled();
       expect(call.mock.calls.map(([, op]) => op)).not.toContain(
         "workspace.prepare"
       );
@@ -1434,15 +1458,23 @@ describe("AgentManager", () => {
           { kind: "new", branch: expect.stringMatching(/^agt_.+\/existing$/) },
         ],
       ] as const) {
+        const launches = vi.spyOn(
+          manager as unknown as {
+            launchAgent(...args: unknown[]): Promise<void>;
+          },
+          "launchAgent"
+        );
         const child = await mcp.launchAgent(parent.id, { ...input, ...refs });
-        await vi.waitFor(() =>
+        await launches.mock.results.at(-1)!.value;
+        launches.mockRestore();
+        {
           expect(
             call.mock.calls.some(
               ([, op, input]) =>
                 op === "workspace.prepare" && input.session === child.agentId
             )
-          ).toBe(true)
-        );
+          ).toBe(true);
+        }
         expect(call.mock.calls.map((args) => args.slice(0, 3))).toContainEqual([
           testRunner,
           "workspace.prepare",
@@ -1930,9 +1962,11 @@ describe("AgentManager", () => {
 
     it("should hand the first prompt to runtime.prompt after the agent is running", async () => {
       let statusAtPrompt: string | undefined;
+      const readStatus = deferred();
       runtime.prompt.mockImplementation((id) => {
         void manager.getAgent(id).then((a) => {
           statusAtPrompt = a?.status;
+          readStatus.resolve();
         });
         return { accepted: Promise.resolve(), settled: Promise.resolve() };
       });
@@ -1944,7 +1978,8 @@ describe("AgentManager", () => {
       });
 
       expect(promptsFor(agent.id)).toEqual(["Fix the flaky test"]);
-      await vi.waitFor(() => expect(statusAtPrompt).toBe("running"));
+      await readStatus.promise;
+      expect(statusAtPrompt).toBe("running");
     });
 
     it("should not prompt when there is nothing to say", async () => {
@@ -2508,46 +2543,72 @@ describe("AgentManager", () => {
       });
 
       it("never wraps a job run's first turn, and does not wait on its Chat write", async () => {
-        const spy = createSpyRuntime();
-        const stuck = managerWith({ runtime: spy });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const spy = createSpyRuntime(),
+          stuck = managerWith({ runtime: spy });
+        const reached = deferred(),
+          launched = deferred();
+        const original = spy.launch.getMockImplementation()!;
+        spy.launch.mockImplementation(async (input) => {
+          const result = await original(input);
+          launched.resolve();
+          return result;
+        });
         stuck.attachLaunchContextRecorder({
-          prepareLaunchContext: () => new Promise(() => {}),
+          prepareLaunchContext: () => {
+            reached.resolve();
+            return new Promise(() => {});
+          },
         });
-        const startedAt = Date.now();
-        const agent = await stuck.createAgent({
-          cwd: "/tmp",
-          useWorktree: false,
-          initialPrompt: "Go",
-          launchContext: { prompt: "Go" },
-          jobRunId: "run_latency",
-        });
+        let completed = false;
+        const creation = stuck
+          .createAgent({
+            cwd: "/tmp",
+            useWorktree: false,
+            initialPrompt: "Go",
+            launchContext: { prompt: "Go" },
+            jobRunId: "run_latency",
+          })
+          .then((agent) => {
+            completed = true;
+            return agent;
+          });
+        await reached.promise;
+        await launched.promise;
+        await vi.advanceTimersByTimeAsync(LAUNCH_CONTEXT_WRITE_TIMEOUT_MS - 1);
+        expect(completed).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const agent = await creation;
         expect(spy.launch).toHaveBeenCalledTimes(1);
         expect(promptsFor(agent.id, spy)).toEqual(["Go"]);
         expect(await launchPosts(agent.id)).toEqual([]);
-        // createAgent waits out the bounded detached write, never longer.
-        expect(Date.now() - startedAt).toBeLessThan(
-          LAUNCH_CONTEXT_WRITE_TIMEOUT_MS + 2_000
-        );
-      }, 20_000);
-
+      });
       it("launches unwrapped when the post never resolves", async () => {
-        // Resolving the post is on the critical path (the first turn needs
-        // its id), so a hung read gives up: no post, no envelope, and the
-        // launch still happens.
-        const warn = vi.fn();
-        const spy = createSpyRuntime();
-        const stuck = managerWith({ warn, runtime: spy });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const warn = vi.fn(),
+          spy = createSpyRuntime(),
+          stuck = managerWith({ warn, runtime: spy });
+        const reached = deferred();
         stuck.attachLaunchContextRecorder({
-          prepareLaunchContext: () => new Promise(() => {}),
+          prepareLaunchContext: () => {
+            reached.resolve();
+            return new Promise(() => {});
+          },
         });
-
-        const agent = await stuck.createAgent({
+        const creation = stuck.createAgent({
           cwd: "/tmp",
           type: "claude",
           useWorktree: false,
           initialPrompt: "Go",
           launchContext: { prompt: "Go" },
         });
+        await reached.promise;
+        await vi.advanceTimersByTimeAsync(
+          LAUNCH_CONTEXT_RESOLVE_TIMEOUT_MS - 1
+        );
+        expect(spy.launch).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        const agent = await creation;
         expect(warn).toHaveBeenCalledWith(
           expect.objectContaining({
             agentId: agent.id,
@@ -2558,8 +2619,7 @@ describe("AgentManager", () => {
         expect(await launchPosts(agent.id)).toEqual([]);
         expect(promptsFor(agent.id, spy)).toEqual(["Go"]);
         expect(agent.status).toBe("running");
-      }, 15_000);
-
+      });
       it("launches unwrapped when the post's write is rejected", async () => {
         // The envelope names a row; a rejected write means there is no row,
         // so naming it would point the agent's replies at nothing.
@@ -2590,23 +2650,32 @@ describe("AgentManager", () => {
       }, 15_000);
 
       it("launches unwrapped when the post's write never settles", async () => {
-        const warn = vi.fn();
-        const spy = createSpyRuntime();
-        const hung = managerWith({ warn, runtime: spy });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const warn = vi.fn(),
+          spy = createSpyRuntime(),
+          hung = managerWith({ warn, runtime: spy });
+        const reached = deferred();
         hung.attachLaunchContextRecorder({
           prepareLaunchContext: async () => ({
             id: "6a4f9e60-1111-4222-8333-444455556666",
             attachmentLines: [],
-            record: () => new Promise(() => {}),
+            record: () => {
+              reached.resolve();
+              return new Promise(() => {});
+            },
           }),
         });
-
-        const agent = await hung.createAgent({
+        const creation = hung.createAgent({
           cwd: "/tmp",
           type: "claude",
           useWorktree: false,
           initialPrompt: "Go",
         });
+        await reached.promise;
+        await vi.advanceTimersByTimeAsync(LAUNCH_CONTEXT_WRITE_TIMEOUT_MS - 1);
+        expect(spy.launch).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        const agent = await creation;
         expect(warn).toHaveBeenCalledWith(
           expect.objectContaining({
             agentId: agent.id,
@@ -2616,7 +2685,7 @@ describe("AgentManager", () => {
         );
         expect(await launchPosts(agent.id)).toEqual([]);
         expect(promptsFor(agent.id, spy)).toEqual(["Go"]);
-      }, 15_000);
+      });
 
       it("writes the briefing onto a card that was already there", async () => {
         // The card may predate the briefing (the startup steps write it
@@ -2904,6 +2973,12 @@ describe("AgentManager", () => {
         .mockRejectedValueOnce(new Error("Persona lookup interrupted"));
       try {
         await Promise.all([mkdir(cwd), mkdir(worktreePath)]);
+        const launch = vi.spyOn(
+          firstManager as unknown as {
+            launchAgent(...args: unknown[]): Promise<void>;
+          },
+          "launchAgent"
+        );
         const agent = await firstManager.createAgent(
           {
             cwd,
@@ -2914,14 +2989,16 @@ describe("AgentManager", () => {
           },
           { detachLaunch: true }
         );
-        await vi.waitFor(async () =>
-          expect(await firstManager.getAgent(agent.id)).toMatchObject({
-            status: "error",
-            lastError: "Persona lookup interrupted",
-            cwd,
-            worktreePath: null,
-          })
+        await expect(launch.mock.results.at(-1)!.value).rejects.toThrow(
+          "Persona lookup interrupted"
         );
+        launch.mockRestore();
+        expect(await firstManager.getAgent(agent.id)).toMatchObject({
+          status: "error",
+          lastError: "Persona lookup interrupted",
+          cwd,
+          worktreePath: null,
+        });
         expect(fixturePrepareWorktree).not.toHaveBeenCalled();
         expect(firstRuntime.launch).not.toHaveBeenCalled();
 
@@ -3044,6 +3121,12 @@ describe("AgentManager", () => {
             };
           });
         try {
+          const launch = vi.spyOn(
+            manager as unknown as {
+              launchAgent(...args: unknown[]): Promise<void>;
+            },
+            "launchAgent"
+          );
           const agent = await manager.createAgent(
             { cwd: "/tmp", persona: "builder", useWorktree: false },
             { detachLaunch: true }
@@ -3051,10 +3134,15 @@ describe("AgentManager", () => {
           expect(agent.status).toBe("creating");
           expect(runtime.launch).not.toHaveBeenCalled();
           release();
-          await vi.waitFor(async () =>
-            expect((await manager.getAgent(agent.id))?.status).toBe(
-              missing ? "error" : "running"
-            )
+          const finished = launch.mock.results.at(-1)!.value;
+          if (missing)
+            await expect(finished).rejects.toThrow(
+              'Persona "builder" not found'
+            );
+          else await finished;
+          launch.mockRestore();
+          expect((await manager.getAgent(agent.id))?.status).toBe(
+            missing ? "error" : "running"
           );
           if (missing) {
             expect((await manager.getAgent(agent.id))?.lastError).toContain(
@@ -3439,14 +3527,12 @@ describe("AgentManager", () => {
         error: "Claude sign-in required.",
         errorKind: "authentication_required",
       });
-      await vi.waitFor(() =>
-        expect(stale).toHaveBeenCalledWith({
-          kind: "signed_out",
-          engine: agent.type,
-          runnerId: defaultRunnerId(),
-          detail: "authentication_required",
-        })
-      );
+      expect(stale).toHaveBeenCalledWith({
+        kind: "signed_out",
+        engine: agent.type,
+        runnerId: defaultRunnerId(),
+        detail: "authentication_required",
+      });
       expect(stale).toHaveBeenCalledOnce();
     });
 
@@ -4084,8 +4170,7 @@ describe("AgentManager", () => {
               );
               await manager.reconcileAgentStatuses();
               await cleanup.mock.results[0]!.value;
-              cleanup.mockRestore();
-              await vi.waitFor(async () => {
+              {
                 const {
                   rows: [row],
                 } = await pool.query(
@@ -4097,13 +4182,15 @@ describe("AgentManager", () => {
                   archive_cleanup_mode: "force",
                   archive_checkout_state: "1".repeat(64),
                 });
-              });
+              }
               // The hold is retryable, rather than a permanent keep decision.
               await pool.query(
                 "UPDATE agents SET deleted_at=NOW() WHERE id='active-borrower'"
               );
               await manager.reconcileAgentStatuses();
-              await vi.waitFor(async () => {
+              await cleanup.mock.results.at(-1)!.value;
+              cleanup.mockRestore();
+              {
                 expect(
                   (
                     await pool.query(
@@ -4111,7 +4198,7 @@ describe("AgentManager", () => {
                     )
                   ).rows[0].runner_cleanup_pending
                 ).toBe(false);
-              });
+              }
             }
           );
           expect(fixtureReleaseCheckout).toHaveBeenCalledWith(
@@ -4864,22 +4951,24 @@ describe("AgentManager", () => {
       expect((await manager.getAgent(gone.id))!.status).toBe("stopped");
     });
 
-    it("stops a running row when its native host PID belongs to another process", async () => {
+    it("stops a running row when the runner classifies its recorded host as stale", async () => {
       const agent = await manager.createAgent({
         cwd: "/tmp",
         useWorktree: false,
       });
-      const agentStateRoot = await mkdtemp(
-        path.join(os.tmpdir(), "dispatch-stale-host-")
-      );
-      const dir = path.join(agentStateRoot, agent.id);
+      const host = fakeSessionHost(agent.id);
+      host.stale();
+      const recoveringRuntime = createAcpRuntime({
+        config: { agentStateRoot: testConfig.agentStateRoot },
+        logger: noopLogger,
+        localRunner: () => host.session,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
+      });
+      const recovering = new AgentManager(pool, noopLogger, testConfig, {
+        runtime: recoveringRuntime,
+      });
       try {
-        await mkdir(dir);
-        await writeFile(path.join(dir, "host.pid"), String(process.pid));
-        const recovering = new AgentManager(pool, noopLogger, {
-          ...testConfig,
-          agentStateRoot,
-        });
         await expect(recovering.restoreRunningAgents()).resolves.toEqual({
           attached: [],
           lost: [agent.id],
@@ -4892,7 +4981,7 @@ describe("AgentManager", () => {
           ),
         });
       } finally {
-        await rm(agentStateRoot, { recursive: true, force: true });
+        host.close();
       }
     });
 
@@ -5075,17 +5164,20 @@ describe("AgentManager", () => {
         resumeAfterUpdate: eligible,
       });
       let release!: (alive: boolean) => void;
+      const attaching = deferred();
       runtime.attach.mockImplementationOnce(
         () =>
           new Promise<boolean>((resolve) => {
             release = resolve;
+            attaching.resolve();
           })
       );
       runtime.attach.mockResolvedValue(true);
       runtime.attach.mockClear();
       runtime.launch.mockClear();
       const pending = manager.resumeAgentsAfterUpdate(resumes);
-      await vi.waitFor(() => expect(runtime.attach).toHaveBeenCalledOnce());
+      await attaching.promise;
+      expect(runtime.attach).toHaveBeenCalledOnce();
       const userStart = manager.startAgent(agent.id);
       const userStop = manager.stopAgent(agent.id);
       release(false);
@@ -5120,64 +5212,44 @@ describe("AgentManager", () => {
     });
   });
 
-  it("quiesces and resumes a real idle ACP host from an unchanged recovery receipt", async () => {
-    const root = await mkdtemp("/tmp/dispatch-ru-host-");
-    const previousHost = process.env.RUNNER_HOST_COMMAND;
-    const repo = path.resolve(import.meta.dirname, "../../../..");
-    process.env.RUNNER_HOST_COMMAND = JSON.stringify([
-      "bun",
-      path.join(repo, "apps/server/src/main.ts"),
-      "agent-host",
-    ]);
-    const liveConfig = {
-      ...testConfig,
-      agentRuntime: "acp" as const,
-      acpAdapter: { bin: path.join(repo, "e2e/fixtures/fake-acp-agent.mjs") },
-      agentStateRoot: path.join(root, "hosts"),
-      filesRoot: path.join(root, "files"),
-    };
-    const first = new AgentManager(pool, noopLogger, liveConfig);
-    const restarted = new AgentManager(pool, noopLogger, liveConfig);
-    let id: string | undefined;
-    let startupTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const creation = first.createAgent({
-        cwd: root,
-        useWorktree: false,
-        type: "claude",
+  it("quiesces and resumes an in-process idle ACP host from an unchanged recovery receipt", async () => {
+    let host: ReturnType<typeof fakeSessionHost> | undefined;
+    const makeRuntime = () =>
+      createAcpRuntime({
+        config: { agentStateRoot: testConfig.agentStateRoot },
+        logger: noopLogger,
+        localRunner: () => host?.session,
+        hostSeq: async () => ({ seq: 0, journalId: null }),
+        syncJournal: async () => {},
       });
-      const agent = await Promise.race([
-        creation,
-        new Promise<never>((_, reject) => {
-          startupTimer = setTimeout(async () => {
-            try {
-              const row = await pool.query(
-                "SELECT id FROM agents WHERE cwd = $1",
-                [root]
-              );
-              id = row.rows[0]?.id;
-              const diagnostic = id
-                ? await readFile(
-                    path.join(root, "hosts", id, "host.log"),
-                    "utf8"
-                  ).catch(() => "no host log")
-                : "no row";
-              reject(new Error("Real host launch timed out: " + diagnostic));
-            } catch (error) {
-              reject(error);
-            }
-          }, 15_000);
-        }),
-      ]);
-      clearTimeout(startupTimer);
+    const firstRuntime = makeRuntime(),
+      resumedRuntime = makeRuntime();
+    const first = new AgentManager(pool, noopLogger, testConfig, {
+      runtime: firstRuntime,
+    });
+    const restarted = new AgentManager(pool, noopLogger, testConfig, {
+      runtime: resumedRuntime,
+    });
+    let id: string | undefined;
+    try {
+      const agent = await first.createAgent(
+        { cwd: "/tmp", useWorktree: false, type: "claude" },
+        {
+          beforeLaunch: async (agentId) => {
+            host = fakeSessionHost(agentId);
+          },
+        }
+      );
       id = agent.id;
       expect(await first.listHostedAgentIds()).toContain(id);
       expect(await first.recoveryHostActivity()).toEqual({
         busy: [],
         unattached: [],
       });
-      const quiesced = await first.stopIdleHostsForRecovery(20_000);
-      expect(quiesced).toEqual({ stopped: [id], remaining: [] });
+      expect(await first.stopIdleHostsForRecovery(20_000)).toEqual({
+        stopped: [id],
+        remaining: [],
+      });
       const snapshot = await first.updateResumeSnapshot([id]);
       const eligible = await restarted.eligibleUpdateResumes(snapshot);
       const { resumes } = await restarted.restoreRunningAgents({
@@ -5192,15 +5264,13 @@ describe("AgentManager", () => {
       );
       expect(await restarted.resumeAgentsAfterUpdate(resumes)).toEqual([]);
     } finally {
-      clearTimeout(startupTimer);
-      if (id) await restarted.stopAgent(id).catch(() => null);
-      await first.stopIdleHostsForRecovery(20_000).catch(() => null);
-      await restarted.stopIdleHostsForRecovery(20_000).catch(() => null);
-      if (previousHost === undefined) delete process.env.RUNNER_HOST_COMMAND;
-      else process.env.RUNNER_HOST_COMMAND = previousHost;
-      await rm(root, { recursive: true, force: true });
+      if (id) {
+        await firstRuntime.stop(id, true);
+        await resumedRuntime.stop(id, true);
+      }
+      host?.close();
     }
-  }, 60_000);
+  });
 
   describe("reconcileAgents", () => {
     it("should mark a running agent stopped when its host is gone", async () => {

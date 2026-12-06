@@ -1,6 +1,13 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import type { Pool } from "pg";
+import { managerMemoryRunner } from "./helpers/manager-memory-runner.js";
 import { describe, expect, it } from "vitest";
 import {
   sessionFromWire,
+  pathFromWire,
+  applied,
   type Infer,
   type clientMessage,
 } from "@dispatch/runner-protocol/contract";
@@ -196,6 +203,126 @@ describe("scripted runner boundary", () => {
       expect(host.entries).toHaveLength(2);
     } finally {
       host.close();
+    }
+  });
+});
+
+describe("manager runner observations", () => {
+  it("keeps an unfinished preparation distinct from a legacy import and honors retirement", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "manager-runner-"));
+    const session = sessionFromWire("pending");
+    const pool = {
+      query: async (_sql: string, [id]: string[]) => ({
+        rows:
+          id === "pending"
+            ? [
+                {
+                  cwd: root,
+                  worktreePath: null,
+                  workspacePath: null,
+                  launchCwd: root,
+                  preparation: {
+                    source: { directory: root },
+                    worktree: { branch: "topic" },
+                  },
+                },
+              ]
+            : [],
+      }),
+    } as unknown as Pool;
+    const prepared = new Map();
+    const f = managerMemoryRunner(pool, prepared, {
+      retired: new Set(),
+      launches: new Map(),
+    });
+    try {
+      expect(
+        await f.runner.call("workspace.describe", { session })
+      ).toMatchObject({ path: root });
+      expect(prepared.size).toBe(0);
+      expect(
+        applied(await f.runner.call("workspace.resume", { session }))
+      ).toBeNull();
+      applied(
+        await f.runner.call("workspace.prepare", {
+          session,
+          source: { directory: pathFromWire(root) },
+          copyIgnored: [],
+          installDependencies: false,
+        })
+      );
+      expect(
+        applied(await f.runner.call("workspace.resume", { session }))
+      ).toMatchObject({ path: root });
+      applied(
+        await f.runner.call("session.retire", {
+          session,
+          checkoutPending: true,
+        })
+      );
+      expect(
+        await f.runner.call("workspace.describe", { session })
+      ).toMatchObject({ path: root });
+      applied(await f.runner.call("session.retire", { session }));
+      await expect(
+        f.runner.call("workspace.describe", { session })
+      ).rejects.toMatchObject({ code: "not_found" });
+      expect(
+        applied(await f.runner.call("workspace.resume", { session }))
+      ).toBeNull();
+      const absent = sessionFromWire("absent");
+      expect(
+        applied(await f.runner.call("workspace.resume", { session: absent }))
+      ).toBeNull();
+      await expect(
+        f.runner.call("workspace.describe", { session: absent })
+      ).rejects.toMatchObject({ code: "not_found" });
+    } finally {
+      f.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it("preserves native read limits, bound-read failures and non-ENOENT access errors", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "manager-files-"));
+    const f = managerMemoryRunner(
+      { query: async () => ({ rows: [] }) } as unknown as Pool,
+      new Map(),
+      { retired: new Set(), launches: new Map() }
+    );
+    const target = { path: pathFromWire(root) };
+    try {
+      await writeFile(path.join(root, "file"), "é");
+      await expect(
+        f.runner.call("checkout.read", {
+          target,
+          path: "file",
+          mode: "native",
+          encoding: "utf8",
+          maxBytes: 1,
+        })
+      ).rejects.toMatchObject({ code: "too_large" });
+      await expect(
+        f.runner.call("checkout.read", {
+          target,
+          path: "missing",
+          mode: "native",
+          encoding: "utf8",
+          maxBytes: null,
+          bindRoot: true,
+        })
+      ).rejects.toMatchObject({
+        code: "failed",
+        details: { source: "bound-file-read", code: "ENOENT" },
+      });
+      expect(
+        await f.runner.call("checkout.access", { target, path: "missing" })
+      ).toBe(false);
+      await expect(
+        f.runner.call("checkout.access", { target, path: "file/child" })
+      ).rejects.toMatchObject({ code: "failed", details: { code: "ENOTDIR" } });
+    } finally {
+      f.close();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
