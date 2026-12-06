@@ -27,7 +27,7 @@ final class NativeRecoveryTests: XCTestCase {
         let journal = NativeRecoveryJournal(instanceID: config.instanceID, appPath: app.path, oldBuild: "1", targetBuild: "2", targetIdentity: "signed-artifact-2", wasRunning: true)
         return (base, store, journal)
     }
-    func testAppSnapshotWithReadOnlyDirectoryAndReplacementFailureKeepsPrevious() throws {
+    func testReadOnlyAppSnapshotBuildGuardKeepsPrevious() throws {
         let (base, store, initial) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
         let app = URL(fileURLWithPath: initial.appPath)
         let executableDirectory = app.appendingPathComponent("Contents/MacOS")
@@ -39,6 +39,36 @@ final class NativeRecoveryTests: XCTestCase {
         // A different requested build fails validation; the published snapshot remains intact.
         XCTAssertThrowsError(try store.prepareSnapshot(app: app, build: "2"))
         XCTAssertEqual(try NativeRecoveryStore.digest(store.snapshotSlot, app: true), before)
+    }
+    func testReadOnlyAppSnapshotCleansFailedCopyAndReplacedSnapshot() throws {
+        let (base, store, initial) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
+        let app = URL(fileURLWithPath: initial.appPath)
+        let executableDirectory = app.appendingPathComponent("Contents/MacOS")
+        chmod(executableDirectory.appendingPathComponent("Dispatch").path, 0o555)
+        chmod(executableDirectory.path, 0o555)
+        try store.prepareSnapshot(app: app, build: "1")
+        let snapshot = store.snapshotSlot.appendingPathComponent(app.lastPathComponent)
+        let before = try NativeRecoveryStore.digest(snapshot, app: true)
+        // Change the cache identity without changing the app, forcing a second preparation.
+        let manifest = store.snapshotSlot.appendingPathComponent("manifest.json")
+        let savedManifest = try Data(contentsOf: manifest)
+        try Data("{}".utf8).write(to: manifest)
+        var copied = false
+        XCTAssertThrowsError(try store.prepareSnapshot(app: app, build: "1", copyApp: { source, destination in
+            try store.copy(source, destination)
+            copied = true
+            throw ConfigurationError("Injected failure after copying the read-only app.")
+        }))
+        XCTAssertTrue(copied)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).contains { $0.hasPrefix(".snapshot-") })
+        try savedManifest.write(to: manifest)
+        XCTAssertEqual(try NativeRecoveryStore.digest(snapshot, app: true), before)
+        // A successful replacement must remove the displaced read-only snapshot too.
+        try Data("{}".utf8).write(to: manifest)
+        try store.prepareSnapshot(app: app, build: "1")
+        XCTAssertNotNil(store.readySnapshot(app: app, build: "1"))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).contains { $0.hasPrefix(".snapshot-") })
+        XCTAssertEqual(try NativeRecoveryStore.digest(snapshot, app: true), before)
     }
     func testBackupAndRestorePreserveReadOnlyState() throws {
         let (base, store, initial) = try fixture()

@@ -54,6 +54,9 @@ extension NativeRecoveryStore {
     /// Heavy; run off the main thread. Copies, verifies, and atomically publishes a
     /// snapshot of the running signed app. Never touches the live app or state.
     public func prepareSnapshot(app: URL, build: String) throws {
+        try prepareSnapshot(app: app, build: build, copyApp: copy)
+    }
+    func prepareSnapshot(app: URL, build: String, copyApp: (URL, URL) throws -> Void) throws {
         try initialize()
         if readySnapshot(app: app, build: build) != nil { return }
         // The pool copy plus a later failed-target copy must fit without crowding backups.
@@ -70,7 +73,7 @@ extension NativeRecoveryStore {
         var published = false
         defer { if !published { try? Self.removeArtifact(temp) } }
         let copy = temp.appendingPathComponent(app.lastPathComponent)
-        try self.copy(app, copy)
+        try copyApp(app, copy)
         let digest = try Self.digest(app, app: true)
         guard try Self.digest(copy, app: true) == digest else { throw ConfigurationError("The update protection snapshot did not verify.") }
         try Self.durableJSON(AppSnapshotManifest(build: build, digest: digest, appPath: app.standardizedFileURL.path), to: temp.appendingPathComponent("manifest.json"))

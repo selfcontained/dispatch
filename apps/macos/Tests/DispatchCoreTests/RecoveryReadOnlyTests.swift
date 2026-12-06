@@ -74,6 +74,17 @@ final class RecoveryReadOnlyTests: XCTestCase {
         XCTAssertThrowsError(try NativeRecoveryStore.digest(tree)) { XCTAssertTrue($0.localizedDescription.contains(directory.path)) }
         XCTAssertThrowsError(try NativeRecoveryStore.flushTree(tree)) { XCTAssertTrue($0.localizedDescription.contains(directory.path)) }
     }
+    func testReadableUnsearchableDirectoryReportsFullChildPath() throws {
+        let tree = try fixture(); defer { cleanup(tree) }
+        let directory = tree.appendingPathComponent("pack")
+        let file = directory.appendingPathComponent("data.pack")
+        XCTAssertEqual(chmod(directory.path, 0o600), 0)
+        for operation: (URL) throws -> String in [{ try NativeRecoveryStore.digest($0) }, { try NativeRecoveryStore.flushTree($0); return "" }] {
+            XCTAssertThrowsError(try operation(tree)) {
+                XCTAssertEqual($0.localizedDescription, "Cannot inspect recovery path: \(file.path).")
+            }
+        }
+    }
     func testArtifactCleanupDoesNotFollowLinksOrChangeOutsidePermissions() throws {
         let tree = try fixture(); defer { cleanup(tree) }
         let outside = try fixture(); defer { cleanup(outside) }

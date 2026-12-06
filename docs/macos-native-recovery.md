@@ -487,8 +487,7 @@ disposable validation clone; the source snapshot remains unchanged. Validation
 clones use directory-aware cleanup only after the validation server stops.
 Unknown or unfinished transactions remain protected by the existing pruning gates.
 Snapshot staging cleanup uses the same directory-aware removal as completed
-transactions. There is no separate pre-v2 Mac retention implementation in this
-checkout; the pre-existing `pruneHistory` path is covered directly.
+transactions.
 
 The updater executes from the installed app. Hosts already affected need a
 one-time manual permission repair before retrying, even after a fixed release is

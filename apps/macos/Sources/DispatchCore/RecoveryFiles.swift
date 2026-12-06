@@ -14,9 +14,10 @@ extension NativeRecoveryStore {
                 if excludingMedia, directory == tree, name == media { continue }
                 let url = directory.appendingPathComponent(name)
                 entries.append(url)
-                if try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory {
-                    try visit(url)
-                }
+                let type: FileAttributeType?
+                do { type = try fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType }
+                catch { throw ConfigurationError("Cannot inspect recovery path: \(url.path).") }
+                if type == .typeDirectory { try visit(url) }
             }
         }
         try visit(tree)
