@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { BindingStore } from "../../runner/src/local/bindings.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
 
 it("adopts a repository borrow after the Local child restarts without turning the borrower into an owner", async () => {
   const root = realpathSync(mkdtempSync("/tmp/rb-"));
@@ -42,7 +42,7 @@ it("adopts a repository borrow after the Local child restarts without turning th
     "base"
   );
   git("clone", "--bare", "-q", repo, origin);
-  const runner = startTestLocalRunner(state, {
+  let runner = startTestLocalRunner(state, {
     env: {
       HOME: home,
       GH_CONFIG_DIR: join(home, "gh"),
@@ -84,9 +84,9 @@ it("adopts a repository borrow after the Local child restarts without turning th
       join(String(owned.path), "dirty"),
       "retained through restart"
     );
-    const count = runner.pids.length;
-    process.kill(runner.current()!.pid, "SIGKILL");
-    await runner.ready(count);
+    await runner.stop();
+    runner = startTestLocalRunner(state);
+    await runner.ready();
     expect(
       applied(await runner.session.call("workspace.prepare", request))
     ).toMatchObject({ path: owned.path, worktree: null });
@@ -188,9 +188,9 @@ it("adopts a repository borrow after the Local child restarts without turning th
       session: releaseOwner,
       checkoutPending: true,
     });
-    const beforeRetry = runner.pids.length;
-    process.kill(runner.current()!.pid, "SIGKILL");
-    await runner.ready(beforeRetry);
+    await runner.stop();
+    runner = startTestLocalRunner(state);
+    await runner.ready();
     expect(
       (
         await runner.session.call("workspace.observe", {

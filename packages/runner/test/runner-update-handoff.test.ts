@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import * as childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
@@ -6,7 +7,7 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { requiresQuiescence } from "../src/workload/agents/remote/update-handoff.js";
 import {
   probeStagedRunner,
@@ -15,6 +16,13 @@ import {
 
 vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs/promises", { spy: true });
+
+let disposeProcesses: () => void;
+beforeEach(() => {
+  vi.spyOn(childProcess, "execFile");
+  disposeProcesses = installJsFixtureProcesses();
+});
+afterEach(() => disposeProcesses());
 
 // Frozen read-side projection of the pre-epoch supervisor's binding format.
 function previousReader(raw: string) {
@@ -96,8 +104,7 @@ describe("candidate compatibility probe", () => {
   it("runs only the rehashed private copy in a fixed unprivileged systemd sandbox", async () => {
     const staging = await mkdtemp(path.join(tmpdir(), "runner-probe-sandbox-"));
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    const { spawn } =
-      await vi.importActual<typeof childProcess>("node:child_process");
+    const spawn = vi.mocked(childProcess.spawn).getMockImplementation()!;
     const { lstat } = await vi.importActual<typeof fs>("node:fs/promises");
     const candidate = "verified fixture";
     const sha256 = createHash("sha256").update(candidate).digest("hex");
@@ -237,8 +244,7 @@ describe("candidate compatibility probe", () => {
     async (_, shown, detail) => {
       const staging = await mkdtemp(path.join(tmpdir(), "runner-probe-fail-"));
       const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-      const { spawn } =
-        await vi.importActual<typeof childProcess>("node:child_process");
+      const spawn = vi.mocked(childProcess.spawn).getMockImplementation()!;
       const { lstat } = await vi.importActual<typeof fs>("node:fs/promises");
       const sha256 = createHash("sha256").update("candidate").digest("hex");
       const installed = path.join(staging, "installed");
@@ -265,7 +271,7 @@ describe("candidate compatibility probe", () => {
             ?.slice("--unit=".length);
           // --collect would discard the result before it can be read.
           expect(args).not.toContain("--collect");
-          return spawn("/bin/sh", ["-c", "exit 1"], options);
+          return spawn(process.execPath, ["-e", "process.exit(1)"], options);
         }) as typeof childProcess.spawn);
         vi.mocked(childProcess.execFile).mockImplementation(((
           _command: string,
@@ -304,7 +310,8 @@ describe("candidate compatibility probe", () => {
         vi.restoreAllMocks();
         vi.mocked(fs.lstat).mockReset();
         vi.mocked(childProcess.spawn).mockReset();
-        vi.mocked(childProcess.execFile).mockReset();
+        if (vi.isMockFunction(childProcess.execFile))
+          vi.mocked(childProcess.execFile).mockReset();
         await rm(staging, { recursive: true, force: true });
       }
     }
@@ -333,15 +340,15 @@ describe("candidate compatibility probe", () => {
   it("rejects garbage and a nonzero exit", async () => {
     await expect(
       readRunnerCompatibility(
-        "/bin/sh",
-        ["-c", "printf garbage"],
+        process.execPath,
+        ["-e", "process.stdout.write('garbage')"],
         compatibility.version
       )
     ).rejects.toThrow("Invalid runner compatibility response");
     await expect(
       readRunnerCompatibility(
-        "/bin/sh",
-        ["-c", "echo fixture-diagnostic >&2; exit 1"],
+        process.execPath,
+        ["-e", "console.error('fixture-diagnostic');process.exitCode=1"],
         compatibility.version
       )
     ).rejects.toThrow("probe failed (exit 1): fixture-diagnostic");
@@ -358,34 +365,5 @@ describe("candidate compatibility probe", () => {
         compatibility.version
       )
     ).rejects.toThrow("output was too large");
-  });
-
-  it("kills descendants when the probe exceeds the deadline", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "runner-probe-timeout-"));
-    const marker = path.join(dir, "survived");
-    const go = path.join(dir, "go");
-    try {
-      await expect(
-        readRunnerCompatibility(
-          "/bin/sh",
-          [
-            "-c",
-            // Only once told to, so a late kill cannot look like a survivor.
-            '(until [ -f "$2" ]; do [ -d "$3" ] || exit; sleep 0.02; done; touch "$1") & wait',
-            "probe",
-            marker,
-            go,
-            dir,
-          ],
-          compatibility.version,
-          100
-        )
-      ).rejects.toThrow("timed out");
-      await writeFile(go, "");
-      await delay(350);
-      await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });

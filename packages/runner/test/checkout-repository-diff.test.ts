@@ -1,3 +1,6 @@
+import { Readable } from "node:stream";
+import { runInProcessCli } from "./helpers/inprocess-cli.js";
+import { runCheckoutWorker } from "../src/workload/agents/checkout-worker.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,17 +75,19 @@ it.each(["local", "enrolled"] as const)(
         checkoutDirectory: async () => checkout,
       } as never,
       {
-        read: (directory: string, selection: any) =>
-          streamCheckoutRead(
-            [
-              "bun",
-              "-e",
-              `import {runCheckoutWorker} from ${JSON.stringify(new URL("../../../packages/runner/src/workload/agents/checkout-worker.ts", import.meta.url).href)}; await runCheckoutWorker(["read",process.argv[1]], {});`,
-              directory,
-            ],
-            process.env,
-            JSON.stringify(selection),
-            new AbortController().signal
+        read: (directory: string, selection: unknown) =>
+          Readable.from(
+            (async function* () {
+              const result = await runInProcessCli(
+                () =>
+                  runCheckoutWorker(["read", directory], {
+                    launchProbes: {} as never,
+                  }),
+                JSON.stringify(selection)
+              );
+              expect(result.status).toBe(0);
+              yield Buffer.from(result.stdout);
+            })()
           ),
       } as never,
       new AbortController().signal

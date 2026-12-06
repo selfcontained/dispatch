@@ -23,6 +23,8 @@ import type { Pool } from "pg";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { startTestLocalRunner } from "./local-runner-child.js";
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
+import { workspaceWorkload } from "./checkout-workload.js";
 import { runCommand } from "../../../runner/src/workload/shared/lib/run-command.js";
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -69,13 +71,31 @@ else {
     );
   }
   const { repository, config } = await publishRepository(root, source, remote);
-  const child = startTestLocalRunner(hosts, {
+  let installEntered!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    installEntered = resolve;
+  });
+  const runnerOptions = {
+    workspace: {
+      async installDependencies(
+        directory: string,
+        report: Parameters<typeof workspaceWorkload.installDependencies>[1]
+      ) {
+        await writeFile(installLog, "install\n", { flag: "a" });
+        await writeFile(installStarted, JSON.stringify({ path: directory }));
+        installEntered();
+        if (!existsSync(allowInstall)) await new Promise<never>(() => {});
+        await writeFile(path.join(directory, "installed"), "yes");
+        await report({ status: "done", detail: "Fixture install completed" });
+      },
+    },
     env: {
       GIT_CONFIG_GLOBAL: config,
       GIT_CONFIG_NOSYSTEM: "1",
       PATH: bin + path.delimiter + process.env.PATH,
     },
-  });
+  };
+  let child = startTestLocalRunner(hosts, runnerOptions);
   cleanups.push(() => child.stop());
   await child.ready();
   const session = sessionFromWire("agt_archive_repository");
@@ -101,18 +121,14 @@ else {
   let checkout: string;
   if (options.interrupt) {
     const result = preparation.catch((error: unknown) => error);
-    await expect
-      .poll(() => existsSync(installStarted), { timeout: 10_000 })
-      .toBe(true);
+    await entered;
     const installing = JSON.parse(await readFile(installStarted, "utf8"));
     checkout = installing.path;
     abort.abort();
-    process.kill(child.current()!.pid, "SIGKILL");
-    // This test owns the package-manager pid too; do not orphan it when the
-    // parent is killed (launchd handles its service process group in production).
-    process.kill(installing.pid, "SIGKILL");
     await result;
-    await child.ready(1);
+    await child.stop();
+    child = startTestLocalRunner(hosts, runnerOptions);
+    await child.ready();
   } else {
     checkout = displayPath((await preparation).path);
   }

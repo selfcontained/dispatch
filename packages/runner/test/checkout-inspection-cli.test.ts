@@ -22,7 +22,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { inspectCheckout } from "../src/workload/agents/checkout-inspection.js";
+import { runInProcessCli } from "./helpers/inprocess-cli.js";
+import {
+  runCheckoutInspectionCli,
+  inspectCheckout,
+} from "../src/workload/agents/checkout-inspection.js";
 let scratch: string;
 let cli: string;
 let fixture: string;
@@ -44,21 +48,12 @@ function put(root: string, file: string, content: string): void {
   writeFileSync(target, content);
 }
 
-function runCli(cwd: string, input: string) {
-  const result = spawnSync(process.execPath, [cli], {
-    cwd,
-    input,
-    encoding: "utf8",
-    timeout: 10_000,
-    maxBuffer: 5 * 1024 * 1024,
-  });
-  if (result.error) throw result.error;
-  return result;
-}
+const runCli = (cwd: string, input: string) =>
+  runInProcessCli(() => runCheckoutInspectionCli(cwd), input);
 
 function subprocess(cwd: string, query: CheckoutQuery): Promise<CheckoutReply> {
-  return Promise.resolve().then(() => {
-    const result = runCli(cwd, JSON.stringify(query));
+  return Promise.resolve().then(async () => {
+    const result = await runCli(cwd, JSON.stringify(query));
     if (result.status !== 0) {
       expect(result.status).toBe(1);
       expect(result.stdout).toBe("");
@@ -74,17 +69,6 @@ beforeAll(() => {
     mkdtempSync(path.join(os.tmpdir(), "dispatch-checkout-inspection-"))
   );
   cli = path.join(scratch, "inspect.mjs");
-  const entry = path.join(scratch, "entry.ts");
-  const implementation = fileURLToPath(
-    new URL("../src/workload/agents/checkout-inspection.ts", import.meta.url)
-  );
-  writeFileSync(
-    entry,
-    `import { runCheckoutInspectionCli } from ${JSON.stringify(implementation)};\nawait runCheckoutInspectionCli(process.cwd());\n`
-  );
-  execFileSync("bun", ["build", "--target=node", "--outfile", cli, entry], {
-    stdio: "pipe",
-  });
 });
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -402,7 +386,7 @@ it("returns a large local file in full and bounds the CLI reply", async () => {
   );
 });
 
-it("rejects malformed and oversized stdin with stderr and no reply", () => {
+it("rejects malformed and oversized stdin with stderr and no reply", async () => {
   for (const [input, diagnostic] of [
     ["{", /JSON/],
     ['{"kind":"changes"}', /Invalid checkout inspection query/],
@@ -412,7 +396,7 @@ it("rejects malformed and oversized stdin with stderr and no reply", () => {
     ],
     [" ".repeat(16 * 1024 + 1), /query is too large/],
   ] as const) {
-    const result = runCli(checkout, input);
+    const result = await runCli(checkout, input);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toMatch(diagnostic);

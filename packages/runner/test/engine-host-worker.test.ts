@@ -1,3 +1,7 @@
+import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
+import { setRunnerEmbedding } from "../src/embedding.js";
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
+import { inProcessEngineHost } from "./helpers/inprocess-engine-host.js";
 import {
   mkdtemp,
   writeFile,
@@ -10,9 +14,20 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { EngineRunnerExecutor } from "../src/workload/agents/remote/engine-runner-executor.js";
 
+let disposeProcesses: () => void;
+beforeEach(() => {
+  setRunnerEmbedding(EMBEDDING);
+  disposeProcesses = installJsFixtureProcesses({
+    spawn: (bin, _args, options) =>
+      bin === "inprocess-engine-host"
+        ? inProcessEngineHost(options.env ?? {})
+        : undefined,
+  });
+});
+afterEach(() => disposeProcesses());
 describe("persistent workload engine port", () => {
   it("relays the request-id safety alarm to the supervisor log without forwarding private stderr", async () => {
     const home = await mkdtemp(
@@ -90,13 +105,7 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
         claude: { bin: path.join(home, "missing-claude") },
         opencode: { bin: path.join(home, "missing-opencode") },
       },
-      hostCommand: [
-        "bun",
-        fileURLToPath(
-          new URL("./fixtures/runner-program-entry.ts", import.meta.url)
-        ),
-        "runner-engine-host",
-      ],
+      hostCommand: ["inprocess-engine-host"],
       wrap: (bin, args) => {
         wrapped.push(bin);
         return { bin, args };
@@ -137,7 +146,7 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       ]);
       expect(failure.probeFailed).toBe(true);
       expect(failure.detectionError).toEqual(first.detectionError);
-      expect(wrapped).toContain("bun");
+      expect(wrapped).toContain("inprocess-engine-host");
     } finally {
       executor.close();
       await rm(home, { recursive: true, force: true });
@@ -178,16 +187,12 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
         },
         opencode: { bin: path.join(home, "missing-opencode") },
       },
-      hostCommand: [
-        "bun",
-        fileURLToPath(
-          new URL("./fixtures/runner-program-entry.ts", import.meta.url)
-        ),
-        "runner-engine-host",
-      ],
+      hostCommand: ["inprocess-engine-host"],
       wrap: (bin, args) => {
         commands.push(bin);
-        return bin === "bun" ? { bin, args } : { bin: "/bin/false", args: [] };
+        return bin === "inprocess-engine-host"
+          ? { bin, args }
+          : { bin: "/bin/false", args: [] };
       },
     });
     try {

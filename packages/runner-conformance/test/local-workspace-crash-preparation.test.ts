@@ -1,3 +1,6 @@
+import { startInProcessRunner } from "./helpers/inprocess-runner.js";
+import { workspaceWorkload } from "./helpers/checkout-workload.js";
+import { existsSync, unlinkSync } from "node:fs";
 /*
  * Local launch preparation through the real local runner child (T18): the
  * app's request goes to `workspace.prepare` on a child running the app's own
@@ -57,65 +60,57 @@ async function tempRoot() {
 
 /** The app's local runner child on `hosts`, supervised as the app does. */
 async function startChild(hosts: string, env: Record<string, string> = {}) {
-  const session = new LocalRunnerSession({
-    description: {
-      runnerId: "local" as never,
-      displayName: "Local",
-      build,
-      protocol: 1 as never,
-      engines: [],
-      capabilities: {},
+  const generations = [0];
+  const restarted = Promise.withResolvers<void>();
+  let fixture: ReturnType<typeof startInProcessRunner>;
+  async function crash(marker: string | undefined) {
+    if (!marker || !existsSync(marker)) return;
+    unlinkSync(marker);
+    queueMicrotask(() => {
+      void (async () => {
+        await fixture.stop();
+        fixture = startInProcessRunner(hosts);
+        await fixture.ready();
+        generations.push(generations.length);
+        restarted.resolve();
+      })();
+    });
+    await new Promise<never>(() => {});
+  }
+  fixture = startInProcessRunner(hosts, {
+    workspace: {
+      create: async (...args) => {
+        const created = await workspaceWorkload.create(...args);
+        await crash(env.RUNNER_DIE_AFTER_CREATE);
+        return created;
+      },
+      installDependencies: async (...args) => {
+        const installed = await workspaceWorkload.installDependencies(...args);
+        await crash(env.RUNNER_DIE_AFTER_INSTALL);
+        return installed;
+      },
     },
   });
-  const pids: number[] = [];
-  let current: LaunchedRunner | null = null;
-  let readyNow: () => void = () => {};
-  let ready = new Promise<void>((resolve) => (readyNow = resolve));
-  const supervisor = superviseRunner({
-    command: [bun, entry, "local-runner"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      TMPDIR: process.env.TMPDIR,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH:
-        process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH,
-      ...env,
-    },
-    start: {
-      build,
-      roots: { state: hosts, files: hosts },
-      config: { runnerId: "local", displayName: "Local", engines: [] },
-    },
-    backoff: { initialMs: 50, maxMs: 200 },
-    onState(state) {
-      if (state.state === "ready") {
-        current = state.runner;
-        pids.push(state.runner.pid);
-        session.setEndpoint({
-          socket: state.runner.ready.socket,
-          nonce: state.runner.ready.nonce,
-        });
-        readyNow();
-      } else if (state.state !== "starting") {
-        current = null;
-        session.setEndpoint(null);
-        ready = new Promise<void>((resolve) => (readyNow = resolve));
-      }
-    },
-  });
-  cleanups.push(async () => {
-    session.close();
-    await supervisor.stop(2_000);
-  });
-  await ready;
-  await session.call("runner.describe", {}, { wait: true });
+  cleanups.push(() => fixture.stop());
+  await fixture.ready();
+  const session = {
+    call: (...args: Parameters<Runner["call"]>) =>
+      fixture.session.call(...args),
+    open: (...args: Parameters<Runner["open"]>) =>
+      fixture.session.open(...args),
+  } as Runner;
   return {
     session,
-    pids,
-    child: () => {
-      if (!current) throw new Error("No child running");
-      return current;
-    },
+    generations,
+    restarted: restarted.promise,
+    child: () => ({
+      importBindings: (
+        rows: Parameters<
+          ReturnType<typeof startInProcessRunner>["importBindings"]
+        >[0],
+        _timeout?: number
+      ) => fixture.importBindings(rows),
+    }),
   };
 }
 
@@ -173,7 +168,7 @@ it("finishes a launch whose runner died after Git made the worktree, without a s
   const hosts = path.join(root, "hosts");
   const marker = path.join(root, "die-after-create");
   await writeFile(marker, "");
-  const { session, pids } = await startChild(hosts, {
+  const { session, generations, restarted } = await startChild(hosts, {
     RUNNER_DIE_AFTER_CREATE: marker,
   });
   const native = await resolveLaunchDirectory(checkout);
@@ -187,7 +182,8 @@ it("finishes a launch whose runner died after Git made the worktree, without a s
   await expect(
     prepareLocalWorkspace(session, "crash", native, request, progress())
   ).rejects.toMatchObject({ code: "unknown_outcome" });
-  await session.call("runner.describe", {}, { wait: true });
+  await restarted;
+  await session.call("runner.describe", {});
   const prepared = await prepareLocalWorkspace(
     session,
     "crash",
@@ -195,7 +191,7 @@ it("finishes a launch whose runner died after Git made the worktree, without a s
     request,
     progress()
   );
-  expect(pids.length).toBe(2);
+  expect(generations.length).toBe(2);
   const nested = path.join(checkout, ".dispatch", "worktrees", "session-crash");
   expect(prepared).toMatchObject({
     effectiveCwd: nested,
@@ -224,7 +220,7 @@ it("binds a launch whose runner died after preparing and before binding", async 
   const hosts = path.join(root, "hosts");
   const marker = path.join(root, "die-after-install");
   await writeFile(marker, "");
-  const { session, pids, child } = await startChild(hosts, {
+  const { session, generations, child, restarted } = await startChild(hosts, {
     RUNNER_DIE_AFTER_INSTALL: marker,
   });
   const native = await resolveLaunchDirectory(checkout);
@@ -239,13 +235,13 @@ it("binds a launch whose runner died after preparing and before binding", async 
     request,
     progress()
   ).catch((error: unknown) => error);
-  while (pids.length < 2) await new Promise((r) => setTimeout(r, 20));
+  await restarted;
   await child().importBindings(
     [{ session: "late", path: checkout, currentPath: null, worktree: null }],
     10_000
   );
   expect(await launch).toMatchObject({ code: "unknown_outcome" });
-  await session.call("runner.describe", {}, { wait: true });
+  await session.call("runner.describe", {});
   const prepared = await prepareLocalWorkspace(
     session,
     "late",

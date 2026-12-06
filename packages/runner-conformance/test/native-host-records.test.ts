@@ -1,3 +1,9 @@
+import { createQuiescenceAgent } from "../../runner/test/helpers/quiescence-agent.js";
+import { onFixtureChange } from "../../runner/test/helpers/js-fixture-process.js";
+import {
+  createInProcessHost,
+  startInProcessHost,
+} from "./helpers/inprocess-host.js";
 import {
   existsSync,
   mkdirSync,
@@ -30,7 +36,6 @@ import type {
   HostMessage,
 } from "@dispatch/runner-protocol/host";
 import { prepareFirstText } from "../../runner/src/host/host-env.js";
-import { hostFixtureUpdates } from "../../runner/test/helpers/host-fixture-updates.js";
 const here = path.dirname(fileURLToPath(import.meta.url)),
   repoRoot = path.resolve(here, "../../..");
 const mainTs = fileURLToPath(
@@ -66,146 +71,97 @@ function hostLaunchFor(agentId: string, cwd: string): HostLaunch {
   const launch = launchFor(agentId, cwd);
   return { ...launch, bins: { ...launch.bins, adapter: { bin: fakeAgent } } };
 }
-const until = async (check: () => boolean | Promise<boolean>, ms = 10_000) => {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+const listeners = new Set<() => void>();
+const changed = () => {
+  for (const listener of listeners) listener();
+};
+const stopObservingFixture = onFixtureChange(changed);
+afterAll(stopObservingFixture);
+const until = (check: () => boolean, _guard?: number) =>
+  check()
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        const listener = () => {
+          if (check()) {
+            listeners.delete(listener);
+            resolve();
+          }
+        };
+        listeners.add(listener);
+      });
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 };
 
-it("sends one running welcome when a client attaches during the session write", async () => {
-  const dir = mkdtempSync("/tmp/dispatch-acp-welcome-");
-  const preload = path.join(dir, "hold-session-write.mjs");
-  const pending = path.join(dir, "write-pending");
-  const release = path.join(dir, "release-write");
-  writeFileSync(
-    preload,
-    `import { mock } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-import * as fs from "node:fs/promises";
-const { writeFile } = fs;
-mock.module("node:fs/promises", () => ({
-  ...fs,
-  async writeFile(file, ...args) {
-    if (file === ${JSON.stringify(path.join(dir, "session.json"))}) {
-      writeFileSync(${JSON.stringify(pending)}, "");
-      while (!existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
+it.each([false, true])(
+  "welcomes a client attached across session persistence (hello delayed: %s)",
+  async (delayedHello) => {
+    const dir = mkdtempSync("/tmp/host-write-barrier-");
+    writeFileSync(
+      path.join(dir, "launch.json"),
+      JSON.stringify(hostLaunchFor("agt_starting", cwd))
+    );
+    const entered = deferred(),
+      release = deferred();
+    const host = createInProcessHost(dir, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const exited = once(host, "exit");
+    let socket: net.Socket | undefined;
+    try {
+      await entered.promise;
+      socket = net.createConnection(path.join(dir, "host.sock"));
+      const messages: HostMessage[] = [],
+        decode = ndjsonDecoder<HostMessage>();
+      socket.on("data", (chunk) => {
+        messages.push(...decode(chunk));
+        changed();
+      });
+      await once(socket, "connect");
+      const hello = () =>
+        socket!.write(
+          encodeMessage({
+            events: { version: 1 },
+            type: "hello",
+            fromSeq: 0,
+            replayComplete: true,
+          })
+        );
+      if (!delayedHello) {
+        hello();
+        await until(() =>
+          messages.some((message) => message.type === "replay_complete")
+        );
+      }
+      release.resolve();
+      await host.ready;
+      if (delayedHello) hello();
+      await until(() =>
+        messages.some(
+          (message) => message.type === "welcome" && message.running
+        )
+      );
+      expect(
+        messages
+          .filter((message) => message.type === "welcome")
+          .map((message) => message.running)
+      ).toEqual(delayedHello ? [true] : [false, true]);
+    } finally {
+      release.resolve();
+      await host.ready;
+      socket?.destroy();
+      host.kill();
+      await exited;
+      rmSync(dir, { recursive: true, force: true });
     }
-    return writeFile(file, ...args);
-  },
-}));
-`
-  );
-  writeFileSync(
-    path.join(dir, "launch.json"),
-    JSON.stringify(hostLaunchFor("agt_starting", cwd))
-  );
-  const host = spawn(
-    "bun",
-    ["--preload", preload, mainTs, "agent-host", "--state", dir],
-    { stdio: "ignore" }
-  );
-  const exited = once(host, "exit");
-  let socket: net.Socket | undefined;
-  try {
-    await until(() => existsSync(pending), 5000);
-    socket = net.createConnection(path.join(dir, "host.sock"));
-    const messages: HostMessage[] = [];
-    const decode = ndjsonDecoder<HostMessage>();
-    socket.on("data", (chunk) => messages.push(...decode(chunk)));
-    await once(socket, "connect");
-    socket.write(
-      encodeMessage({
-        events: { version: 1 },
-        type: "hello",
-        fromSeq: 0,
-        replayComplete: true,
-      })
-    );
-    await until(() => messages.some((m) => m.type === "replay_complete"));
-
-    writeFileSync(release, "");
-    const welcomes = () => messages.filter((m) => m.type === "welcome");
-    await until(() => welcomes().length >= 2);
-    expect(welcomes().map((m) => m.running)).toEqual([false, true]);
-  } finally {
-    socket?.destroy();
-    host.kill();
-    await exited;
-    rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
-it("answers a client that connects before the engine is up only through its hello", async () => {
-  // The client claims the host on connect but says hello a moment later.
-  // If the engine comes up in between, the startup welcome must not reach
-  // it as well as the hello's: a second running welcome replaces the one
-  // in-flight requests were made under, and they answer "unavailable".
-  const dir = mkdtempSync("/tmp/dispatch-acp-welcome-");
-  const preload = path.join(dir, "hold-session-write.mjs");
-  const pending = path.join(dir, "write-pending");
-  const release = path.join(dir, "release-write");
-  const started = path.join(dir, "start-finished");
-  writeFileSync(
-    preload,
-    `import { mock } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-import * as fs from "node:fs/promises";
-const { writeFile } = fs;
-mock.module("node:fs/promises", () => ({
-  ...fs,
-  async writeFile(file, ...args) {
-    if (file !== ${JSON.stringify(path.join(dir, "session.json"))})
-      return writeFile(file, ...args);
-    writeFileSync(${JSON.stringify(pending)}, "");
-    while (!existsSync(${JSON.stringify(release)})) await Bun.sleep(10);
-    await writeFile(file, ...args);
-    // A timer runs after the start-up continuation that follows this write.
-    setTimeout(() => writeFileSync(${JSON.stringify(started)}, ""), 0);
-  },
-}));
-`
-  );
-  writeFileSync(
-    path.join(dir, "launch.json"),
-    JSON.stringify(hostLaunchFor("agt_starting", cwd))
-  );
-  const host = spawn(
-    "bun",
-    ["--preload", preload, mainTs, "agent-host", "--state", dir],
-    { stdio: "ignore" }
-  );
-  const exited = once(host, "exit");
-  let socket: net.Socket | undefined;
-  try {
-    await until(() => existsSync(pending), 5000);
-    socket = net.createConnection(path.join(dir, "host.sock"));
-    const messages: HostMessage[] = [];
-    const decode = ndjsonDecoder<HostMessage>();
-    socket.on("data", (chunk) => messages.push(...decode(chunk)));
-    await once(socket, "connect");
+);
 
-    writeFileSync(release, "");
-    await until(() => existsSync(started), 5000);
-    socket.write(
-      encodeMessage({
-        events: { version: 1 },
-        type: "hello",
-        fromSeq: 0,
-        replayComplete: true,
-      })
-    );
-    await until(() => messages.some((m) => m.type === "replay_complete"));
-    expect(
-      messages.filter((m) => m.type === "welcome").map((m) => m.running)
-    ).toEqual([true]);
-  } finally {
-    socket?.destroy();
-    host.kill();
-    await exited;
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 15_000);
 it("lists every file a host writes into its directory", async () => {
   const ca = path.join(cwd, "host-files-ca.pem");
   writeFileSync(ca, rootCertificates[0]!);
@@ -224,9 +180,7 @@ it("lists every file a host writes into its directory", async () => {
         firstText: await prepareFirstText(dir, "Persona rule\n".repeat(6000)),
       })
     );
-    const host = spawn("bun", [mainTs, "agent-host", "--state", dir], {
-      stdio: "ignore",
-    });
+    const host = await startInProcessHost(dir);
     const closed = once(host, "exit");
     let socket: net.Socket | undefined;
     try {
@@ -234,7 +188,10 @@ it("lists every file a host writes into its directory", async () => {
       socket = net.createConnection(path.join(dir, HOST_FILES.socket));
       const messages: HostMessage[] = [];
       const decode = ndjsonDecoder<HostMessage>();
-      socket.on("data", (chunk) => messages.push(...decode(chunk)));
+      socket.on("data", (chunk) => {
+        messages.push(...decode(chunk));
+        changed();
+      });
       await once(socket, "connect");
       socket.write(
         encodeMessage({ events: { version: 1 }, type: "hello", fromSeq: 0 })
@@ -279,9 +236,7 @@ it("keeps a runner attachment across a passive inventory connection", async () =
       hostInstanceId: instanceId,
     })
   );
-  const host = spawn("bun", [mainTs, "agent-host", "--state", dir], {
-    stdio: "ignore",
-  });
+  const host = await startInProcessHost(dir);
   const closed = once(host, "exit");
   const socketPath = path.join(dir, "host.sock");
   const clients: net.Socket[] = [];
@@ -290,7 +245,10 @@ it("keeps a runner attachment across a passive inventory connection", async () =
     const socket = net.createConnection(socketPath);
     clients.push(socket);
     const decode = ndjsonDecoder<HostMessage>();
-    socket.on("data", (chunk) => messages.push(...decode(chunk)));
+    socket.on("data", (chunk) => {
+      messages.push(...decode(chunk));
+      changed();
+    });
     await once(socket, "connect");
     socket.write(
       encodeMessage({ events: { version: 1 }, type: "hello", fromSeq: 0 })
@@ -360,9 +318,8 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
       hostInstanceId: "01234567-89ab-4cde-8fab-0123456789ab",
     })
   );
-  const host = spawn("bun", [mainTs, "agent-host", "--state", dir], {
-    stdio: "ignore",
-  });
+  const fake = createQuiescenceAgent();
+  const host = await startInProcessHost(dir, { spawn: () => fake.child });
   const exited = once(host, "exit");
   const clients: net.Socket[] = [];
   async function attach() {
@@ -370,7 +327,10 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
     clients.push(socket);
     const messages: HostMessage[] = [];
     const decode = ndjsonDecoder<HostMessage>();
-    socket.on("data", (chunk) => messages.push(...decode(chunk)));
+    socket.on("data", (chunk) => {
+      messages.push(...decode(chunk));
+      changed();
+    });
     await once(socket, "connect");
     const send = (...commands: ClientMessage[]) =>
       socket.write(commands.map(encodeMessage).join(""));
@@ -402,12 +362,10 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
     };
     return { socket, messages, send, quiesce, shutdown };
   }
-  const controlFile = path.join(folder, "recycle-command");
-  async function control(value: unknown) {
-    const next = controlFile + ".next";
-    writeFileSync(next, value === "ask" ? "ask" : JSON.stringify(value));
-    renameSync(next, controlFile);
-    await until(() => !existsSync(controlFile));
+  let answered: Promise<unknown> | undefined;
+  async function control(value: "ask" | Parameters<typeof fake.update>[0]) {
+    if (value === "ask") answered = fake.askPermission();
+    else fake.update(value);
   }
   try {
     await until(() => existsSync(path.join(dir, "session.json")));
@@ -433,6 +391,7 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
       id: "during-pickup",
       state: "busy",
     });
+    fake.releaseTurn();
     await until(() =>
       a.messages.some(
         (m) =>
@@ -458,21 +417,21 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
       requestId: permissions.requests[0]!.id,
       optionId: "allow",
     });
-    await until(() => existsSync(controlFile + ".answered"));
+    await answered;
 
     // A state-only background entry is awaiting its metadata and cannot be
     // shown yet. It must still keep the host alive.
-    await control(hostFixtureUpdates.watchStarted);
+    await control("watchStarted");
     await a.quiesce("background", "busy");
-    await control(hostFixtureUpdates.watchCompleted);
+    await control("watchCompleted");
 
     await a.quiesce("before-background", "idle");
-    await control(hostFixtureUpdates.lateWorkStarted);
+    await control("lateWorkStarted");
     await a.shutdown("before-background", false);
-    await control(hostFixtureUpdates.lateWorkCompleted);
+    await control("lateWorkCompleted");
 
     await a.quiesce("before-self-turn", "idle");
-    await control(hostFixtureUpdates.engineTurnStarted);
+    await control("engineTurnStarted");
     await until(() =>
       a.messages.some(
         (m) =>
@@ -484,7 +443,7 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
     );
     await a.shutdown("before-self-turn", false);
     await a.quiesce("self-turn", "busy");
-    await control(hostFixtureUpdates.engineTurnSettled);
+    await control("engineTurnSettled");
     await until(
       () =>
         a.messages.filter(

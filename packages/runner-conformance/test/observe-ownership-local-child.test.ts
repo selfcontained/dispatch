@@ -14,14 +14,11 @@ import {
   workspaceObserveOwnership,
 } from "@dispatch/runner-conformance";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import {
-  startTestLocalRunner,
-  type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
 
 let root: string;
 let bare: string;
-let child: TestLocalRunner;
+let child: ReturnType<typeof startTestLocalRunner>;
 
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "observe-ownership-")));

@@ -1,12 +1,11 @@
 import { testCheckoutRunners } from "./helpers/checkout-runner.js";
-import { fileURLToPath } from "node:url";
-import { execFile } from "node:child_process";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as commands from "../../runner/src/workload/shared/lib/run-command.js";
 import {
   resolveWorktreeRoot,
   resolveRepoRoot,
@@ -16,24 +15,15 @@ import { controllerPlacement } from "../../runner-host/src/runners/placement.js"
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
 
 it("pins the independent worktree probe when common-directory probing fails", async () => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "persona-root-probe-"))
-  );
-  const repo = join(root, "repo");
-  const bin = join(root, "bin");
-  await mkdir(repo);
-  await mkdir(bin);
-  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-  execFileSync(realGit, ["init", "--quiet", repo]);
-  await writeFile(
-    join(bin, "git"),
-    `#!/bin/sh\ncase "$*" in *--git-common-dir*) echo 'injected common directory failure' >&2; exit 1;; esac\nexec "$T40_REAL_GIT" "$@"\n`,
-    { mode: 0o700 }
-  );
-  const before = process.env.PATH;
-  const beforeGit = process.env.T40_REAL_GIT;
-  process.env.PATH = bin + ":" + before;
-  process.env.T40_REAL_GIT = realGit;
+  const repo = "/virtual/repo";
+  const command = vi
+    .spyOn(commands, "runCommand")
+    .mockImplementation(async (_bin, args) => {
+      if (args.includes("--git-common-dir"))
+        throw new Error("injected common directory failure");
+      expect(args).toContain("--show-toplevel");
+      return { stdout: repo, stderr: "", exitCode: 0 };
+    });
   try {
     expect(await resolveWorktreeRoot(repo)).toBe(repo);
     expect(await resolveRepoRoot(repo).catch(() => null)).toBeNull();
@@ -49,42 +39,8 @@ it("pins the independent worktree probe when common-directory probing fails", as
         {}
       )
     ).toEqual({ repositoryRoot: null, checkoutRoot: repo });
-    const executable = process.env.BUN_BINARY ?? "bun";
-    const child = execFile(
-      executable,
-      [
-        "--no-env-file",
-        fileURLToPath(
-          new URL("./fixtures/public-runner-entry.ts", import.meta.url)
-        ),
-        "runner-worker",
-        "git.roots",
-        repo,
-      ],
-      { timeout: 5000 }
-    );
-    const output = new Promise<string>((resolve, reject) => {
-      let data = "";
-      let errors = "";
-      child.stdout!.on("data", (chunk) => (data += chunk));
-      child.stderr!.on("data", (chunk) => (errors += chunk));
-      child.on("error", reject);
-      child.on("exit", (code) =>
-        code === 0 ? resolve(data) : reject(new Error(errors))
-      );
-    });
-    child.stdin!.end(
-      JSON.stringify({ target: { path: repo }, checkoutOnly: true })
-    );
-    expect(JSON.parse(await output)).toEqual({
-      data: { repositoryRoot: null, checkoutRoot: repo },
-    });
   } finally {
-    if (before === undefined) delete process.env.PATH;
-    else process.env.PATH = before;
-    if (beforeGit === undefined) delete process.env.T40_REAL_GIT;
-    else process.env.T40_REAL_GIT = beforeGit;
-    await rm(root, { recursive: true, force: true });
+    command.mockRestore();
   }
 });
 

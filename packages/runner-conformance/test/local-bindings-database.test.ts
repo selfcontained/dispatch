@@ -1,3 +1,4 @@
+import { startInProcessRunner } from "./helpers/inprocess-runner.js";
 /*
  * Agent rows → the import query → a real local runner child → stored
  * ownership, on a scratch database and temp Git repositories. Covers the
@@ -139,23 +140,15 @@ it("imports each live local row once with main's ownership, and no other row", a
   );
 
   const state = join(work, "state");
-  const runner = await new Promise<LaunchedRunner>((resolve) => {
-    supervisor = superviseRunner({
-      command: [process.env.BUN_BINARY ?? "bun", entry, "local-runner"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        TMPDIR: process.env.TMPDIR,
-        RUNNER_TEST_BUILD: JSON.stringify(build),
-      },
-      start: {
-        build,
-        roots: { state, files: state },
-        config: { runnerId: "local", displayName: "Local", engines: [] },
-      },
-      onState: (s) => s.state === "ready" && resolve(s.runner),
-    });
-  });
+  const fixture = startInProcessRunner(state);
+  await fixture.ready();
+  supervisor = { stop: fixture.stop } as typeof supervisor;
+  const runner = {
+    importBindings: (
+      rows: Parameters<typeof fixture.importBindings>[0],
+      _timeout?: number
+    ) => fixture.importBindings(rows),
+  };
   expect(await runner.importBindings(bindings, 10_000)).toMatchObject({
     added: 8,
     kept: 0,

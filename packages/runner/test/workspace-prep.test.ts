@@ -63,6 +63,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(tempRoot, { recursive: true, force: true });
 });
 
@@ -85,7 +86,10 @@ describe("setupAgentWorkspace — local config copy", () => {
 });
 
 describe("setupAgentWorkspace — auto deps install", () => {
-  it("runs pnpm install when pnpm-lock.yaml is present", async () => {
+  it("runs pnpm install with the service PATH fallback and no CI when a lockfile is present", async () => {
+    vi.stubEnv("HOME", path.join(tempRoot, "home"));
+    vi.stubEnv("PATH", "/service/bin");
+    vi.stubEnv("CI", undefined);
     await writeFile(
       path.join(worktreePath, "pnpm-lock.yaml"),
       "lockfileVersion: 6\n"
@@ -99,6 +103,10 @@ describe("setupAgentWorkspace — auto deps install", () => {
     expect(installCall?.[1]).toEqual(["install"]);
     expect(installCall?.[2]?.cwd).toBe(worktreePath);
     expect(installCall?.[2]?.env).toEqual(withToolSearchPath());
+    expect(installCall?.[2]?.env?.CI).toBeUndefined();
+    expect(installCall?.[2]?.env?.PATH?.split(path.delimiter)).toContain(
+      path.join(tempRoot, "home/.local/bin")
+    );
   });
 
   it("falls through the priority order — pnpm > yarn > npm > bun", async () => {

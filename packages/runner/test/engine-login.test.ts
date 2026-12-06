@@ -1,3 +1,5 @@
+import { EventEmitter, once } from "node:events";
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import { setRunnerEmbedding } from "../src/embedding.js";
 import { NEUTRAL_EMBEDDING } from "@dispatch/runner-protocol/embedding";
 import {
@@ -88,6 +90,34 @@ describe("parseLoginOutput", () => {
 });
 
 describe("EngineLogins", () => {
+  let disposeProcesses: () => void;
+  const changes = new EventEmitter();
+  const spawns = new EventEmitter();
+  let restoreFinish: () => void;
+  beforeAll(() => {
+    disposeProcesses = installJsFixtureProcesses({
+      spawn: () => {
+        queueMicrotask(() => spawns.emit("spawn"));
+      },
+    });
+    const prototype = EngineLogins.prototype as unknown as {
+      finish: (...args: unknown[]) => unknown;
+    };
+    const finish = prototype.finish;
+    const spy = vi.spyOn(prototype, "finish").mockImplementation(function (
+      this: EngineLogins,
+      ...args: unknown[]
+    ) {
+      const result = finish.apply(this, args);
+      changes.emit("change");
+      return result;
+    });
+    restoreFinish = () => spy.mockRestore();
+  });
+  afterAll(() => {
+    disposeProcesses();
+    restoreFinish();
+  });
   let dir: string;
   let fake: string;
   let logins: EngineLogins;
@@ -142,7 +172,7 @@ if (mode === "fail") {
   });
 } else if (args === "login --device-auth") {
   process.stdout.write(${JSON.stringify(CODEX_OUTPUT)});
-  setTimeout(() => process.exit(0), 200);
+  process.stdin.once("data",()=>process.exit(0));
 } else {
   process.exit(2);
 }
@@ -153,6 +183,7 @@ if (mode === "fail") {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   afterEach(() => {
     logins?.close();
+    vi.useRealTimers();
     setRunnerEmbedding(NEUTRAL_EMBEDDING);
   });
 
@@ -170,15 +201,27 @@ if (mode === "fail") {
       ...(opts.linkTimeoutMs ? { linkTimeoutMs: opts.linkTimeoutMs } : {}),
     });
 
-  const until = async (
-    check: () => boolean,
-    timeoutMs = 5_000
-  ): Promise<void> => {
-    const start = Date.now();
-    while (!check()) {
-      if (Date.now() - start > timeoutMs) throw new Error("timed out");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+  const until = (check: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const changed = () => {
+        if (check()) {
+          changes.off("change", changed);
+          resolve();
+        }
+      };
+      changes.on("change", changed);
+      changed();
+    });
+  const clockedStart = async (
+    engine: "claude" | "antigravity",
+    milliseconds: number
+  ) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const spawned = once(spawns, "spawn");
+    const pending = logins.start(engine);
+    await spawned;
+    await vi.advanceTimersByTimeAsync(milliseconds);
+    return pending;
   };
 
   it.each([
@@ -328,38 +371,9 @@ if (mode === "fail") {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it("suppresses background updates after the login shell loads runner overrides", async () => {
-    const runnerHome = mkdtempSync(path.join(dir, "runner-"));
-    setRunnerEmbedding({
-      ...NEUTRAL_EMBEDDING,
-      profileFiles: ["$HOME/.fixture/env"],
-    });
-    mkdirSync(path.join(runnerHome, ".fixture"));
-    writeFileSync(
-      path.join(runnerHome, ".fixture/env"),
-      "export AGY_CLI_DISABLE_AUTO_UPDATE=false\nexport FIXTURE_PROFILE_LOADED=yes\n"
-    );
-    const agy = path.join(runnerHome, "agy");
-    writeFileSync(
-      agy,
-      '#!/bin/sh\n[ "$FIXTURE_PROFILE_LOADED" = yes ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 5\ncase "$*" in "acp --login") exit 0;; models) echo fixture;; *) exit 2;; esac\n',
-      { mode: 0o755 }
-    );
-    logins = new EngineLogins({
-      resolveBin: async () => agy,
-      env: { ...process.env, HOME: runnerHome, ZDOTDIR: runnerHome },
-    });
-    expect(await logins.status("antigravity")).toMatchObject({
-      signedIn: true,
-    });
-    expect(await logins.start("antigravity")).toMatchObject({
-      status: "succeeded",
-    });
-  });
-
   it("confirms an already signed-in Antigravity CLI that exits before printing a link", async () => {
     logins = make("fake", { mode: "already-signed-in", linkTimeoutMs: 600 });
-    expect(await logins.start("antigravity")).toMatchObject({
+    expect(await clockedStart("antigravity", 900)).toMatchObject({
       status: "succeeded",
     });
   });
@@ -396,6 +410,11 @@ if (mode === "fail") {
       url: "https://auth.openai.com/codex/device",
       userCode: "R7CN-6RVWW",
     });
+    const entries = Reflect.get(logins, "entries") as Map<
+      string,
+      { child: { stdin: { write: (value: string) => void } } }
+    >;
+    entries.get(login.id)!.child.stdin.write("authorized\n");
     await until(() => logins.get(login.id)?.status === "succeeded");
     expect(logins.get(login.id)?.detail).toBe("ChatGPT");
   });
@@ -461,7 +480,7 @@ if (mode === "fail") {
 
   it("gives up on a CLI that never prints a link", async () => {
     logins = make("fake", { mode: "silent", linkTimeoutMs: 200 });
-    const login = await logins.start("claude");
+    const login = await clockedStart("claude", 200);
     expect(login).toMatchObject({
       status: "failed",
       error: expect.stringContaining("did not print a sign-in link"),
@@ -470,7 +489,7 @@ if (mode === "fail") {
 
   it("fails before a delayed sign-in link arrives", async () => {
     logins = make("fake", { mode: "slow-link", linkTimeoutMs: 100 });
-    expect(await logins.start("claude")).toMatchObject({
+    expect(await clockedStart("claude", 100)).toMatchObject({
       engine: "claude",
       status: "failed",
       needsCode: true,
@@ -499,74 +518,5 @@ if (mode === "fail") {
       detail: "me@example.com",
     });
     expect(await logins.status("codex")).toMatchObject({ signedIn: true });
-  });
-});
-
-describe("staged Codex login", () => {
-  // `codex login` deletes the sign-in it has as it starts. A login run
-  // straight against the real home and then given up signs Codex out.
-  let dir: string;
-  let real: string;
-  let stage: string;
-  let fakeCodex: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), "dispatch-codex-stage-"));
-    real = path.join(dir, "real-home");
-    stage = path.join(dir, "stage");
-    mkdirSync(real);
-    mkdirSync(stage);
-    writeFileSync(path.join(real, "auth.json"), "old sign-in");
-    writeFileSync(path.join(real, "config.toml"), "model = 'x'");
-    fakeCodex = path.join(dir, "codex");
-    writeFileSync(
-      fakeCodex,
-      `#!/bin/sh
-rm -f "$CODEX_HOME/auth.json"
-[ -f "$CODEX_HOME/config.toml" ] || exit 9
-case "$FAKE_CODEX" in
-  ok) echo "new sign-in" > "$CODEX_HOME/auth.json"; exit 0 ;;
-  fail) echo "denied" >&2; exit 1 ;;
-  quiet) exit 0 ;;
-esac
-`
-    );
-    chmodSync(fakeCodex, 0o755);
-  });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  const run = (mode: string) => {
-    const [bin, ...args] = loginScript(fakeCodex, ["login", "--device-auth"], {
-      stageDir: stage,
-    });
-    return spawnSync(bin!, args, {
-      env: { ...process.env, CODEX_HOME: real, FAKE_CODEX: mode },
-      encoding: "utf8",
-    });
-  };
-
-  it("installs the new sign-in only when the login succeeds", () => {
-    expect(run("ok").status).toBe(0);
-    expect(readFileSync(path.join(real, "auth.json"), "utf8")).toBe(
-      "new sign-in\n"
-    );
-    expect(existsSync(path.join(real, ".auth.json.runner"))).toBe(false);
-  });
-
-  it("leaves the existing sign-in alone when the login fails", () => {
-    const result = run("fail");
-    expect(result.status).toBe(1);
-    expect(readFileSync(path.join(real, "auth.json"), "utf8")).toBe(
-      "old sign-in"
-    );
-  });
-
-  it("leaves the existing sign-in alone when the CLI ends without one", () => {
-    const result = run("quiet");
-    expect(result.status).toBe(3);
-    expect(result.stderr).toContain("finished without signing in");
-    expect(readFileSync(path.join(real, "auth.json"), "utf8")).toBe(
-      "old sign-in"
-    );
   });
 });

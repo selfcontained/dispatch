@@ -28,6 +28,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { startTestLocalRunner } from "./local-runner-child.js";
+import { workspaceWorkload } from "./checkout-workload.js";
 import { runCommand } from "../../../runner/src/workload/shared/lib/run-command.js";
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -93,7 +94,45 @@ export async function nativeArchiveFixture(
   );
   const crash = path.join(root, "crash-after-create");
   if (options.interrupt) await writeFile(crash, "");
-  const child = startTestLocalRunner(hosts, {
+  let faultEntered!: () => void;
+  const fault = new Promise<void>((resolve) => {
+    faultEntered = resolve;
+  });
+  const runnerOptions = {
+    workspace: {
+      async create(...args: Parameters<typeof workspaceWorkload.create>) {
+        const result = await workspaceWorkload.create(...args);
+        if (options.interrupt && existsSync(crash)) {
+          await rm(crash);
+          faultEntered();
+          await new Promise<never>(() => {});
+        }
+        return result;
+      },
+      async installDependencies(
+        directory: string,
+        report: Parameters<typeof workspaceWorkload.installDependencies>[1]
+      ) {
+        await writeFile(path.join(home, "npm-invocations"), "install\n", {
+          flag: "a",
+        });
+        await writeFile(
+          path.join(directory, ".dependency-step"),
+          "local install\n"
+        );
+        await report(
+          options.install === "done"
+            ? { status: "done", detail: "Fixture install completed" }
+            : {
+                status: "failed",
+                detail:
+                  options.install === "timeout"
+                    ? "Command timed out (npm install), timeoutMs=1000"
+                    : "Command failed (npm install), exitCode=7",
+              }
+        );
+      },
+    },
     backoffMs: 250,
     ...(options.install === "timeout" && {
       entry: fileURLToPath(
@@ -111,7 +150,8 @@ export async function nativeArchiveFixture(
       NPM_CONFIG_FUND: "false",
       ...(options.interrupt && { RUNNER_DIE_AFTER_CREATE: crash }),
     },
-  });
+  };
+  let child = startTestLocalRunner(hosts, runnerOptions);
   cleanups.push(() => child.stop());
   await child.ready();
   if (options.pickBranches) {
@@ -151,13 +191,12 @@ export async function nativeArchiveFixture(
   let checkout: string;
   if (options.interrupt) {
     const ignored = preparation.catch(() => null);
-    const deadline = Date.now() + 5_000;
-    while (existsSync(crash) && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(existsSync(crash)).toBe(false);
+    await fault;
     controller.abort();
     await ignored;
-    await child.ready(1);
+    await child.stop();
+    child = startTestLocalRunner(hosts, runnerOptions);
+    await child.ready();
     const receipt = JSON.parse(
       await readFile(
         path.join(hosts, String(session), "workspace-preparation"),

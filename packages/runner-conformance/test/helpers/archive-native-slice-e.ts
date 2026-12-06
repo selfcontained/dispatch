@@ -1,3 +1,5 @@
+import { runInProcessCli } from "../../../runner/test/helpers/inprocess-cli.js";
+import { runCheckoutWorker } from "../../../runner/src/workload/agents/checkout-worker.js";
 import {
   operationOutcome,
   type OpName,
@@ -151,19 +153,14 @@ export async function archiveParityHarness() {
     }
   );
   const step = async (method: string, args: unknown[]) => {
-    const child = spawn(
-      process.env.BUN_BINARY ?? "bun",
-      ["--no-env-file", entry, "runner-worker", method, ""],
-      { env, stdio: ["pipe", "pipe", "pipe"] }
+    const {
+      status: code,
+      stdout,
+      stderr,
+    } = await runInProcessCli(
+      () => runCheckoutWorker([method, ""], { launchProbes: {} as never }),
+      JSON.stringify(args)
     );
-    const out = text(child.stdout),
-      err = text(child.stderr);
-    const done = new Promise<number | null>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("close", resolve);
-    });
-    child.stdin.end(JSON.stringify(args));
-    const [code, stdout, stderr] = await Promise.all([done, out, err]);
     if (code !== 0)
       throw new Error(stderr || `Worker ${method} exited ${code}`);
     const reply = JSON.parse(stdout);

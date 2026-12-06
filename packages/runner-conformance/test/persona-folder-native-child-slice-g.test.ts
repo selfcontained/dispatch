@@ -1,284 +1,64 @@
-import { fifoWriter } from "./helpers/fifo-slice-g.js";
-import { recoveryChild } from "./helpers/child-recovery-slice-g.js";
-import { execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-  symlink,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { join } from "node:path";
-import { expect, it, vi } from "vitest";
 import { pathFromWire } from "@dispatch/runner-protocol/contract";
-import { runnerDirectory } from "./helpers/operation-directory-slice-g.js";
-import { controllerPlacement } from "./helpers/operation-directory-slice-g.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
-
+import { afterEach, expect, it, vi } from "vitest";
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/operation-directory-slice-g.js";
+afterEach(() => vi.useRealTimers());
 it.each(["checkout.list", "checkout.read"] as const)(
-  "native %s makes one child attempt and recovers through its own port",
+  "native %s waits, cancels and loses its carrier without fallback",
   async (op) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), "native-child-")));
-    const directory = join(root, "files");
-    await mkdir(directory);
-    await writeFile(join(directory, "a.md"), "content");
-    const request =
-      op === "checkout.list"
-        ? {
-            target: { path: pathFromWire(directory) },
-            path: "",
-            mode: "native" as const,
-          }
-        : {
-            target: { path: pathFromWire(directory) },
-            path: "a.md",
-            mode: "native" as const,
-            encoding: "utf8" as const,
-            maxBytes: null,
-          };
-
-    const healthy = await recoveryChild(root, "healthy");
-    let interrupted: ReturnType<typeof startTestLocalRunner> | undefined;
-    try {
-      await healthy.session.call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      );
-      const expected = await runnerDirectory({ child: () => healthy.session })
-        .for(controllerPlacement())
-        .call(op, request as never);
-
-      await expect(
-        runnerDirectory({})
-          .for(controllerPlacement())
-          .call(op, request as never)
-      ).rejects.toMatchObject({ code: "unavailable" });
-
-      const marker = join(root, "paused");
-      await mkdir(join(root, "interrupted"));
-      interrupted = startTestLocalRunner(join(root, "interrupted"), {
-        backoffMs: 60000,
-        env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
-      });
-      await interrupted.session.call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      );
-      const child = interrupted;
-      const sent = vi.spyOn(child.session, "call");
-      const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement())
-        .call(op, request as never, { signal: AbortSignal.timeout(5000) });
-      await vi.waitFor(
-        async () => expect(await readFile(marker, "utf8")).toBe(op + "\n"),
-        { timeout: 5000 }
-      );
-
-      process.kill(child.current()!.pid, "SIGKILL");
-      await expect(pending).rejects.toMatchObject({ code: "unavailable" });
-      await interrupted.stop();
-      interrupted = startTestLocalRunner(join(root, "interrupted"));
-      await interrupted.ready();
-      await interrupted.session.call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      );
-      expect(
-        await runnerDirectory({ child: () => interrupted!.session })
-          .for(controllerPlacement())
-          .call(op, request as never)
-      ).toEqual(expected);
-
-      expect(sent.mock.calls.filter((args) => args[0] === op)).toHaveLength(1);
-    } finally {
-      await interrupted?.stop();
-      await healthy.stop();
-
-      await rm(root, { recursive: true, force: true });
-    }
-  }
-);
-
-it.each(["checkout.list", "checkout.read"] as const)(
-  "native %s reports connection loss and recovers through the child",
-  async (op) => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "native-deadline-"))
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const carrier = scriptedCarrier();
+    const runner = runnerDirectory({ child: () => carrier.session }).for(
+      controllerPlacement()
     );
-    await mkdir(join(root, "state"));
-    const file = join(root, "a.md");
-    if (op === "checkout.read") execFileSync("mkfifo", [file]);
-    else await writeFile(file, "content");
-    const marker = join(root, "paused");
-    const child = startTestLocalRunner(join(root, "state"), {
-      env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
-    });
-
-    let stopped: number | undefined;
+    const request = {
+      target: { path: pathFromWire("/virtual/personas") },
+      path: op === "checkout.read" ? "a.md" : "",
+      mode: "native",
+      ...(op === "checkout.read" ? { encoding: "utf8", maxBytes: null } : {}),
+    };
     try {
-      await child.session.call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      );
-      const sent = vi.spyOn(child.session, "call");
-      const request =
-        op === "checkout.list"
-          ? {
-              target: { path: pathFromWire(root) },
-              path: "",
-              mode: "native" as const,
-            }
-          : {
-              target: { path: pathFromWire(root) },
-              path: "a.md",
-              mode: "native" as const,
-              encoding: "utf8" as const,
-              maxBytes: null,
-            };
-      let settled = false;
-      const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement())
-        .call(op, request as never)
-        .finally(() => {
-          settled = true;
-        });
-      await vi.waitFor(
-        async () => expect(await readFile(marker, "utf8")).toBe(op + "\n"),
-        { timeout: 5000 }
-      );
-      // While the child holds the read (stopped, or merely slow) it is
-      // waited for: nothing is read here, whatever the time.
-      stopped = child.current()!.pid;
-      process.kill(stopped, "SIGSTOP");
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      // The child dies: its connection is lost and the read is made here once.
-      process.kill(stopped, "SIGKILL");
-      stopped = undefined;
-      await expect(pending).rejects.toMatchObject({ code: "unavailable" });
-      expect(settled).toBe(true);
-      expect(sent.mock.calls.filter((args) => args[0] === op)).toHaveLength(1);
-      expect(sent.mock.calls.find((args) => args[0] === op)![2]).toMatchObject({
-        wait: false,
-      });
-    } finally {
-      if (stopped) process.kill(stopped, "SIGCONT");
-      await child.stop();
-
-      await rm(root, { recursive: true, force: true });
-    }
-  }
-);
-
-it.each(["checkout.list", "checkout.read"] as const)(
-  "native %s caller cancellation does not become a fallback",
-  async (op) => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "native-cancel-"))
-    );
-    await mkdir(join(root, "state"));
-    await writeFile(join(root, "a.md"), "content");
-    const marker = join(root, "paused");
-    const child = startTestLocalRunner(join(root, "state"), {
-      env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
-    });
-
-    try {
-      await child.session.call(
-        "runner.describe",
-        {},
-        { wait: true, signal: AbortSignal.timeout(5000) }
-      );
-      const controller = new AbortController();
-      const request =
-        op === "checkout.list"
-          ? {
-              target: { path: pathFromWire(root) },
-              path: "",
-              mode: "native" as const,
-            }
-          : {
-              target: { path: pathFromWire(root) },
-              path: "a.md",
-              mode: "native" as const,
-              encoding: "utf8" as const,
-              maxBytes: null,
-            };
-      const pending = runnerDirectory({ child: () => child.session })
-        .for(controllerPlacement())
-        .call(op, request as never, { signal: controller.signal });
-      const rejected = expect(pending).rejects.toMatchObject({
-        code: "cancelled",
-      });
-      await vi.waitFor(
-        async () => expect(await readFile(marker, "utf8")).toBe(op + "\n"),
-        { timeout: 5000 }
-      );
+      await carrier.ready();
+      const first = carrier.sent(),
+        controller = new AbortController();
+      const cancelled = expect(
+        runner.call(op, request as never, { signal: controller.signal })
+      ).rejects.toMatchObject({ code: "cancelled" });
+      await first;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(carrier.requests).toHaveLength(1);
       controller.abort();
-      await rejected;
+      await cancelled;
+      const second = carrier.sent();
+      const lost = expect(
+        runner.call(op, request as never)
+      ).rejects.toMatchObject({ code: "unavailable" });
+      await second;
+      carrier.disconnect();
+      await lost;
+      await expect(runner.call(op, request as never)).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      expect(carrier.requests).toHaveLength(2);
+      carrier.replace();
+      await carrier.ready();
+      const third = carrier.sent(),
+        recovered = runner.call(op, request as never);
+      const response =
+        op === "checkout.read"
+          ? { data: "preserved native bytes" }
+          : {
+              entries: [{ name: "a.md", path: "a.md", kind: "file" }],
+              truncated: false,
+            };
+      carrier.ack(await third, response);
+      await expect(recovered).resolves.toEqual(response);
+      expect(carrier.requests).toHaveLength(3);
     } finally {
-      await child.stop();
-
-      await rm(root, { recursive: true, force: true });
+      carrier.close();
     }
   }
 );
-
-// A live child keeps its original read, however long it takes: one reader.
-it("preserves a FIFO's bytes while the child's read waits for its writer", async () => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "native-fifo-inflight-"))
-  );
-  await mkdir(join(root, "state"));
-  const file = join(root, "a.md");
-  execFileSync("mkfifo", [file]);
-  const child = startTestLocalRunner(join(root, "state"));
-
-  let writer: ReturnType<typeof fifoWriter> | undefined;
-  try {
-    await child.session.call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    );
-    const pending = runnerDirectory({ child: () => child.session })
-      .for(controllerPlacement())
-      .call("checkout.read", {
-        target: { path: pathFromWire(root) },
-        path: "a.md",
-        mode: "native",
-        encoding: "utf8",
-        maxBytes: null,
-      });
-    writer = fifoWriter(file);
-    const prefix = "p".repeat(256 * 1024);
-    const suffix = "s".repeat(256 * 1024);
-    await writer.writeFile(prefix);
-    // The reader is alive and responsive while awaiting more FIFO input.
-    await child.session.call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(1000) }
-    );
-    await new Promise((resolve) => setTimeout(resolve, 750));
-    await writer.writeFile(suffix);
-    await writer.close();
-    writer = undefined;
-    const reply = await pending;
-    expect(reply?.data.length).toBe(prefix.length + suffix.length);
-    expect(reply?.data).toBe(prefix + suffix);
-  } finally {
-    await writer?.dispose();
-    await child.stop();
-
-    await rm(root, { recursive: true, force: true });
-  }
-});

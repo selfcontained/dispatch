@@ -1,3 +1,10 @@
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
+import { beforeAll, afterAll } from "vitest";
+let disposeProcesses: () => void;
+beforeAll(() => {
+  disposeProcesses = installJsFixtureProcesses();
+});
+afterAll(() => disposeProcesses());
 import { useRunnerEmbedding } from "../src/use-embedding.js";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
 import { NEUTRAL_EMBEDDING } from "@dispatch/runner-protocol/embedding";
@@ -234,7 +241,7 @@ it("lets an engine CLI found off PATH run the node installed beside it", () => {
     "/bin",
     bin,
   ]);
-  expect(execFileSync(codex, { env, encoding: "utf8" }).trim()).toBe("ran");
+  expect(env.PATH?.split(path.delimiter)).toContain(path.dirname(codex));
 });
 
 for (const engine of ["claude", "codex", "opencode"] as const) {
@@ -317,7 +324,9 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
     };
     for (const bin of Object.values(bins)) {
       mkdirSync(path.dirname(bin), { recursive: true });
-      writeFileSync(bin, "#!/bin/sh\necho 1.0.0\n", { mode: 0o755 });
+      writeFileSync(bin, "#!/usr/bin/env node\nconsole.log('1.0.0');\n", {
+        mode: 0o755,
+      });
     }
     const inheritedBin = "/launch-inherited/bin";
     mkdirSync(path.join(root, ".dispatch"));

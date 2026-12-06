@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "../../runner/test/helpers/js-fixture-process.js";
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +19,7 @@ afterEach(() => {
 it.each(["local", "enrolled"] as const)(
   "a %s runner install under a Linux-style umask remains updatable",
   async (assembly) => {
+    const disposeProcesses = installJsFixtureProcesses();
     const home = await realpath(
       await mkdtemp(path.join(os.tmpdir(), "dispatch-agy-managed-"))
     );
@@ -27,7 +29,8 @@ it.each(["local", "enrolled"] as const)(
     const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
     // A fake of Google's cp + chmod +x installation with umask 0002: both
     // directories and executable can be group-writable. No download or auth.
-    const cli = `#!/bin/sh\ncase "$1" in\n--version) cat ${quote(version)};;\nupdate) printf '1.5.23' > ${quote(version)};;\n*) exit 1;;\nesac\n`;
+    const cli = `#!/usr/bin/env node\nconst fs=require('node:fs');if(process.argv[2] === '--version')console.log(fs.readFileSync(${JSON.stringify(version)},'utf8'));else if(process.argv[2] === 'update')fs.writeFileSync(${JSON.stringify(version)},'1.5.23');else process.exit(1);\n`;
+
     await writeFile(
       installer,
       `const fs = require('node:fs');\nconst path = require('node:path');\nconst home = ${JSON.stringify(home)};\nfs.mkdirSync(path.join(home, '.local/bin'), {recursive:true});\nfor (const dir of [home, path.join(home, '.local'), path.join(home, '.local/bin')]) fs.chmodSync(dir, 0o775);\nfs.writeFileSync(${JSON.stringify(bin)}, ${JSON.stringify(cli)});\nfs.chmodSync(${JSON.stringify(bin)}, 0o775);\nfs.writeFileSync(${JSON.stringify(version)}, '1.5.22');\n`
@@ -59,6 +62,15 @@ it.each(["local", "enrolled"] as const)(
           { bin, ...(id === "antigravity" ? { install } : {}) },
         ])
       ),
+      hostCall: async (op, request) => {
+        const calls = engineHandlers({ engines: local } as never);
+        return calls[op]!(request as never, {
+          emit() {},
+          receiveBlob: async () => {
+            throw new Error("No blobs expected");
+          },
+        }) as never;
+      },
       hostCommand: [
         "bun",
         "--no-env-file",
@@ -132,6 +144,7 @@ it.each(["local", "enrolled"] as const)(
       ).toBe(false);
     } finally {
       remote.close();
+      disposeProcesses();
       local.close();
       await rm(home, { recursive: true, force: true });
     }

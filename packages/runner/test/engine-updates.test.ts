@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import {
   mkdtemp,
   mkdir,
@@ -11,7 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   inspectInstallation,
   LatestVersions,
@@ -22,7 +23,12 @@ import {
   type EngineStatus,
 } from "../src/workload/agents/engine-availability.js";
 const dirs: string[] = [];
+let disposeProcesses: () => void;
+beforeEach(() => {
+  disposeProcesses = installJsFixtureProcesses();
+});
 afterEach(async () => {
+  disposeProcesses();
   await Promise.all(
     dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))
   );
@@ -47,7 +53,7 @@ async function fixture(extra = "prefix") {
   );
   const real = await file(
     "lib/node_modules/@openai/codex/bin/codex.js",
-    "#!/bin/sh\necho 'codex-cli 1.2.3'\n"
+    "#!/usr/bin/env node\nconsole.log('codex-cli 1.2.3');\n"
   );
   await file(
     "lib/node_modules/npm/package.json",
@@ -72,7 +78,7 @@ describe("selected installation", () => {
   it("runs agy update only for the official user-owned native location", async () => {
     const f = await fixture(".local");
     const versionScript = (version: string) =>
-      `#!/bin/sh\n[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 1\necho ${version}\n`;
+      `#!/usr/bin/env node\nif(process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true")process.exit(1);console.log("${version}");\n`;
     const bin = await f.file("bin/agy", versionScript("1.5.21"));
     const status = { ...f.status, id: "antigravity" as const, path: bin };
     // Mirror the native installer's umask 0002 before exercising the updater.
@@ -123,7 +129,10 @@ describe("selected installation", () => {
 
   it("accepts native Antigravity's primary-group umask but reports unsafe ownership precisely", async () => {
     const f = await fixture(".local");
-    const bin = await f.file("bin/agy", "#!/bin/sh\necho 1.5.22\n");
+    const bin = await f.file(
+      "bin/agy",
+      "#!/usr/bin/env node\nconsole.log('1.5.22');\n"
+    );
     const status = { ...f.status, id: "antigravity" as const, path: bin };
     for (const file of [f.home, f.prefix, path.dirname(bin), bin])
       await chmod(file, 0o775);
@@ -451,7 +460,7 @@ describe("selected installation", () => {
     await f.file("bin/brew", "brew");
     const binary = await f.file(
       "Cellar/codex/1.0.0/bin/codex",
-      "#!/bin/sh\necho 'codex-cli 1.0.0'\n"
+      "#!/usr/bin/env node\nconsole.log('codex-cli 1.0.0');\n"
     );
     await f.file(
       "Cellar/codex/1.0.0/INSTALL_RECEIPT.json",
@@ -483,7 +492,7 @@ describe("selected installation", () => {
         expect(refreshed).toBe(true);
         await f.file(
           "Cellar/codex/1.0.0/bin/codex",
-          "#!/bin/sh\necho 'codex-cli 2.0.0'\n"
+          "#!/usr/bin/env node\nconsole.log('codex-cli 2.0.0');\n"
         );
         return { exitCode: 0, stdout: "Upgraded Codex", stderr: "" };
       }
@@ -531,7 +540,7 @@ describe("selected installation", () => {
     const old = await stat(f.real);
     const replacement = await f.file(
       "lib/node_modules/@openai/codex/bin/replacement.js",
-      "#!/bin/sh\necho 'codex-cli 9.9.9'\n"
+      "#!/usr/bin/env node\nconsole.log('codex-cli 9.9.9');\n"
     );
     await utimes(replacement, old.atime, old.mtime);
     await rm(f.bin);
@@ -664,7 +673,7 @@ describe("selected installation", () => {
       await waiting;
       await f.file(
         "lib/node_modules/@openai/codex/bin/codex.js",
-        "#!/bin/sh\necho 'codex-cli 9.9.9'\n"
+        "#!/usr/bin/env node\nconsole.log('codex-cli 9.9.9');\n"
       );
       return { exitCode: 0, stdout: "Updated", stderr: "" };
     });

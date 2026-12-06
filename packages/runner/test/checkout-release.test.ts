@@ -83,6 +83,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(fixture, { recursive: true, force: true });
 });
@@ -196,7 +197,18 @@ describe("native runner checkout release", () => {
     [
       "more than 10,000 dirty files",
       () => {
-        for (let i = 0; i <= 10_000; i++) put(checkout, `many/${i}.txt`, "");
+        const uncommittedFiles = Array.from(
+          { length: 10_001 },
+          (_, i) => `?? many/${i}.txt`
+        );
+        vi.spyOn(workspaceWorkload, "observe").mockResolvedValue({
+          path: checkout,
+          branch: "feature",
+          stateId: "large-inventory",
+          unmerged: false,
+          changedFiles: [],
+          uncommittedFiles,
+        });
       },
     ],
   ])("observes and removes a worktree with %s", async (_name, dirty) => {
@@ -204,6 +216,8 @@ describe("native runner checkout release", () => {
     const runner = await adapter();
     const { checkout: observed } = await runner.observe();
     expect(observed?.uncommittedFiles.length).toBeGreaterThan(0);
+    if (_name === "more than 10,000 dirty files")
+      expect(observed?.uncommittedFiles).toHaveLength(10_001);
     expect(await runner.release(observed!.stateId)).toBe("released");
     expect(existsSync(checkout)).toBe(false);
     expect(git(repo, "branch", "--list", "feature")).toBe("");

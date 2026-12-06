@@ -41,7 +41,7 @@ import {
   applied,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
 const children: ReturnType<typeof startTestLocalRunner>[] = [];
 import { type DriverEvent } from "@dispatch/runner-protocol/host";
 
@@ -74,13 +74,22 @@ function expectGolden(name: string, actual: unknown) {
   expect(JSON.parse(text)).toEqual(JSON.parse(readFileSync(file, "utf8")));
 }
 
-const until = async (check: () => boolean, ms = 15_000) => {
-  const deadline = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+const listeners = new Set<() => void>();
+const changed = () => {
+  for (const listener of listeners) listener();
 };
+const until = (check: () => boolean) =>
+  check()
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        const listener = () => {
+          if (check()) {
+            listeners.delete(listener);
+            resolve();
+          }
+        };
+        listeners.add(listener);
+      });
 
 /**
  * Environment the host and its launch set or remove for the engine, by
@@ -249,7 +258,10 @@ describe("agent host goldens", () => {
         logger,
         fromSeq: () => 0,
         journalId: () => null,
-        onEvent: ({ event }) => events.push(event),
+        onEvent: ({ event }) => {
+          events.push(event);
+          changed();
+        },
         onWelcome() {},
         onGone() {},
       });
