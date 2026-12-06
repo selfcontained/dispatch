@@ -11,11 +11,12 @@ import { launchPersonaScope } from "../src/personas/persona-scope.js";
 import { parseDefaultBranchPersonas } from "../src/personas/catalog.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { runnerDirectory } from "./helpers/runner-host-public.js";
-import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
+  vi.unstubAllEnvs();
 });
 
 it("lists a folderless project's branches through Local and enrolled workload paths", async () => {
@@ -64,16 +65,10 @@ it("lists a folderless project's branches through Local and enrolled workload pa
     `url.file://${remote}.insteadOf`,
     repository,
   ]);
-  const env = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: config,
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  const child = startPublicSessionRunner(hosts, {
-    env: { HOME: root, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
-  });
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  const child = await startInProcessCheckoutRunner({ stateRoot: hosts });
   cleanups.push(() => child.stop());
-  await child.ready();
   const runners = runnerDirectory({
     child: () => child.session,
     remote: {

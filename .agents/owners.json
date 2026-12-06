@@ -454,6 +454,7 @@
         "apps/server/test/owner-presence-route-pin.test.ts",
         "apps/server/test/backfill-owner-reader-pin.test.ts",
         "apps/server/test/assessor-owner-read-parity.test.ts",
+        "apps/server/test/assessor-owner-read-fifo.native.test.ts",
         "apps/server/test/assessor-owned-file-semantics.test.ts",
         "apps/server/test/codeowners-native-selection-pin.test.ts",
         "packages/runner-conformance/test/owned-checkout-binding-parity.test.ts",
@@ -977,6 +978,7 @@
         "packages/runner/src/testing.ts",
         "packages/runner-host/src/testing.test.ts",
         "apps/server/test/pack-release.native.test.ts",
+        "apps/server/test/assessor-owner-read-fifo.native.test.ts",
         "apps/server/test/helpers/manager-memory-runner.ts"
       ],
       "personas": ["code-review"]

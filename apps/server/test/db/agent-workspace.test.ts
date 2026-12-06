@@ -24,21 +24,24 @@ import type { Pool } from "pg";
 
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 
-import { startPublicRunner } from "../helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "../helpers/inprocess-checkout-runner.js";
 import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import type { CheckoutSession } from "@dispatch/runner-host";
 import type { EnrolledFixture } from "../helpers/runner-host-public.js";
-const probeGates = new Map<string, Promise<void>>();
+const probeGates = new Map<
+  string,
+  { promise: Promise<void>; entered(): void }
+>();
 const releaseOwnedCheckout = vi.fn(
   async (_input: { cwd: string; deleteBranch: boolean }) => ({ removed: true })
 );
 const { AgentManager } = await import("../helpers/agent-manager.js");
 const BaseManager = AgentManager;
 const { createMcpHandlers } = await import("../../src/server/mcp-handlers.js");
-let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
+let publicRunner: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 let rows: Partial<CheckoutSession>[];
 const noopLogger = {
   info: () => {},
@@ -115,11 +118,13 @@ beforeEach(async () => {
   git(otherRepo, "init", "-q", "-b", "main");
   git(otherRepo, "commit", "-q", "--allow-empty", "-m", "init");
   git(otherRepo, "checkout", "-q", "-b", "fix/wrong-repo");
-  publicRunner = await startPublicRunner({
-    env: { HOME: root, PATH: process.env.PATH! },
+  publicRunner = await startInProcessCheckoutRunner({
     agents: rows,
   });
-  const peer = publicRunner.lifecycle.connection()!;
+  publicRunner.fixture.on("session.stop", async () => ({}));
+  publicRunner.fixture.on("session.discard", async () => ({}));
+  publicRunner.fixture.on("session.alive", async () => ({ state: "gone" }));
+  const peer = publicRunner.session;
   const child = {
     ...peer,
     call: async (op, input, opts) => {
@@ -138,7 +143,8 @@ beforeEach(async () => {
         const gate = probeGates.get(cwd);
         if (gate) {
           probeGates.delete(cwd);
-          await gate;
+          gate.entered();
+          await gate.promise;
         }
       }
       return answer;
@@ -173,10 +179,10 @@ async function insertWorktreeAgent(
     baseBranch: "main",
     workspacePath: null,
   });
-  await publicRunner.lifecycle.writers.thaw();
-  await publicRunner.lifecycle
-    .connection()!
-    .call("workspace.describe", { session: sessionFromWire(id) });
+  await publicRunner.importAgents(rows);
+  await publicRunner.session.call("workspace.describe", {
+    session: sessionFromWire(id),
+  });
   await manager.populateGitContext(id);
 }
 
@@ -405,12 +411,24 @@ describe("git context refresh", () => {
     // The old repo changes, so its late probe would be a real write.
     git(otherRepo, "checkout", "-q", "-b", "fix/moved-on");
     let release!: () => void;
-    probeGates.set(otherRepo, new Promise<void>((r) => (release = r)));
+    let entered!: () => void;
+    const probing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    probeGates.set(otherRepo, {
+      promise: new Promise<void>((r) => (release = r)),
+      entered,
+    });
     // A settled turn starts probing the old workspace...
     const stale = manager.populateGitContext("agt_r", {
       publishIfChanged: true,
     });
-    await vi.waitFor(() => expect(probeGates.has(otherRepo)).toBe(false));
+    await Promise.race([
+      probing,
+      stale.then(() => {
+        throw new Error("Expected the old workspace probe to enter its gate");
+      }),
+    ]);
     // ...the agent moves before it finishes...
     await manager.setWorkspace("agt_r", { path: ownWorktree });
     // ...and the old probe lands last.

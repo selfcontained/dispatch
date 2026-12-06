@@ -11,7 +11,15 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   pathFromWire,
   applied,
@@ -38,7 +46,8 @@ vi.mock("../src/agents/acp/runtime.js", async (original) => ({
 const root = await realpath(
   await mkdtemp(path.join(os.tmpdir(), "mcp-parity-"))
 );
-const callers = ["agt_parity_local", "agt_parity_runner"] as const;
+let callers: [string, string] = ["agt_parity_local", "agt_parity_runner"];
+let callerCase = 0;
 const runnerState = path.join(root, "runner");
 const checkout = path.join(runnerState, "checkout");
 const outside = path.join(runnerState, "outside");
@@ -49,9 +58,7 @@ let reader:
   | Promise<Awaited<ReturnType<typeof startInProcessCheckoutRunner>>>
   | undefined;
 const readCheckout = async <K extends CallName>(op: K, input: Req<K>) => {
-  reader ??= startInProcessCheckoutRunner({
-    agents: [{ id: callers[1], cwd: checkout }],
-  });
+  reader ??= startInProcessCheckoutRunner();
   return (await reader).session.call(op, input);
 };
 const currentFolders = new Map<string, string>();
@@ -193,15 +200,22 @@ function git(...args: string[]) {
   }).trim();
 }
 
-it("keeps the MCP caller surface and call outcomes at the recorded parity boundary", async () => {
-  const runnerId = ctx.runner!.id;
-  const runnerCwd = checkout;
-  const token = await ctx.auth.getOrCreateAuthToken(ctx.pool);
-  const cookie = await ctx.sessionCookie();
-  const differences: Record<string, Difference> = {};
-  const launched = new Set<string>();
-  let callCount = 0;
+let runnerId: string, token: string, cookie: string, projectId: string;
+const runnerCwd = checkout;
+let differences: Record<string, Difference> = {};
+const launched = new Set<string>();
+let callCount = 0;
+const toolNames = new Set<string>();
+const launch = {
+  name: "Parity launch",
+  prompt: "Inspect the fixture.",
+  type: "codex",
+};
 
+beforeAll(async () => {
+  runnerId = ctx.runner!.id;
+  token = await ctx.auth.getOrCreateAuthToken(ctx.pool);
+  cookie = await ctx.sessionCookie();
   await mkdir(path.join(checkout, ".agents/personas"), { recursive: true });
   await mkdir(path.join(checkout, ".dispatch"));
   await mkdir(outside);
@@ -246,12 +260,22 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   await writeFile(path.join(checkout, "inside.txt"), "modified fixture\n");
 
-  const {
-    rows: [{ id: projectId }],
-  } = await ctx.pool.query<{ id: string }>(
+  const project = await ctx.pool.query<{ id: string }>(
     "INSERT INTO projects (id, name, repo_root, color, repository) VALUES (gen_random_uuid(), 'Parity', $1, '#336699', 'https://github.com/fixture/example.git') RETURNING id",
     [checkout]
   );
+  projectId = project.rows[0]!.id;
+});
+beforeEach(async () => {
+  differences = {};
+  launched.clear();
+  callCount = 0;
+  toolNames.clear();
+  callerCase++;
+  callers = [
+    `agt_parity_local_${callerCase}`,
+    `agt_parity_runner_${callerCase}`,
+  ];
   for (const [index, id] of callers.entries()) {
     await ctx.pool.query(
       `INSERT INTO agents (id, name, type, status, cwd, files_dir, runner_id, project_id, base_branch)
@@ -279,39 +303,96 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
 
   await ctx.prepareWorkspace(callers[0], checkout);
   currentFolders.set(callers[1], checkout);
+  reader ??= startInProcessCheckoutRunner();
+  await (await reader).importAgents([{ id: callers[1], cwd: checkout }]);
+});
+afterEach(async () => {
+  await Promise.all([...launched].map((id) => ctx.awaitLaunched(id)));
+  const { rows } = await ctx.pool.query(
+    "SELECT id FROM agents WHERE id=ANY($1) AND status='creating'",
+    [[...launched]]
+  );
+  expect(rows).toEqual([]);
+});
 
-  async function request(
-    id: string,
-    method: string,
-    params: Args,
-    auth: "agent" | "session" = "agent"
-  ): Promise<Reply> {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: `/api/mcp/${id}`,
-      headers: {
-        ...(auth === "session"
-          ? { cookie }
-          : {
-              authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
-            }),
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-      },
-      payload: { jsonrpc: "2.0", id: 1, method, params },
-    });
-    expect(response.statusCode, `${id} ${method} ${params.name ?? ""}`).toBe(
-      200
-    );
-    return JSON.parse(
-      response.body.match(/^data: (.*)$/m)?.[1] ?? response.body
-    );
+async function request(
+  id: string,
+  method: string,
+  params: Args,
+  auth: "agent" | "session" = "agent"
+): Promise<Reply> {
+  const response = await ctx.app.inject({
+    method: "POST",
+    url: `/api/mcp/${id}`,
+    headers: {
+      ...(auth === "session"
+        ? { cookie }
+        : {
+            authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
+          }),
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    payload: { jsonrpc: "2.0", id: 1, method, params },
+  });
+  expect(response.statusCode, `${id} ${method} ${params.name ?? ""}`).toBe(200);
+  return JSON.parse(response.body.match(/^data: (.*)$/m)?.[1] ?? response.body);
+}
+
+function compare(key: string, local: unknown, runner: unknown) {
+  if (!isDeepStrictEqual(local, runner)) differences[key] = { local, runner };
+}
+function outcome(reply: Reply): Outcome {
+  // MCP erases the thrown exception class. Use the protocol code where present
+  // and the refusal text (minus fixture paths and registration ID) otherwise.
+  if (reply.error) return `rpc:${reply.error.code}`;
+  expect(reply.result).toBeDefined();
+  // Owner review dispatch returns failed launches inside a successful RPC.
+  const failures = reply.result!.structuredContent?.failures;
+  if (!reply.result!.isError && !failures?.length) return "accepted";
+  const message =
+    failures?.map(({ error }) => error).join("\n") ??
+    reply.result!.content?.[0]?.text;
+  expect(message).toBeTruthy();
+  return `tool:${message!.replaceAll(root, "<fixture>").replaceAll(runnerId, "<runner>")}`;
+}
+
+async function call(
+  label: string,
+  name: string,
+  args: Args | [Args, Args],
+  positive = false,
+  auth: "agent" | "session" = "agent"
+) {
+  const replies = await Promise.all(
+    callers.map((id, index) =>
+      request(
+        id,
+        "tools/call",
+        { name, arguments: Array.isArray(args) ? args[index] : args },
+        auth
+      )
+    )
+  );
+  const [a, b] = replies.map(outcome);
+  compare(`call/${label}`, a, b);
+  if (positive) expect(a, label).toBe("accepted");
+  for (const { result } of replies) {
+    const payload = result?.structuredContent;
+    if (payload?.agentId) launched.add(payload.agentId);
+    for (const agent of payload?.launched ?? []) launched.add(agent.agentId);
   }
+  callCount++;
+  return replies;
+}
 
-  function compare(key: string, local: unknown, runner: unknown) {
-    if (!isDeepStrictEqual(local, runner)) differences[key] = { local, runner };
-  }
-
+function equalParity() {
+  expect(
+    differences,
+    `${toolNames.size} tools and ${callCount} call pairs`
+  ).toEqual({});
+}
+it("keeps the full MCP caller surface at the recorded parity boundary", async () => {
   const surfaces = await Promise.all(
     callers.map(async (id, index) => {
       const reply = await request(id, "tools/list", {});
@@ -340,7 +421,7 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     Map<string, unknown>,
     Map<string, unknown>,
   ];
-  const toolNames = new Set([...local.keys(), ...runner.keys()]);
+  for (const name of [...local.keys(), ...runner.keys()]) toolNames.add(name);
   for (const name of toolNames) {
     compare(
       `surface/${name}`,
@@ -349,50 +430,9 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     );
   }
 
-  function outcome(reply: Reply): Outcome {
-    // MCP erases the thrown exception class. Use the protocol code where present
-    // and the refusal text (minus fixture paths and registration ID) otherwise.
-    if (reply.error) return `rpc:${reply.error.code}`;
-    expect(reply.result).toBeDefined();
-    // Owner review dispatch returns failed launches inside a successful RPC.
-    const failures = reply.result!.structuredContent?.failures;
-    if (!reply.result!.isError && !failures?.length) return "accepted";
-    const message =
-      failures?.map(({ error }) => error).join("\n") ??
-      reply.result!.content?.[0]?.text;
-    expect(message).toBeTruthy();
-    return `tool:${message!.replaceAll(root, "<fixture>").replaceAll(runnerId, "<runner>")}`;
-  }
-
-  async function call(
-    label: string,
-    name: string,
-    args: Args | [Args, Args],
-    positive = false,
-    auth: "agent" | "session" = "agent"
-  ) {
-    const replies = await Promise.all(
-      callers.map((id, index) =>
-        request(
-          id,
-          "tools/call",
-          { name, arguments: Array.isArray(args) ? args[index] : args },
-          auth
-        )
-      )
-    );
-    const [a, b] = replies.map(outcome);
-    compare(`call/${label}`, a, b);
-    if (positive) expect(a, label).toBe("accepted");
-    for (const { result } of replies) {
-      const payload = result?.structuredContent;
-      if (payload?.agentId) launched.add(payload.agentId);
-      for (const agent of payload?.launched ?? []) launched.add(agent.agentId);
-    }
-    callCount++;
-    return replies;
-  }
-
+  equalParity();
+});
+it("keeps persona, owner review and repo-tool call outcomes equal", async () => {
   await call("list_personas", "list_personas", { type: "review" }, true);
   await call("persona_templates", "persona_templates", {}, true);
   await call("persona_validate", "persona_validate", {}, true);
@@ -431,6 +471,9 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     true,
     "session"
   );
+  equalParity();
+});
+it("shares agent inventory, project Brain and task/usage call outcomes", async () => {
   const lists = await call("list_agents", "list_agents", {}, true);
   // One repository identity (D5, D8): the local caller keys by its root, the
   // runner caller by its project's primary root, and each lists the other.
@@ -469,11 +512,9 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     true
   );
 
-  const launch = {
-    name: "Parity launch",
-    prompt: "Inspect the fixture.",
-    type: "codex",
-  };
+  equalParity();
+});
+it("keeps child, independent, worktree, folder and persona launches equal", async () => {
   await call("launch_agent/child", "launch_agent", launch, true);
   await call(
     "launch_agent/independent",
@@ -524,11 +565,16 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     true
   );
 
-  for (const [target, location] of [
-    ["path", { directory: checkout }],
-    ["project", { projectId }],
-    ["default", {}],
-  ] as const) {
+  equalParity();
+});
+it.each([
+  ["path", { directory: checkout }],
+  ["project", { projectId: "fixture" }],
+  ["default", {}],
+] as const)(
+  "keeps template/job create, update and run outcomes equal for %s",
+  async (target, selected) => {
+    const location = target === "project" ? { projectId } : selected;
     for (const kind of ["template", "job"] as const) {
       const names = [`${kind}-${target}-local`, `${kind}-${target}-runner`];
       const createArgs = (name: string) => ({
@@ -591,8 +637,11 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
         );
       }
     }
-  }
 
+    equalParity();
+  }
+);
+it("keeps pull request and task trigger location outcomes equal", async () => {
   await call(
     "pr_risk",
     "get_pull_request_risk",
@@ -602,11 +651,11 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     })) as [Args, Args]
   );
   // Both callers get the same trigger location schema and accepted inputs.
-  const triggerTemplates = await ctx.pool.query<{ id: string }>(
-    "SELECT id FROM templates WHERE project_id = $1 LIMIT 1",
-    [projectId]
+  const triggerTemplate = await ctx.pool.query<{ id: string }>(
+    "INSERT INTO templates(id,name,directory,project_id) VALUES(gen_random_uuid(),'Trigger fixture',$1,$2) RETURNING id",
+    [checkout, projectId]
   );
-  const triggerTemplateId = triggerTemplates.rows[0]!.id;
+  const triggerTemplateId = triggerTemplate.rows[0]!.id;
   for (const [label, location] of [
     ["offline", { runner: "offline-trigger-fixture" }],
     ["controller", { runner: defaultRunnerId() }],
@@ -624,6 +673,9 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     );
   }
 
+  equalParity();
+});
+it("keeps the recorded projectless caller difference and shared Brain", async () => {
   await ctx.pool.query(
     "UPDATE agents SET project_id = NULL WHERE id = ANY($1)",
     [callers]
@@ -660,6 +712,19 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     ],
     true
   );
+  const expected = Object.fromEntries(
+    Object.entries(baseline).map(([key, entry]) => [
+      key,
+      { local: entry.local, runner: entry.runner },
+    ])
+  );
+  // Exact equality rejects new or changed differences and stale baseline entries.
+  expect(
+    differences,
+    `${toolNames.size} tools and ${callCount} call pairs`
+  ).toEqual(expected);
+});
+it("keeps workspace and attachment call outcomes equal", async () => {
   await call("set_workspace/reset", "set_workspace", {}, true);
   await call("set_workspace/inside", "set_workspace", { path: checkout }, true);
   function attachment(dir: string, file: string) {
@@ -705,24 +770,7 @@ it("keeps the MCP caller surface and call outcomes at the recorded parity bounda
     true
   );
   await call("set_workspace/outside", "set_workspace", { path: outside }, true);
-  // MCP launch calls await createAgent's launch promise before returning.
-  const { rows: creating } = await ctx.pool.query(
-    "SELECT id FROM agents WHERE id = ANY($1) AND status = 'creating'",
-    [[...launched]]
-  );
-  expect(creating).toEqual([]);
-
-  const expected = Object.fromEntries(
-    Object.entries(baseline).map(([key, entry]) => [
-      key,
-      { local: entry.local, runner: entry.runner },
-    ])
-  );
-  // Exact equality rejects new or changed differences and stale baseline entries.
-  expect(
-    differences,
-    `${toolNames.size} tools and ${callCount} call pairs`
-  ).toEqual(expected);
+  equalParity();
 });
 
 it("reads the controller launch target through the existing session authentication", async () => {

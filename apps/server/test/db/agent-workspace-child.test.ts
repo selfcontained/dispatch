@@ -1,8 +1,7 @@
 /**
  * T16: `set_workspace` for a local agent goes through `workspace.select` on
- * the local runner child. The child is supervised through the public host
- * lifecycle and attached to a real
- * manager over a real database. Every move must land on the row exactly as
+ * the typed in-process runner, attached to the real manager and database.
+ * Actual checkout/workspace handlers preserve the binding and Git contracts. Every move must land on the row exactly as
  * main's in-process resolution does, be recorded in the child's binding
  * (never as a checkout it owns), and leave archive deciding by the launch
  * worktree alone.
@@ -28,7 +27,7 @@ import {
   sessionFromWire,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { startPublicRunner } from "../helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "../helpers/inprocess-checkout-runner.js";
 import type { CheckoutSession } from "@dispatch/runner-host";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 const { AgentManager } = await import("../helpers/agent-manager.js");
@@ -74,7 +73,7 @@ function git(cwd: string, ...args: string[]): void {
 
 let pool: Pool;
 let manager: InstanceType<typeof AgentManager>;
-let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
+let publicRunner: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 let rows: Partial<CheckoutSession>[];
 let session: Runner;
 const released: string[] = [];
@@ -118,11 +117,13 @@ beforeEach(async () => {
   await mkdir(plainDir);
   await writeFile(path.join(root, "file.txt"), "x\n");
 
-  publicRunner = await startPublicRunner({
-    env: { HOME: root, PATH: process.env.PATH! },
+  publicRunner = await startInProcessCheckoutRunner({
     agents: rows,
   });
-  const peer = publicRunner.lifecycle.connection()!;
+  publicRunner.fixture.on("session.stop", async () => ({}));
+  publicRunner.fixture.on("session.discard", async () => ({}));
+  publicRunner.fixture.on("session.alive", async () => ({ state: "gone" }));
+  const peer = publicRunner.session;
   session = {
     ...peer,
     call: async (op, input, opts) => {
@@ -159,7 +160,7 @@ async function launch(id: string, worktreePath = launchWorktree) {
     baseBranch: "main",
     workspacePath: null,
   });
-  await publicRunner.lifecycle.writers.thaw();
+  await publicRunner.importAgents(rows);
   await session.call("workspace.describe", { session: sessionFromWire(id) });
   await manager.populateGitContext(id);
 }
@@ -290,13 +291,13 @@ describe("set_workspace through the local runner child", () => {
 
   it("is refused by a frozen child and leaves the row and binding as they were", async () => {
     await launch("agt_f");
-    await publicRunner.lifecycle.writers.freeze();
+    await publicRunner.freeze();
     try {
       await expect(
         manager.setWorkspace("agt_f", { path: otherRepo })
       ).rejects.toMatchObject({ statusCode: 409 });
     } finally {
-      await publicRunner.lifecycle.writers.thaw();
+      await publicRunner.thaw();
     }
     expect((await manager.getAgent("agt_f"))?.workspacePath).toBeNull();
     expect(

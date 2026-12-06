@@ -106,33 +106,37 @@ export async function startInProcessCheckoutRunner(
     },
   };
   try {
-    await fixture.importBindings(
-      (options.agents ?? []).flatMap((row) =>
-        !row.id || !row.cwd
-          ? []
-          : [
-              {
-                session: row.id,
-                path: row.cwd,
-                iconRoot: row.launchCwd ?? row.gitContext?.repoRoot ?? row.cwd,
-                currentPath:
-                  row.workspacePath && row.workspacePath !== row.cwd
-                    ? row.workspacePath
+    const importAgents = (agents: NonNullable<typeof options.agents>) =>
+      fixture.importBindings(
+        agents.flatMap((row) =>
+          !row.id || !row.cwd
+            ? []
+            : [
+                {
+                  session: row.id,
+                  path: row.cwd,
+                  iconRoot:
+                    row.launchCwd ?? row.gitContext?.repoRoot ?? row.cwd,
+                  currentPath:
+                    row.workspacePath && row.workspacePath !== row.cwd
+                      ? row.workspacePath
+                      : null,
+                  worktree: row.worktreePath
+                    ? {
+                        path: row.worktreePath,
+                        branch: row.worktreeBranch ?? null,
+                        base: row.baseBranch ?? null,
+                      }
                     : null,
-                worktree: row.worktreePath
-                  ? {
-                      path: row.worktreePath,
-                      branch: row.worktreeBranch ?? null,
-                      base: row.baseBranch ?? null,
-                    }
-                  : null,
-              },
-            ]
-      )
-    );
+                },
+              ]
+        )
+      );
+    await importAgents(options.agents ?? []);
     return {
       session,
       fixture: fake,
+      importAgents,
       freeze: () => fixture.freeze(),
       thaw: async () => fixture.thaw(),
       stop: async () => {

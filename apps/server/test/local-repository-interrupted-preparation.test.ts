@@ -7,16 +7,8 @@ import {
   createRepositorySource,
   publishRepository,
 } from "./helpers/real-repository.js";
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Pool } from "pg";
@@ -32,12 +24,13 @@ import { createInertRuntime } from "../src/agents/runtime.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 import { defaultRunnerPlacement } from "./helpers/runner-host-public.js";
 import { runCommand } from "../src/shared/lib/run-command.js";
-import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 const git = async (cwd: string, ...args: string[]) =>
   (await runCommand("git", ["-C", cwd, ...args])).stdout;
@@ -50,21 +43,14 @@ async function fixture(
   );
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const { source, remote, hosts, hookLog } = await createRepositorySource(root);
-  const installStarted = path.join(root, "install-started");
-  const allowInstall = path.join(root, "allow-install");
-  const installLog = path.join(root, "install-log");
-  const bin = path.join(root, "bin");
   const { repository, config } = await publishRepository(root, source, remote);
-  const publicChild = startPublicSessionRunner(hosts, {
-    env: {
-      HOME: root,
-      GIT_CONFIG_GLOBAL: config,
-      GIT_CONFIG_NOSYSTEM: "1",
-      PATH: process.env.PATH!,
-    },
-  });
+  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  const publicChild = await startInProcessCheckoutRunner({ stateRoot: hosts });
+  publicChild.fixture.on("session.stop", async () => ({}));
+  publicChild.fixture.on("session.discard", async () => ({}));
+  publicChild.fixture.on("session.alive", async () => ({ state: "gone" }));
   cleanups.push(() => publicChild.stop());
-  await publicChild.ready();
   const child = {
     ...publicChild,
     session: {
@@ -221,8 +207,6 @@ async function fixture(
     agent,
     checkout,
     clone: displayPath(roots.repositoryRoot!),
-    allowInstall,
-    installLog,
     branch,
     hookLog,
     deps,
@@ -246,6 +230,9 @@ it.each([false, true])(
     await beginArchive(f.deps, f.agent.id, "force");
     await executeArchive(f.deps, f.agent.id, f.callbacks);
     expect(f.callbacks.onError).not.toHaveBeenCalled();
+    expect(
+      f.child.fixture.calls.filter(({ op }) => op === "checkout.exec")
+    ).toEqual([]);
     expect(f.deleted()).toBe(true);
     expect(existsSync(f.checkout)).toBe(false);
     expect(existsSync(f.hookLog)).toBe(false);
@@ -286,6 +273,9 @@ it.each(["archive", "cascade", "keep", "pending"])(
        FROM agents WHERE id = $1`,
         [f.agent.id]
       );
+      expect(
+        f.child.fixture.calls.filter(({ op }) => op === "checkout.exec")
+      ).toEqual([]);
       expect(row).toEqual({
         deleted: true,
         cleanup: mode === "pending",

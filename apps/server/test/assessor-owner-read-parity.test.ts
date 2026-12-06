@@ -1,7 +1,5 @@
 import { checkoutOperations } from "./helpers/public-checkout-operations.js";
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
-import { writeFifo } from "./helpers/fifo.js";
-import { execFileSync } from "node:child_process";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
@@ -23,22 +21,21 @@ import {
   ownerEvidence,
   ownerReply,
 } from "./helpers/owned-checkout-fixture.js";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import path from "node:path";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
-let child: Awaited<ReturnType<typeof startPublicRunner>>;
+let child: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 beforeAll(async () => {
   fixture = await ownedCheckoutFixture();
   const home = path.join(fixture.root, "assessor-home");
   await mkdir(home);
-  child = await startPublicRunner({
-    env: { HOME: home, PATH: process.env.PATH! },
+  child = await startInProcessCheckoutRunner({
     agents: fixture.rows,
   });
   for (const row of fixture.rows)
-    await child.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: sessionFromWire(row.id) });
+    await child.session.call("workspace.describe", {
+      session: sessionFromWire(row.id),
+    });
   await fixture.finalizeGone();
 });
 afterAll(async () => {
@@ -103,7 +100,7 @@ it.each(
       mode === "enrolled"
         ? { remote }
         : mode === "child"
-          ? { child: () => child.lifecycle.connection()! }
+          ? { child: () => child.session }
           : testCheckoutRunners(row),
       agent
     ).for(placement);
@@ -181,63 +178,6 @@ it("preserves access-only primary/legacy selection and never reads an unselected
     "access:" + LEGACY_OWNERS_PATH,
     "read:" + LEGACY_OWNERS_PATH,
   ]);
-});
-
-it("keeps main's consuming FIFO map instead of the old enrolled empty assessment", async () => {
-  const home = path.join(fixture.root, "fifo-grade");
-  await mkdir(path.join(home, ".agents"), { recursive: true });
-  const fifo = path.join(home, OWNERS_PATH);
-  execFileSync("mkfifo", [fifo]);
-  const old = assessor(async () => {
-    const reply = await checkoutOperations.run(
-      "checkout.read",
-      {
-        directory: home,
-        request: { path: OWNERS_PATH, encoding: "utf8", maxBytes: null },
-      },
-      {}
-    );
-    return reply ? parseCodeowners(reply.data) : null;
-  });
-  expect(ownerEvidence(await old.owners(["fifo"], "rnr_assessor"))).toEqual({});
-  const runner = runnerDirectory(
-    testCheckoutRunners({ id: "fifo", cwd: home }),
-    {
-      id: "fifo",
-      cwd: home,
-      worktreePath: null,
-      workspacePath: null,
-      placement: controllerPlacement(),
-    }
-  ).for(controllerPlacement());
-  const target = {
-    session: sessionFromWire("fifo"),
-    checkout: "owned" as const,
-  };
-  const grading = assessor(async () =>
-    loadCodeownersFromFiles({
-      access: (file) => runner.call("checkout.access", { target, path: file }),
-      read: async (file) =>
-        (
-          await runner.call("checkout.read", {
-            target,
-            path: file,
-            mode: "native",
-            encoding: "utf8",
-            maxBytes: null,
-          })
-        )?.data ?? "",
-    })
-  );
-  const pending = grading.owners(["fifo"], null);
-  await writeFifo(
-    fifo,
-    JSON.stringify({
-      version: 1,
-      rules: [{ paths: ["src/**"], personas: ["fifo-owner"] }],
-    })
-  );
-  expect(ownerEvidence(await pending)).toEqual({ "fifo-owner": 1 });
 });
 
 it("pins old/new enrolled output for deletion between successful access and read", async () => {
