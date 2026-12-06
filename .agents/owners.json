@@ -968,7 +968,10 @@
       "personas": ["agent-runtime-owner"]
     },
     {
-      "paths": ["apps/server/test/helpers/file-checkout-runner.ts"],
+      "paths": [
+        "apps/server/test/helpers/file-checkout-runner.ts",
+        "apps/server/test/helpers/manager-memory-runner.ts"
+      ],
       "personas": ["code-review"]
     }
   ],

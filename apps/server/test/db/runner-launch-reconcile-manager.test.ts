@@ -1,6 +1,5 @@
 import { hostPrivateState } from "../helpers/runner-host-ports.js";
 import { defaultRunnerId } from "../helpers/runner-host-public.js";
-import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
 import {
   enrolledTarget,
   seedEnrolledProject,
@@ -456,14 +455,20 @@ describe("durable agent stop", () => {
       });
       if (superseded) restarted.attach.mockResolvedValue(true);
       const manager = managerOn(holds, restarted);
+      const retries = vi.spyOn(
+        manager as unknown as { retryPendingStops(): Promise<void> },
+        "retryPendingStops"
+      );
       await manager.reconcileAgentStatuses();
-      await vi.waitFor(async () => {
+      await Promise.all(retries.mock.results.map((result) => result.value));
+      retries.mockRestore();
+      {
         const { rowCount } = await pool.query(
           "SELECT 1 FROM pending_agent_stops WHERE agent_id = $1",
           [agent.id]
         );
         expect(rowCount).toBe(0);
-      });
+      }
       expect(restarted.retryStop).toHaveBeenCalledExactlyOnceWith(
         agent.id,
         true,
@@ -493,9 +498,7 @@ describe("the create-time icon warm-up on a runner (T15c)", () => {
     ).rows[0]!.id;
     servedCheckout = checkout;
     const agent = await manager.createAgent({ ...OTHER, projectId });
-    await vi.waitFor(async () =>
-      expect(await statusOf(agent.id)).toBe("running")
-    );
+    expect(await statusOf(agent.id)).toBe("running");
     const rows = async () =>
       (
         await pool.query<{ cwd: string; icon_path: string | null }>(
@@ -503,11 +506,9 @@ describe("the create-time icon warm-up on a runner (T15c)", () => {
           [repository, agent.cwd]
         )
       ).rows;
-    await vi.waitFor(async () =>
-      expect(await rows()).toEqual([
-        { cwd: repository, icon_path: "favicon.svg" },
-      ])
-    );
+    expect(await rows()).toEqual([
+      { cwd: repository, icon_path: "favicon.svg" },
+    ]);
     servedCheckout = undefined;
   });
 
@@ -516,22 +517,6 @@ describe("the create-time icon warm-up on a runner (T15c)", () => {
     const runtime = spyRuntime();
     runtime.launch.mockRejectedValueOnce(new Error("host failed to start"));
     const manager = managerOn(holds, runtime);
-    const fixture = (
-      manager as unknown as { localRunnerChild: () => Runner }
-    ).localRunnerChild();
-    const reader = testCheckoutRunners().child!()!;
-    manager.attachLocalRunner(
-      () =>
-        ({
-          ...fixture,
-          connection: fixture.connection,
-          call: (op: string, request: unknown, options: unknown) =>
-            op.startsWith("checkout.")
-              ? reader.call(op as never, request as never, options as never)
-              : fixture.call(op as never, request as never, options as never),
-        }) as unknown as Runner
-    );
-    holds.start();
     const folder = await mkdtemp(path.join(dir, "failing-"));
     await writeFile(path.join(folder, "favicon.svg"), "<svg/>");
     await expect(

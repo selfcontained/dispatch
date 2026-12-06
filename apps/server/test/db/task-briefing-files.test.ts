@@ -66,6 +66,7 @@ let prompt: ReturnType<typeof vi.fn<AgentRuntime["prompt"]>>;
 let manager: InstanceType<typeof AgentManager>;
 let tasks: InstanceType<typeof TaskService>;
 let templateId: string;
+let launchWork: (id: string) => Promise<unknown>;
 
 function runtime(): AgentRuntime {
   let sessions = 0;
@@ -130,6 +131,15 @@ beforeEach(async () => {
     )
   ).rows[0]!.id;
   manager = new AgentManager(pool, logger, config, { runtime: runtime() });
+  const launches = vi.spyOn(
+    manager as unknown as { launchAgent(input: { id: string }): Promise<void> },
+    "launchAgent"
+  );
+  launchWork = async (id) => {
+    const index = launches.mock.calls.findIndex(([input]) => input.id === id);
+    expect(index).toBeGreaterThanOrEqual(0);
+    await launches.mock.results[index]!.value;
+  };
   const templates = new TemplateService(pool, manager, logger);
   const template: TemplateRecord = await new TemplateStore(pool).createTemplate(
     {
@@ -206,9 +216,8 @@ async function taskWithAttachments() {
 }
 
 async function firstTurn(agentId: string) {
-  await vi.waitFor(() =>
-    expect(prompt.mock.calls.some(([id]) => id === agentId)).toBe(true)
-  );
+  await launchWork(agentId);
+  expect(prompt.mock.calls.some(([id]) => id === agentId)).toBe(true);
   const [, text, , opts] = prompt.mock.calls.find(([id]) => id === agentId)!;
   return { text, opts };
 }

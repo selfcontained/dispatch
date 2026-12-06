@@ -549,9 +549,7 @@ describe("launches on a runner held for an update", () => {
         { source: notes, name: "notes.md" },
       ],
     });
-    await vi.waitFor(() =>
-      expect(promptsFor(runtime, agent.id)).toHaveLength(1)
-    );
+    expect(promptsFor(runtime, agent.id)).toHaveLength(1);
     const digest = createHash("sha256").update(image).digest("hex");
     const opened = path.join(
       runnerFiles,
