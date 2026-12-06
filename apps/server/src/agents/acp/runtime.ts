@@ -1206,9 +1206,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         // Input held before negotiation can flow under this host's policy now.
         void pump(agentId, entry);
       },
-      onGone: (reason) => {
+      onGone: (reason, inputUnavailable) => {
         if (live.get(agentId) !== entry) return;
         logger.warn({ agentId, reason }, "agent host is gone");
+        if (inputUnavailable) failWaiting(entry, new Error(reason));
         live.delete(agentId);
         entry.client.close();
         if (preserving(entry)) return;

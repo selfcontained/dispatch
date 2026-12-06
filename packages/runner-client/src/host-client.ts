@@ -65,6 +65,9 @@ function withValidSource(
   return message;
 }
 
+const REPLAY_FAILURE_LIMIT = 3;
+const INPUT_UNAVAILABLE =
+  "Agent connection failed. Restart the agent and retry.";
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
 const QUIESCE_TIMEOUT_MS = 2_000;
@@ -126,8 +129,8 @@ export type HostClientDeps = {
   onEvent: (entry: JournalEntry) => void;
   /** The engine is up and the session is known. Fires on every reconnect too. */
   onWelcome: (welcome: HostWelcome) => void;
-  /** The socket closed and reconnection is not possible or was stopped. */
-  onGone: (reason: string) => void;
+  /** Reconnection ended. `inputUnavailable` also fails queued, unsent input. */
+  onGone: (reason: string, inputUnavailable?: true) => void;
   onPermissions?: (requests: AgentPermissionRequest[]) => void;
 };
 
@@ -176,6 +179,9 @@ export class HostClient {
   private closed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private attempts = 0;
+  private incompleteReplays = 0;
+  private replayWatermark?: { journalId: string | undefined; seq: number };
+  private inputFailure?: Error;
   private readonly pendingPrompts = new Map<
     string,
     {
@@ -241,10 +247,12 @@ export class HostClient {
       }
       try {
         await this.dial();
-        return await this.awaitRunningWelcome(
+        const welcome = await this.awaitRunningWelcome(
           deadline - Date.now(),
           requireReplay
         );
+        if (this.inputFailure) throw this.inputFailure;
+        return welcome;
       } catch (err) {
         // Terminal session outcomes carry recovery meaning for the caller.
         // Retrying would erase their type and could hide a replaced host.
@@ -348,22 +356,27 @@ export class HostClient {
   private markReplayed(): void {
     if (this.replayReady) return;
     this.replayReady = true;
+    this.incompleteReplays = 0;
     this.resolveWelcomeWaiters();
     this.finishUpdateReattach?.(this.isReady() ? this.lastWelcome : null);
     this.deps.onReady?.();
   }
 
   private wire(socket: Duplex): void {
-    const decode = ndjsonDecoder<HostMessage>();
+    const decode = ndjsonDecoder<HostMessage>(() => this.failInput());
     socket.on("data", (chunk) => {
       for (const message of decode(chunk)) {
         if (socket.destroyed || this.socket !== socket) break;
+        if (!message || typeof message !== "object") {
+          this.failInput();
+          break;
+        }
         if (
           message.type === "welcome" &&
           (message.session?.eventsVersion !== SESSION_EVENTS_VERSION ||
             message.sessionProtocolVersion !== 2)
         ) {
-          socket.destroy();
+          this.failInput();
           break;
         }
         // A journal event needs a validated welcome before it can advance
@@ -386,7 +399,7 @@ export class HostClient {
                 !Number.isSafeInteger(message.seq) ||
                 message.seq < 1)))
         ) {
-          socket.destroy();
+          this.failInput();
           break;
         }
         if (!hostMessageSchema.check(message)) {
@@ -394,7 +407,7 @@ export class HostClient {
             { agentId: this.deps.agentId, type: message.type },
             "Rejected invalid runner session frame"
           );
-          socket.destroy();
+          this.failInput();
           break;
         }
         this.handle(withValidSource(message, this.deps.validSource));
@@ -431,6 +444,15 @@ export class HostClient {
         recovery
       );
       if (this.closed) return;
+      // Welcomes are not progress. Bound incomplete replays by outcomes,
+      // independent of CPU speed, reconnect delays, and wall-clock time.
+      if (
+        !this.replayReady &&
+        ++this.incompleteReplays >= REPLAY_FAILURE_LIMIT
+      ) {
+        this.failInput();
+        return;
+      }
       this.scheduleReconnect();
     });
   }
@@ -494,6 +516,17 @@ export class HostClient {
         return;
       case "event":
         if (this.reconnectingForLegacyReplay) return;
+        if (
+          !this.replayWatermark ||
+          this.replayWatermark.journalId !== this.lastWelcome?.journalId ||
+          message.seq > this.replayWatermark.seq
+        ) {
+          this.replayWatermark = {
+            journalId: this.lastWelcome?.journalId,
+            seq: message.seq,
+          };
+          this.incompleteReplays = 0;
+        }
         this.deps.onEvent({
           v: message.v,
           seq: message.seq,
@@ -599,6 +632,15 @@ export class HostClient {
       case "pong":
         return;
     }
+  }
+
+  /** Terminal input failure never retries or reclassifies an in-flight prompt as unsent. */
+  private failInput(): void {
+    if (this.closed) return;
+    this.inputFailure = new Error(INPUT_UNAVAILABLE);
+    this.failPending(new Error(UNKNOWN_EXECUTION));
+    this.close();
+    this.deps.onGone(INPUT_UNAVAILABLE, true);
   }
 
   private scheduleReconnect(): void {
@@ -1077,7 +1119,10 @@ export class HostClient {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.finishUpdateReattach?.(null);
-    this.failPending(new Error("the agent host client was closed"));
+    const error =
+      this.inputFailure ?? new Error("the agent host client was closed");
+    for (const waiter of this.welcomeWaiters.splice(0)) waiter.reject(error);
+    this.failPending(error);
     this.socket?.destroy();
     this.socket = null;
   }
