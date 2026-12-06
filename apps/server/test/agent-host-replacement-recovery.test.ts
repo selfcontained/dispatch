@@ -34,6 +34,8 @@ function fixture(type: "claude" | "codex") {
         row.updatedAt = "2026-01-01T00:00:02Z";
         return { rows: [{ id: row.id }] };
       }
+      if (sql.includes("AS stamp"))
+        return { rows: [{ stamp: row.updateStamp }] };
       return { rows: row.status === "running" ? [{ ...row }] : [] };
     }),
   };

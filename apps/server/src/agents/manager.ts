@@ -545,6 +545,29 @@ export class AgentManager {
     }
   }
 
+  /** Apply a probe only while its exact row is still current and unowned. */
+  private async withCurrentHostObservation(
+    id: string,
+    stamp: string,
+    action: () => Promise<void>
+  ): Promise<void> {
+    await this.serializeLifecycle(id, async () => {
+      const { rows } = await this.pool.query<{ stamp: string }>(
+        `SELECT EXTRACT(EPOCH FROM updated_at)::text AS stamp FROM agents
+         WHERE id = $1 AND deleted_at IS NULL`,
+        [id]
+      );
+      if (
+        rows[0]?.stamp !== stamp ||
+        this.hasUpdateRecoveryClaim(id, stamp) ||
+        this.hasRunnerDrainReceipt(id) ||
+        this.holds?.hasLaunch(id)
+      )
+        return;
+      await action();
+    });
+  }
+
   private readonly pool: Pool;
   private readonly attentionHistory: AttentionHistory;
   private readonly attentionHistoryListeners = new Set<() => void>();
@@ -751,6 +774,8 @@ export class AgentManager {
         (await this.streamStore.settleInterrupted(id, reason)).length,
       recoverReplacedHost: (id, updateStamp) =>
         this.recoverReplacedHost(id, updateStamp),
+      withCurrentHostObservation: (id, stamp, action) =>
+        this.withCurrentHostObservation(id, stamp, action),
       updateResumePending: (id: string, updateStamp: string) =>
         this.hasUpdateRecoveryClaim(id, updateStamp) ||
         this.hasRunnerDrainReceipt(id),
@@ -1071,35 +1096,48 @@ export class AgentManager {
    * "record it, nothing to deliver to".
    */
   async getTerminalAccess(id: string): Promise<AgentTerminalAccess> {
-    const agent = await this.getRequiredAgent(id);
-    if (agent.status !== "running" && agent.status !== "creating") {
-      throw new AgentError("Agent is not running.", 409);
-    }
-    if (!this.runtime.tracksProcesses()) {
-      return {
-        mode: "inert",
-        message:
-          "Agent is running in inert mode. No engine process is attached in this environment.",
-      };
-    }
-    if (!(await this.runtime.isAlive(id))) {
-      // The host is spawned at the end of `creating`; a prompt that arrives
-      // during workspace setup has nowhere to go yet, but the agent is not
-      // dead either.
-      if (agent.status === "creating") {
-        throw new AgentError("Agent is still starting.", 409);
+    return this.serializeLifecycle(id, async () => {
+      const agent = await this.getRequiredAgent(id);
+      if (agent.status !== "running" && agent.status !== "creating") {
+        throw new AgentError("Agent is not running.", 409);
       }
-      await this.setAgentStatus(
-        id,
-        "stopped",
-        "The agent host is no longer running."
+      if (!this.runtime.tracksProcesses()) {
+        return {
+          mode: "inert",
+          message:
+            "Agent is running in inert mode. No engine process is attached in this environment.",
+        };
+      }
+      const { rows } = await this.pool.query<{ stamp: string }>(
+        `SELECT EXTRACT(EPOCH FROM updated_at)::text AS stamp FROM agents
+       WHERE id = $1 AND deleted_at IS NULL`,
+        [id]
       );
-      throw new AgentError(
-        "Agent session is not available. Start the agent again.",
-        409
-      );
-    }
-    return { mode: "live" };
+      if (
+        (rows[0] && this.hasUpdateRecoveryClaim(id, rows[0].stamp)) ||
+        this.hasRunnerDrainReceipt(id) ||
+        this.holds?.hasLaunch(id)
+      )
+        throw new AgentError("Agent is still starting.", 409);
+      if (!(await this.runtime.isAlive(id))) {
+        // The host is spawned at the end of `creating`; a prompt that arrives
+        // during workspace setup has nowhere to go yet, but the agent is not
+        // dead either.
+        if (agent.status === "creating") {
+          throw new AgentError("Agent is still starting.", 409);
+        }
+        await this.setAgentStatus(
+          id,
+          "stopped",
+          "The agent host is no longer running."
+        );
+        throw new AgentError(
+          "Agent session is not available. Start the agent again.",
+          409
+        );
+      }
+      return { mode: "live" };
+    });
   }
 
   private cancelSchedules?: (id: string) => Promise<void>;
@@ -1450,6 +1488,13 @@ export class AgentManager {
         this.hasRunnerDrainReceipt(id)
       )
         return true;
+      if (updateStamp !== undefined) {
+        const { rows } = await this.pool.query<{ stamp: string }>(
+          `SELECT EXTRACT(EPOCH FROM updated_at)::text AS stamp FROM agents WHERE id = $1 AND deleted_at IS NULL`,
+          [id]
+        );
+        if (rows[0]?.stamp !== updateStamp) return true;
+      }
       const agent = await this.getAgent(id);
       if (!agent || agent.status !== "running") return false;
       if (!knownReplacement && !this.runtime.takeHostReplacement?.(id))
@@ -1497,8 +1542,19 @@ export class AgentManager {
             AND updated_at = $2::timestamptz RETURNING id`,
           [id, updatedAt, expectedStatus]
         );
-        if (current.rows.length !== 1 || this.stoppingOrArchiving.has(id))
+        if (this.stoppingOrArchiving.has(id)) return false;
+        if (current.rows.length !== 1) {
+          const { rows } = await this.pool.query<{ unchanged: boolean }>(
+            `SELECT updated_at = $2::timestamptz AS unchanged FROM agents
+             WHERE id = $1 AND deleted_at IS NULL`,
+            [id, updatedAt]
+          );
+          // Deleted or changed rows are superseding user intent/new work. An
+          // unchanged row is not a proven outcome: retain the receipt and retry.
+          if (rows[0]?.unchanged)
+            throw new Error(`Update resume claim was not acquired for ${id}`);
           return false;
+        }
         try {
           await this.startAgentClaimed(id);
           return true;
@@ -1712,19 +1768,25 @@ export class AgentManager {
         )
       )
         continue;
-      await this.streamStore.settleInterrupted(
+      await this.withCurrentHostObservation(
         row.id,
-        "the agent was not running when Dispatch restarted"
-      );
-      await this.setAgentStatus(
-        row.id,
-        "stopped",
-        options?.resumeAfterUpdate?.has(row.id)
-          ? UPDATE_RESUME_MESSAGE
-          : "The agent host was not running when Dispatch restarted.",
-        (updatedAt) => {
-          if (options?.resumeAfterUpdate?.has(row.id))
-            resumes.push({ id: row.id, updatedAt });
+        row.updateStamp,
+        async () => {
+          await this.streamStore.settleInterrupted(
+            row.id,
+            "the agent was not running when Dispatch restarted"
+          );
+          await this.setAgentStatus(
+            row.id,
+            "stopped",
+            options?.resumeAfterUpdate?.has(row.id)
+              ? UPDATE_RESUME_MESSAGE
+              : "The agent host was not running when Dispatch restarted.",
+            (updatedAt) => {
+              if (options?.resumeAfterUpdate?.has(row.id))
+                resumes.push({ id: row.id, updatedAt });
+            }
+          );
         }
       );
     }
