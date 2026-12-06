@@ -1,1 +1,1 @@
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.0-beta.7...v2.0.0-beta.8
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.0-beta.8...v2.0.0-beta.9
