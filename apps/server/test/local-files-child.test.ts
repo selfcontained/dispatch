@@ -1,4 +1,4 @@
-/** App file helpers over the production public host, with isolated local files. */
+/** App file helpers over the in-process Runner, with isolated local files. */
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
@@ -9,23 +9,21 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 import { getSessionFile, putSessionFile } from "../src/files/session-file.js";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import {
   runnerDirectory,
   controllerPlacement,
 } from "./helpers/runner-host-public.js";
-let root: string, fixture: Awaited<ReturnType<typeof startPublicRunner>>;
+let root: string,
+  fixture: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 const id = "agt_files",
   handle = sessionFromWire(id);
 beforeAll(async () => {
   root = await mkdtemp("/tmp/app-local-files-");
-  fixture = await startPublicRunner({
-    env: { HOME: root, PATH: process.env.PATH! },
+  fixture = await startInProcessCheckoutRunner({
     agents: [{ id, cwd: root, worktreePath: null, workspacePath: null }],
   });
-  await fixture.lifecycle
-    .connection()!
-    .call("workspace.describe", { session: handle });
+  await fixture.session.call("workspace.describe", { session: handle });
 });
 afterAll(async () => {
   await fixture?.stop();
@@ -43,13 +41,13 @@ function through(child?: Runner) {
     }
   ).for(controllerPlacement());
 }
-it("hands unreadable prompt paths and missing references through the real host without reading them", async () => {
+it("hands unreadable prompt paths and missing references through the in-process Runner without reading them", async () => {
   const unreadable = path.join(root, "prompt.txt"),
     missing = path.join(root, "missing.txt");
   await writeFile(unreadable, "secret");
   await chmod(unreadable, 0o000);
   try {
-    const runner = through(fixture.lifecycle.connection());
+    const runner = through(fixture.session);
     expect(
       await putSessionFile(runner, handle, unreadable, "prompt.txt", "prompt")
     ).toBe(unreadable);
@@ -63,11 +61,11 @@ it("hands unreadable prompt paths and missing references through the real host w
     await chmod(unreadable, 0o600);
   }
 });
-it("keeps uncapped download bytes and structured missing-file errors through the real host", async () => {
+it("keeps uncapped download bytes and structured missing-file errors through the in-process Runner", async () => {
   const file = path.join(root, "large.bin"),
     bytes = Buffer.alloc(21 * 1024 * 1024, 127);
   await writeFile(file, bytes);
-  const runner = through(fixture.lifecycle.connection());
+  const runner = through(fixture.session);
   expect((await getSessionFile(runner, handle, file)).equals(bytes)).toBe(true);
   await expect(
     getSessionFile(runner, handle, file + ".missing")

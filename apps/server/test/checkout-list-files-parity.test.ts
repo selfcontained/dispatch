@@ -6,7 +6,7 @@ import {
 /*
  * A local agent's checkout file listing (`listFiles`, owner reviews' and
  * personas' reads) answers as main's in-process `inspectCheckout` does, with
- * no child, and through a real child that serves it.
+ * no child, and through the typed runner fixture.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -24,13 +24,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inspectAgentCheckout } from "./helpers/public-checkout-runner.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 import type { AgentRecord } from "../src/agents/types.js";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 
 const agentId = "agt_listfiles1";
 let root: string;
 let repo: string;
 let moved: string;
-let child: Awaited<ReturnType<typeof startPublicRunner>>;
+let child: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 
 const agent = (workspacePath: string | null = null) =>
   ({
@@ -81,7 +81,7 @@ const now = (
 /** The runners the manager passes: its own, with the child. */
 const viaChild = {
   local: undefined,
-  child: () => child.lifecycle.connection()!,
+  child: () => child.session,
 };
 
 const paths = [".agents/personas", "src", "src/deep", "missing", ".git"];
@@ -105,19 +105,18 @@ beforeAll(async () => {
   await mkdir(join(moved, "notes"));
   await writeFile(join(moved, "notes", "c.md"), "c");
   await mkdir(join(root, "state"));
-  child = await startPublicRunner({
+  child = await startInProcessCheckoutRunner({
     stateRoot: join(root, "state"),
-    env: { HOME: root, PATH: process.env.PATH! },
   });
   applied(
-    await child.lifecycle.connection()!.call("workspace.prepare", {
+    await child.session.call("workspace.prepare", {
       session: sessionFromWire(agentId),
       source: { directory: pathFromWire(repo) },
       copyIgnored: [],
       installDependencies: false,
     })
   );
-}, 60_000);
+});
 
 afterAll(async () => {
   await child?.stop();
@@ -125,12 +124,15 @@ afterAll(async () => {
 });
 
 describe("listFiles for a local agent", () => {
-  it.each(paths)("%j answers as main's, from a real child", async (path) => {
-    expect(await now(path, viaChild)).toEqual(await main(repo, path));
-  });
+  it.each(paths)(
+    "%j answers as main's, through the in-process runner",
+    async (path) => {
+      expect(await now(path, viaChild)).toEqual(await main(repo, path));
+    }
+  );
 
   it("lists the moved workspace, as main lists the agent's current folder", async () => {
-    await child.lifecycle.connection()!.call("workspace.select", {
+    await child.session.call("workspace.select", {
       session: sessionFromWire(agentId),
       path: pathFromWire(moved),
     });
@@ -154,8 +156,8 @@ describe("listFiles for a local agent", () => {
 });
 
 describe("listFiles through the agent's runner", () => {
-  it("is served by a healthy child: nothing runs here", async () => {
-    await child.lifecycle.connection()!.call("workspace.select", {
+  it("is served by a ready in-process runner", async () => {
+    await child.session.call("workspace.select", {
       session: sessionFromWire(agentId),
       path: null,
     });

@@ -1,4 +1,4 @@
-import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 
 /*
@@ -21,7 +21,7 @@ import {
 } from "../src/agents/effective-base.js";
 
 let root: string;
-let child: ReturnType<typeof startPublicSessionRunner>;
+let child: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
 const runners = { child: () => child.session };
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" })
@@ -61,14 +61,10 @@ beforeAll(async () => {
   fixtures.plain = join(root, "plain");
   await mkdir(fixtures.plain);
   fixtures.gone = join(root, "gone");
-  child = startPublicSessionRunner(join(root, "state"));
-  await child.ready();
-  await child.session.call(
-    "runner.describe",
-    {},
-    { wait: true, signal: AbortSignal.timeout(5000) }
-  );
-}, 60_000);
+  child = await startInProcessCheckoutRunner({
+    stateRoot: join(root, "state"),
+  });
+});
 
 afterAll(async () => {
   await child.stop();

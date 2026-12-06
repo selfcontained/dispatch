@@ -1,6 +1,6 @@
 import child from "node:child_process";
 import net from "node:net";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, expect, it, vi } from "vitest";
@@ -149,5 +149,87 @@ it("does not thaw another fixture's Git reads when a peer closes", async () => {
     unused.close();
     if (previous === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
     else process.env.GIT_OPTIONAL_LOCKS = previous;
+  }
+});
+
+it("waits for the explicit dependency script before completing a preparation receipt", async () => {
+  const directory = await realpath(await root());
+  const source = path.join(directory, "source");
+  child.execFileSync("git", ["init", "-q", "-b", "main", source]);
+  child.execFileSync("git", [
+    "-C",
+    source,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=t@example.test",
+    "commit",
+    "-qm",
+    "base",
+    "--allow-empty",
+  ]);
+  let entered!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const events: unknown[] = [];
+  const install = vi.fn(
+    async (
+      folder: string,
+      report: (step: { status: "done"; detail: string }) => Promise<void>
+    ) => {
+      expect(folder).toBe(path.join(directory, "source-scripted"));
+      entered();
+      await gate;
+      await report({ status: "done", detail: "Fixture dependencies ready" });
+    }
+  );
+  const fixture = createInProcessCheckout(path.join(directory, "state"), {
+    installDependencies: install,
+  });
+  const session = sessionFromWire("scripted");
+  const prepared = fixture.handlers["workspace.prepare"]!(
+    {
+      session,
+      source: { directory: pathFromWire(source) },
+      worktree: {
+        name: "scripted",
+        branch: "scripted",
+        base: "main",
+        create: true,
+      },
+      copyIgnored: [],
+      installDependencies: true,
+    },
+    {
+      ...context,
+      emit: (event) => {
+        events.push(event);
+      },
+    }
+  );
+  try {
+    await Promise.race([started, prepared]);
+    expect(install).toHaveBeenCalledOnce();
+    await expect(
+      fixture.handlers["workspace.describe"]!({ session }, context)
+    ).rejects.toMatchObject({ code: "not_found" });
+    finish();
+    const result = await prepared;
+    expect(result.path).toBe(path.join(directory, "source-scripted"));
+    expect(events).toContainEqual({
+      phase: "dependencies",
+      status: "done",
+      detail: "Fixture dependencies ready",
+    });
+    expect(events.at(-1)).toEqual({ phase: "ready" });
+  } finally {
+    finish();
+    await prepared.catch(() => {});
+    fixture.close();
   }
 });

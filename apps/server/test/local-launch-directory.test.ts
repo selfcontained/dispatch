@@ -1,8 +1,4 @@
-import { startPublicRunner } from "./helpers/public-runner.js";
-import {
-  runnerDirectory,
-  controllerPlacement,
-} from "./helpers/runner-host-public.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { launchDirectory } from "../src/agents/workspace-launch.js";
 /*
  * Where a local launch starts (`resolveLaunchDirectory`), pinned before it
@@ -44,7 +40,7 @@ git(
   "-m",
   "init"
 );
-let running: ReturnType<typeof startPublicRunner> | undefined;
+let running: ReturnType<typeof startInProcessCheckoutRunner> | undefined;
 afterAll(async () => {
   await (await running)?.stop();
   rmSync(root, { recursive: true, force: true });
@@ -135,11 +131,8 @@ describe("local launch directory", () => {
 });
 
 async function resolveLaunchDirectory(raw: string) {
-  running ??= startPublicRunner({
-    env: { HOME: plain, PATH: process.env.PATH! },
-  });
-  return (await running).runners
-    .for(controllerPlacement())
+  running ??= startInProcessCheckoutRunner({});
+  return (await running).session
     .call("path.resolve", { path: raw })
     .then(launchDirectory);
 }

@@ -13,10 +13,10 @@
  *     sessionCookie = await ctx.sessionCookie();
  *   });
  */
+import { access } from "node:fs/promises";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
@@ -24,7 +24,7 @@ import {
   createInjectedRunner,
   type EnrolledRunnerOptions,
 } from "./inject-runner.js";
-import { launchBlockId } from "../../src/chat/service.js";
+import { startInProcessCheckoutRunner } from "./inprocess-checkout-runner.js";
 import { stateDir, statePath } from "../../src/state-dir.js";
 import { assertNoInstallPaths } from "../../../../scripts/test-support/isolated-state.js";
 
@@ -59,20 +59,10 @@ export interface InjectAppOptions {
   /** Extra env vars to set during the test; cleaned up in afterAll. */
   env?: Record<string, string>;
   enrolledRunner?: EnrolledRunnerOptions;
+  checkoutExecute?: NonNullable<
+    Parameters<typeof startInProcessCheckoutRunner>[0]
+  >["execute"];
 }
-
-// The MCP SDK's StreamableHTTP transport schedules a 500ms drain timer
-// that calls socket.destroySoon() — which Fastify inject() sockets don't
-// implement. Swallow only that specific teardown error.
-const uncaughtExceptionFilter = (err: Error): void => {
-  if (
-    err instanceof TypeError &&
-    err.message.includes("destroySoon is not a function")
-  ) {
-    return;
-  }
-  throw err;
-};
 
 export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
   const setupAuth = opts?.setupAuth ?? true;
@@ -86,41 +76,20 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     }),
   };
   let closeRunner: (() => Promise<void>) | undefined;
-  // Each file's agents get their own state root, so its local runner child
-  // (which prepares local launches, as in the app) holds a lock nobody else
-  // takes; set before the server module reads its config.
+  // Each file owns its app state and checkout receipts. Set the path before
+  // the server module reads config; the runner itself stays in process.
   let agentStateRoot: string | undefined;
 
   const ctx = {} as InjectAppContext;
-  /** Wait until the asynchronous launch leaves its creation phase. */
-  ctx.awaitLaunched = async (agentId: string): Promise<void> => {
-    const deadline = Date.now() + 10_000;
-    for (;;) {
-      const res = await ctx.pool.query<{ status: string; done: boolean }>(
-        `SELECT a.status,
-                EXISTS (
-                  SELECT 1 FROM blocks b
-                   WHERE b.id = $2
-                     AND b.kind = 'launch'
-                     AND (b.state->'startup'->>'readyAt' IS NOT NULL
-                       OR b.state->'startup'->>'failed' IS NOT NULL)
-                ) AS done
-           FROM agents a WHERE a.id = $1`,
-        [agentId, launchBlockId(agentId)]
-      );
-      const row = res.rows[0];
-      if (!row || row.status === "error" || row.status === "stopped") return;
-      if (row.status === "running" && row.done) return;
-      if (Date.now() > deadline) {
-        throw new Error(`Agent ${agentId} still creating after 10s`);
-      }
-      await new Promise((r) => setTimeout(r, 20));
-    }
+  const launches = new Map<string, Promise<unknown>>();
+  let restoreLaunchObserver: (() => void) | undefined;
+  ctx.awaitLaunched = async (agentId) => {
+    const pending = launches.get(agentId);
+    if (!pending) throw new Error(`No observed launch for ${agentId}`);
+    await pending.catch(() => {}); // Failed launches persist their error state too.
   };
 
   beforeAll(async () => {
-    process.prependListener("uncaughtException", uncaughtExceptionFilter);
-
     const pool = await setupTestDb();
     await runTestMigrations();
 
@@ -162,14 +131,109 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
             }),
           };
         });
-    const createLifecycle = composition.createRunnerLifecycle;
-    let lifecycle: ReturnType<typeof createLifecycle> | undefined;
+    const checkout = await startInProcessCheckoutRunner({
+      execute: opts?.checkoutExecute,
+      installDependencies: async (directory, report) => {
+        // Route fixtures contain no dependency projects. A new one needs an
+        // explicit script, rather than accidentally invoking a package manager.
+        for (const manifest of [
+          "pnpm-lock.yaml",
+          "yarn.lock",
+          "package-lock.json",
+          "bun.lock",
+          "bun.lockb",
+        ])
+          if (
+            await access(path.join(directory, manifest)).then(
+              () => true,
+              (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return false;
+                throw error;
+              }
+            )
+          )
+            throw new Error(`Unscripted dependency project: ${manifest}`);
+        await report({
+          status: "done",
+          detail:
+            "No supported lockfile found; automatic dependency installation skipped.",
+        });
+      },
+    });
+    checkout.fixture.on("session.list", async () => ({ sessions: [] }));
+    checkout.fixture.on("session.stop", async () => ({}));
+    checkout.fixture.on("session.discard", async () => ({}));
+    checkout.fixture.on("engine.list", async () => ({ entries: [] }));
+    checkout.fixture.on("runner.health", async () => ({
+      version: "fixture",
+      sessions: 0,
+      working: 0,
+      cpuPercent: 0,
+      memoryUsed: 0,
+      memoryTotal: 1,
+    }));
+    let resolveHealth!: () => void;
+    let rejectHealth!: (error: unknown) => void;
+    const firstHealth = new Promise<void>((resolve, reject) => {
+      resolveHealth = resolve;
+      rejectHealth = reject;
+    });
+    const refreshHealth = composition.refreshRunnerHealth;
+    const healthObserver = vi
+      .spyOn(composition, "refreshRunnerHealth")
+      .mockImplementation((...args) => {
+        const pending = refreshHealth(...args);
+        void pending.then(resolveHealth, rejectHealth);
+        return pending;
+      });
+    let started = false;
+    let readiness = Promise.resolve();
+    const lifecycle: ReturnType<typeof composition.createRunnerLifecycle> = {
+      connection: () => (started ? checkout.session : undefined),
+      writers: {
+        activity: async () => "idle",
+        freeze: checkout.freeze,
+        thaw: checkout.thaw,
+        frozenSessions: async () => 0,
+      },
+      start(input) {
+        started = true;
+        readiness = (async () => {
+          if (input.frozen) await checkout.freeze();
+          // The app readiness callback is delivered after its database gate.
+          await lifecycleOptions!.databaseReady();
+          if (started) input.onReady();
+        })();
+      },
+      async stop() {
+        started = false;
+        await readiness;
+        await checkout.stop();
+      },
+    };
+    let lifecycleOptions:
+      | Parameters<typeof composition.createRunnerLifecycle>[0]
+      | undefined;
     const observer = vi
       .spyOn(composition, "createRunnerLifecycle")
       .mockImplementation((options) => {
-        lifecycle = createLifecycle(options);
+        lifecycleOptions = options;
         return lifecycle;
       });
+    const { AgentManager } = await import("../../src/agents/manager.js");
+    // Observe actual detached work; a status read is not a completion handshake.
+    const prototype = AgentManager.prototype as unknown as {
+      launchAgent(input: { id: string }): Promise<unknown>;
+    };
+    const launchAgent = prototype.launchAgent;
+    const launchObserver = vi
+      .spyOn(prototype, "launchAgent")
+      .mockImplementation(function (this: typeof prototype, input) {
+        const pending = launchAgent.call(this, input);
+        launches.set(input.id, pending);
+        return pending;
+      });
+    restoreLaunchObserver = () => launchObserver.mockRestore();
     let serverModule: typeof import("../../src/server.js");
     try {
       serverModule = await import("../../src/server.js");
@@ -191,22 +255,27 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
           copyIgnored: [],
           installDependencies: false,
         },
-        { wait: true, signal: AbortSignal.timeout(10_000) }
+        { wait: true }
       );
     };
+    // Node's HTTP drain invokes destroySoon on injected sockets too. Supply
+    // that missing socket operation instead of waiting out its 500ms timer.
+    serverModule.app.addHook("onRequest", async (request, reply) => {
+      const socket = request.raw.socket;
+      if (typeof socket.destroySoon !== "function")
+        socket.destroySoon = () => {
+          reply.raw.destroy();
+          return socket;
+        };
+    });
     const app = await serverModule.initializeApp({
       runMigrations: false,
       reconcileState: false,
-      superviseRunners: {
-        command: [
-          process.versions.bun ? process.execPath : "bun",
-          fileURLToPath(
-            new URL("../fixtures/public-app-runner-entry.ts", import.meta.url)
-          ),
-          "local-runner",
-        ],
-      },
+      superviseRunners: {},
     });
+
+    await firstHealth;
+    healthObserver.mockRestore();
 
     if (setupAuth) {
       const setupResponse = await app.inject({
@@ -241,6 +310,8 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
 
   afterAll(async () => {
     const serverModule = await import("../../src/server.js");
+    await Promise.allSettled(launches.values());
+    restoreLaunchObserver?.();
     await closeRunner?.();
     await serverModule.closeApp();
     delete process.env.DISPATCH_AGENT_RUNTIME;
@@ -255,8 +326,6 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
       rmSync(agentStateRoot, { recursive: true, force: true });
     }
     await teardownTestDb();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    process.off("uncaughtException", uncaughtExceptionFilter);
   });
 
   return ctx;

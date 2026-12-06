@@ -1,5 +1,5 @@
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
 
 const ctx = useInjectApp({
@@ -154,10 +154,6 @@ describe("runner control API", () => {
         url: "/api/runners",
         headers: { cookie },
       });
-    await vi.waitFor(
-      async () => expect((await list()).json().runners[0].health).toBeDefined(),
-      { timeout: 10_000 }
-    );
     const listed = await list();
     expect(listed.json()).toMatchObject({
       runners: [

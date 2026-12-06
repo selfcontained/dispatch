@@ -22,7 +22,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { REPO_TOOL_MANIFEST_PATH } from "../src/shared/mcp/repo-tools.js";
 import baseline from "./fixtures/mcp-caller-parity-baseline.json";
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -44,36 +44,28 @@ const checkout = path.join(runnerState, "checkout");
 const outside = path.join(runnerState, "outside");
 const state = "a".repeat(64);
 
-// App policy coverage uses a real native reader through the public host lifecycle.
-let native: Promise<Awaited<ReturnType<typeof startPublicRunner>>> | undefined;
-const readNative = async <K extends CallName>(op: K, input: Req<K>) => {
-  if (!native)
-    native = (async () => {
-      const home = path.join(root, "read-home");
-      await mkdir(home);
-      const fixture = await startPublicRunner({
-        env: { HOME: home, PATH: process.env.PATH! },
-      });
-      await fixture.lifecycle.connection()!.call("workspace.prepare", {
-        session: sessionFromWire(callers[1]),
-        source: { directory: pathFromWire(checkout) },
-        copyIgnored: [],
-        installDependencies: false,
-      });
-      return fixture;
-    })();
-  const connection = (await native).lifecycle.connection();
-  if (!connection) throw new Error("Native reader is unavailable");
-  return connection.call(op, input, { wait: true } as never);
+// App policy reads use the real checkout handlers behind the shared memory Runner.
+let reader:
+  | Promise<Awaited<ReturnType<typeof startInProcessCheckoutRunner>>>
+  | undefined;
+const readCheckout = async <K extends CallName>(op: K, input: Req<K>) => {
+  reader ??= startInProcessCheckoutRunner({
+    agents: [{ id: callers[1], cwd: checkout }],
+  });
+  return (await reader).session.call(op, input);
 };
 const currentFolders = new Map<string, string>();
 afterAll(async () => {
-  await (await native)?.stop();
+  await (await reader)?.stop();
   await rm(root, { recursive: true, force: true });
 });
 
 const ctx = useInjectApp({
   setupAuth: false,
+  checkoutExecute: async ({ argv }) => {
+    expect(argv).toEqual(["printf", "fixture"]);
+    return { exitCode: 0, stdout: "fixture", stderr: "" };
+  },
   env: {
     DISPATCH_STATE_DIR: path.join(root, "state"),
     DISPATCH_AGENT_RUNTIME: "acp",
@@ -105,7 +97,7 @@ const ctx = useInjectApp({
       "session.list": () => ({ sessions: [] }),
       "checkout.write": async ({ target: _target, ...write }) =>
         applied(
-          await readNative("checkout.write", {
+          await readCheckout("checkout.write", {
             target: {
               session: sessionFromWire(callers[1]),
               checkout: "current",
@@ -113,9 +105,9 @@ const ctx = useInjectApp({
             ...write,
           })
         ),
-      "path.resolve": (request) => readNative("path.resolve", request),
+      "path.resolve": (request) => readCheckout("path.resolve", request),
       "git.roots": () =>
-        readNative("git.roots", { target: { path: pathFromWire(checkout) } }),
+        readCheckout("git.roots", { target: { path: pathFromWire(checkout) } }),
       "git.defaultBranch": () => ({ branch: "main", currentBranch: null }),
       "workspace.prepare": async ({ source, worktree }) => {
         if ("directory" in source && source.directory === outside) {
@@ -160,7 +152,7 @@ const ctx = useInjectApp({
           digest: state,
         };
       else
-        data = await readNative(op, {
+        data = await readCheckout(op, {
           target: { path: pathFromWire(checkout) },
           ...request,
         } as Req<typeof op>);
@@ -201,563 +193,537 @@ function git(...args: string[]) {
   }).trim();
 }
 
-// This app RPC matrix pairs typed runner observations and real public checkout
-// operations with asynchronous launches. Give the whole matrix a bounded budget
-// distinct from the default budget for a single operation; under full-suite
-// contention its cumulative work can exceed 30 seconds.
-it(
-  "keeps the MCP caller surface and call outcomes at the recorded parity boundary",
-  { timeout: 120_000 },
-  async () => {
-    const runnerId = ctx.runner!.id;
-    const runnerCwd = checkout;
-    const token = await ctx.auth.getOrCreateAuthToken(ctx.pool);
-    const cookie = await ctx.sessionCookie();
-    const differences: Record<string, Difference> = {};
-    const launched = new Set<string>();
-    let callCount = 0;
+it("keeps the MCP caller surface and call outcomes at the recorded parity boundary", async () => {
+  const runnerId = ctx.runner!.id;
+  const runnerCwd = checkout;
+  const token = await ctx.auth.getOrCreateAuthToken(ctx.pool);
+  const cookie = await ctx.sessionCookie();
+  const differences: Record<string, Difference> = {};
+  const launched = new Set<string>();
+  let callCount = 0;
 
-    await mkdir(path.join(checkout, ".agents/personas"), { recursive: true });
-    await mkdir(path.join(checkout, ".dispatch"));
-    await mkdir(outside);
-    await writeFile(
-      path.join(checkout, REPO_TOOL_MANIFEST_PATH),
-      JSON.stringify({
-        tools: [
-          {
-            name: "fixture",
-            description: "Print the fixture marker.",
-            command: ["printf", "fixture"],
-          },
-        ],
-      })
-    );
-    await writeFile(
-      path.join(checkout, ".agents/personas/fixture.md"),
-      "---\ntype: review\nname: Fixture reviewer\ndescription: Review fixture changes\n---\nInspect the fixture.\n"
-    );
-    await writeFile(
-      path.join(checkout, ".agents/owners.json"),
-      JSON.stringify({
-        version: 1,
-        rules: [{ paths: ["inside.txt"], personas: ["fixture"] }],
-      })
-    );
-    await writeFile(path.join(checkout, "inside.txt"), "fixture\n");
-    await writeFile(path.join(outside, "outside.txt"), "outside\n");
-    git("init", "-b", "main");
-    git("add", ".");
-    git(
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      "commit",
-      "-m",
-      "Fixture baseline"
-    );
-    git("update-ref", "refs/remotes/origin/main", "HEAD");
-    await writeFile(path.join(checkout, "inside.txt"), "modified fixture\n");
-
-    const {
-      rows: [{ id: projectId }],
-    } = await ctx.pool.query<{ id: string }>(
-      "INSERT INTO projects (id, name, repo_root, color, repository) VALUES (gen_random_uuid(), 'Parity', $1, '#336699', 'https://github.com/fixture/example.git') RETURNING id",
-      [checkout]
-    );
-    for (const [index, id] of callers.entries()) {
-      await ctx.pool.query(
-        `INSERT INTO agents (id, name, type, status, cwd, files_dir, runner_id, project_id, base_branch)
-       VALUES ($1, $1, 'codex', 'running', $2, $3, $4, $5, 'main')`,
-        [
-          id,
-          index ? runnerCwd : checkout,
-          path.join(root, id),
-          index ? runnerId : defaultRunnerId(),
-          projectId,
-        ]
-      );
-    }
-    // A runner launch records the repository its checkout came from.
-    await ctx.pool.query(
-      "UPDATE agents SET runner_repository = $2 WHERE id = $1",
-      [
-        callers[1],
+  await mkdir(path.join(checkout, ".agents/personas"), { recursive: true });
+  await mkdir(path.join(checkout, ".dispatch"));
+  await mkdir(outside);
+  await writeFile(
+    path.join(checkout, REPO_TOOL_MANIFEST_PATH),
+    JSON.stringify({
+      tools: [
         {
-          url: "https://github.com/fixture/example.git",
-          checkout: { kind: "default" },
+          name: "fixture",
+          description: "Print the fixture marker.",
+          command: ["printf", "fixture"],
         },
+      ],
+    })
+  );
+  await writeFile(
+    path.join(checkout, ".agents/personas/fixture.md"),
+    "---\ntype: review\nname: Fixture reviewer\ndescription: Review fixture changes\n---\nInspect the fixture.\n"
+  );
+  await writeFile(
+    path.join(checkout, ".agents/owners.json"),
+    JSON.stringify({
+      version: 1,
+      rules: [{ paths: ["inside.txt"], personas: ["fixture"] }],
+    })
+  );
+  await writeFile(path.join(checkout, "inside.txt"), "fixture\n");
+  await writeFile(path.join(outside, "outside.txt"), "outside\n");
+  git("init", "-b", "main");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-m",
+    "Fixture baseline"
+  );
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  await writeFile(path.join(checkout, "inside.txt"), "modified fixture\n");
+
+  const {
+    rows: [{ id: projectId }],
+  } = await ctx.pool.query<{ id: string }>(
+    "INSERT INTO projects (id, name, repo_root, color, repository) VALUES (gen_random_uuid(), 'Parity', $1, '#336699', 'https://github.com/fixture/example.git') RETURNING id",
+    [checkout]
+  );
+  for (const [index, id] of callers.entries()) {
+    await ctx.pool.query(
+      `INSERT INTO agents (id, name, type, status, cwd, files_dir, runner_id, project_id, base_branch)
+       VALUES ($1, $1, 'codex', 'running', $2, $3, $4, $5, 'main')`,
+      [
+        id,
+        index ? runnerCwd : checkout,
+        path.join(root, id),
+        index ? runnerId : defaultRunnerId(),
+        projectId,
       ]
     );
+  }
+  // A runner launch records the repository its checkout came from.
+  await ctx.pool.query(
+    "UPDATE agents SET runner_repository = $2 WHERE id = $1",
+    [
+      callers[1],
+      {
+        url: "https://github.com/fixture/example.git",
+        checkout: { kind: "default" },
+      },
+    ]
+  );
 
-    await ctx.prepareWorkspace(callers[0], checkout);
-    currentFolders.set(callers[1], checkout);
+  await ctx.prepareWorkspace(callers[0], checkout);
+  currentFolders.set(callers[1], checkout);
 
-    async function request(
-      id: string,
-      method: string,
-      params: Args,
-      auth: "agent" | "session" = "agent"
-    ): Promise<Reply> {
-      const response = await ctx.app.inject({
-        method: "POST",
-        url: `/api/mcp/${id}`,
-        headers: {
-          ...(auth === "session"
-            ? { cookie }
-            : {
-                authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
-              }),
-          accept: "application/json, text/event-stream",
-          "content-type": "application/json",
-        },
-        payload: { jsonrpc: "2.0", id: 1, method, params },
-      });
-      expect(response.statusCode, `${id} ${method} ${params.name ?? ""}`).toBe(
-        200
-      );
-      return JSON.parse(
-        response.body.match(/^data: (.*)$/m)?.[1] ?? response.body
-      );
-    }
-
-    function compare(key: string, local: unknown, runner: unknown) {
-      if (!isDeepStrictEqual(local, runner))
-        differences[key] = { local, runner };
-    }
-
-    const surfaces = await Promise.all(
-      callers.map(async (id, index) => {
-        const reply = await request(id, "tools/list", {});
-        expect(reply.error).toBeUndefined();
-        expect(reply.result?.nextCursor).toBeUndefined();
-        expect(reply.result?.tools?.length).toBeGreaterThan(0);
-        const entries = reply.result!.tools!.map(
-          ({ name, inputSchema }) =>
-            [
-              name,
-              // The CRUD schemas interpolate the caller's default cwd in one help string.
-              JSON.parse(
-                JSON.stringify(inputSchema).replaceAll(
-                  `Working directory. Defaults to ${index ? runnerCwd : checkout}.`,
-                  "Working directory. Defaults to <caller cwd>."
-                )
-              ),
-            ] as const
-        );
-        const surface = new Map(entries);
-        expect(surface.size).toBe(entries.length);
-        return surface;
-      })
+  async function request(
+    id: string,
+    method: string,
+    params: Args,
+    auth: "agent" | "session" = "agent"
+  ): Promise<Reply> {
+    const response = await ctx.app.inject({
+      method: "POST",
+      url: `/api/mcp/${id}`,
+      headers: {
+        ...(auth === "session"
+          ? { cookie }
+          : {
+              authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
+            }),
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      payload: { jsonrpc: "2.0", id: 1, method, params },
+    });
+    expect(response.statusCode, `${id} ${method} ${params.name ?? ""}`).toBe(
+      200
     );
-    const [local, runner] = surfaces as [
-      Map<string, unknown>,
-      Map<string, unknown>,
-    ];
-    const toolNames = new Set([...local.keys(), ...runner.keys()]);
-    for (const name of toolNames) {
-      compare(
-        `surface/${name}`,
-        local.get(name) ?? "absent",
-        runner.get(name) ?? "absent"
+    return JSON.parse(
+      response.body.match(/^data: (.*)$/m)?.[1] ?? response.body
+    );
+  }
+
+  function compare(key: string, local: unknown, runner: unknown) {
+    if (!isDeepStrictEqual(local, runner)) differences[key] = { local, runner };
+  }
+
+  const surfaces = await Promise.all(
+    callers.map(async (id, index) => {
+      const reply = await request(id, "tools/list", {});
+      expect(reply.error).toBeUndefined();
+      expect(reply.result?.nextCursor).toBeUndefined();
+      expect(reply.result?.tools?.length).toBeGreaterThan(0);
+      const entries = reply.result!.tools!.map(
+        ({ name, inputSchema }) =>
+          [
+            name,
+            // The CRUD schemas interpolate the caller's default cwd in one help string.
+            JSON.parse(
+              JSON.stringify(inputSchema).replaceAll(
+                `Working directory. Defaults to ${index ? runnerCwd : checkout}.`,
+                "Working directory. Defaults to <caller cwd>."
+              )
+            ),
+          ] as const
       );
-    }
+      const surface = new Map(entries);
+      expect(surface.size).toBe(entries.length);
+      return surface;
+    })
+  );
+  const [local, runner] = surfaces as [
+    Map<string, unknown>,
+    Map<string, unknown>,
+  ];
+  const toolNames = new Set([...local.keys(), ...runner.keys()]);
+  for (const name of toolNames) {
+    compare(
+      `surface/${name}`,
+      local.get(name) ?? "absent",
+      runner.get(name) ?? "absent"
+    );
+  }
 
-    function outcome(reply: Reply): Outcome {
-      // MCP erases the thrown exception class. Use the protocol code where present
-      // and the refusal text (minus fixture paths and registration ID) otherwise.
-      if (reply.error) return `rpc:${reply.error.code}`;
-      expect(reply.result).toBeDefined();
-      // Owner review dispatch returns failed launches inside a successful RPC.
-      const failures = reply.result!.structuredContent?.failures;
-      if (!reply.result!.isError && !failures?.length) return "accepted";
-      const message =
-        failures?.map(({ error }) => error).join("\n") ??
-        reply.result!.content?.[0]?.text;
-      expect(message).toBeTruthy();
-      return `tool:${message!.replaceAll(root, "<fixture>").replaceAll(runnerId, "<runner>")}`;
-    }
+  function outcome(reply: Reply): Outcome {
+    // MCP erases the thrown exception class. Use the protocol code where present
+    // and the refusal text (minus fixture paths and registration ID) otherwise.
+    if (reply.error) return `rpc:${reply.error.code}`;
+    expect(reply.result).toBeDefined();
+    // Owner review dispatch returns failed launches inside a successful RPC.
+    const failures = reply.result!.structuredContent?.failures;
+    if (!reply.result!.isError && !failures?.length) return "accepted";
+    const message =
+      failures?.map(({ error }) => error).join("\n") ??
+      reply.result!.content?.[0]?.text;
+    expect(message).toBeTruthy();
+    return `tool:${message!.replaceAll(root, "<fixture>").replaceAll(runnerId, "<runner>")}`;
+  }
 
-    async function call(
-      label: string,
-      name: string,
-      args: Args | [Args, Args],
-      positive = false,
-      auth: "agent" | "session" = "agent"
-    ) {
-      const replies = await Promise.all(
-        callers.map((id, index) =>
-          request(
-            id,
-            "tools/call",
-            { name, arguments: Array.isArray(args) ? args[index] : args },
-            auth
-          )
+  async function call(
+    label: string,
+    name: string,
+    args: Args | [Args, Args],
+    positive = false,
+    auth: "agent" | "session" = "agent"
+  ) {
+    const replies = await Promise.all(
+      callers.map((id, index) =>
+        request(
+          id,
+          "tools/call",
+          { name, arguments: Array.isArray(args) ? args[index] : args },
+          auth
         )
+      )
+    );
+    const [a, b] = replies.map(outcome);
+    compare(`call/${label}`, a, b);
+    if (positive) expect(a, label).toBe("accepted");
+    for (const { result } of replies) {
+      const payload = result?.structuredContent;
+      if (payload?.agentId) launched.add(payload.agentId);
+      for (const agent of payload?.launched ?? []) launched.add(agent.agentId);
+    }
+    callCount++;
+    return replies;
+  }
+
+  await call("list_personas", "list_personas", { type: "review" }, true);
+  await call("persona_templates", "persona_templates", {}, true);
+  await call("persona_validate", "persona_validate", {}, true);
+  await call(
+    "persona_upsert",
+    "persona_upsert",
+    {
+      slug: "parity",
+      name: "Parity",
+      description: "Fixture",
+      instructions: "Inspect the fixture.",
+    },
+    true
+  );
+  const previews = await call(
+    "owner_reviews/preview",
+    "launch_owner_reviews",
+    { context: "Inspect the fixture.", dryRun: true },
+    true
+  );
+  for (const preview of previews)
+    expect(preview.result?.structuredContent?.owners).toMatchObject([
+      { persona: "fixture" },
+    ]);
+  await call(
+    "owner_reviews/launch",
+    "launch_owner_reviews",
+    { context: "Inspect the fixture." },
+    true
+  );
+  await call("repo_fixture", "repo_fixture", {}, true);
+  await call(
+    "repo_fixture/session-cookie",
+    "repo_fixture",
+    {},
+    true,
+    "session"
+  );
+  const lists = await call("list_agents", "list_agents", {}, true);
+  // One repository identity (D5, D8): the local caller keys by its root, the
+  // runner caller by its project's primary root, and each lists the other.
+  for (const [index, list] of lists.entries()) {
+    const agents = (
+      list.result?.structuredContent as { agents?: { id: string }[] }
+    ).agents;
+    expect(agents?.map(({ id }) => id)).toContain(callers[1 - index]);
+  }
+  await call(
+    "brain_store_object/project",
+    "brain_store_object",
+    callers.map((id) => ({
+      collection: "parity",
+      name: id,
+      value: { caller: id },
+    })) as [Args, Args],
+    true
+  );
+  const brains = await call(
+    "brain_list_objects/project",
+    "brain_list_objects",
+    { collection: "parity" },
+    true
+  );
+  // Both callers read and write one Brain.
+  for (const brain of brains)
+    for (const id of callers)
+      expect(JSON.stringify(brain.result?.structuredContent)).toContain(id);
+  await call("task_list", "task_list", {}, true);
+  await call("usage_watch_list", "usage_watch_list", {}, true);
+  await call(
+    "usage_unwatch",
+    "usage_unwatch",
+    { id: "00000000-0000-0000-0000-000000000000" },
+    true
+  );
+
+  const launch = {
+    name: "Parity launch",
+    prompt: "Inspect the fixture.",
+    type: "codex",
+  };
+  await call("launch_agent/child", "launch_agent", launch, true);
+  await call(
+    "launch_agent/independent",
+    "launch_agent",
+    { ...launch, child: false },
+    true
+  );
+  await call(
+    "launch_agent/child-worktree",
+    "launch_agent",
+    {
+      ...launch,
+      useWorktree: true,
+      createNewBranch: true,
+      worktreeBranch: "parity-child",
+    },
+    true
+  );
+  await call(
+    "launch_agent/independent-worktree",
+    "launch_agent",
+    {
+      ...launch,
+      child: false,
+      useWorktree: true,
+      createNewBranch: true,
+      worktreeBranch: "parity-independent",
+    },
+    true
+  );
+  await call(
+    "launch_agent/explicit-path",
+    "launch_agent",
+    { ...launch, cwd: checkout },
+    true
+  );
+  // Another folder on the caller's machine: resolved and prepared there.
+  await call(
+    "launch_agent/other-folder",
+    "launch_agent",
+    { ...launch, cwd: outside },
+    true
+  );
+  await call(
+    "launch_agent/persona",
+    "launch_agent",
+    { ...launch, persona: "fixture" },
+    true
+  );
+
+  for (const [target, location] of [
+    ["path", { directory: checkout }],
+    ["project", { projectId }],
+    ["default", {}],
+  ] as const) {
+    for (const kind of ["template", "job"] as const) {
+      const names = [`${kind}-${target}-local`, `${kind}-${target}-runner`];
+      const createArgs = (name: string) => ({
+        name,
+        prompt: "Inspect the fixture.",
+        ...location,
+      });
+      await call(
+        `create_${kind}/${target}`,
+        `create_${kind}`,
+        [createArgs(names[0]!), createArgs(names[1]!)],
+        true
       );
-      const [a, b] = replies.map(outcome);
-      compare(`call/${label}`, a, b);
-      if (positive) expect(a, label).toBe("accepted");
-      for (const { result } of replies) {
-        const payload = result?.structuredContent;
-        if (payload?.agentId) launched.add(payload.agentId);
-        for (const agent of payload?.launched ?? [])
-          launched.add(agent.agentId);
-      }
-      callCount++;
-      return replies;
-    }
-
-    await call("list_personas", "list_personas", { type: "review" }, true);
-    await call("persona_templates", "persona_templates", {}, true);
-    await call("persona_validate", "persona_validate", {}, true);
-    await call(
-      "persona_upsert",
-      "persona_upsert",
-      {
-        slug: "parity",
-        name: "Parity",
-        description: "Fixture",
-        instructions: "Inspect the fixture.",
-      },
-      true
-    );
-    const previews = await call(
-      "owner_reviews/preview",
-      "launch_owner_reviews",
-      { context: "Inspect the fixture.", dryRun: true },
-      true
-    );
-    for (const preview of previews)
-      expect(preview.result?.structuredContent?.owners).toMatchObject([
-        { persona: "fixture" },
-      ]);
-    await call(
-      "owner_reviews/launch",
-      "launch_owner_reviews",
-      { context: "Inspect the fixture." },
-      true
-    );
-    await call("repo_fixture", "repo_fixture", {}, true);
-    await call(
-      "repo_fixture/session-cookie",
-      "repo_fixture",
-      {},
-      true,
-      "session"
-    );
-    const lists = await call("list_agents", "list_agents", {}, true);
-    // One repository identity (D5, D8): the local caller keys by its root, the
-    // runner caller by its project's primary root, and each lists the other.
-    for (const [index, list] of lists.entries()) {
-      const agents = (
-        list.result?.structuredContent as { agents?: { id: string }[] }
-      ).agents;
-      expect(agents?.map(({ id }) => id)).toContain(callers[1 - index]);
-    }
-    await call(
-      "brain_store_object/project",
-      "brain_store_object",
-      callers.map((id) => ({
-        collection: "parity",
-        name: id,
-        value: { caller: id },
-      })) as [Args, Args],
-      true
-    );
-    const brains = await call(
-      "brain_list_objects/project",
-      "brain_list_objects",
-      { collection: "parity" },
-      true
-    );
-    // Both callers read and write one Brain.
-    for (const brain of brains)
-      for (const id of callers)
-        expect(JSON.stringify(brain.result?.structuredContent)).toContain(id);
-    await call("task_list", "task_list", {}, true);
-    await call("usage_watch_list", "usage_watch_list", {}, true);
-    await call(
-      "usage_unwatch",
-      "usage_unwatch",
-      { id: "00000000-0000-0000-0000-000000000000" },
-      true
-    );
-
-    const launch = {
-      name: "Parity launch",
-      prompt: "Inspect the fixture.",
-      type: "codex",
-    };
-    await call("launch_agent/child", "launch_agent", launch, true);
-    await call(
-      "launch_agent/independent",
-      "launch_agent",
-      { ...launch, child: false },
-      true
-    );
-    await call(
-      "launch_agent/child-worktree",
-      "launch_agent",
-      {
-        ...launch,
-        useWorktree: true,
-        createNewBranch: true,
-        worktreeBranch: "parity-child",
-      },
-      true
-    );
-    await call(
-      "launch_agent/independent-worktree",
-      "launch_agent",
-      {
-        ...launch,
-        child: false,
-        useWorktree: true,
-        createNewBranch: true,
-        worktreeBranch: "parity-independent",
-      },
-      true
-    );
-    await call(
-      "launch_agent/explicit-path",
-      "launch_agent",
-      { ...launch, cwd: checkout },
-      true
-    );
-    // Another folder on the caller's machine: resolved and prepared there.
-    await call(
-      "launch_agent/other-folder",
-      "launch_agent",
-      { ...launch, cwd: outside },
-      true
-    );
-    await call(
-      "launch_agent/persona",
-      "launch_agent",
-      { ...launch, persona: "fixture" },
-      true
-    );
-
-    for (const [target, location] of [
-      ["path", { directory: checkout }],
-      ["project", { projectId }],
-      ["default", {}],
-    ] as const) {
-      for (const kind of ["template", "job"] as const) {
-        const names = [`${kind}-${target}-local`, `${kind}-${target}-runner`];
-        const createArgs = (name: string) => ({
-          name,
-          prompt: "Inspect the fixture.",
-          ...location,
-        });
+      const { rows } = await ctx.pool.query<{ id: string; name: string }>(
+        `SELECT id, name FROM ${kind === "job" ? "jobs" : "templates"} WHERE name = ANY($1)`,
+        [names]
+      );
+      expect(rows).toHaveLength(2);
+      const id = (index: number) =>
+        rows.find((row) => row.name === names[index])!.id;
+      const updateArgs = (index: number) => ({
+        [`${kind}Id`]: id(index),
+        description: "Updated fixture",
+        ...location,
+      });
+      await call(
+        `update_${kind}/${target}`,
+        `update_${kind}`,
+        [updateArgs(0), updateArgs(1)],
+        true
+      );
+      if (kind === "job") {
         await call(
-          `create_${kind}/${target}`,
-          `create_${kind}`,
-          [createArgs(names[0]!), createArgs(names[1]!)],
+          `run_job/${target}`,
+          "run_job",
+          [{ jobId: id(0) }, { jobId: id(1) }],
           true
         );
-        const { rows } = await ctx.pool.query<{ id: string; name: string }>(
-          `SELECT id, name FROM ${kind === "job" ? "jobs" : "templates"} WHERE name = ANY($1)`,
-          [names]
-        );
-        expect(rows).toHaveLength(2);
-        const id = (index: number) =>
-          rows.find((row) => row.name === names[index])!.id;
-        const updateArgs = (index: number) => ({
-          [`${kind}Id`]: id(index),
-          description: "Updated fixture",
-          ...location,
-        });
-        await call(
-          `update_${kind}/${target}`,
-          `update_${kind}`,
-          [updateArgs(0), updateArgs(1)],
-          true
-        );
-        if (kind === "job") {
+      } else {
+        if (target === "project")
+          // The runner caller's project template: for the local caller, a
+          // project on another runner (D7).
           await call(
-            `run_job/${target}`,
-            "run_job",
-            [{ jobId: id(0) }, { jobId: id(1) }],
-            true
-          );
-        } else {
-          if (target === "project")
-            // The runner caller's project template: for the local caller, a
-            // project on another runner (D7).
-            await call(
-              "run_template/project-on-runner",
-              "launch_agent",
-              [
-                { ...launch, templateId: id(1) },
-                { ...launch, templateId: id(1) },
-              ],
-              true
-            );
-          await call(
-            `run_template/${target}`,
+            "run_template/project-on-runner",
             "launch_agent",
             [
-              { ...launch, templateId: id(0) },
+              { ...launch, templateId: id(1) },
               { ...launch, templateId: id(1) },
             ],
             true
           );
-        }
+        await call(
+          `run_template/${target}`,
+          "launch_agent",
+          [
+            { ...launch, templateId: id(0) },
+            { ...launch, templateId: id(1) },
+          ],
+          true
+        );
       }
     }
-
-    await call(
-      "pr_risk",
-      "get_pull_request_risk",
-      callers.map((agentId) => ({
-        agentId,
-        url: "https://github.com/fixture/example/pull/1",
-      })) as [Args, Args]
-    );
-    // Both callers get the same trigger location schema and accepted inputs.
-    const triggerTemplates = await ctx.pool.query<{ id: string }>(
-      "SELECT id FROM templates WHERE project_id = $1 LIMIT 1",
-      [projectId]
-    );
-    const triggerTemplateId = triggerTemplates.rows[0]!.id;
-    for (const [label, location] of [
-      ["offline", { runner: "offline-trigger-fixture" }],
-      ["controller", { runner: defaultRunnerId() }],
-      ["defaults", {}],
-    ] as const) {
-      await call(
-        `task_column_update/${label}`,
-        "task_column_update",
-        {
-          projectId,
-          column: "ready",
-          trigger: { templateId: triggerTemplateId, ...location },
-        },
-        true
-      );
-    }
-
-    await ctx.pool.query(
-      "UPDATE agents SET project_id = NULL WHERE id = ANY($1)",
-      [callers]
-    );
-    await call("task_list/no-project", "task_list", {});
-    // No project: the local caller keeps its root, the runner caller its
-    // recorded repository (owner decision, option A). Both keep Brain.
-    await call(
-      "brain_store_object/no-project",
-      "brain_store_object",
-      callers.map((id) => ({
-        collection: "parity-projectless",
-        name: id,
-        value: { caller: id },
-      })) as [Args, Args],
-      true
-    );
-    await call(
-      "brain_list_objects/no-project",
-      "brain_list_objects",
-      { collection: "parity-projectless" },
-      true
-    );
-    await call("create_template/no-project", "create_template", [
-      { name: "projectless-local", prompt: launch.prompt },
-      { name: "projectless-runner", prompt: launch.prompt },
-    ]);
-    await call(
-      "create_job/no-project",
-      "create_job",
-      [
-        { name: "projectless-job-local", prompt: launch.prompt },
-        { name: "projectless-job-runner", prompt: launch.prompt },
-      ],
-      true
-    );
-    await call("set_workspace/reset", "set_workspace", {}, true);
-    await call(
-      "set_workspace/inside",
-      "set_workspace",
-      { path: checkout },
-      true
-    );
-    function attachment(dir: string, file: string) {
-      return [{ type: "file", path: path.join(dir, file) }];
-    }
-    const acceptedPosts = await call(
-      "post/attach-inside",
-      "post",
-      {
-        attachments: attachment(checkout, "inside.txt"),
-      },
-      true
-    );
-    await call(
-      "post/attach-outside",
-      "post",
-      {
-        attachments: attachment(outside, "outside.txt"),
-      },
-      true
-    );
-    const updateArgs = (index: number, dir: string, file: string) => {
-      const id = acceptedPosts[index]?.result?.structuredContent?.id;
-      expect(id).toBeTruthy();
-      return { id, attachments: attachment(dir, file) };
-    };
-    await call(
-      "update/attach-inside",
-      "update",
-      [
-        updateArgs(0, checkout, "inside.txt"),
-        updateArgs(1, checkout, "inside.txt"),
-      ],
-      true
-    );
-    await call(
-      "update/attach-outside",
-      "update",
-      [
-        updateArgs(0, outside, "outside.txt"),
-        updateArgs(1, outside, "outside.txt"),
-      ],
-      true
-    );
-    await call(
-      "set_workspace/outside",
-      "set_workspace",
-      { path: outside },
-      true
-    );
-    await expect
-      .poll(
-        async () => {
-          const { rows } = await ctx.pool.query(
-            "SELECT id FROM agents WHERE id = ANY($1) AND status = 'creating'",
-            [[...launched]]
-          );
-          return rows;
-        },
-        { timeout: 3_000 }
-      )
-      .toEqual([]);
-
-    const expected = Object.fromEntries(
-      Object.entries(baseline).map(([key, entry]) => [
-        key,
-        { local: entry.local, runner: entry.runner },
-      ])
-    );
-    // Exact equality rejects new or changed differences and stale baseline entries.
-    expect(
-      differences,
-      `${toolNames.size} tools and ${callCount} call pairs`
-    ).toEqual(expected);
   }
-);
+
+  await call(
+    "pr_risk",
+    "get_pull_request_risk",
+    callers.map((agentId) => ({
+      agentId,
+      url: "https://github.com/fixture/example/pull/1",
+    })) as [Args, Args]
+  );
+  // Both callers get the same trigger location schema and accepted inputs.
+  const triggerTemplates = await ctx.pool.query<{ id: string }>(
+    "SELECT id FROM templates WHERE project_id = $1 LIMIT 1",
+    [projectId]
+  );
+  const triggerTemplateId = triggerTemplates.rows[0]!.id;
+  for (const [label, location] of [
+    ["offline", { runner: "offline-trigger-fixture" }],
+    ["controller", { runner: defaultRunnerId() }],
+    ["defaults", {}],
+  ] as const) {
+    await call(
+      `task_column_update/${label}`,
+      "task_column_update",
+      {
+        projectId,
+        column: "ready",
+        trigger: { templateId: triggerTemplateId, ...location },
+      },
+      true
+    );
+  }
+
+  await ctx.pool.query(
+    "UPDATE agents SET project_id = NULL WHERE id = ANY($1)",
+    [callers]
+  );
+  await call("task_list/no-project", "task_list", {});
+  // No project: the local caller keeps its root, the runner caller its
+  // recorded repository (owner decision, option A). Both keep Brain.
+  await call(
+    "brain_store_object/no-project",
+    "brain_store_object",
+    callers.map((id) => ({
+      collection: "parity-projectless",
+      name: id,
+      value: { caller: id },
+    })) as [Args, Args],
+    true
+  );
+  await call(
+    "brain_list_objects/no-project",
+    "brain_list_objects",
+    { collection: "parity-projectless" },
+    true
+  );
+  await call("create_template/no-project", "create_template", [
+    { name: "projectless-local", prompt: launch.prompt },
+    { name: "projectless-runner", prompt: launch.prompt },
+  ]);
+  await call(
+    "create_job/no-project",
+    "create_job",
+    [
+      { name: "projectless-job-local", prompt: launch.prompt },
+      { name: "projectless-job-runner", prompt: launch.prompt },
+    ],
+    true
+  );
+  await call("set_workspace/reset", "set_workspace", {}, true);
+  await call("set_workspace/inside", "set_workspace", { path: checkout }, true);
+  function attachment(dir: string, file: string) {
+    return [{ type: "file", path: path.join(dir, file) }];
+  }
+  const acceptedPosts = await call(
+    "post/attach-inside",
+    "post",
+    {
+      attachments: attachment(checkout, "inside.txt"),
+    },
+    true
+  );
+  await call(
+    "post/attach-outside",
+    "post",
+    {
+      attachments: attachment(outside, "outside.txt"),
+    },
+    true
+  );
+  const updateArgs = (index: number, dir: string, file: string) => {
+    const id = acceptedPosts[index]?.result?.structuredContent?.id;
+    expect(id).toBeTruthy();
+    return { id, attachments: attachment(dir, file) };
+  };
+  await call(
+    "update/attach-inside",
+    "update",
+    [
+      updateArgs(0, checkout, "inside.txt"),
+      updateArgs(1, checkout, "inside.txt"),
+    ],
+    true
+  );
+  await call(
+    "update/attach-outside",
+    "update",
+    [
+      updateArgs(0, outside, "outside.txt"),
+      updateArgs(1, outside, "outside.txt"),
+    ],
+    true
+  );
+  await call("set_workspace/outside", "set_workspace", { path: outside }, true);
+  // MCP launch calls await createAgent's launch promise before returning.
+  const { rows: creating } = await ctx.pool.query(
+    "SELECT id FROM agents WHERE id = ANY($1) AND status = 'creating'",
+    [[...launched]]
+  );
+  expect(creating).toEqual([]);
+
+  const expected = Object.fromEntries(
+    Object.entries(baseline).map(([key, entry]) => [
+      key,
+      { local: entry.local, runner: entry.runner },
+    ])
+  );
+  // Exact equality rejects new or changed differences and stale baseline entries.
+  expect(
+    differences,
+    `${toolNames.size} tools and ${callCount} call pairs`
+  ).toEqual(expected);
+});
 
 it("reads the controller launch target through the existing session authentication", async () => {
   const cookie = await ctx.sessionCookie();

@@ -47,6 +47,10 @@ export type CheckoutTestCommand = (
     signal?: AbortSignal;
   }
 ) => Promise<Res<"checkout.exec">>;
+export type CheckoutTestInstall = (
+  directory: string,
+  report: (step: { status: "done" | "failed"; detail: string }) => Promise<void>
+) => Promise<void>;
 export type InProcessCheckout = {
   handlers: Partial<RunnerHandlers>;
   freeze(): Promise<void>;
@@ -66,7 +70,10 @@ export type InProcessCheckout = {
  */
 export function createInProcessCheckout(
   stateRoot: string,
-  script: { execute?: CheckoutTestCommand } = {}
+  script: {
+    execute?: CheckoutTestCommand;
+    installDependencies?: CheckoutTestInstall;
+  } = {}
 ): InProcessCheckout {
   const store = new BindingStore(stateRoot);
   const fence = new WriteFence();
@@ -83,12 +90,14 @@ export function createInProcessCheckout(
   const workspace = {
     ...workspaceWorkload,
     launchProbes: createLaunchFolderProbes(() => false),
-    async installDependencies() {
-      throw new RunnerCallError({
-        code: "unsupported",
-        message: "Script dependency installation explicitly in this test",
-      });
-    },
+    installDependencies:
+      script.installDependencies ??
+      (async () => {
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: "Script dependency installation explicitly in this test",
+        });
+      }),
   };
   const platform = { workspace, workload: native };
   const calls = {
