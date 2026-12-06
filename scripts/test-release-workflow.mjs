@@ -407,3 +407,27 @@ test("dispatch chooses a reachable baseline and bumps every package on the selec
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Mac build identity is computed once from the checked-out release version", () => {
+  const job = workflow.jobs["build-macos-app"];
+  assert.equal(job.env.DISPATCH_MAC_BUILD, undefined);
+  const compute = step("build-macos-app", "Compute macOS build number");
+  assert.match(compute.run, /require\("\.\/package.json"\)\.version/);
+  assert.match(
+    compute.run,
+    /node scripts\/macos-build-number.mjs "\$VERSION" "\$GITHUB_RUN_ID" "\$GITHUB_RUN_ATTEMPT"/
+  );
+  assert.match(compute.run, /DISPATCH_MAC_BUILD=\$BUILD.*GITHUB_ENV/);
+  assert.ok(
+    job.steps.indexOf(compute) <
+      job.steps.indexOf(
+        step("build-macos-app", "Sign, notarize, and verify app")
+      )
+  );
+  const packager = readFileSync("scripts/build-macos-app.mjs", "utf8");
+  assert.match(
+    packager,
+    /macosBuildNumber\(\s*version,\s*process.env.GITHUB_RUN_ID,\s*process.env.GITHUB_RUN_ATTEMPT\s*\)/
+  );
+  assert.match(packager, /DISPATCH_MAC_BUILD disagrees/);
+});

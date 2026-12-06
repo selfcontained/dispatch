@@ -11,8 +11,8 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         return (base, store)
     }
     private func transaction(_ store: NativeRecoveryStore, phase: NativeRecoveryJournal.Phase,
-                             instance: String = "instance", restoreStarted: Bool = false) throws -> NativeRecoveryJournal {
-        var journal = NativeRecoveryJournal(instanceID: instance, appPath: store.root.deletingLastPathComponent().appendingPathComponent("Dispatch.app").path, oldBuild: "1", targetBuild: "2", targetIdentity: "signed", wasRunning: true)
+                             instance: String = "instance", restoreStarted: Bool = false, oldBuild: String = "1", targetBuild: String = "2") throws -> NativeRecoveryJournal {
+        var journal = NativeRecoveryJournal(instanceID: instance, appPath: store.root.deletingLastPathComponent().appendingPathComponent("Dispatch.app").path, oldBuild: oldBuild, targetBuild: targetBuild, targetIdentity: "signed", wasRunning: true)
         journal.phase = phase; journal.restoreStarted = restoreStarted
         let directory = store.transaction(journal)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -40,10 +40,10 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         }
     }
     private func makeCrossing(_ store: NativeRecoveryStore, phase: NativeRecoveryJournal.Phase = .committed) throws -> NativeRecoveryJournal {
-        let crossing = try transaction(store, phase: phase)
+        let crossing = try transaction(store, phase: phase, oldBuild: "47595555601.1", targetBuild: "1047545232204.1")
         let old = store.transaction(crossing).appendingPathComponent("previous.app")
         try fm.removeItem(at: old)
-        for (app, build, version) in [(old, "1", "1.8.2"), (URL(fileURLWithPath: crossing.appPath), "2", "2.0.0-beta.1")] {
+        for (app, build, version) in [(old, crossing.oldBuild, "1.8.2"), (URL(fileURLWithPath: crossing.appPath), crossing.targetBuild, "2.0.0-beta.1")] {
             let contents = app.appendingPathComponent("Contents")
             try fm.createDirectory(at: contents, withIntermediateDirectories: true)
             let info = ["CFBundleVersion": build, "CFBundleShortVersionString": version]
@@ -53,6 +53,19 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         try fm.createDirectory(at: store.transaction(crossing).appendingPathComponent("state/postgres"), withIntermediateDirectories: true)
         try Data("17\n".utf8).write(to: store.transaction(crossing).appendingPathComponent("state/postgres/PG_VERSION"))
         return crossing
+    }
+    func testLowerRestoredBuildRemainsAdmittedAndRetained() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let crossing = try makeCrossing(store)
+        try store.markHandoffHandled(crossing)
+        let point = keptPoint(store, crossing)
+        let app = URL(fileURLWithPath: crossing.appPath)
+        try fm.removeItem(at: app)
+        try fm.copyItem(at: point.appendingPathComponent("previous.app"), to: app)
+        XCTAssertEqual(try NativeRecoveryStore.build(of: app), crossing.oldBuild)
+        XCTAssertFalse(store.menuBlocked(build: crossing.oldBuild))
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        XCTAssertTrue(fm.fileExists(atPath: point.path))
     }
     private func keptPoint(_ store: NativeRecoveryStore, _ journal: NativeRecoveryJournal) -> URL {
         store.preV2Directory.appendingPathComponent(journal.id).appendingPathComponent("point")

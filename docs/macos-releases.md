@@ -56,8 +56,31 @@ once a beta with a server artifact is published.
 is allowed only from `main`.
 It verifies, builds the Bun binaries and the Mac app, smoke-tests both, creates one GitHub **prerelease**
 with both assets, and only then adds the Mac build to the appcast on the
-preview channel. The Mac build number is `github.run_id.github.run_attempt`;
-a rerun of the same release replaces that release's older build.
+preview channel. The Mac build number is `build_id.github.run_attempt`.
+For release major >= 2 (beta and final alike), `build_id` is
+`github.run_id + 1000000000000`; 1.x retains the unmodified run ID.
+`scripts/macos-build-number.mjs` owns this calculation using BigInt, rejects
+components above signed Int64, and supplies the same identity to packaging,
+archive naming and appcast metadata. Local builds still default to build `1`
+and accept `DISPATCH_MAC_BUILD` when no GitHub run ID is present.
+
+Sparkle 2.10's [SUStandardVersionComparator](https://github.com/sparkle-project/Sparkle/blob/2.10.0/Sparkle/SUStandardVersionComparator.m)
+splits numeric components and compares `longLongValue`; it does not compare
+marketing versions or decimal fractions. The offset puts new v2 builds above
+both bridge `47595555601.1` and existing beta `47545232204.1`, even for an older
+run retried after the bridge. Ordering within v2 remains run ID, then attempt.
+This reserves a practical range, not an unlimited mathematical epoch: unmodified
+1.x workflows must remain below run ID `1000000000000`. Revisit the scheme before
+that bound; a fixed offset cannot outrank arbitrarily large future legacy IDs.
+
+Recovery treats builds as opaque equality identities. Crossing retention reads
+marketing versions, and expiry uses dates. A restore copies the old bundle and
+state, permits the old build after terminal recovery, and selects Stable as
+documented in the restore guide. The stable and v2 feeds are pruned independently;
+a lower restored bundle build therefore does not remove the retained pre-v2 point
+or require a feed downgrade.
+
+A rerun of the same release replaces that release's older build.
 
 For an interrupted release whose tag already exists but whose GitHub release does
 not, dispatch Release from `main` with `recovery_tag` and `recovery_commit` (the
