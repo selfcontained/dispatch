@@ -71,6 +71,15 @@ PROJECT="dispatch-${RUN_ID}"
 
 mkdir -p "$DISPATCH_FILES_ROOT"
 
+# Git in fixtures and the API/agent subprocesses must never inherit host
+# signing, hooks, templates or identity. Individual tests may override these.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_TEMPLATE_DIR="$DISPATCH_FILES_ROOT/git-templates"
+mkdir -p "$GIT_TEMPLATE_DIR"
+export GIT_AUTHOR_NAME="Dispatch Test" GIT_COMMITTER_NAME="Dispatch Test"
+export GIT_AUTHOR_EMAIL="test@dispatch.invalid" GIT_COMMITTER_EMAIL="test@dispatch.invalid"
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+
 cleanup() {
   local exit_code=$?
   echo "==> Tearing down isolated environment"

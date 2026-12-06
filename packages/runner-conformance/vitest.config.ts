@@ -8,7 +8,10 @@ const codexHome = mkdtempSync(
 process.on("exit", () => rmSync(codexHome, { recursive: true, force: true }));
 export default defineConfig({
   test: {
-    setupFiles: ["./test/setup.ts"],
+    setupFiles: [
+      "../../scripts/test-support/isolated-git.mjs",
+      "./test/setup.ts",
+    ],
     env: { CODEX_HOME: codexHome },
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -10,7 +10,10 @@ process.on("exit", () => rmSync(codexHome, { recursive: true, force: true }));
 export default defineConfig({
   test: {
     env: { CODEX_HOME: codexHome },
-    setupFiles: ["./test/setup.ts"],
+    setupFiles: [
+      "../../scripts/test-support/isolated-git.mjs",
+      "./test/setup.ts",
+    ],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     include: ["src/**/*.test.ts", "test/**/*.test.ts"],

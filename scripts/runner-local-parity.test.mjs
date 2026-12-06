@@ -1,3 +1,4 @@
+import "./test-support/isolated-git.mjs";
 // Harness unit tests, without building or running any scenarios.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
