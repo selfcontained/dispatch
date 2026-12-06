@@ -944,6 +944,16 @@
         "test-fixtures/provider-compactions.json"
       ],
       "personas": ["agent-runtime-owner"]
+    },
+    {
+      "paths": [
+        "scripts/ci-phases*.mjs",
+        "scripts/test-support/slow-tests-reporter.mjs",
+        "apps/server/vitest.native.config.ts",
+        "packages/runner-client/vitest.config.ts",
+        "packages/runner-protocol/vitest.config.ts"
+      ],
+      "personas": ["code-review"]
     }
   ],
   "fallback": ["code-review"]

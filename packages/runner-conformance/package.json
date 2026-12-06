@@ -17,7 +17,8 @@
   "scripts": {
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "bash ../../scripts/server-tests-isolated.sh run --root .",
-    "lane": "tsx src/cli.ts"
+    "lane": "tsx src/cli.ts",
+    "test:native": "vitest run --config vitest.native.config.ts --passWithNoTests"
   },
   "devDependencies": {
     "vitest": "^4.1.2",

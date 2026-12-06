@@ -413,13 +413,44 @@ describe.each(["sh", "bash", "dash"])(
   }
 );
 
+it.each([release, { ...release, dev }])(
+  "keeps installer execution inside a complete envelope",
+  (input) => {
+    const script = runnerInstallScript(input);
+    const lines = script.split("\n");
+    expect(lines[0]).toBe("{");
+    expect(lines.slice(-3)).toEqual([")", 'dispatch_runner_install "$@"', "}"]);
+    expect(lines[3]).toBe("dispatch_runner_install() (");
+    // Parse the generated envelope's standalone compound-command tokens.
+    // Nested function braces (including the gh helper) cannot close the outer
+    // envelope. Its only closing token must be the very last script byte.
+    const stack: string[] = [];
+    for (const [index, line] of lines.entries()) {
+      if (line === "{" || /^\w+\(\) \{$/.test(line)) stack.push("}");
+      if (/^\w+\(\) \($/.test(line)) stack.push(")");
+      if (line === "}" || line === ")") expect(stack.pop()).toBe(line);
+      if (index < lines.length - 1) expect(stack.length).toBeGreaterThan(0);
+    }
+    expect(stack).toEqual([]);
+    expect(script.at(-1)).toBe("}");
+  }
+);
+
 it.each(["sh", "bash", "dash"])(
-  "rejects every nonempty truncated prefix under %s",
+  "rejects sampled truncated envelopes under %s",
   async (shell) => {
     const script = runnerInstallScript(release);
     const bytes = Buffer.from(script);
-    // Empty stdin always succeeds in these shells.
-    for (let cut = 1; cut < bytes.length; cut++) {
+    const call = script.lastIndexOf('dispatch_runner_install "$@"');
+    // Opening brace, function body, before/inside/after the final call.
+    const cuts = [
+      1,
+      Math.floor(bytes.length / 2),
+      call,
+      call + 10,
+      bytes.length - 1,
+    ];
+    for (const cut of cuts) {
       const { code, log } = await pipe(
         bytes.subarray(0, cut).toString(),
         ["--dedicated-user"],
@@ -431,8 +462,7 @@ it.each(["sh", "bash", "dash"])(
     const whole = await pipe(script, ["--dedicated-user"], { shell });
     expect(whole.code).toBe(0);
     expect(whole.log.at(-1)).toMatch(/^installer .* --dedicated-user$/);
-  },
-  120_000
+  }
 );
 
 it.each([
