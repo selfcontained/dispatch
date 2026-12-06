@@ -1,32 +1,24 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
+import { engineLoginRunner } from "./helpers/engine-login-runner.js";
 import { buildEngineLoginApp } from "./engine-login-golden-setup.js";
 describe("engine login routes", () => {
-  // No CLI on the local runner: configured where nothing is.
-  const missing = path.join(os.tmpdir(), "dispatch-no-such-engine-cli");
   const app = Fastify();
-
-  const home = mkdtempSync("/tmp/app-login-routes-");
-  let cleanup = async () => {};
+  let script: ReturnType<typeof engineLoginRunner>;
   beforeAll(async () => {
-    cleanup = await buildEngineLoginApp(app, {
-      bins: {
-        claude: missing,
-        codex: missing,
-        opencode: missing,
-        antigravity: missing,
-      },
-      env: { HOME: home, PATH: "/usr/bin:/bin" },
-    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T00:00:00.000Z"));
+    script = engineLoginRunner({ installed: false, now: () => Date.now() });
+    await buildEngineLoginApp(app, { calls: script.runner });
     await app.ready();
   });
   afterAll(async () => {
-    await app.close();
-    await cleanup();
-    rmSync(home, { recursive: true, force: true });
+    script?.close();
+    try {
+      await app.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("has no sign-in for other engines", async () => {

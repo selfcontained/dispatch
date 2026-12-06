@@ -1,133 +1,45 @@
 import type { EngineCalls } from "@dispatch/runner-host";
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  utimesSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  buildEngineLoginApp,
-  type GoldenVia,
-} from "./engine-login-golden-setup.js";
+import { buildEngineLoginApp } from "./engine-login-golden-setup.js";
+import { engineLoginRunner } from "./helpers/engine-login-runner.js";
 
 /*
  * Pins main's `/api/v1/system/engines/*` responses: bodies byte for byte
  * (ids and times masked), status codes, error text and when each login state
- * shows. Fixture CLIs and a fixture HOME only: no real CLI, credential or
- * developer login shell profile is touched.
+ * shows. A scripted typed runner supplies provider states; the real routes
+ * and engine manager execute. Native argv/shutdown proof is separate.
  */
 
-const CLAUDE_OUTPUT = `Opening browser to sign in…
-If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz
-Paste code here if prompted > `;
-
-const CODEX_OUTPUT = `Welcome to Codex
-
-1. Open this link in your browser and sign in to your account
-   https://auth.openai.com/codex/device
-
-2. Enter this one-time code (expires in 15 minutes)
-   R7CN-6RVWW
-`;
-
-let dir: string;
-let home: string;
-let claude: string;
-let codex: string;
 let app: FastifyInstance | null = null;
-let cleanup: (() => Promise<void>) | null = null;
-
-beforeAll(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), "dispatch-login-golden-"));
-  home = path.join(dir, "home");
-  mkdirSync(home);
-  const fake = path.join(dir, "fake-cli.mjs");
-  writeFileSync(
-    fake,
-    `
-import { createRequire } from "node:module";
-const require = createRequire(import.meta.url);
-const mode = process.env.FAKE_LOGIN_MODE ?? "";
-const args = process.argv.slice(2).join(" ");
-require("node:fs").appendFileSync(${JSON.stringify(path.join(dir, "calls.log"))}, args + "\\n");
-if (args === "--version") {
-  console.log("1.2.3");
-} else if (args === "auth status --json") {
-  console.log(JSON.stringify(mode === "signed-out" ? { loggedIn: false } : { loggedIn: true, email: "me@example.com" }));
-} else if (args === "login status") {
-  if (mode === "signed-out") { console.log("Not logged in"); process.exit(1); }
-  console.log("Logged in using ChatGPT");
-} else if (args === "auth login") {
-  if (process.env.FAKE_PID_FILE) require("node:fs").writeFileSync(process.env.FAKE_PID_FILE, String(process.pid));
-  const print = () => process.stdout.write(${JSON.stringify(CLAUDE_OUTPUT)});
-  if (mode === "slow-link") setTimeout(print, 400); else print();
-  process.stdin.once("data", (chunk) => {
-    if (chunk.toString().trim() === "good") setTimeout(() => process.exit(0), 100);
-    else { console.error("OAuth error: invalid code"); process.exit(1); }
-  });
-} else if (args === "login --device-auth") {
-  process.stdout.write(${JSON.stringify(CODEX_OUTPUT)});
-  const fs=require("node:fs");fs.mkdirSync(process.env.CODEX_HOME,{recursive:true});fs.writeFileSync(process.env.CODEX_HOME+"/auth.json",JSON.stringify({tokens:{access_token:"fixture"}}));
-  setTimeout(() => process.exit(0), 200);
-} else {
-  process.exit(2);
-}
-`
-  );
-  const shim = (name: string) => {
-    const file = path.join(dir, name);
-    writeFileSync(
-      file,
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fake)} "$@"\n`
-    );
-    chmodSync(file, 0o755);
-    return file;
-  };
-  claude = shim("claude");
-  codex = shim("codex");
+let script: ReturnType<typeof engineLoginRunner>;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-06T00:00:00.000Z"));
 });
-
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(async () => {
-  await app?.close();
-  app = null;
-  await cleanup?.();
-  cleanup = null;
+  // Release a held starting response even if its assertion failed.
+  script?.close();
+  try {
+    await app?.close();
+  } finally {
+    app = null;
+    vi.useRealTimers();
+  }
 });
-
-let via: GoldenVia = "child";
-
 async function build(
   opts: { installed?: boolean; mode?: string; calls?: EngineCalls } = {}
 ) {
-  const installed = opts.installed ?? true;
-  await cleanup?.();
-  app = Fastify();
-  cleanup = await buildEngineLoginApp(app, {
-    via,
-    bins: {
-      claude: installed ? claude : path.join(dir, "missing-claude"),
-      codex: installed ? codex : path.join(dir, "missing-codex"),
-      opencode: path.join(dir, "missing-opencode"),
-      antigravity: path.join(dir, "missing-agy"),
-    },
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      FAKE_LOGIN_MODE: opts.mode,
-      FAKE_PID_FILE: path.join(dir, "login.pid"),
-    },
-    calls: opts.calls,
+  script?.close();
+  script = engineLoginRunner({
+    installed: opts.installed,
+    signedOut: opts.mode === "signed-out",
+    deferLink: opts.mode === "slow-link",
+    now: () => Date.now(),
   });
+  app = Fastify();
+  await buildEngineLoginApp(app, { calls: opts.calls ?? script.runner });
   return app;
 }
 
@@ -155,33 +67,12 @@ async function call(
   return { status: res.statusCode, body: wire(res.body), raw: res.body };
 }
 
-async function until(check: () => Promise<boolean>, ms = 5_000) {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const loginId = (raw: string) =>
   (JSON.parse(raw) as { login: { id: string } }).login.id;
 
 describe.each(["child"] as const)(
   "main's engine sign-in routes, local runner %s",
-  (mode) => {
-    beforeAll(() => {
-      via = mode;
-    });
-
+  (_mode) => {
     it("reports each engine's sign-in", async () => {
       await build();
       expect(await call("GET", "/api/v1/system/engines/auth")).toMatchObject({
@@ -192,17 +83,16 @@ describe.each(["child"] as const)(
 
     it("runs only main's sign-in checks for each engine's sign-in", async () => {
       await build();
-      const log = path.join(dir, "calls.log");
-      // A fresh file to the version cache, so a probe would run again.
-      const later = new Date(Date.now() + 60_000);
-      for (const bin of [claude, codex]) utimesSync(bin, later, later);
-      rmSync(log, { force: true });
       await call("GET", "/api/v1/system/engines/auth");
-      // main runs each CLI's own status check and nothing else: no version
-      // or update probe (the settings page polls this route).
-      expect(
-        readFileSync(log, "utf8").split("\n").filter(Boolean).sort()
-      ).toEqual(["auth status --json", "login status"]);
+      // The app asks for sign-in only; actual CLI argv is also pinned by the
+      // native route witness and runner's in-process provider tests.
+      expect(script.calls).toEqual([
+        {
+          op: "engine.list",
+          input: { refresh: true, include: ["signIn"] },
+          at: Date.now(),
+        },
+      ]);
     });
 
     it("reports signed-out and missing engines", async () => {
@@ -301,11 +191,10 @@ describe.each(["child"] as const)(
         status: 200,
         body: '{"login":{"id":"<id>","engine":"claude","status":"verifying","needsCode":true,"expiresAt":"<time>","url":"https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz"}}',
       });
-      await until(async () =>
-        (
-          await call("GET", "/api/v1/system/engines/claude/login")
-        ).body.includes('"succeeded"')
-      );
+      expect(
+        script.calls.filter((call) => call.op === "engine.login.submit")
+      ).toMatchObject([{ input: { loginId: id, code: " good " } }]);
+      script.finish("claude", "succeeded", { detail: "me@example.com" });
       const done = await call("GET", "/api/v1/system/engines/claude/login");
       expect(done.body).toBe(
         '{"login":{"id":"<id>","engine":"claude","status":"succeeded","needsCode":true,"expiresAt":"<time>","detail":"me@example.com","finishedAt":"<time>"}}'
@@ -315,17 +204,17 @@ describe.each(["child"] as const)(
 
     it("shows a login as starting while its link is on the way", async () => {
       await build({ mode: "slow-link" });
-      const pending = call("POST", "/api/v1/system/engines/claude/login", {});
-      await until(async () =>
-        (
-          await call("GET", "/api/v1/system/engines/claude/login")
-        ).body.includes('"starting"')
+      const created = script.observe(
+        () => script.latest("claude")?.status === "starting"
       );
+      const pending = call("POST", "/api/v1/system/engines/claude/login", {});
+      await created;
       expect(
         (await call("GET", "/api/v1/system/engines/claude/login")).body
       ).toBe(
         '{"login":{"id":"<id>","engine":"claude","status":"starting","needsCode":true,"expiresAt":"<time>"}}'
       );
+      script.releaseLink("claude");
       expect((await pending).body).toContain('"status":"waiting"');
     });
 
@@ -340,11 +229,7 @@ describe.each(["child"] as const)(
         '{"login":{"id":"<id>","engine":"codex","status":"waiting","needsCode":false,"expiresAt":"<time>","url":"https://auth.openai.com/codex/device","userCode":"R7CN-6RVWW"}}'
       );
       const id = loginId(started.raw);
-      await until(async () =>
-        (
-          await call("GET", `/api/v1/system/engines/logins/${id}`)
-        ).body.includes('"succeeded"')
-      );
+      script.finish("codex", "succeeded", { detail: "ChatGPT" });
       expect(
         (await call("GET", `/api/v1/system/engines/logins/${id}`)).body
       ).toBe(
@@ -360,11 +245,10 @@ describe.each(["child"] as const)(
       await call("POST", `/api/v1/system/engines/logins/${id}/code`, {
         code: "bad",
       });
-      await until(async () =>
-        (
-          await call("GET", `/api/v1/system/engines/logins/${id}`)
-        ).body.includes('"failed"')
-      );
+      expect(
+        script.calls.filter((call) => call.op === "engine.login.submit")
+      ).toMatchObject([{ input: { loginId: id, code: "bad" } }]);
+      script.finish("claude", "failed", { error: "OAuth error: invalid code" });
       expect(
         (await call("GET", `/api/v1/system/engines/logins/${id}`)).body
       ).toBe(
@@ -433,13 +317,16 @@ describe.each(["child"] as const)(
 
     it("cancels a login under way when the app closes", async () => {
       await build();
-      rmSync(path.join(dir, "login.pid"), { force: true });
-      await call("POST", "/api/v1/system/engines/claude/login", {});
-      const pid = Number(readFileSync(path.join(dir, "login.pid"), "utf8"));
-      expect(alive(pid)).toBe(true);
+      const id = loginId(
+        (await call("POST", "/api/v1/system/engines/claude/login", {})).raw
+      );
+      expect(script.logins.get(id)?.status).toBe("waiting");
       await app!.close();
       app = null;
-      await until(async () => !alive(pid));
+      expect(script.logins.get(id)?.status).toBe("cancelled");
+      expect(
+        script.calls.filter((call) => call.op === "engine.login.cancel")
+      ).toMatchObject([{ input: { loginId: id } }]);
     });
   }
 );
