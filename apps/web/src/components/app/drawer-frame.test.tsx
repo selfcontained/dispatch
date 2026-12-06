@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { SHEET_SETTLE_FALLBACK_MS } from "@/components/ui/sheet";
+import {
+  SHEET_SETTLE_FALLBACK_MS,
+  useSheetClosing,
+} from "@/components/ui/sheet";
 import {
   act,
   cleanup,
@@ -8,8 +11,10 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DrawerFrame } from "./drawer";
 import {
   DRAWER_EDGE_GUTTER_PX,
   DRAWER_PINNED_CENTRE_MIN_PX,
@@ -70,12 +75,14 @@ afterEach(() => {
 describe("DrawerFrame resize", () => {
   it.each([true, false])(
     "widens as its left edge is dragged left (pinned: %s), and keeps the width across a remount",
-    async (pinned) => {
-      const DrawerFrame = await loadFrame();
+    (pinned) => {
+      const store = createStore();
       const view = render(
-        <DrawerFrame onClose={noop} open pinned={pinned}>
-          <div />
-        </DrawerFrame>
+        <Provider store={store}>
+          <DrawerFrame onClose={noop} open pinned={pinned}>
+            <div />
+          </DrawerFrame>
+        </Provider>
       );
       expect(frameWidth()).toBe(400);
 
@@ -89,9 +96,11 @@ describe("DrawerFrame resize", () => {
 
       view.unmount();
       render(
-        <DrawerFrame onClose={noop} open pinned={pinned}>
-          <div />
-        </DrawerFrame>
+        <Provider store={store}>
+          <DrawerFrame onClose={noop} open pinned={pinned}>
+            <div />
+          </DrawerFrame>
+        </Provider>
       );
       expect(frameWidth()).toBe(550);
     }
@@ -99,26 +108,25 @@ describe("DrawerFrame resize", () => {
 
   it("reads a stored width back from storage on load", async () => {
     window.localStorage.setItem(STORAGE_KEY, "600");
-    const DrawerFrame = await loadFrame();
+    const FreshDrawerFrame = await loadFrame();
     render(
-      <DrawerFrame onClose={noop} open pinned>
+      <FreshDrawerFrame onClose={noop} open pinned>
         <div />
-      </DrawerFrame>
+      </FreshDrawerFrame>
     );
     expect(frameWidth()).toBe(600);
   });
 
-  it("is one width for every frame, not one per drawer", async () => {
-    const DrawerFrame = await loadFrame();
+  it("is one width for every frame, not one per drawer", () => {
     render(
-      <>
+      <Provider store={createStore()}>
         <DrawerFrame onClose={noop} open pinned testId="thread-drawer-wrapper">
           <div />
         </DrawerFrame>
         <DrawerFrame onClose={noop} open={false} pinned>
           <div />
         </DrawerFrame>
-      </>
+      </Provider>
     );
     const handle = screen.getByTestId("drawer-resize-handle");
     drag(handle, 1200, 1100);
@@ -132,12 +140,13 @@ describe("DrawerFrame resize", () => {
     expect(content.style.width).toBe("500px");
   });
 
-  it("floating, drags past the old cap to all but the edge gutter, and the handle still works there", async () => {
-    const DrawerFrame = await loadFrame();
+  it("floating, drags past the old cap to all but the edge gutter, and the handle still works there", () => {
     render(
-      <DrawerFrame onClose={noop} open pinned={false}>
-        <div />
-      </DrawerFrame>
+      <Provider store={createStore()}>
+        <DrawerFrame onClose={noop} open pinned={false}>
+          <div />
+        </DrawerFrame>
+      </Provider>
     );
     const handle = screen.getByTestId("drawer-resize-handle");
     drag(handle, 1200, 1500);
@@ -161,15 +170,17 @@ describe("DrawerFrame resize", () => {
     expect(frameWidth()).toBe(1552);
   });
 
-  it("pinned, overlaps after leaving the centre 320 and the open left sidebar", async () => {
+  it("pinned, overlaps after leaving the centre 320 and the open left sidebar", () => {
     expect(DRAWER_PINNED_CENTRE_MIN_PX).toBe(320);
     expect(drawerPinnedReserve(true)).toBe(640);
     expect(drawerPinnedReserve(false)).toBe(320);
-    const DrawerFrame = await loadFrame();
+    const store = createStore();
     const frame = (reserve: number) => (
-      <DrawerFrame onClose={noop} open pinned pinnedReserve={reserve}>
-        <div />
-      </DrawerFrame>
+      <Provider store={store}>
+        <DrawerFrame onClose={noop} open pinned pinnedReserve={reserve}>
+          <div />
+        </DrawerFrame>
+      </Provider>
     );
     const view = render(frame(drawerPinnedReserve(true)));
     const handle = screen.getByTestId("drawer-resize-handle");
@@ -242,12 +253,13 @@ describe("DrawerFrame resize", () => {
     expect(frameWidth()).toBe(400);
   });
 
-  it("steps with the arrow keys from a focusable handle", async () => {
-    const DrawerFrame = await loadFrame();
+  it("steps with the arrow keys from a focusable handle", () => {
     render(
-      <DrawerFrame onClose={noop} open pinned>
-        <div />
-      </DrawerFrame>
+      <Provider store={createStore()}>
+        <DrawerFrame onClose={noop} open pinned>
+          <div />
+        </DrawerFrame>
+      </Provider>
     );
     const handle = screen.getByRole("separator", { name: "Resize drawer" });
     handle.focus();
@@ -265,31 +277,32 @@ describe("DrawerFrame resize", () => {
     expect(window.localStorage.getItem(STORAGE_KEY)).toBe("1552");
   });
 
-  it("has no handle while closed", async () => {
-    const DrawerFrame = await loadFrame();
+  it("has no handle while closed", () => {
     render(
-      <DrawerFrame onClose={noop} open={false} pinned>
-        <div />
-      </DrawerFrame>
+      <Provider store={createStore()}>
+        <DrawerFrame onClose={noop} open={false} pinned>
+          <div />
+        </DrawerFrame>
+      </Provider>
     );
     expect(screen.queryByTestId("drawer-resize-handle")).toBeNull();
   });
 });
 
 describe("DrawerFrame closing", () => {
-  async function loadClosingFrame() {
-    vi.resetModules();
-    const { DrawerFrame } = await import("./drawer");
-    const { useSheetClosing } = await import("@/components/ui/sheet");
-    function Probe() {
-      return (
-        <div data-testid="content" data-closing={String(useSheetClosing())} />
-      );
-    }
+  function Probe() {
+    return (
+      <div data-testid="content" data-closing={String(useSheetClosing())} />
+    );
+  }
+  function makeClosingFrame() {
+    const store = createStore();
     return (open: boolean, pinned = true) => (
-      <DrawerFrame onClose={noop} open={open} pinned={pinned}>
-        <Probe />
-      </DrawerFrame>
+      <Provider store={store}>
+        <DrawerFrame onClose={noop} open={open} pinned={pinned}>
+          <Probe />
+        </DrawerFrame>
+      </Provider>
     );
   }
   const closing = () => screen.getByTestId("content").dataset.closing;
@@ -299,8 +312,8 @@ describe("DrawerFrame closing", () => {
     [false, "transform"],
   ])(
     "tells the content it is closing until the slide ends (pinned: %s)",
-    async (pinned, property) => {
-      const frame = await loadClosingFrame();
+    (pinned, property) => {
+      const frame = makeClosingFrame();
       const view = render(frame(true, pinned));
       expect(closing()).toBe("false");
 
@@ -316,8 +329,8 @@ describe("DrawerFrame closing", () => {
     }
   );
 
-  it("stops closing when it opens again mid-slide", async () => {
-    const frame = await loadClosingFrame();
+  it("stops closing when it opens again mid-slide", () => {
+    const frame = makeClosingFrame();
     const view = render(frame(true));
     view.rerender(frame(false));
     expect(closing()).toBe("true");
@@ -328,10 +341,10 @@ describe("DrawerFrame closing", () => {
     expect(closing()).toBe("false");
   });
 
-  it("settles on a fallback when no transition ends", async () => {
+  it("settles on a fallback when no transition ends", () => {
     vi.useFakeTimers();
     try {
-      const frame = await loadClosingFrame();
+      const frame = makeClosingFrame();
       const view = render(frame(true));
       view.rerender(frame(false));
       expect(closing()).toBe("true");
@@ -344,8 +357,8 @@ describe("DrawerFrame closing", () => {
     }
   });
 
-  it("drags with the transition off, so a drag's end is never a close's", async () => {
-    const frame = await loadClosingFrame();
+  it("drags with the transition off, so a drag's end is never a close's", () => {
+    const frame = makeClosingFrame();
     render(frame(true));
     const wrapper = screen.getByTestId("drawer-wrapper");
     const handle = screen.getByTestId("drawer-resize-handle");

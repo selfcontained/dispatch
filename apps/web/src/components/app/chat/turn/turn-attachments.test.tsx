@@ -5,11 +5,11 @@ import type {
   StreamEntry,
 } from "@dispatch/shared";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -324,37 +324,47 @@ describe("TurnAttachments", () => {
   });
 
   it("folds a sent post to one line naming the recipient and its state, and opens to the whole post", async () => {
-    const post = blockEntry(
-      block({
-        id: "long1",
-        author: { kind: "agent", agentId: AGENT_ID },
-        toAgentId: "agt_2",
-        text: "Please review the diff.\n\nFocus on the retry path in chat-pane.",
-        delivery: [{ agentId: "agt_2", state: "pending" }],
-        createdAt: at("10:03"),
-      })
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <TurnAttachments items={[post]} ctx={ctx} />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-    const row = screen.getByTestId("chat-turn-sent-to");
-    const toggle = screen.getByTestId("chat-turn-sent-to-toggle");
-    const body = screen.getByTestId("chat-turn-sent-to-body");
-    expect(row.getAttribute("data-open")).toBe("false");
-    expect(toggle.textContent).toContain("Reviewer");
-    expect(toggle.textContent).toContain("Please review the diff.");
-    expect(toggle.textContent).not.toContain("Focus on the retry path");
-    await waitFor(() => expect(row.textContent).toContain("Sending"));
-    expect(body.getAttribute("aria-hidden")).toBe("true");
+    vi.useFakeTimers();
+    try {
+      const post = blockEntry(
+        block({
+          id: "long1",
+          author: { kind: "agent", agentId: AGENT_ID },
+          toAgentId: "agt_2",
+          text: "Please review the diff.\n\nFocus on the retry path in chat-pane.",
+          delivery: [{ agentId: "agt_2", state: "pending" }],
+          createdAt: at("10:03"),
+        })
+      );
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <TurnAttachments items={[post]} ctx={ctx} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const row = screen.getByTestId("chat-turn-sent-to");
+      const toggle = screen.getByTestId("chat-turn-sent-to-toggle");
+      const body = screen.getByTestId("chat-turn-sent-to-body");
+      expect(row.getAttribute("data-open")).toBe("false");
+      expect(toggle.textContent).toContain("Reviewer");
+      expect(toggle.textContent).toContain("Please review the diff.");
+      expect(toggle.textContent).not.toContain("Focus on the retry path");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(row.textContent).toContain("Sending");
+      expect(body.getAttribute("aria-hidden")).toBe("true");
 
-    fireEvent.click(toggle);
-    expect(row.getAttribute("data-open")).toBe("true");
-    expect(body.getAttribute("aria-hidden")).toBe("false");
-    expect(body.textContent).toContain("Focus on the retry path in chat-pane.");
+      fireEvent.click(toggle);
+      expect(row.getAttribute("data-open")).toBe("true");
+      expect(body.getAttribute("aria-hidden")).toBe("false");
+      expect(body.textContent).toContain(
+        "Focus on the retry path in chat-pane."
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers Send again on a failed sent post, through the main row's retry", () => {

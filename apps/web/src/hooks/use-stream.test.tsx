@@ -14,8 +14,8 @@ import {
   render,
   renderHook,
   screen,
-  waitFor,
 } from "@testing-library/react";
+import { waitFor } from "@/test-utils/wait-for";
 import { type ReactNode, useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { createStore, Provider } from "jotai";
@@ -77,6 +77,7 @@ import { applyStreamEntry } from "./use-sse";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 beforeEach(() => {
@@ -2150,6 +2151,7 @@ describe("useMarkStreamRead", () => {
   }
 
   it("marks once when the rows left unread are out of its reach, not in a loop", async () => {
+    vi.useFakeTimers();
     const client = seededClient([]);
     // A turn answering in a thread stays unread: the count does not move.
     apiMock.mockResolvedValue({ unreadCount: 1 });
@@ -2157,24 +2159,35 @@ describe("useMarkStreamRead", () => {
       ({ upTo }: { upTo: string }) => usePaneMark(upTo, 1),
       { wrapper: wrapperFor(client), initialProps: { upTo: "b1" } }
     );
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
     // The pane's effect re-runs whenever the request settles, and focus and
     // visibility changes call it too: in the browser that was ~200 marks a
     // second. The same mark at the same count goes once.
     for (let i = 0; i < 3; i += 1) {
       act(() => result.current("b1"));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
     }
     expect(apiMock).toHaveBeenCalledTimes(1);
 
     // A newer post for people moves the mark forward.
     rerender({ upTo: "b2" });
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(apiMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(apiMock.mock.calls[1]![1].body)).toEqual({ upTo: "b2" });
   });
 
   it("marks again when the count moves, and after a failure only once the pause is over", async () => {
+    vi.useFakeTimers();
     const client = seededClient([]);
     apiMock.mockRejectedValueOnce(new Error("offline"));
     apiMock.mockResolvedValue({ unreadCount: 0 });
@@ -2182,23 +2195,32 @@ describe("useMarkStreamRead", () => {
       ({ count }: { count: number }) => usePaneMark("b1", count),
       { wrapper: wrapperFor(client), initialProps: { count: 2 } }
     );
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
     // The failure settled and re-ran the effect: no immediate retry.
     act(() => result.current("b1"));
     expect(apiMock).toHaveBeenCalledTimes(1);
 
-    const now = Date.now();
-    const clock = vi
-      .spyOn(Date, "now")
-      .mockReturnValue(now + MARK_READ_RETRY_MS + 1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MARK_READ_RETRY_MS + 1);
+    });
     act(() => result.current("b1"));
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
-    clock.mockRestore();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(apiMock).toHaveBeenCalledTimes(2);
 
     // Another unread post arrived: the same mark is worth sending again.
     rerender({ count: 3 });
-    await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(apiMock).toHaveBeenCalledTimes(3);
   });
 });
 

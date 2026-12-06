@@ -13,6 +13,7 @@ import { useAuth } from "./use-auth";
 afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -27,6 +28,7 @@ function renderAuth() {
 const failure = () => new Response("{}", { status: 500 });
 
 it("reports a failure whose retry waits for focus, and Retry asks again", async () => {
+  vi.useFakeTimers();
   focusManager.setFocused(false);
   const fetch = vi.fn().mockImplementation(async () => failure());
   vi.stubGlobal("fetch", fetch);
@@ -34,28 +36,34 @@ it("reports a failure whose retry waits for focus, and Retry asks again", async 
 
   expect(result.current.authState).toBe("loading");
   // The first backoff is a second, then the retry pauses.
-  await waitFor(() => expect(result.current.authState).toBe("error"), {
-    timeout: 3000,
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
   });
+  expect(result.current.authState).toBe("error");
   expect(fetch).toHaveBeenCalledTimes(1);
 
   fetch.mockImplementation(async () =>
     Response.json({ passwordSet: false, authenticated: false, exposed: false })
   );
   act(() => result.current.retryAuth());
-  await waitFor(() => expect(result.current.authState).toBe("authenticated"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.authState).toBe("authenticated");
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it("keeps loading while a failed request is still being retried", async () => {
+  vi.useFakeTimers();
   focusManager.setFocused(true);
   const fetch = vi.fn().mockImplementation(async () => failure());
   vi.stubGlobal("fetch", fetch);
   const { result } = renderAuth();
 
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), {
-    timeout: 3000,
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
   });
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(result.current.authState).toBe("loading");
 });
 

@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
@@ -57,12 +56,17 @@ vi.mock("./project-logo-color", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
 function mount(project?: Project) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
       <ProjectEditor project={project} onClose={vi.fn()} onSaved={vi.fn()} />
     </QueryClientProvider>
   );
@@ -84,9 +88,16 @@ function colorValue() {
 
 describe("project creation color", () => {
   it("suggests the logo color after the preview loads", async () => {
+    vi.useFakeTimers();
     mount();
     chooseFolder("/example");
-    fireEvent.load(await screen.findByAltText("Project icon preview"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.load(screen.getByAltText("Project icon preview"));
     expect(colorValue()).toBe("#ec3b80");
     expect(
       screen.getByRole("button", { name: "Logo color #ec3b80", pressed: true })
@@ -94,10 +105,17 @@ describe("project creation color", () => {
   });
 
   it("preserves a manual pick, even when the user picked the default swatch", async () => {
+    vi.useFakeTimers();
     mount();
     chooseFolder("/example");
     fireEvent.click(screen.getByRole("button", { name: "Color #9575ed" }));
-    fireEvent.load(await screen.findByAltText("Project icon preview"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.load(screen.getByAltText("Project icon preview"));
     expect(readProjectLogoColors).toHaveBeenCalled();
     expect(colorValue()).toBe("#9575ed");
     fireEvent.click(screen.getByRole("button", { name: "Logo color #00918c" }));
@@ -188,6 +206,7 @@ it("edits a repository-only project's identity with its repository and icon prev
 });
 
 it("attaches a Local folder while keeping the repository identity visible", async () => {
+  vi.useFakeTimers();
   const project: Project = {
     id: "repo-only",
     name: "Repository",
@@ -199,26 +218,31 @@ it("attaches a Local folder while keeping the repository identity visible", asyn
     updatedAt: "",
   };
   mount(project);
-  await screen.findByText("https://github.com/org/project");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("https://github.com/org/project")).toBeTruthy();
   chooseFolder("/local/project");
   expect(screen.getByText("https://github.com/org/project")).toBeTruthy();
-  await waitFor(() =>
-    expect(vi.mocked(api)).toHaveBeenCalledWith(
-      "/api/v1/projects/icon-preview?repoRoot=%2Flocal%2Fproject"
-    )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(350);
+  });
+  expect(vi.mocked(api)).toHaveBeenCalledWith(
+    "/api/v1/projects/icon-preview?repoRoot=%2Flocal%2Fproject"
   );
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-  await waitFor(() =>
-    expect(mutateProject).toHaveBeenCalledWith(
-      {
-        id: project.id,
-        name: project.name,
-        repoRoot: "/local/project",
-        color: project.color,
-        iconOverride: null,
-      },
-      expect.objectContaining({ onSuccess: expect.any(Function) })
-    )
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(mutateProject).toHaveBeenCalledWith(
+    {
+      id: project.id,
+      name: project.name,
+      repoRoot: "/local/project",
+      color: project.color,
+      iconOverride: null,
+    },
+    expect.objectContaining({ onSuccess: expect.any(Function) })
   );
 });
 

@@ -3,11 +3,11 @@ import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import {
   MemoryRouter,
@@ -17,7 +17,10 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { AssignedTaskRow } from "@/components/app/assigned-task-row";
-import type { SheetProps } from "@/components/ui/sheet";
+import {
+  SHEET_SETTLE_FALLBACK_MS,
+  type SheetProps,
+} from "@/components/ui/sheet";
 import { TaskModal } from "./task-modal";
 
 const task = {
@@ -137,6 +140,7 @@ vi.mock("@/components/app/chat/chat-pane", () => ({ ChatPane: () => null }));
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   failing.task = null;
   failing.board = null;
   failing.refetch.mockClear();
@@ -318,7 +322,8 @@ it("preserves deep-link history when selecting another assigned task", () => {
   expect(where()).toBe("/agents/a1?from=before");
 });
 
-it("retains the actual task panel inert during close, while restoring focus immediately", async () => {
+it("retains the actual task panel inert during close, while restoring focus immediately", () => {
+  vi.useFakeTimers();
   renderStream("/agents/a1?project=p1");
   const row = screen.getByRole("button", { name: /^Task:/ });
   row.focus();
@@ -331,5 +336,8 @@ it("retains the actual task panel inert during close, while restoring focus imme
   expect(panel.textContent).toContain("tsk_1");
   expect(panel.closest("[inert]")).not.toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
-  await waitFor(() => expect(screen.queryByTestId("task-panel")).toBeNull());
+  act(() => {
+    vi.advanceTimersByTime(SHEET_SETTLE_FALLBACK_MS);
+  });
+  expect(screen.queryByTestId("task-panel")).toBeNull();
 });
