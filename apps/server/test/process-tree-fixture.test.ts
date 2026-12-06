@@ -1,10 +1,7 @@
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  readFixturePid,
-  waitForFixturePid,
-} from "./helpers/process-tree-fixture.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readFixturePid } from "./helpers/process-tree-fixture.js";
 
 let dir: string;
 let file: string;
@@ -13,7 +10,6 @@ beforeEach(() => {
   file = path.join(dir, "ready");
 });
 afterEach(() => {
-  vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -39,24 +35,14 @@ describe("process-tree fixture PID publication", () => {
     }
   );
 
-  it("waits through empty and partial publication until a complete PID is atomically visible", async () => {
-    vi.useFakeTimers();
-    let observed: number | undefined;
-    const waiting = waitForFixturePid(file).then((pid) => {
-      observed = pid;
-      return pid;
-    });
+  it("recognizes only a complete PID atomically published at the target path", () => {
     for (const contents of ["", "123", "123junk\n", "0\n"]) {
       writeFileSync(file, contents);
-      await vi.advanceTimersByTimeAsync(20);
-      expect(observed).toBeUndefined();
+      expect(readFixturePid(file)).toBeUndefined();
     }
-    // Complete data in the temporary file must not mark the target ready.
     writeFileSync(`${file}.tmp`, "12345\n");
-    await vi.advanceTimersByTimeAsync(20);
-    expect(observed).toBeUndefined();
+    expect(readFixturePid(file)).toBeUndefined();
     renameSync(`${file}.tmp`, file);
-    await vi.advanceTimersByTimeAsync(20);
-    await expect(waiting).resolves.toBe(12345);
+    expect(readFixturePid(file)).toBe(12345);
   });
 });

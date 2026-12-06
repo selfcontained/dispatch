@@ -5,6 +5,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { observeNativeProcessExits } from "./helpers/native-process-exits.js";
 
 const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -42,6 +43,8 @@ it
   async (reason) => {
     const cwd = await mkdtemp(join(tmpdir(), "terminal-worker-"));
     const shell = join(cwd, "fixture-shell");
+    const hold = join(cwd, "hold-job");
+    execFileSync("mkfifo", [hold]);
     // Keep login profiles and the CI account's shell syntax out of the fixture.
     await writeFile(
       shell,
@@ -68,6 +71,13 @@ it
     const exited = once(supervisor, "close");
     const pids = new Map<string, number>();
     let lines = "";
+    let observed:
+      | Awaited<ReturnType<typeof observeNativeProcessExits>>
+      | undefined;
+    let readyPids!: () => void;
+    const workloadReady = new Promise<void>((resolve) => {
+      readyPids = resolve;
+    });
     try {
       const ready = supervisor.stdio[3]!;
       const chunks: Buffer[] = [];
@@ -87,30 +97,39 @@ it
         }
         for (const match of lines.matchAll(/PTY_(SHELL|JOB)=(\d+)[\r\n]/g))
           pids.set(match[1]!, Number(match[2]));
+        if (pids.size === 2) readyPids();
       });
       supervisor.stdin!.write(
         JSON.stringify({
           type: "input",
-          data: "sleep 300 &\necho PTY_SHELL=$$\necho PTY_JOB=$!\n",
+          data: `/bin/cat < '${hold.replaceAll("'", "'\\''")}' > /dev/null &\necho PTY_SHELL=$$\necho PTY_JOB=$!\n`,
         }) + "\n"
       );
-      await expect.poll(() => pids.size).toBe(2);
+      await Promise.race([
+        workloadReady,
+        exited.then(() => {
+          throw new Error("Supervisor exited before workload readiness");
+        }),
+      ]);
       const workloadPids = [...pids.values()];
       expect(new Set(workloadPids).size).toBe(2);
       expect(workloadPids.filter(isLive)).toEqual(workloadPids);
+      observed = await observeNativeProcessExits(workloadPids);
       if (reason === "channel EOF") supervisor.stdin!.end();
       else supervisor.kill("SIGKILL");
       await exited;
-      await expect.poll(() => workloadPids.filter(isLive)).toEqual([]);
+      await observed.exited;
+      expect([...observed.observed].sort()).toEqual([...workloadPids].sort());
     } finally {
       supervisor.stdin!.destroy();
       supervisor.kill("SIGKILL");
       await exited;
       for (const pid of pids.values()) {
-        if (isLive(pid)) process.kill(pid, "SIGKILL");
+        if (!observed?.observed.has(pid) && isLive(pid))
+          process.kill(pid, "SIGKILL");
       }
+      await observed?.close();
       await rm(cwd, { recursive: true, force: true });
     }
-  },
-  15_000
+  }
 );

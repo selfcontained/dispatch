@@ -1,3 +1,5 @@
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -13,16 +15,6 @@ export function readFixturePid(file: string): number | undefined {
   if (!/^[1-9]\d*\n$/.test(contents)) return undefined;
   const pid = Number(contents);
   return Number.isSafeInteger(pid) && pid <= 0x7fffffff ? pid : undefined;
-}
-
-export async function waitForFixturePid(file: string): Promise<number> {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    const pid = readFixturePid(file);
-    if (pid !== undefined) return pid;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error(`${file} never published a complete positive PID`);
 }
 
 /**
@@ -65,7 +57,10 @@ if (!stubborn) {
 }
 fs.writeFileSync(readyFile + ".tmp", String(process.pid) + "\\n");
 fs.renameSync(readyFile + ".tmp", readyFile);
-setInterval(() => {}, 1000);
+process.stdout.write("WORKER_READY=" + process.pid + "\\n");
+const { MessageChannel } = require("node:worker_threads");
+globalThis.fixtureKeepAlive = new MessageChannel();
+globalThis.fixtureKeepAlive.port1.on("message", () => {});
 `
   );
 
@@ -76,13 +71,13 @@ setInterval(() => {}, 1000);
 const { spawn } = require("child_process");
 const fs = require("fs");
 const worker = spawn(process.execPath, [${JSON.stringify(workerScript)}], {
-  stdio: "ignore",
+  stdio: ["ignore", "pipe", "inherit"],
 });
 const readyFile = ${JSON.stringify(launcherReadyFile)};
 fs.writeFileSync(readyFile + ".tmp", String(worker.pid) + "\\n");
 fs.renameSync(readyFile + ".tmp", readyFile);
-// Deliberately no signal handlers: see the module doc above.
-setInterval(() => {}, 1000);
+// Deliberately no signal handlers. The referenced worker keeps the launcher alive.
+worker.stdout.pipe(process.stdout);
 `
   );
 
@@ -94,3 +89,30 @@ setInterval(() => {}, 1000);
     launcherReadyFile,
   };
 }
+
+/** Register immediately after spawn; stdout publishes only after signal handlers and both PID records. */
+export async function processTreeReady(child: ChildProcess): Promise<number> {
+  const closed = once(child, "close");
+  let pending = "";
+  let data!: (chunk: Buffer) => void;
+  const ready = new Promise<number>((resolve) => {
+    data = (chunk) => {
+      pending += chunk.toString();
+      const match = pending.match(/WORKER_READY=([1-9]\d*)\n/);
+      if (match) resolve(Number(match[1]));
+    };
+    child.stdout!.on("data", data);
+  });
+  try {
+    return await Promise.race([
+      ready,
+      closed.then(() => {
+        throw new Error("Script exited before worker readiness");
+      }),
+    ]);
+  } finally {
+    child.stdout!.off("data", data);
+  }
+}
+export const nativeKeepAlive =
+  'const {MessageChannel} = require("node:worker_threads"); globalThis.fixtureKeepAlive = new MessageChannel(); globalThis.fixtureKeepAlive.port1.on("message", () => {});';
