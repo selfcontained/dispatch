@@ -31,6 +31,34 @@ describe("scripted runner boundary", () => {
     fake.close();
     expect(channel.client.destroyed).toBe(true);
   });
+  it.each(["cleanup", "outage", "outage then ready"] as const)(
+    "destroys an asynchronous carrier invalidated by %s before it opens",
+    async (transition) => {
+      const fake = fakeRunner();
+      const channel = memoryChannel();
+      const gate = Promise.withResolvers<void>();
+      fake.stream("session.attach", async () => {
+        await gate.promise;
+        return { info: {}, channel: channel.client };
+      });
+      try {
+        const opened = fake.session.openStream("session.attach", {
+          session: sessionFromWire("agt_late_stream"),
+        });
+        if (transition === "cleanup") fake.close();
+        else {
+          fake.state("unavailable");
+          if (transition === "outage then ready") fake.state("ready");
+        }
+        gate.resolve();
+        await expect(opened).rejects.toMatchObject({ code: "unavailable" });
+        expect(channel.client.destroyed).toBe(true);
+      } finally {
+        fake.close();
+        channel.client.destroy();
+      }
+    }
+  );
   it("requires a script and records the injected clock, including unavailable calls", async () => {
     let now = 7;
     const fake = fakeRunner({ now: () => now });

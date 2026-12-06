@@ -25,6 +25,7 @@ export function fakeRunner(options: { now?: () => number } = {}) {
   const listeners = new Set<(state: ConnectionState) => void>();
   let state: ConnectionState = "ready";
   let epoch = 1;
+  let generation = 0;
   const streams = new Set<Duplex>();
   const streamHandlers = new Map<
     OpenName,
@@ -44,6 +45,7 @@ export function fakeRunner(options: { now?: () => number } = {}) {
   };
   const openStream = async <K extends OpenName>(op: K, input: Req<K>) => {
     record(op, input);
+    const openingGeneration = generation;
     const handler = streamHandlers.get(op) as
       | ((
           input: Req<K>
@@ -54,6 +56,13 @@ export function fakeRunner(options: { now?: () => number } = {}) {
     if (!handler) throw new Error(`Unscripted stream ${op}`);
     const opening = handler(input);
     const { info, channel } = "then" in opening ? await opening : opening;
+    if (openingGeneration !== generation) {
+      channel.destroy();
+      throw new RunnerCallError({
+        code: "unavailable",
+        message: "Scripted carrier opened after its connection was invalidated",
+      });
+    }
     streams.add(channel);
     channel.once("close", () => streams.delete(channel));
     return operationOutcome(op, async () => ({ info, channel })) as Promise<
@@ -159,10 +168,12 @@ export function fakeRunner(options: { now?: () => number } = {}) {
     state(next: ConnectionState) {
       state = next;
       if (next === "ready") epoch++;
+      else generation++;
       for (const listener of listeners) listener(next);
       if (next !== "ready") for (const stream of streams) stream.destroy();
     },
     close() {
+      generation++;
       for (const stream of streams) stream.destroy();
     },
   };
