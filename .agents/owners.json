@@ -35,6 +35,7 @@
         "apps/web/src/components/app/automations-targets.test.tsx",
         "apps/web/src/components/app/automations-pane.test.tsx",
         "apps/server/test/system-routes.test.ts",
+        "apps/server/test/local-runner-health.test.ts",
         "e2e/engine-updates.spec.ts",
         "apps/server/test/launch-persona-config.test.ts",
         "packages/runner-host/src/runners/workspace-selection.ts"
