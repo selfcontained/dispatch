@@ -301,14 +301,16 @@ export function createUpdateRecoveryRuntime(deps: {
       const { resumes } = await agentManager.restoreRunningAgents();
       pendingUpdateResumes = resumes;
     },
+    /** Resolves after the current durable drain attempt, including receipt I/O. */
     resumePending() {
       normalListening = true;
       resumeLegacyPending();
-      void updateResumes.start();
+      return updateResumes.start();
     },
+    /** Repeated ready events share the in-flight durable drain promise. */
     runnerReady() {
       resumeLegacyPending();
-      void updateResumes.ready();
+      return updateResumes.ready();
     },
     close() {
       updateResumes.close();

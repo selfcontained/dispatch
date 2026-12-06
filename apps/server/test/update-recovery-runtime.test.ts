@@ -99,6 +99,14 @@ it("registers the durable receipt before restoration and resumes after late Loca
   });
   const order: string[] = [];
   let ready = false;
+  let releaseResume!: () => void;
+  const resumeGate = new Promise<void>((resolve) => {
+    releaseResume = resolve;
+  });
+  let notifyResume!: () => void;
+  const resumeStarted = new Promise<void>((resolve) => {
+    notifyResume = resolve;
+  });
   const manager = {
     setUpdateRecoveryClaims: vi.fn((entries) => {
       if (entries.length) order.push("hold");
@@ -107,7 +115,11 @@ it("registers the durable receipt before restoration and resumes after late Loca
       order.push("restore");
       return { resumes: [] };
     }),
-    resumeAgentsAfterUpdate: vi.fn(async () => ["agt_waiting"]),
+    resumeAgentsAfterUpdate: vi.fn(async () => {
+      notifyResume();
+      await resumeGate;
+      return ["agt_waiting"];
+    }),
   };
   const runtime = createUpdateRecoveryRuntime({
     pool: {} as never,
@@ -126,27 +138,31 @@ it("registers the durable receipt before restoration and resumes after late Loca
     await runtime.restoreAgents();
     expect(order).toEqual(["hold", "restore"]);
     ready = true;
-    runtime.runnerReady();
+    await runtime.runnerReady();
     expect(manager.resumeAgentsAfterUpdate).not.toHaveBeenCalled();
     ready = false;
-    runtime.resumePending();
+    await runtime.resumePending();
     expect(manager.resumeAgentsAfterUpdate).not.toHaveBeenCalled();
     expect(await readResumeReceipt(file)).toMatchObject({
       status: "ok",
       receipt: { agents },
     });
     ready = true;
-    runtime.runnerReady();
-    runtime.runnerReady();
-    await vi.waitFor(async () =>
-      expect(await readResumeReceipt(file)).toEqual({ status: "none" })
-    );
+    const firstReady = runtime.runnerReady();
+    const repeatedReady = runtime.runnerReady();
+    expect(repeatedReady).toBe(firstReady);
+    await resumeStarted;
+    expect(await readResumeReceipt(file)).toMatchObject({ status: "ok" });
+    releaseResume();
+    await Promise.all([firstReady, repeatedReady]);
+    expect(await readResumeReceipt(file)).toEqual({ status: "none" });
     expect(manager.resumeAgentsAfterUpdate).toHaveBeenCalledExactlyOnceWith(
       agents,
       "running"
     );
     expect(manager.setUpdateRecoveryClaims).toHaveBeenLastCalledWith([]);
   } finally {
+    releaseResume();
     runtime.close();
   }
 });
