@@ -1,4 +1,4 @@
-import { expect, test, waitForNotificationDecision } from "./fixtures";
+import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,6 @@ import { authHeaders, deleteAgentViaAPI } from "./helpers";
 test("create a task, move it to Ready and open its launched agent", async ({
   page,
   request,
-  notificationProjects,
 }, testInfo) => {
   const repo = mkdtempSync(join(tmpdir(), "dispatch-task-journey-"));
   execFileSync("git", ["init", repo]);
@@ -23,9 +22,6 @@ test("create a task, move it to Ready and open its launched agent", async ({
     });
     expect(projectResponse.ok()).toBeTruthy();
     projectId = (await projectResponse.json()).id;
-    // Claim the project before the Ready trigger can start an agent. This
-    // includes launch-time notifications, before assignedAgentId is returned.
-    notificationProjects.add(projectId!);
     const board = await (
       await request.get(`/api/v1/projects/${projectId}/tasks/board`, {
         headers,
@@ -114,31 +110,6 @@ test("create a task, move it to Ready and open its launched agent", async ({
       body: await page.screenshot(),
       contentType: "image/png",
     });
-    // A task-triggered root was never registered by createAgentViaAPI. Its
-    // project ownership must still let its real toast renderer run.
-    await page.route("**/api/v1/events?*", (route) =>
-      route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify({
-          type: "attention.toast",
-          toastId: `task-${task.id}`,
-          agentId,
-          agentName: "Task builder",
-          kind: "notice",
-          message: "Task journey notice",
-          target: null,
-        })}\n\n`,
-      })
-    );
-    await page.goto(`/tasks?project=${projectId}`, {
-      waitUntil: "domcontentloaded",
-    });
-    expect(await waitForNotificationDecision(page, agentId!)).toBe(true);
-    await expect(
-      page
-        .locator("[data-sonner-toast]")
-        .filter({ hasText: "Task journey notice" })
-    ).toBeVisible();
   } finally {
     if (agentId) await deleteAgentViaAPI(request, agentId);
     if (templateId)

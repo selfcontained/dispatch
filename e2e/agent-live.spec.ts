@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Response } from "./fixtures";
+import { expect, test, type Page, type Response } from "@playwright/test";
 
 import {
   authHeaders,

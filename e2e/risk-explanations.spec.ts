@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect } from "@playwright/test";
 import { createAgentViaAPI, cleanupE2EAgents, loadApp } from "./helpers";
 
 test.afterEach(async ({ request }) => {

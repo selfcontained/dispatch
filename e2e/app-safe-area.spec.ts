@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "./fixtures";
+import { expect, test, type Locator } from "@playwright/test";
 import {
   cleanupE2EAgents,
   createAgentViaAPI,
@@ -48,10 +48,10 @@ for (const device of [
   },
 ]) {
   test(`app uses the browser viewport on ${device.name}`, async ({
-    newAppContext,
+    browser,
   }) => {
     const phone = device.name.startsWith("iPhone");
-    const context = await newAppContext({
+    const context = await browser.newContext({
       viewport: { width: device.width, height: device.height },
       ...(phone
         ? {
@@ -216,13 +216,13 @@ for (const scenario of [
   { name: "installed app reporting 0px", reported: 0, installed: true },
 ]) {
   test(`iPad drawers start below the status bar: ${scenario.name}`, async ({
-    newAppContext,
+    browser,
     request,
   }) => {
     const inset = 24;
     const width = 1180;
     const height = 820;
-    const context = await newAppContext({
+    const context = await browser.newContext({
       viewport: { width, height },
       ...(scenario.installed
         ? {
@@ -316,9 +316,9 @@ for (const client of [
   },
 ]) {
   test(`status-bar fallback on ${client.name} is ${client.expected}px`, async ({
-    newAppContext,
+    browser,
   }) => {
-    const context = await newAppContext({
+    const context = await browser.newContext({
       viewport: { width: 1024, height: 768 },
       ...(client.ua ? { userAgent: client.ua } : {}),
     });
