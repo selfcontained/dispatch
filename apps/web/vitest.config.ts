@@ -13,16 +13,40 @@ export default defineConfig({
     },
   },
   test: {
-    // Local worktrees and self-hosted CI share a machine. Bound each run's
-    // worker multiplier and each fork's V8 old-space without capping tsc/build.
-    // This is not a native-memory or host-wide RSS limit.
-    pool: "forks",
+    // Local worktrees and self-hosted CI share a machine. Bound worker count
+    // and recycle vmThreads workers once RSS crosses 768 MB instead of paying
+    // per-file jsdom/module startup across 200+ isolated forks.
+    pool: "vmThreads",
     maxWorkers: 2,
     minWorkers: 1,
     fileParallelism: true,
     poolOptions: {
-      forks: {
-        execArgv: ["--max-old-space-size=768"],
+      vmThreads: {
+        memoryLimit: "768MB",
+      },
+    },
+    // Pre-bundle CJS packages that require() .mjs subpaths, which node:vm's
+    // CJS loader rejects without optimization.
+    deps: {
+      optimizer: {
+        web: {
+          enabled: true,
+          include: [
+            "react-router",
+            "react-router-dom",
+            "recharts",
+            "@reduxjs/toolkit",
+          ],
+        },
+        ssr: {
+          enabled: true,
+          include: [
+            "react-router",
+            "react-router-dom",
+            "recharts",
+            "@reduxjs/toolkit",
+          ],
+        },
       },
     },
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
