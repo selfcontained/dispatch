@@ -209,7 +209,8 @@ public enum RecoveryProtocol {
     }
     public static func ready(_ journal: NativeRecoveryJournal, root: URL, build: String) async -> Bool {
         guard let body = try? await request("readiness", journal: journal, root: root) else { return false }
-        return body["ready"] as? Bool == true && body["macBuild"] as? String == build && body["hostsStopped"] as? Bool == true
+        guard let expected = try? RunnerRuntime.directory() else { return false }
+        return body["ready"] as? Bool == true && body["macBuild"] as? String == build && body["hostsStopped"] as? Bool == true && (build != journal.targetBuild || RunnerRuntime.acceptsProof(body, expected: expected))
     }
 }
 

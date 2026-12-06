@@ -1,3 +1,4 @@
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 /**
  * Shared harness for integration tests that boot a full Fastify app against an
  * isolated test database.  Eliminates the duplicated beforeAll / afterAll /
@@ -195,6 +196,10 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
         freeze: checkout.freeze,
         thaw: checkout.thaw,
         frozenSessions: async () => 0,
+        frozenProof: async () => ({
+          sessions: 0,
+          runtimeDirectory: runnerRuntimeDirectory(),
+        }),
       },
       start(input) {
         started = true;

@@ -200,20 +200,25 @@ export function createUpdateRecoveryRuntime(deps: {
     probeDatabase: () => probeDatabase(pool),
     boundary: async () => {
       const liveHosts = await agentManager.listHostedAgentIds();
+      let localRunner:
+        | { sessions: number; runtimeDirectory: string }
+        | undefined;
       // A fresh answer from the frozen child; anything else is not an empty
       // list, so the boundary reports a live writer.
       if (deps.runnerWriters) {
         const runner = deps.runnerWriters();
         try {
           if (!runner) throw new Error("The local runner is not running");
-          const sessions = await runner.frozenSessions();
-          if (sessions > 0) liveHosts.push(`local-runner:${sessions}`);
+          localRunner = await runner.frozenProof();
+          if (localRunner.sessions > 0)
+            liveHosts.push(`local-runner:${localRunner.sessions}`);
         } catch (err) {
           log.warn({ err }, "No boundary answer from the frozen local runner");
           liveHosts.push("local-runner");
         }
       }
       return {
+        localRunner,
         hostsStopped: liveHosts.length === 0,
         liveHosts,
         // Durable stores this process writes; the release cache is

@@ -1,3 +1,5 @@
+import { dirname } from "node:path";
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import {
   type CallResult,
   type CallOptions,
@@ -98,6 +100,7 @@ export type LocalRunnerFence = {
    * not confirmed frozen or does not answer.
    */
   frozenSessions(): Promise<number>;
+  frozenProof(): Promise<{ sessions: number; runtimeDirectory: string }>;
 };
 
 import type { EngineCalls, RunnerEngineCalls } from "./engine-calls.js";
@@ -143,7 +146,7 @@ const READ_MS = 5_000;
 
 /** The child as the fence sees it: the launcher's handle. */
 type FenceChild = Pick<LaunchedRunner, "pid" | "fence"> & {
-  ready: Pick<LaunchedRunner["ready"], "frozen">;
+  ready: Pick<LaunchedRunner["ready"], "frozen" | "socket">;
 };
 
 /**
@@ -205,6 +208,9 @@ export function createLocalRunnerFence(input: {
       log.info({ pid: child.pid }, "Local runner thawed");
     },
     async frozenSessions() {
+      return (await this.frozenProof()).sessions;
+    },
+    async frozenProof() {
       const child = current();
       if (!frozen || !child || confirmed !== child)
         throw new Error("The local runner is not confirmed frozen");
@@ -213,7 +219,12 @@ export function createLocalRunnerFence(input: {
       // The answer must come from the child that confirmed the fence.
       if (current() !== child || confirmed !== child)
         throw new Error("The local runner changed while it was read");
-      return sample.sessions;
+      const runtimeDirectory = dirname(child.ready.socket);
+      if (runtimeDirectory !== runnerRuntimeDirectory())
+        throw new Error(
+          "The local runner answered from a different runtime directory"
+        );
+      return { sessions: sample.sessions, runtimeDirectory };
     },
   };
 }
@@ -308,6 +319,9 @@ export function startLocalRunnerProcess(options: {
     log,
   });
   const supervisor = superviseRunner({
+    // Match the existing outer probation bound. A slow machine may roll back
+    // safely; do not repeatedly kill a start that could finish within that bound.
+    readyTimeoutMs: 180_000,
     command: options.command ?? selfCommand("local-runner"),
     // Main's child-environment scrub: no database URL, tokens or API keys.
     env: {
@@ -411,7 +425,8 @@ export function startLocalRunnerProcess(options: {
         supervisor.state.state === "ready" ? supervisor.state.runner : null;
       if (child) await importBindings(child);
     },
-    frozenSessions: fence.frozenSessions,
+    frozenSessions: fence.frozenSessions.bind(fence),
+    frozenProof: fence.frozenProof,
     async stop(graceMs = 3_000) {
       runner.close();
       await supervisor.stop(graceMs);

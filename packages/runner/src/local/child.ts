@@ -4,7 +4,7 @@ import { BUNDLED_ADAPTERS } from "../session-events/adapters.generated.js";
 import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, rmSync, writeSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import { join } from "node:path";
 import { RUNNER_WIRE_VERSION } from "@dispatch/runner-protocol";
 import {
@@ -96,7 +96,7 @@ const describeBuild = (b: Build) =>
 /** A private 0700 directory for sockets and holder records, outside state. */
 function runtimeDirectory(): string {
   const uid = process.getuid?.() ?? 0;
-  const dir = join(tmpdir(), `runner-${uid}`);
+  const dir = runnerRuntimeDirectory();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0)

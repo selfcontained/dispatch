@@ -104,5 +104,9 @@ describe("writer inventory policy", () => {
     expect(await lifecycle.writers.activity()).toBe("idle");
     await expect(lifecycle.writers.freeze()).resolves.toBeUndefined();
     expect(await lifecycle.writers.frozenSessions()).toBe(0);
+    // Empty writer inventory is not proof that the required Local runner works.
+    await expect(lifecycle.writers.frozenProof()).rejects.toThrow(
+      "not running"
+    );
   });
 });

@@ -30,6 +30,7 @@ export type BusyReason = {
 };
 
 export type RecoveryBoundary = {
+  localRunner?: { sessions: number; runtimeDirectory: string };
   hostsStopped: boolean;
   liveHosts: string[];
   statePaths: string[];

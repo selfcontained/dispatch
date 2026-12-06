@@ -1,3 +1,4 @@
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import { randomUUID, createHash } from "node:crypto";
 import {
   chmod,
@@ -15,6 +16,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   assertLinuxRecoveryBoundary,
+  assertLinuxRunnerReadiness,
   prepareLinuxUpdate,
   pruneLinuxRecovery,
   cleanupLinuxAfterStartup,
@@ -396,4 +398,20 @@ it("cleans installer-mode 0755 displaced state and preserves unsafe entries with
       )
     ).id
   ).toBe(current.id);
+});
+
+it("requires a Local answer from the ordinary Linux service runtime directory", () => {
+  const localRunner = {
+    sessions: 0,
+    runtimeDirectory: runnerRuntimeDirectory("linux"),
+  };
+  expect(() => assertLinuxRunnerReadiness({ localRunner })).not.toThrow();
+  for (const proof of [
+    {},
+    { localRunner: { ...localRunner, sessions: 1 } },
+    { localRunner: { ...localRunner, runtimeDirectory: "/trial/runner" } },
+  ])
+    expect(() => assertLinuxRunnerReadiness(proof)).toThrow(
+      "location mismatch"
+    );
 });

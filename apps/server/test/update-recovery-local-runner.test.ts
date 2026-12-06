@@ -1,3 +1,4 @@
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import "./setup-runner-identity.js";
 /*
  * The protected update's fence and probation with the local runner child in
@@ -81,6 +82,10 @@ function recordingRunner(order: string[] = []) {
       order.push("thaw");
     }),
     frozenSessions: vi.fn(async () => 0),
+    frozenProof: vi.fn(async () => ({
+      sessions: 0,
+      runtimeDirectory: runnerRuntimeDirectory(),
+    })),
   } satisfies LocalRunnerFence;
   return runner;
 }
@@ -133,16 +138,20 @@ describe("update fence with the local runner child", () => {
     expect(await runtime.maintenance.boundary()).toMatchObject({
       hostsStopped: true,
       liveHosts: [],
+      localRunner: { sessions: 0, runtimeDirectory: runnerRuntimeDirectory() },
     });
-    expect(runner.frozenSessions).toHaveBeenCalledTimes(1);
+    expect(runner.frozenProof).toHaveBeenCalledTimes(1);
 
-    runner.frozenSessions.mockResolvedValueOnce(2);
+    runner.frozenProof.mockResolvedValueOnce({
+      sessions: 2,
+      runtimeDirectory: runnerRuntimeDirectory(),
+    });
     expect(await runtime.maintenance.boundary()).toMatchObject({
       hostsStopped: false,
       liveHosts: ["local-runner:2"],
     });
     // An unknown answer is never an empty list.
-    runner.frozenSessions.mockRejectedValueOnce(new Error("no answer"));
+    runner.frozenProof.mockRejectedValueOnce(new Error("no answer"));
     expect(await runtime.maintenance.boundary()).toMatchObject({
       hostsStopped: false,
       liveHosts: ["local-runner"],
