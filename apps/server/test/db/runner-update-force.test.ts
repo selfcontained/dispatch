@@ -831,6 +831,7 @@ describe("an agent stopped and started again during the update", () => {
       await world.activated();
       await offlineWhen(() => world.attempt()?.phase === "resuming");
       let marked = false;
+      const stopped = world.controllerStopped();
       world.saved.afterWrite = () => {
         if (!world.entry(busy.id)?.ended) return;
         world.saved.afterWrite = undefined;
@@ -846,7 +847,8 @@ describe("an agent stopped and started again during the update", () => {
               (world.manager as any)
                 .archiveDeps()
                 .claimArchive(busy.id, async () => true);
-      await done.catch(() => {});
+      // A killed process cannot finish the remainder of stop/archive's SQL.
+      await Promise.race([done.catch(() => {}), stopped]);
       expect(marked).toBe(true);
       // Whatever the row says by then, as after a start.
       await pool.query("UPDATE agents SET status = 'running' WHERE id = $1", [

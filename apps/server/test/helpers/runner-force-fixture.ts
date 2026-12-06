@@ -52,6 +52,7 @@ import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
 import { startInProcessCheckoutRunner } from "./inprocess-checkout-runner.js";
 import { fakeSessionHost } from "./fake-session-host.js";
+import { controllerDatabase } from "./controller-database.js";
 
 export const RUNNER = "r1";
 
@@ -443,6 +444,9 @@ export async function forceWorld(pool: Pool) {
   }
 
   function controller(build = target) {
+    const database = controllerDatabase(pool);
+    let databaseStopped = Promise.resolve();
+    const stopped = Promise.withResolvers<void>();
     let dead = false;
     const available = () => !dead && epoch !== undefined;
     const guard = () => {
@@ -607,7 +611,10 @@ export async function forceWorld(pool: Pool) {
       acpAdapter: { bin: "unused-in-process" },
       tls: null,
     } satisfies ConstructorParameters<typeof AgentManager>[2];
-    const manager = new AgentManager(pool, logger, config, { remote, holds });
+    const manager = new AgentManager(database.database, logger, config, {
+      remote,
+      holds,
+    });
     manager.attachLocalRunner(() => (dead ? undefined : local));
     manager.onAgentUpdated(changed);
     (manager as any).runtime.onEvent(notify);
@@ -789,6 +796,8 @@ export async function forceWorld(pool: Pool) {
       status,
       reconnected: () => connected?.(RUNNER),
       connectionClosed: () => disconnected,
+      databaseStopped: () => databaseStopped,
+      stopped: stopped.promise,
       disconnect() {
         const closing = [...channels]
           .filter((socket) => !socket.closed)
@@ -800,6 +809,8 @@ export async function forceWorld(pool: Pool) {
       kill() {
         if (dead) return;
         dead = true;
+        databaseStopped = database.kill();
+        stopped.resolve();
         coordinator.close();
         holds.close();
         work.abandon();
@@ -1034,6 +1045,7 @@ export async function forceWorld(pool: Pool) {
       changed();
     },
     crash: () => current.kill(),
+    controllerStopped: () => current.stopped,
     /** A new Dispatch process, as server.ts starts one. */
     async restart({
       olderBuild = false,
@@ -1043,6 +1055,7 @@ export async function forceWorld(pool: Pool) {
       readAttempts?: () => Promise<RunnerUpdateRecord[]>;
     } = {}) {
       current.kill();
+      await current.databaseStopped();
       if (readAttempts) saved.records = await readAttempts();
       current = controller(olderBuild ? identity : target);
       await current.holds.load();
@@ -1080,6 +1093,7 @@ export async function forceWorld(pool: Pool) {
         await recorded().catch(() => {});
       } finally {
         current.kill();
+        await current.databaseStopped();
         try {
           await checkout.stop();
         } finally {
