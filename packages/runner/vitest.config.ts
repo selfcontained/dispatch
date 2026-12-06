@@ -10,6 +10,9 @@ process.on("exit", () => rmSync(codexHome, { recursive: true, force: true }));
 export default defineConfig({
   test: {
     exclude: [...configDefaults.exclude, "**/*.native.test.ts"],
+    reporters: process.env.CI
+      ? ["default", "../../scripts/test-support/slow-tests-reporter.mjs"]
+      : ["default"],
     env: { CODEX_HOME: codexHome },
     setupFiles: [
       "../../scripts/test-support/isolated-git.mjs",

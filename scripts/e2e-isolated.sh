@@ -56,8 +56,10 @@ export DISPATCH_OPENCODE_BIN="$ROOT_DIR/e2e/fixtures/fake-engine-cli.sh"
 # do the same here so a local run cannot fail that way. Already-installed is a
 # sub-second no-op that touches no network, and running it before the database
 # and web build means a genuinely missing browser fails fast.
-echo "==> Ensuring the pinned Playwright chromium build is installed"
-pnpm exec playwright install chromium
+if [ "${E2E_SKIP_BROWSER_INSTALL:-0}" != "1" ]; then
+  echo "==> Ensuring the pinned Playwright chromium build is installed"
+  pnpm exec playwright install chromium
+fi
 
 export DISPATCH_FILES_ROOT="/tmp/dispatch-files-${RUN_ID}"
 # Keep the release store out of the host's ~/.dispatch/ — a stale version

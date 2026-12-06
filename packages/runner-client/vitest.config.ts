@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { setupFiles: ["../../scripts/test-support/isolated-git.mjs"] },
+  test: {
+    testTimeout: 5_000,
+    setupFiles: ["../../scripts/test-support/isolated-git.mjs"],
+  },
 });

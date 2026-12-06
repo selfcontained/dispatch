@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import YAML from "yaml";
+import { budgetReport, phases } from "./ci-phases.mjs";
+import SlowTestsReporter from "./test-support/slow-tests-reporter.mjs";
+
+test("CI keeps its existing ordered verification and reports without rerunning", () => {
+  assert.deepEqual(
+    phases.map(([name]) => name),
+    [
+      "playwright-policy",
+      "format",
+      "check",
+      "lint:web",
+      "build",
+      "test",
+      "test:e2e",
+    ]
+  );
+  const output = budgetReport(
+    [{ name: "test", start: 10_000, end: 20_000 }],
+    0,
+    310_000
+  );
+  assert.match(output, /setup: 10.0s/);
+  assert.match(output, /test: 10.0s/);
+  assert.match(output, /310.0s \/ 300s target \(over budget; report only\)/);
+  assert.match(budgetReport([], 0, 1_000), /1.0s \/ 300s/);
+});
+
+test("native witnesses stay out of ordinary CI and run at release verification", () => {
+  const root = JSON.parse(readFileSync("package.json"));
+  assert.doesNotMatch(root.scripts.test, /test:native/);
+  assert.doesNotMatch(root.scripts.ci, /test:native/);
+  assert.equal(root.scripts["test:native"].split(" && ").length, 3);
+  for (const pkg of [
+    "packages/runner",
+    "packages/runner-conformance",
+    "apps/server",
+  ]) {
+    assert.match(
+      readFileSync(`${pkg}/vitest.config.ts`, "utf8"),
+      /\*\*\/\*\.native\.test\.ts/
+    );
+    assert.match(
+      readFileSync(`${pkg}/vitest.native.config.ts`, "utf8"),
+      /maxWorkers: 1/
+    );
+    assert.match(
+      readFileSync(`${pkg}/vitest.native.config.ts`, "utf8"),
+      /fileParallelism: false/
+    );
+    assert.match(
+      JSON.parse(readFileSync(`${pkg}/package.json`)).scripts["test:native"],
+      /--passWithNoTests/
+    );
+  }
+  const ci = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  assert.equal(ci.jobs.ci["timeout-minutes"], 15);
+  assert.equal(
+    ci.jobs.ci.steps.find((s) => s.name === "Report CI time budget").if,
+    "always()"
+  );
+  assert.ok(!ci.jobs.ci.steps.some((s) => /test:native/.test(s.run ?? "")));
+  const release = YAML.parse(
+    readFileSync(".github/workflows/release.yml", "utf8")
+  );
+  assert.match(
+    release.jobs["verify-release"].steps.find(
+      (s) => s.name === "Native runner smoke"
+    ).run,
+    /pnpm run test:native/
+  );
+});
+
+test("slow reporter sorts completed durations and limits output to twenty", (t) => {
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(line));
+  const reporter = new SlowTestsReporter();
+  for (let i = 0; i < 25; i++)
+    reporter.onTestCaseResult({
+      module: { moduleId: "fixture" },
+      fullName: String(i),
+      diagnostic: () => ({ duration: i }),
+    });
+  reporter.onTestRunEnd();
+  assert.equal(lines.length, 21);
+  assert.match(lines[1], /^24.0ms/);
+  assert.match(lines.at(-1), /^5.0ms/);
+});

@@ -25,7 +25,7 @@
     "start": "pnpm --filter @dispatch/server start",
     "db:migrate": "pnpm --filter @dispatch/server db:migrate",
     "check": "pnpm --filter @dispatch/runner-utils check && pnpm --filter @dispatch/runner-protocol check && pnpm --filter @dispatch/runner-client check && pnpm --filter @dispatch/runner check && pnpm --filter @dispatch/runner-conformance check && pnpm --filter @dispatch/shared check && pnpm --filter @dispatch/runner-host check && pnpm --filter @dispatch/server check && pnpm run check:web && pnpm run check:site && pnpm --filter @dispatch/browser-extension check",
-    "ci": "node --test scripts/playwright-policy.test.mjs && pnpm run format && pnpm run check && pnpm run lint:web && pnpm run build && pnpm run test && pnpm run test:e2e",
+    "ci": "node scripts/ci-phases.mjs",
     "coverage": "pnpm --filter @dispatch/server test:coverage && pnpm --filter @dispatch/web test:coverage",
     "test": "pnpm run test:runner-update-keys && pnpm run test:runner-packages && pnpm run test:local-parity && pnpm --filter @dispatch/server test && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
     "test:runner-update-keys": "node --experimental-strip-types --no-warnings --test scripts/runner-update-keys.test.mjs",
@@ -40,7 +40,8 @@
     "test:e2e:remote-runners": "bash scripts/e2e-remote-runners.sh",
     "test:e2e:live": "pnpm run test:e2e e2e/agent-live.spec.ts",
     "prepare": "husky",
-    "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test"
+    "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
+    "test:native": "pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native"
   },
   "pnpm": {
     "patchedDependencies": {

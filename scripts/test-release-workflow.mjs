@@ -431,3 +431,47 @@ test("Mac build identity is computed once from the checked-out release version",
   );
   assert.match(packager, /DISPATCH_MAC_BUILD disagrees/);
 });
+
+test("native lane permits absent script only for legacy recovery and propagates failures", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "release-native-policy-"));
+  const native = step("verify-release", "Native runner smoke");
+  assert.equal(native.env.RECOVERY_TAG, "${{ inputs.recovery_tag }}");
+  try {
+    writeFileSync(
+      path.join(root, "pnpm"),
+      '#!/bin/sh\necho called > "$CALLS"\nexit "$NATIVE_EXIT"\n',
+      { mode: 0o755 }
+    );
+    for (const [hasScript, recovery, nativeExit, expected, called] of [
+      [false, "v1.7.10", "0", 0, false],
+      [false, "", "0", 1, false],
+      [true, "", "0", 0, true],
+      [true, "v1.7.10", "9", 9, true],
+      [true, "", "9", 9, true],
+    ]) {
+      const calls = path.join(root, "calls");
+      rmSync(calls, { force: true });
+      writeFileSync(
+        path.join(root, "package.json"),
+        JSON.stringify({
+          scripts: hasScript ? { "test:native": "fixture" } : {},
+        })
+      );
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", native.run], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${root}:${process.env.PATH}`,
+          RECOVERY_TAG: recovery,
+          NATIVE_EXIT: nativeExit,
+          CALLS: calls,
+        },
+      });
+      assert.equal(result.status, expected, result.stdout + result.stderr);
+      assert.equal(existsSync(calls), called);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
