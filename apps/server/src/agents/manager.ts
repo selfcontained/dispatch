@@ -319,6 +319,7 @@ export const UPDATE_RESUME_MESSAGE =
 
 export class AgentManager {
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
+  private readonly updateRecoveryClaims = new Map<string, string>();
   private async serializeLifecycle<T>(
     id: string,
     action: () => Promise<T>
@@ -454,6 +455,8 @@ export class AgentManager {
       setReconnectProgress: (id, phase) => this.setReconnectProgress(id, phase),
       settleStream: async (id, reason) =>
         (await this.streamStore.settleInterrupted(id, reason)).length,
+      updateResumePending: (id, stamp) =>
+        this.hasUpdateRecoveryClaim(id, stamp),
     });
   }
 
@@ -870,6 +873,33 @@ export class AgentManager {
     return eligible;
   }
 
+  /** Hold only unchanged running rows until the HTTP server can resume them. */
+  async setUpdateRecoveryClaims(
+    entries: { id: string; updatedAt: string }[]
+  ): Promise<void> {
+    const valid = entries.filter((entry) =>
+      Number.isFinite(Date.parse(entry.updatedAt))
+    );
+    const next = new Map<string, string>();
+    if (valid.length) {
+      const { rows } = await this.pool.query<{ id: string; stamp: string }>(
+        `SELECT a.id, EXTRACT(EPOCH FROM a.updated_at)::text AS stamp FROM agents a
+         JOIN jsonb_to_recordset($1::jsonb) AS claim(id text, "updatedAt" timestamptz)
+           ON a.id = claim.id AND a.updated_at = claim."updatedAt"
+         WHERE a.status = 'running' AND a.deleted_at IS NULL`,
+        [JSON.stringify(valid)]
+      );
+      for (const row of rows) next.set(row.id, row.stamp);
+    }
+    this.updateRecoveryClaims.clear();
+    for (const [id, stamp] of next) this.updateRecoveryClaims.set(id, stamp);
+  }
+
+  private hasUpdateRecoveryClaim(id: string, stamp: string): boolean {
+    const claimed = this.updateRecoveryClaims.get(id);
+    return claimed !== undefined && claimed === stamp;
+  }
+
   /**
    * Start the idle hosts an update stopped, one at a time. Each must still
    * be in the state `restoreRunningAgents` left it in, so a user who stopped,
@@ -877,16 +907,18 @@ export class AgentManager {
    * fence only stopped hosts with no turn running and nothing queued.
    */
   async resumeAgentsAfterUpdate(
-    entries: { id: string; updatedAt: string }[]
+    entries: { id: string; updatedAt: string }[],
+    expectedStatus: "stopped" | "running" = "stopped"
   ): Promise<string[]> {
     const resumed: string[] = [];
     for (const { id, updatedAt } of entries) {
+      if (!Number.isFinite(Date.parse(updatedAt))) continue;
       const started = await this.serializeLifecycle(id, async () => {
         const current = await this.pool.query(
           `UPDATE agents SET status = 'creating', last_error = NULL, updated_at = NOW()
-          WHERE id = $1 AND status = 'stopped' AND deleted_at IS NULL
+          WHERE id = $1 AND status = $3 AND deleted_at IS NULL
             AND updated_at = $2::timestamptz RETURNING id`,
-          [id, updatedAt]
+          [id, updatedAt, expectedStatus]
         );
         if (current.rows.length !== 1) return false;
         try {
@@ -1027,13 +1059,18 @@ export class AgentManager {
     const attached: string[] = [];
     const lost: string[] = [];
     const pending: string[] = [];
-    const result = await this.pool.query<{ id: string; cwd: string }>(
-      `SELECT id, COALESCE(workspace_path, cwd) AS cwd FROM agents
+    const result = await this.pool.query<{
+      id: string;
+      cwd: string;
+      updateStamp: string;
+    }>(
+      `SELECT id, EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", COALESCE(workspace_path, cwd) AS cwd FROM agents
         WHERE status IN ('running', 'creating') AND deleted_at IS NULL
         ORDER BY created_at`
     );
     for (const row of result.rows) {
       this.streamRecorder.setCwd(row.id, row.cwd);
+      if (this.hasUpdateRecoveryClaim(row.id, row.updateStamp)) continue;
       if (await this.runtime.attach(row.id)) {
         attached.push(row.id);
         continue;

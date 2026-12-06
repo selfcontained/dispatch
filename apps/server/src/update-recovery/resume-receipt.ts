@@ -2,7 +2,12 @@ import { mkdir, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { uuid } from "./protocol.js";
-import { readPrivate, writeAtomic, syncDirectory } from "./files.js";
+import {
+  readPrivate,
+  writeAtomic,
+  syncDirectory,
+  UnsafeRecoveryFile,
+} from "./files.js";
 const readPrivateFile = (file: string) =>
   readPrivate(file, { maxBytes: 64 * 1024 });
 const resumeReceiptSchema = z
@@ -67,12 +72,8 @@ export type TakenResumeReceipt =
   | { status: "rejected"; reason: "invalid" | "expired" | "unsafe" }
   | { status: "ok"; receipt: ResumeReceipt };
 
-/**
- * Take the receipt at most once: it is removed (durably) before the caller
- * acts on it, so a crash mid-resume never resumes twice. Anything uncertain
- * is set aside as `<file>.rejected-<ms>` for inspection and resumes nothing.
- */
-export async function takeResumeReceipt(
+/** Validate without consuming; late server startup must retain durable intent. */
+export async function readResumeReceipt(
   file: string,
   options: { now?: number; maxAgeMs?: number } = {}
 ): Promise<TakenResumeReceipt> {
@@ -83,7 +84,12 @@ export async function takeResumeReceipt(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       return { status: "none" };
-    return setAside(file, now, "unsafe");
+    if (
+      error instanceof UnsafeRecoveryFile ||
+      (error as NodeJS.ErrnoException).code === "ELOOP"
+    )
+      return setAside(file, now, "unsafe");
+    throw error; // Transient I/O failure cannot prove that intent is unsafe.
   }
   let parsed: ReturnType<typeof resumeReceiptSchema.safeParse>;
   try {
@@ -93,11 +99,50 @@ export async function takeResumeReceipt(
   }
   if (!parsed.success) return setAside(file, now, "invalid");
   const age = now - Date.parse(parsed.data.createdAt);
-  if (!(age >= 0 && age <= (options.maxAgeMs ?? RESUME_RECEIPT_MAX_AGE_MS)))
+  if (
+    options.maxAgeMs !== Infinity &&
+    !(age >= 0 && age <= (options.maxAgeMs ?? RESUME_RECEIPT_MAX_AGE_MS))
+  )
     return setAside(file, now, "expired");
-  await unlink(file);
-  await syncDirectory(path.dirname(file));
   return { status: "ok", receipt: parsed.data };
+}
+
+/** Legacy immediate consumers retain the original at-most-once API. */
+export async function takeResumeReceipt(
+  file: string,
+  options: { now?: number; maxAgeMs?: number } = {}
+): Promise<TakenResumeReceipt> {
+  const result = await readResumeReceipt(file, options);
+  if (result.status === "ok") {
+    await unlink(file);
+    await syncDirectory(path.dirname(file));
+  }
+  return result;
+}
+
+/** Retire only the exact per-agent claim after its outcome, preserving the rest. */
+export async function settleResumeReceiptEntry(
+  file: string,
+  transactionId: string,
+  entry: ResumeReceipt["agents"][number]
+): Promise<void> {
+  const current = await readResumeReceipt(file, { maxAgeMs: Infinity });
+  if (
+    current.status !== "ok" ||
+    current.receipt.transactionId !== transactionId
+  )
+    return;
+  const agents = current.receipt.agents.filter(
+    (candidate) =>
+      candidate.id !== entry.id || candidate.updatedAt !== entry.updatedAt
+  );
+  if (agents.length === current.receipt.agents.length) return;
+  if (agents.length)
+    await writeResumeReceipt(file, { ...current.receipt, agents });
+  else {
+    await unlink(file);
+    await syncDirectory(path.dirname(file));
+  }
 }
 
 async function setAside(

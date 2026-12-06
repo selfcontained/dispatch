@@ -41,15 +41,18 @@ export async function writeAtomic(
   await rename(temporary, file);
   await syncDirectory(path.dirname(file));
 }
+/** A control-file policy violation, distinct from an operational I/O failure. */
+export class UnsafeRecoveryFile extends Error {}
+
 export async function readPrivate(
   file: string,
   options: { maxBytes?: number } = {}
 ): Promise<string> {
   if (!path.isAbsolute(file))
-    throw new Error("Recovery control path must be absolute");
+    throw new UnsafeRecoveryFile("Recovery control path must be absolute");
   const before = await lstat(file);
   if (!before.isFile())
-    throw new Error("Recovery control must be a regular file");
+    throw new UnsafeRecoveryFile("Recovery control must be a regular file");
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -61,9 +64,11 @@ export async function readPrivate(
       (stat.mode & 0o077) !== 0 ||
       (process.getuid && stat.uid !== process.getuid())
     )
-      throw new Error("Recovery control must be private and user-owned");
+      throw new UnsafeRecoveryFile(
+        "Recovery control must be private and user-owned"
+      );
     if (stat.size > (options.maxBytes ?? 16 * 1024 * 1024))
-      throw new Error("Recovery control exceeds size limit");
+      throw new UnsafeRecoveryFile("Recovery control exceeds size limit");
     return await handle.readFile("utf8");
   } finally {
     await handle.close();

@@ -14,10 +14,8 @@ import {
   RecoveryMaintenance,
   type BusyReason,
 } from "../update-recovery/maintenance.js";
-import {
-  takeResumeReceipt,
-  writeResumeReceipt,
-} from "../update-recovery/resume-receipt.js";
+import { writeResumeReceipt } from "../update-recovery/resume-receipt.js";
+import { createUpdateResumeRecovery } from "../update-recovery/resume-runtime.js";
 
 export function createUpdateRecoveryRuntime(deps: {
   pool: Pool;
@@ -58,45 +56,22 @@ export function createUpdateRecoveryRuntime(deps: {
       statePath("update-recovery", "probation.json")
   );
   const recoveryResumeFile = statePath("update-recovery", "resume-hosts.json");
-  // Idle agents an update stopped, started once this process is listening.
-  let pendingUpdateResumes: { id: string; updatedAt: string }[] = [];
-
-  /** Agents from the fence's receipt whose rows are exactly as it left them. */
-  async function takeUpdateResumes(): Promise<Set<string>> {
-    let taken: Awaited<ReturnType<typeof takeResumeReceipt>>;
-    try {
-      taken = await takeResumeReceipt(recoveryResumeFile);
-    } catch (err) {
-      // Could not remove it durably: resume nothing rather than risk twice.
-      log.error({ err }, "Could not take the update resume receipt");
-      return new Set();
-    }
-    if (taken.status === "rejected") {
-      log.warn(
-        { reason: taken.reason },
-        "Set aside an uncertain update resume receipt; no agents will be resumed"
-      );
-    }
-    if (taken.status !== "ok") return new Set();
-    const eligible = await agentManager.eligibleUpdateResumes(
-      taken.receipt.agents
-    );
-    log.info(
-      {
-        transactionId: taken.receipt.transactionId,
-        recorded: taken.receipt.agents.length,
-        eligible: eligible.size,
-      },
-      "Read update resume receipt"
-    );
-    return eligible;
-  }
+  const updateResumes = createUpdateResumeRecovery({
+    file: recoveryResumeFile,
+    hold: (entries) => agentManager.setUpdateRecoveryClaims(entries),
+    resume: async (entry) => {
+      await agentManager.resumeAgentsAfterUpdate([entry], "running");
+    },
+    log,
+  });
 
   const ACTIVE_JOB_RUN_SQL = `SELECT count(*)::int AS count FROM job_runs
   WHERE status IN ('started', 'running')`;
 
   async function recoveryBusyReasons(): Promise<BusyReason[]> {
     const reasons: BusyReason[] = [];
+    if (updateResumes.pending())
+      reasons.push({ kind: "resume-receipt", detail: "resume pending" });
     for (const agent of await agentManager.listAgents()) {
       if (["creating", "stopping", "archiving"].includes(agent.status)) {
         reasons.push({
@@ -242,24 +217,14 @@ export function createUpdateRecoveryRuntime(deps: {
       }
     },
     async restoreAgents() {
-      const updateResumes = await takeUpdateResumes();
-      const { resumes } = await agentManager.restoreRunningAgents({
-        resumeAfterUpdate: updateResumes,
-      });
-      pendingUpdateResumes = resumes;
+      await updateResumes.load();
+      await agentManager.restoreRunningAgents();
     },
     resumePending() {
-      const resumes = pendingUpdateResumes;
-      pendingUpdateResumes = [];
-      if (resumes.length > 0)
-        void agentManager
-          .resumeAgentsAfterUpdate(resumes)
-          .then((resumed) =>
-            log.info({ resumed }, "Resumed idle agents stopped for the update")
-          )
-          .catch((err) =>
-            log.error({ err }, "Resuming agents after the update failed")
-          );
+      return updateResumes.start();
+    },
+    close() {
+      updateResumes.close();
     },
   };
 }

@@ -75,4 +75,88 @@ final class UpdateHandoffTests: XCTestCase {
         XCTAssertEqual(ServiceRequest.take(root: root)?.id, userStop.id)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("app-update-history.json").path))
     }
+    func testBackupFailureCleansAttemptAndSecondAttemptSucceedsAfterCauseFixed() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dispatch-failed-prepare-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = UpdateHandoff()
+        let intent = UpdateRecovery(wasRunning: true, targetBuild: "2")
+        var staged = true
+        var running = true
+        var resumed = 0
+        var causeFixed = false
+        var stops = 0
+        let suite = "dispatch-retry-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let retryGate = UpdatePreparationRetryGate(defaults: defaults)
+        func attempt(explicit: Bool = false) async throws -> Bool {
+            guard retryGate.stoppedFailure(for: intent.targetBuild, explicit: explicit) == nil else { return false }
+            handoff.begin(intent)
+            handoff.postpone { resumed += 1 }
+            do { try await handoff.prepare(save: { try $0.save(root: root) }, stop: {
+                stops += 1; running = false
+                if !causeFixed {
+                    try await handoff.cancelPreparation(reason: "backup failed", withdraw: {
+                        staged = false; return true
+                    }, release: { XCTAssertFalse(staged) }, restore: {
+                        running = true
+                        let command = ServiceRequest(start: true)
+                        try intent.completeRestoration(root: root, installedBuild: "1", request: command,
+                            runtime: ServiceRuntime(phase: "running", requestID: command.id), healthy: true)
+                    })
+                    throw Failure.disk
+                }
+            }) } catch {
+                retryGate.stopAfterFailure(target: intent.targetBuild, error: error)
+                throw error
+            }
+            handoff.resume()
+            return true
+        }
+        do { _ = try await attempt(); XCTFail("Expected backup failure") } catch {}
+        XCTAssertTrue(running)
+        XCTAssertFalse(staged)
+        XCTAssertNil(try UpdateRecovery.read(root: root))
+        XCTAssertFalse(handoff.active); XCTAssertFalse(handoff.busy); XCTAssertFalse(handoff.prepared)
+        XCTAssertNil(handoff.intent)
+        handoff.resume(); XCTAssertEqual(resumed, 0, "Failed attempt continuation must be gone")
+        for _ in 0..<20 {
+            let proceeded = try await attempt()
+            XCTAssertFalse(proceeded, "Same-version automatic offers must not restart preparation")
+        }
+        XCTAssertEqual(stops, 1)
+        XCTAssertTrue(running); XCTAssertFalse(staged)
+        causeFixed = true; staged = true
+        let proceeded = try await attempt(explicit: true)
+        XCTAssertTrue(proceeded)
+        XCTAssertTrue(handoff.prepared); XCTAssertEqual(resumed, 1)
+    }
+    func testFailedRestartIsVisibleAndDropsStaleHandoffButRetainsRecoveryIntent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dispatch-failed-restart-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = UpdateHandoff()
+        let intent = UpdateRecovery(wasRunning: true, targetBuild: "2")
+        try intent.save(root: root)
+        handoff.begin(intent)
+        do {
+            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { true }, release: {}, restore: { throw ConfigurationError("The updated server could not start. Resolve the problem in server.log, then choose Retry Update Recovery.") })
+            XCTFail("Expected visible restart failure")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "backup failed\nDispatch didn't restart. Choose Start Server.")
+        }
+        XCTAssertFalse(handoff.active)
+        XCTAssertNil(handoff.intent)
+        XCTAssertNotNil(try UpdateRecovery.read(root: root), "Retry retains the durable service intent")
+    }
+    func testFailedInstallerWithdrawalRetainsProtectionAndContinuation() async throws {
+        let handoff = UpdateHandoff()
+        handoff.begin(UpdateRecovery(wasRunning: true, targetBuild: "2"))
+        do {
+            try await handoff.cancelPreparation(reason: "backup failed", withdraw: { false }, release: { XCTFail("Protection must remain") }, restore: { XCTFail("Not yet released") })
+            XCTFail("Expected withdrawal failure")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("protection was retained")) }
+        XCTAssertTrue(handoff.active)
+        XCTAssertNotNil(handoff.intent)
+    }
+
 }

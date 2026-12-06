@@ -47,6 +47,7 @@ export type ReconcilerDeps = {
   ) => Promise<void>;
   /** Settle stream rows a dead host left open. */
   settleStream: (id: string, reason: string) => Promise<number>;
+  updateResumePending?: (id: string, stamp: string) => boolean;
 };
 
 export type Reconciler = {
@@ -82,14 +83,27 @@ async function reconcileAgentStatuses(
     id: string;
     status: string;
     updatedAt: string;
+    updateStamp: string;
     lastError: string | null;
   }>(
-    `SELECT id, status, updated_at AS "updatedAt", last_error AS "lastError" FROM agents
+    `SELECT id, status, updated_at AS "updatedAt", EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", last_error AS "lastError" FROM agents
       WHERE deleted_at IS NULL
         AND status IN ('running', 'stopping', 'creating', 'archiving')`
   );
 
   const reconciled: AgentRecord[] = [];
+
+  // A resumed claim may be released while another host's attach is pending.
+  // Rows skipped here must stay skipped for this entire query/probe/mutate pass.
+  const heldRows = new Set(
+    result.rows
+      .filter(
+        (row) =>
+          row.status === "running" &&
+          deps.updateResumePending?.(row.id, row.updateStamp)
+      )
+      .map((row) => row.id)
+  );
 
   // Reattach attempts can each wait for a hello timeout. Probe eligible
   // hosts together so several busy hosts do not stall the whole pass in
@@ -100,6 +114,7 @@ async function reconcileAgentStatuses(
         .filter(
           (row) =>
             runtime.tracksProcesses() &&
+            !heldRows.has(row.id) &&
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
@@ -124,6 +139,7 @@ async function reconcileAgentStatuses(
   );
 
   for (const row of result.rows) {
+    if (heldRows.has(row.id)) continue;
     const stuckSeconds =
       (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
 

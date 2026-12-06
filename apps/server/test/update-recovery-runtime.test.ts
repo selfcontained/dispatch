@@ -82,3 +82,58 @@ it("preserves earlier stopped agents when probation retries after a process rest
     },
   });
 });
+
+it("wires non-consuming restore before listen and conditional resumes only after readiness", async () => {
+  const root = await mkdtemp("/tmp/dispatch-ready-resume-");
+  roots.push(root);
+  vi.stubEnv("DISPATCH_STATE_DIR", root);
+  const file = path.join(root, "update-recovery/resume-hosts.json");
+  const agents = [
+    { id: "agt_late", updatedAt: "2026-01-01 00:00:00.123456+00" },
+  ];
+  await writeResumeReceipt(file, {
+    formatVersion: 1,
+    transactionId: "3f0e1c52-4d4b-4b7e-9b61-5a7f8a2f0c11",
+    createdAt: new Date().toISOString(),
+    agents,
+  });
+  const events: string[] = [];
+  const manager = {
+    setUpdateRecoveryClaims: vi.fn(async () => {
+      events.push("hold");
+    }),
+    restoreRunningAgents: vi.fn(async () => {
+      events.push("restore");
+    }),
+    resumeAgentsAfterUpdate: vi.fn(async () => {
+      events.push("resume");
+      return ["agt_late"];
+    }),
+  };
+  const deps = {
+    pool: {} as never,
+    agentManager: manager as never,
+    streamService: { inFlightDeliveryCount: 0 },
+    releaseRuntime: { hasActiveCreateJob: () => false },
+    config: { port: 12345, filesRoot: root, agentStateRoot: root },
+    serverDir: root,
+    version: "1.8.3",
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    stopWriters: vi.fn(async () => {}),
+    shutdown: vi.fn(async () => {}),
+  };
+  const first = createUpdateRecoveryRuntime(deps);
+  await first.restoreAgents();
+  expect(events).toEqual(["hold", "restore"]);
+  first.close(); // Listen failed; no resume or receipt retirement.
+  const later = createUpdateRecoveryRuntime(deps);
+  await later.restoreAgents();
+  expect(events).toEqual(["hold", "restore", "hold", "restore"]);
+  await later.resumePending();
+  later.close();
+  expect(manager.resumeAgentsAfterUpdate).toHaveBeenCalledExactlyOnceWith(
+    agents,
+    "running"
+  );
+  expect(await takeResumeReceipt(file)).toEqual({ status: "none" });
+});

@@ -27,6 +27,20 @@ public final class UpdateHandoff {
         try await stop()
         prepared = true
     }
+    /// Withdraw before releasing protection. If restart fails, the caller retains its
+    /// durable recovery intent, while the stale Sparkle continuation is already gone.
+    public func cancelPreparation(reason: String, withdraw: () async -> Bool,
+                                  release: () throws -> Void, restore: () async throws -> Void) async throws {
+        guard await withdraw() else {
+            throw ConfigurationError("\(reason) The installer could not be removed; update protection was retained.")
+        }
+        try release()
+        abort()
+        do { try await restore() }
+        catch {
+            throw ConfigurationError("\(reason)\nDispatch didn't restart. Choose Start Server.")
+        }
+    }
     public func resume() {
         guard active, prepared, let handler = continuation else { return }
         continuation = nil
@@ -35,7 +49,7 @@ public final class UpdateHandoff {
     @discardableResult
     public func abort() -> Bool {
         guard active else { return false }
-        active = false; prepared = false; continuation = nil
+        active = false; prepared = false; intent = nil; continuation = nil
         return true
     }
 }

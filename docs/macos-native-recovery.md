@@ -462,3 +462,94 @@ launch); configuration, PostgreSQL, and API startup diagnostics land in
 `server.log`. A failed rollback's `recoveryRequired` error names both files.
 Either may contain private server diagnostics; retain them with the other
 recovery evidence.
+
+### Read-only recovery data
+
+Recovery preserves permissions on live data and verified copies. A readable file
+such as a `0444` Git pack needs no write permission to hash, copy, or flush: macOS
+accepts `fsync` on a read descriptor. Directory enumeration errors abort the
+operation instead of silently omitting a subtree. Read/flush errors name the path.
+
+| Step                                                     | Read-only regular file             | Readable/searchable `0555` directory                          | Unreadable `0000` file or directory                                                                                             |
+| -------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| State/app copy (`ditto`, `copyState`)                    | Copies with mode preserved         | Copies with mode preserved                                    | Fails; partial destination is never verified/published                                                                          |
+| Digest                                                   | Reads and hashes mode/content      | Traverses and hashes mode                                     | Fails with path; no skipped data                                                                                                |
+| Size estimate                                            | Reads metadata                     | Traverses                                                     | File metadata needs no read access; inaccessible directory fails; digest rejects unreadable files before backup size estimation |
+| Flush / app snapshot                                     | Opens for reading and syncs        | Syncs directory after children                                | Fails with path before publication                                                                                              |
+| Restore / `switchCopy`                                   | Verifies and flushes staged copy   | Nested directories preserved                                  | Verification fails before live rename; backup stays intact                                                                      |
+| Completed transactions / failed copies / installer cache | Unlinks without changing file mode | Adds owner access only to directories authorized for deletion | Unreadable regular files can be unlinked; inaccessible directories defer cleanup with manifest retained for retry               |
+
+A read-only state **root** with media cannot carry media by rename; restore fails
+and retains all copies. PostgreSQL validation still requires a usable stopped
+cluster; this change does not repair database permissions or skip validation.
+Read-only PostgreSQL configuration files are atomically replaced only in the
+disposable validation clone; the source snapshot remains unchanged. Validation
+clones use directory-aware cleanup only after the validation server stops.
+Unknown or unfinished transactions remain protected by the existing pruning gates.
+Snapshot staging cleanup uses the same directory-aware removal as completed
+transactions.
+
+The updater executes from the installed app. Hosts already affected need a
+one-time manual permission repair before retrying, even after a fixed release is
+published. List candidate files with:
+
+```sh
+find ~/.dispatch-mac -type f ! -perm -u+w -not -path '*/files/*' -not -path '*/postgres/*'
+```
+
+Make the identified offending files owner-writable, then retry the update.
+
+### Ephemeral IPC and failed preparation
+
+State snapshots omit sockets and FIFOs only after a bounded `lsof` descriptor
+inspection finds no owner. Names and stale PID files are not evidence of absence.
+Hard-linked socket aliases are outside this check; Dispatch never creates them,
+and host quiescence is verified independently.
+Open sockets, including bound sockets that are not listening, and open FIFOs block
+the backup. Inspection failures or diagnostics also block it. Each state traversal
+uses one inspection result; copying rechecks independently. Other special files
+remain unsupported. State copying preserves directory metadata and never removes
+source IPC paths. Restored hosts recreate their sockets/FIFOs during normal startup.
+
+When preparation fails, Dispatch proves the installer is withdrawn before releasing
+its staged recovery protection. It drops the failed handoff and continuation,
+restores the original service intent, and clears recovery on successful restoration.
+A failed restart is surfaced with the backup error; its durable recovery intent
+remains available for Retry Update Recovery, and Start Server remains accessible.
+If withdrawal cannot be proven, protection and the pending handoff remain intact.
+
+### Automatic retry after preparation failure
+
+An authenticated busy deferral retries after five minutes, with the existing
+12-attempt budget; a blocked reservation waits another five minutes without
+consuming a new slot. Packaged Sparkle checks are scheduled hourly by default.
+These checks previously had no per-version preparation-failure stop.
+
+A deterministic preparation, snapshot, or backup failure now persists the target
+build and error in the menu app's preferences. Automatic offers of that same build
+are vetoed before staging, fencing, or stopping hosts; an already downloaded
+resume is also checked before preparation. Pending busy/snapshot retries are
+cancelled. The menu retains “Update failed” with the cause in its tooltip, and the
+web state retains the error across later checks and app relaunches. A manual
+Check for Updates, web check/install, Retry, or explicit install permits a fresh
+attempt; a different offered build clears the old failure. Automatic-update
+preferences are preserved. Busy deferrals retain their existing retry behavior;
+unverified activity, changed preparation state, and missing protection stop with
+an error instead of being presented as agents busy.
+
+### Late restart after a failed backup
+
+The per-agent update receipt remains durable until each unchanged agent reaches
+its resume outcome. Startup holds those exact running rows through restoration
+and reconciliation, then resumes only after the normal HTTP listeners open. A
+failed listen leaves the receipt for the next Start Server, Retry, relaunch or
+reboot. Each resume claims the original PostgreSQL timestamp conditionally;
+a user stop, edit, archive or new work supersedes that claim. Settled entries are
+retired individually. Eligibility does not expire by elapsed time, and transient
+receipt I/O failures retain the original file for retry.
+
+A healthy ordinary start of the previous build also completes an aborted update's
+service restoration. The recovery latch clears without another stop/start or
+Retry Update Recovery action. The original failure and same-version automatic
+retry stop remain in place until the user requests another attempt or a new
+version is offered.
