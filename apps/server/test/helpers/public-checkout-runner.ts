@@ -1,13 +1,12 @@
 import { afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
 import { type Runner } from "@dispatch/runner-protocol/contract";
 import type {
   CheckoutCommandRunners,
   CheckoutSession,
 } from "@dispatch/runner-host";
-import { startPublicRunner } from "./public-runner.js";
+import { startInProcessCheckoutRunner } from "./inprocess-checkout-runner.js";
 const active = new Set<
-  Promise<Awaited<ReturnType<typeof startPublicRunner>>>
+  Promise<Awaited<ReturnType<typeof startInProcessCheckoutRunner>>>
 >();
 let unbound: { child: () => Runner } | undefined;
 afterEach(async () => {
@@ -21,19 +20,25 @@ afterEach(async () => {
     })
   );
 });
-/** App integration always crosses the host's public lifecycle and operation facade. */
+/** Application callers use the typed fake; handlers execute directly without a carrier. */
 export function testCheckoutRunners(
   agent?:
     | Partial<CheckoutSession>
-    | ((id: string) => Partial<CheckoutSession> | undefined)
+    | ((id: string) => Partial<CheckoutSession> | undefined),
+  script: Pick<
+    NonNullable<Parameters<typeof startInProcessCheckoutRunner>[0]>,
+    "execute"
+  > = {}
 ): { child: () => Runner } {
-  // Folder reads have no session binding; share one real runner per test.
-  if (!agent && unbound) return unbound;
+  // Folder reads have no session binding; share one in-process fixture per test.
+  if (!agent && !script.execute && unbound) return unbound;
   const runners = new Map<
     string,
-    Promise<Awaited<ReturnType<typeof startPublicRunner>>>
+    Promise<Awaited<ReturnType<typeof startInProcessCheckoutRunner>>>
   >();
-  let latest: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
+  let latest:
+    | Awaited<ReturnType<typeof startInProcessCheckoutRunner>>
+    | undefined;
   const get = async (input: unknown) => {
     const id =
       (input as { target?: { session?: string }; session?: string }).target
@@ -43,43 +48,33 @@ export function testCheckoutRunners(
     let pending = runners.get(id);
     if (!pending) {
       const row = typeof agent === "function" ? agent(id) : agent;
-      pending = (async () => {
-        const home = await mkdtemp("/tmp/app-checkout-home-");
-        let runner: Awaited<ReturnType<typeof startPublicRunner>> | undefined;
-        try {
-          runner = await startPublicRunner({
-            env: { HOME: home, PATH: process.env.PATH! },
-            agents: row && row.id === id ? [row] : [],
-          });
-          const stop = runner.stop;
-          runner.stop = async () => {
-            runners.delete(id);
-            await stop();
-            await rm(home, { recursive: true, force: true });
-          };
-          return runner;
-        } catch (error) {
-          await runner?.stop();
-          await rm(home, { recursive: true, force: true });
-          throw error;
-        }
-      })();
+      pending = startInProcessCheckoutRunner({
+        ...script,
+        agents: row && row.id === id ? [row] : [],
+      }).then((fixture) => {
+        const stop = fixture.stop;
+        fixture.stop = async () => {
+          runners.delete(id);
+          await stop();
+        };
+        return fixture;
+      });
       runners.set(id, pending);
       active.add(pending);
       const created = pending;
       void created.catch(() => active.delete(created));
     }
     latest = await pending;
-    return latest.lifecycle.connection()!;
+    return latest.session;
   };
   const peer: Runner = {
     connection: { state: "ready", epoch: 1, onChange: () => () => {} },
     describe: () => {
       if (!latest)
         throw new Error(
-          "Checkout fixture has not started; use startPublicRunner for discovery tests"
+          "Checkout fixture has not started; use startInProcessCheckoutRunner for discovery tests"
         );
-      return latest.lifecycle.connection()!.describe();
+      return latest.session.describe();
     },
     call: async (op, input, options) =>
       (await get(input)).call(op, input, options),
@@ -87,7 +82,7 @@ export function testCheckoutRunners(
       (await get(input)).open(op, input, options),
   };
   const result = { child: () => peer } satisfies CheckoutCommandRunners;
-  if (!agent) unbound = result;
+  if (!agent && !script.execute) unbound = result;
   return result;
 }
 export * from "./checkout-reads.js";

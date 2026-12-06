@@ -12,7 +12,14 @@ import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { requestCheckoutCommand } from "../src/agents/checkout-commands.js";
 import { MAX_CHECKOUT_COMMAND_FILE_BYTES } from "@dispatch/runner-protocol";
 import { checkoutOperations } from "./helpers/public-checkout-operations.js";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -95,14 +102,32 @@ describe("checkout.exec", () => {
     }
   });
 
-  it("runs a local call in the workload, on the request's terms", async () => {
+  it("forwards guarded command terms and scripted replies through the in-process runner", async () => {
     const root = await mkdtemp(join(tmpdir(), "checkout-runner-"));
     try {
       await mkdir(join(root, ".dispatch"));
       await writeFile(join(root, path), "{}");
       const local = { ...agent, cwd: root };
+      const physicalRoot = await realpath(root);
+      const execute = vi.fn(async (input) => {
+        expect(input.directory).toBe(physicalRoot);
+        expect(input.env.DISPATCH_AGENT_ID).toBe(agent.id);
+        expect(input.argv).toEqual([
+          "sh",
+          "-c",
+          'printf %70000s "" | tr " " x; printf "$DISPATCH_AGENT_ID" >&2',
+        ]);
+        expect(input.timeoutMs).toBeNull();
+        expect(input.shell).toBe("direct");
+        return {
+          exitCode: 0,
+          stdout: "x".repeat(input.maxOutput ?? 70000),
+          stderr: agent.id,
+          ...(input.maxOutput !== null && { truncated: true }),
+        };
+      });
       const { directory, placement } = checkoutRunners(
-        testCheckoutRunners(local),
+        testCheckoutRunners(local, { execute }),
         local
       );
       const runner = directory.for(placement);
@@ -144,6 +169,7 @@ describe("checkout.exec", () => {
       await expect(
         call({ guard: { path, digest: state } })
       ).rejects.toMatchObject({ code: "stale" });
+      expect(execute).toHaveBeenCalledTimes(2);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -6,6 +6,13 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 function privateImports(file: string, source: string) {
+  // Escaped string literals still need AST decoding.
+  if (!source.includes("runner") && !source.includes("\\")) return [];
+  const serverTest = path
+    .relative(root, file)
+    .split(path.sep)
+    .join("/")
+    .startsWith("apps/server/test/");
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   function check(value: ts.Node | undefined) {
@@ -35,7 +42,8 @@ function privateImports(file: string, source: string) {
       ) ||
       /^@dispatch\/runner(?:-client|-conformance)?(?:\/|$)/.test(target) ||
       (target.startsWith("@dispatch/runner-host/") &&
-        target !== "@dispatch/runner-host/cli")
+        target !== "@dispatch/runner-host/cli" &&
+        !(serverTest && target === "@dispatch/runner-host/testing"))
     )
       found.push(
         `${path.relative(root, file)}:${ast.getLineAndCharacterOfPosition(value.getStart(ast)).line + 1}: ${specifier}`
@@ -127,4 +135,43 @@ it("checks static, type, dynamic, require and mock imports without treating fixt
     `const program = path.resolve(${JSON.stringify(target)});`,
   ])
     expect(privateImports(file, example), example).toEqual([]);
+});
+
+it("allows exactly the test-support subpath only from server tests", () => {
+  const support = "@dispatch/runner-host/testing";
+  const examples = [
+    `import {x} from "${support}";`,
+    `export {x} from "${support}";`,
+    `type X = import("${support}").X;`,
+    `import("${support}");`,
+    `require("${support}");`,
+    `vi.mock("${support}");`,
+  ];
+  for (const source of examples) {
+    expect(
+      privateImports(path.join(root, "apps/server/test/fixture.ts"), source)
+    ).toEqual([]);
+    expect(
+      privateImports(path.join(root, "apps/server/src/example.ts"), source)
+    ).toHaveLength(1);
+    expect(
+      privateImports(path.join(root, "apps/web/test/example.ts"), source)
+    ).toHaveLength(1);
+  }
+  for (const target of [
+    support + "/internal",
+    "@dispatch/runner-host/src/testing.ts",
+  ])
+    expect(
+      privateImports(
+        path.join(root, "apps/server/test/example.ts"),
+        `import("${target}");`
+      )
+    ).toHaveLength(1);
+  expect(
+    privateImports(
+      path.join(root, "apps/server/src/example.ts"),
+      String.raw`import {x} from "@dispatch/\u0072unner-host/testing";`
+    )
+  ).toHaveLength(1);
 });

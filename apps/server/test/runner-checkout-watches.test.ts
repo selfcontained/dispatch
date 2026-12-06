@@ -1,7 +1,4 @@
-import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { fakeRunner, memoryChannel } from "./helpers/fake-runner.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { PassThrough } from "node:stream";
 import type { CallerChannel } from "@dispatch/runner-protocol/contract";
@@ -95,31 +92,48 @@ it("reconnects interested sessions and releases leases that stop receiving reads
   expect(listeners.size).toBe(0);
 });
 
-it("watches a local checkout through the runner once per directory", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "observers-"));
+it("watches local sessions through memory streams and renews only one lease per session", async () => {
+  vi.useFakeTimers();
+  const fake = fakeRunner({ now: () => Date.now() });
+  const channels: Array<ReturnType<typeof memoryChannel>> = [];
+  fake.stream("checkout.watch", () => {
+    const channel = memoryChannel();
+    channels.push(channel);
+    return { info: {}, channel: channel.client };
+  });
   const changed = vi.fn();
   const observers = new CheckoutObservers(
-    () => testCheckoutRunners((id) => ({ ...agent(id) })),
+    () => ({ child: () => fake.runner }),
     changed
   );
   const agent = (id: string) => ({
     id,
-    cwd: root,
+    cwd: "/fixture/checkout",
     worktreePath: null,
     workspacePath: null,
     baseBranch: null,
   });
   try {
     observers.observe(agent("author"));
+    observers.observe(agent("author"));
     observers.observe(agent("reviewer"));
-    // The watch reconciles once after it is set up, then reports a change.
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2), {
-      interval: 20,
-      timeout: 2_000,
-    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(channels).toHaveLength(2);
+    expect(fake.calls.map((call) => call.input)).toEqual([
+      { target: { session: "author", checkout: "current" } },
+      { target: { session: "reviewer", checkout: "current" } },
+    ]);
+    for (const channel of channels)
+      channel.incoming.write(JSON.stringify({ changed: true }) + "\n");
+    await vi.advanceTimersByTimeAsync(99);
+    expect(changed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(changed.mock.calls.sort()).toEqual([["author"], ["reviewer"]]);
+    observers.close();
+    expect(channels.every((channel) => channel.client.destroyed)).toBe(true);
   } finally {
     observers.close();
-    await rm(root, { recursive: true, force: true });
+    fake.close();
+    vi.useRealTimers();
   }
 });

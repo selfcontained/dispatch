@@ -131,6 +131,9 @@ export function fakeRunner(options: { now?: () => number } = {}) {
     runner,
     session: { ...runner, openStream },
     calls,
+    configure(script: Partial<RunnerHandlers>) {
+      Object.assign(handlers, script);
+    },
     on<K extends CallName>(op: K, handler: RunnerHandlers[K]) {
       Object.assign(handlers, { [op]: handler });
     },

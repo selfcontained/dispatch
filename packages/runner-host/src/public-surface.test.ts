@@ -5,8 +5,10 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { expect, it, vi } from "vitest";
 import * as host from "./index.js";
+import * as testing from "./testing.js";
 
 it("exports a factory and contract errors, with no implementation entry paths", () => {
+  expect(Object.keys(testing)).toEqual(["createInProcessCheckout"]);
   expect(Object.keys(host).sort()).toEqual(
     [
       "RunnerAcknowledgementLost",
@@ -36,6 +38,9 @@ it("exports a factory and contract errors, with no implementation entry paths", 
   const web = createRequire(path.join(isolated, "web/package.json"));
   try {
     expect(server.resolve("@dispatch/runner-host")).toContain("runner-host");
+    expect(server.resolve("@dispatch/runner-host/testing")).toContain(
+      "testing.ts"
+    );
     for (const specifier of [
       "@dispatch/runner",
       "@dispatch/runner/composition",
@@ -43,11 +48,14 @@ it("exports a factory and contract errors, with no implementation entry paths", 
       "@dispatch/runner-client/session",
       "@dispatch/runner-host/runners/local",
       "@dispatch/runner-host/src/runners/local.ts",
+      "@dispatch/runner-host/testing/internal",
+      "@dispatch/runner-host/src/testing.ts",
     ]) {
       expect(() => server.resolve(specifier), specifier).toThrow();
     }
     for (const specifier of [
       "@dispatch/runner-host",
+      "@dispatch/runner-host/testing",
       "@dispatch/runner-client",
       "@dispatch/runner-protocol",
     ]) {

@@ -514,6 +514,16 @@ async function readCommandGuard(
  * A deadline kills only the direct child, as `runCommand` did; cancelling
  * stops waiting and kills nothing (main ran repo tools without a signal).
  */
+type CheckoutCommandExecutor = (
+  input: Omit<
+    Req<"checkout.exec">,
+    "target" | "guard" | "requestId" | "env"
+  > & {
+    env: NodeJS.ProcessEnv;
+    directory: string;
+    signal?: AbortSignal;
+  }
+) => Promise<Res<"checkout.exec">>;
 async function execCheckoutCommand(
   {
     directory,
@@ -524,7 +534,8 @@ async function execCheckoutCommand(
     selector: Selector;
     request: Omit<Req<"checkout.exec">, "target">;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  execute?: CheckoutCommandExecutor
 ): Promise<Res<"checkout.exec">> {
   const { guard, argv, env, timeoutMs, maxOutput, shell } = request;
   const cancelled = () =>
@@ -552,6 +563,16 @@ async function execCheckoutCommand(
     throw new RunnerCallError({ code: "invalid", message: "Empty command." });
   // The workload's base environment, then the caller's additions.
   const environment = { ...commandBaseEnvironment(), ...env };
+  if (execute)
+    return execute({
+      directory: root,
+      argv,
+      env: environment,
+      timeoutMs,
+      maxOutput,
+      shell,
+      signal,
+    });
   const launch =
     shell === "login"
       ? loginShellCommand(
@@ -703,7 +724,9 @@ async function readGitQuery<K extends GitQueryName>(
 /** One OS watch per checkout in this process, however many sessions watch it. */
 const watches = new SharedCheckoutWatches(watchCheckout);
 
-export function createCheckoutWorkload() {
+export function createCheckoutWorkload(
+  fixture: { executeCommand?: CheckoutCommandExecutor } = {}
+) {
   return {
     watch(directory: string, changed: () => void, closed: () => void) {
       return watches.subscribe(directory, changed, closed);
@@ -743,7 +766,8 @@ export function createCheckoutWorkload() {
         if (op === "checkout.exec")
           return (await execCheckoutCommand(
             input as unknown as Input<"checkout.exec">,
-            options.signal
+            options.signal,
+            fixture.executeCommand
           )) as Res<K>;
         return (await work(
           op as WorkerOp,

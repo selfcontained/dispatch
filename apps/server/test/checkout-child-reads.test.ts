@@ -1,13 +1,12 @@
-import { startPublicRunner } from "./helpers/public-runner.js";
-import type { RunnerLifecycle } from "@dispatch/runner-host";
+import { startInProcessCheckoutRunner } from "./helpers/inprocess-checkout-runner.js";
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 /*
  * T09: checkout reads for a local agent go Dispatch → Runners → the local
- * runner session → the child's socket → the core → the workload. The child
- * here is the real socket server, core handlers, binding store and workload,
- * in this process; every read is compared with the in-process path (what
- * main does) byte for byte.
+ * typed in-process Runner → the core → the workload. Every application read
+ * is compared byte for byte through two independent fixture bindings.
+ * Carrier framing is covered by the runner-client transport tests.
  */
+import { memoryChannel } from "./helpers/fake-runner.js";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -56,8 +55,10 @@ const git = (cwd: string, ...args: string[]) =>
 
 let repo: string;
 let moved: string;
-let running: Awaited<ReturnType<typeof startPublicRunner>>;
-let session: NonNullable<ReturnType<RunnerLifecycle["connection"]>>;
+let running: Awaited<ReturnType<typeof startInProcessCheckoutRunner>>;
+let session: Awaited<
+  ReturnType<typeof startInProcessCheckoutRunner>
+>["session"];
 let fence: { freeze(): Promise<void>; thaw(): Promise<void> };
 let childRuns = 0;
 const bound = "agt_bound";
@@ -118,11 +119,10 @@ beforeAll(async () => {
   await symlink(path.join(repo, "src"), path.join(repo, "linked"));
   moved = temp("child-reads-moved-");
 
-  running = await startPublicRunner({
-    env: { HOME: temp("child-reads-home-"), PATH: process.env.PATH! },
+  running = await startInProcessCheckoutRunner({
     agents: [agent(bound)],
   });
-  const peer = running.lifecycle.connection()!;
+  const peer = running.session;
   session = {
     ...peer,
     call: async (op, input, options) => {
@@ -135,8 +135,8 @@ beforeAll(async () => {
     },
   };
   fence = {
-    freeze: () => running.lifecycle.writers.freeze(),
-    thaw: () => running.lifecycle.writers.thaw(),
+    freeze: () => running.freeze(),
+    thaw: () => running.thaw(),
   };
 });
 
@@ -312,7 +312,7 @@ describe("checkout reads through the local runner child", () => {
     }
   });
 
-  it("carries a reply larger than one socket line on a stream", async () => {
+  it("preserves a large diff reply without truncation", async () => {
     const big = path.join(repo, "big.txt");
     await writeFile(big, "x".repeat(900 * 1024) + "\n");
     try {
@@ -433,7 +433,14 @@ describe("checkout reads through the local runner child", () => {
     );
   });
 
-  it("watches the checkout through the child, a pulse per burst", async () => {
+  it("forwards explicit watch pulses and closes the memory carrier", async () => {
+    const memory = memoryChannel();
+    running.fixture.stream("checkout.watch", (input) => {
+      expect(input).toEqual({
+        target: { session: bound, checkout: "current" },
+      });
+      return { info: {}, channel: memory.client };
+    });
     const before = childRuns;
     const { channel } = await sessionRunner(runners(), agent(bound)).open(
       "checkout.watch",
@@ -441,16 +448,29 @@ describe("checkout reads through the local runner child", () => {
     );
     expect(childRuns).toBe(before + 1);
     let pulses = 0;
-    channel.onData(() => pulses++);
-    try {
-      // One pulse once the watch is set up, then one for this write.
-      await expect.poll(() => pulses, { timeout: 5_000 }).toBe(1);
-      await writeFile(path.join(repo, "watched.txt"), "changed\n");
-      await expect.poll(() => pulses, { timeout: 5_000 }).toBe(2);
-    } finally {
-      channel.close();
-      rmSync(path.join(repo, "watched.txt"), { force: true });
-    }
+    let notify!: () => void;
+    channel.onData(() => {
+      pulses++;
+      notify();
+    });
+    const next = () =>
+      new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+    const first = next();
+    memory.incoming.write(JSON.stringify({ changed: true }) + "\n");
+    await first;
+    expect(pulses).toBe(1);
+    const second = next();
+    memory.incoming.write(JSON.stringify({ changed: true }) + "\n");
+    await second;
+    expect(pulses).toBe(2);
+    const closed = new Promise<void>((resolve) =>
+      memory.client.once("close", resolve)
+    );
+    channel.close();
+    await closed;
+    expect(memory.client.destroyed).toBe(true);
   });
 
   it("reports unavailable when the child cannot be reached", async () => {

@@ -1,6 +1,5 @@
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -23,14 +22,21 @@ import type { AgentRecord } from "../src/agents/types.js";
 import { discoverRepoTools } from "../src/server/mcp-checkout.js";
 import { controllerPlacement } from "./helpers/runner-host-public.js";
 
-function nativeCatalog(root: string) {
+import type { CheckoutTestCommand } from "@dispatch/runner-host/testing";
+function nativeCatalog(
+  root: string,
+  execute: CheckoutTestCommand = async (input) => {
+    expect(input.argv).toEqual(["echo", "hi"]);
+    return { exitCode: 0, stdout: "hi\n", stderr: "" };
+  }
+) {
   const agent = {
     ...AGENT,
     cwd: root,
     worktreePath: null,
     workspacePath: null,
   } as AgentRecord;
-  const runners = testCheckoutRunners(agent);
+  const runners = testCheckoutRunners(agent, { execute });
   const selector = {
     checkout: "effective",
     path: ".dispatch/tools.json",
@@ -178,10 +184,13 @@ describe("agent.tool_invoked", () => {
   });
 });
 
-it("leaves a native checkout command running when the MCP client cancels, as main did", async () => {
+it("keeps the scripted command active after the MCP client cancels", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "mcp-repo-cancel-"));
   const abort = new AbortController();
-  let pid = "";
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>(),
+    done = Promise.withResolvers<void>();
+  let completed = false;
   try {
     await mkdir(path.join(root, ".dispatch"));
     await writeFile(
@@ -190,15 +199,22 @@ it("leaves a native checkout command running when the MCP client cancels, as mai
         tools: [
           {
             name: "wait",
-            description: "Start a subprocess and wait for cancellation.",
-            command: ["sh", "-c", 'sleep 60 & echo "$!" > child.pid; wait'],
+            description: "Controlled long-running command",
+            command: ["fixture-wait"],
           },
         ],
       })
     );
     const client = await connect({
       repoRoot: root,
-      discoverRepoTools: nativeCatalog(root),
+      discoverRepoTools: nativeCatalog(root, async (input) => {
+        expect(input.argv).toEqual(["fixture-wait"]);
+        entered.resolve();
+        await finish.promise;
+        completed = true;
+        done.resolve();
+        return { exitCode: 0, stdout: "done", stderr: "" };
+      }),
     });
     expect((await client.listTools()).tools).toContainEqual(
       expect.objectContaining({ name: "repo_wait" })
@@ -208,34 +224,16 @@ it("leaves a native checkout command running when the MCP client cancels, as mai
         signal: abort.signal,
       })
       .catch((error: unknown) => error);
-    const childFile = path.join(root, "child.pid");
-    await vi.waitFor(async () => {
-      pid = (await readFile(childFile, "utf8")).trim();
-      expect(pid).toMatch(/^\d+$/);
-    });
+    await entered.promise;
     abort.abort();
     expect(await result).toBeInstanceOf(Error);
-    // Main ran repo tools without a cancellation signal: what they started
-    // keeps running after the client gives up.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    let status = "";
-    try {
-      status = execFileSync("ps", ["-o", "stat=", "-p", pid], {
-        encoding: "utf8",
-      }).trim();
-    } catch {
-      // No matching process.
-    }
-    expect(status).toMatch(/^[^Z]/);
+    expect(completed).toBe(false);
+    finish.resolve();
+    await done.promise;
+    expect(completed).toBe(true);
   } finally {
     abort.abort();
-    if (pid) {
-      try {
-        process.kill(Number(pid), "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
+    finish.resolve();
     await rm(root, { recursive: true, force: true });
   }
 });

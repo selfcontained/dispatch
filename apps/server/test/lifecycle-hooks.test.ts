@@ -4,7 +4,6 @@ import {
   RunnerCallError,
   type Runner,
 } from "@dispatch/runner-protocol/contract";
-import { writeFifo } from "./helpers/fifo.js";
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import type { Pool } from "pg";
 import {
@@ -12,7 +11,6 @@ import {
   previewArchive,
   type ArchiveDeps,
 } from "./helpers/archive.js";
-import { execFileSync, spawn } from "node:child_process";
 import { realpathSync, renameSync } from "node:fs";
 import {
   mkdir,
@@ -38,20 +36,66 @@ import {
   placementForRunner,
 } from "./helpers/runner-host-public.js";
 
-vi.mock("node:child_process", async (load) => {
-  const child = await load<typeof import("node:child_process")>();
-  return { ...child, spawn: vi.fn(child.spawn) };
-});
 vi.mock("node:fs/promises", async (load) => {
   const fs = await load<typeof import("node:fs/promises")>();
   return { ...fs, readFile: vi.fn(fs.readFile) };
 });
 
+import type { CheckoutTestCommand } from "@dispatch/runner-host/testing";
+const executeHook = vi.fn<CheckoutTestCommand>();
+beforeEach(() => {
+  executeHook.mockReset().mockImplementation(async (input) => {
+    const script = input.argv.join(" ");
+    if (input.argv.length === 1 && input.argv[0] === "true")
+      return { exitCode: 0, stdout: "", stderr: "" };
+    if (script === "sh -c echo reason >&2; exit 3")
+      return { exitCode: 3, stdout: "", stderr: "  reason\n" };
+    const effects: Record<
+      string,
+      { file: string; content: string; append?: boolean }
+    > = {
+      'sh -c echo "$DISPATCH_AGENT_ID" > stopped': {
+        file: "stopped",
+        content: String(input.env.DISPATCH_AGENT_ID) + "\n",
+      },
+      "sh -c echo x >> stopped": {
+        file: "stopped",
+        content: "x\n",
+        append: true,
+      },
+      'sh -c echo "$DISPATCH_AGENT_ID" >> invoked': {
+        file: "invoked",
+        content: String(input.env.DISPATCH_AGENT_ID) + "\n",
+        append: true,
+      },
+      "sh -c echo edited >> invoked": {
+        file: "invoked",
+        content: "edited\n",
+        append: true,
+      },
+      'sh -c echo "$DISPATCH_AGENT_ID" > archived': {
+        file: "archived",
+        content: String(input.env.DISPATCH_AGENT_ID) + "\n",
+      },
+      "sh -c printf x >> invoked": {
+        file: "invoked",
+        content: "x",
+        append: true,
+      },
+    };
+    const effect = effects[script];
+    if (!effect) throw new Error("Unscripted hook command: " + script);
+    await writeFile(path.join(input.directory, effect.file), effect.content, {
+      flag: effect.append ? "a" : "w",
+    });
+    return { exitCode: 0, stdout: "", stderr: "" };
+  });
+});
 const hookAgents = new Map<string, AgentRecord>();
 function runLifecycleHook(...args: Parameters<typeof runHook>) {
   const [hook, agent, log, runners, fence] = args;
   hookAgents.set(agent.id, agent);
-  const fixture = testCheckoutRunners(agent);
+  const fixture = testCheckoutRunners(agent, { execute: executeHook });
   const selected = runners.child?.();
   return runHook(
     hook,
@@ -107,7 +151,7 @@ describe("runLifecycleHook", () => {
       };
       const dir = selection === "launch" ? root : checkout.workspacePath;
       await repoWithStopHook(dir);
-      const runners = testCheckoutRunners(checkout);
+      const runners = testCheckoutRunners(checkout, { execute: executeHook });
       const agent = { ...checkout, placement: controllerPlacement() };
       const target = {
         checkout: selection,
@@ -142,75 +186,37 @@ describe("runLifecycleHook", () => {
     }
   );
 
-  it("kills only the timed-out stop hook, leaving what it started running", async () => {
-    const launch = path.join(root, "launch");
-    await mkdir(path.join(launch, ".dispatch"), { recursive: true });
-    await writeFile(
-      path.join(launch, ".dispatch", "tools.json"),
-      JSON.stringify({
-        hooks: {
-          stop: {
-            command: [
-              "sh",
-              "-c",
-              "sleep 60 >/dev/null 2>&1 & echo $! > child.pid; wait",
-            ],
-          },
-        },
-      })
+  it("logs a stop-hook timeout without failing stop, preserving its 15s request bound", async () => {
+    await repoWithStopHook(root);
+    executeHook.mockImplementationOnce(async (input) => {
+      expect(input.timeoutMs).toBe(15000);
+      throw new RunnerCallError({
+        code: "timeout",
+        message: "Checkout command timed out.",
+      });
+    });
+    const warn = vi.fn();
+    await runLifecycleHook(
+      "stop",
+      {
+        id: "agt_hook",
+        placement: controllerPlacement(),
+        cwd: root,
+        worktreePath: null,
+        workspacePath: null,
+      } as AgentRecord,
+      { ...logger, warn } as unknown as typeof logger,
+      {}
     );
-    // Shorten only the hook's 15s deadline so the test runs in well under 15s.
-    const realSetTimeout = globalThis.setTimeout;
-    const timer = vi
-      .spyOn(globalThis, "setTimeout")
-      .mockImplementation(((
-        callback: (...args: unknown[]) => void,
-        delay?: number,
-        ...args: unknown[]
-      ) =>
-        realSetTimeout(
-          callback,
-          delay === 15_000 ? 300 : delay,
-          ...args
-        )) as typeof setTimeout);
-    let pid: number | undefined;
-    try {
-      const warn = vi.fn();
-      await runLifecycleHook(
-        "stop",
-        {
-          id: "agt_hook",
-          placement: controllerPlacement(),
-          cwd: launch,
-          worktreePath: launch,
-          workspacePath: null,
-        } as AgentRecord,
-        { ...logger, warn } as unknown as typeof logger,
-        {}
-      );
-      timer.mockRestore();
-      expect(warn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          err: expect.objectContaining({
-            message: "Checkout command timed out.",
-          }),
+    expect(executeHook).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({
+          message: "Checkout command timed out.",
         }),
-        expect.any(String)
-      );
-      pid = Number(await readFile(path.join(launch, "child.pid"), "utf8"));
-      expect(pid).toBeGreaterThan(0);
-      await new Promise((resolve) => realSetTimeout(resolve, 200));
-      expect(() => process.kill(pid!, 0)).not.toThrow();
-    } finally {
-      timer.mockRestore();
-      if (pid) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      }
-    }
+      }),
+      expect.any(String)
+    );
   });
 
   it("runs the stop hook in the launch checkout and the moved workspace", async () => {
@@ -302,10 +308,12 @@ describe("runLifecycleHook", () => {
             borrowers: [],
             checkout: null,
           };
-        return testCheckoutRunners((id) =>
-          id
-            ? (hookAgents.get(id) ?? { ...localArchiveAgent(), id })
-            : undefined
+        return testCheckoutRunners(
+          (id) =>
+            id
+              ? (hookAgents.get(id) ?? { ...localArchiveAgent(), id })
+              : undefined,
+          { execute: executeHook }
         ).child!()!.call(op as never, request as never, options as never);
       }) as never;
     },
@@ -342,29 +350,8 @@ describe("runLifecycleHook", () => {
     },
   });
 
-  it("reads an archive manifest from a FIFO for preview and execution", async () => {
-    const manifest = path.join(root, ".dispatch/tools.json");
-    await mkdir(path.dirname(manifest));
-    execFileSync("mkfifo", [manifest]);
-    async function supplyManifest<T>(read: () => Promise<T>) {
-      const [result] = await Promise.all([
-        read(),
-        writeFifo(manifest, archiveManifest),
-      ]);
-      return result;
-    }
-    await supplyManifest(async () => {
-      expect((await previewLocalArchive()).cleanupDescriptions).toEqual([
-        "Clean up",
-      ]);
-    });
-    await supplyManifest(() =>
-      runLifecycleHook("archive", localArchiveAgent(), logger, nativeRunners)
-    );
-    expect(await readFile(path.join(root, "invoked"), "utf8")).toBe(
-      "agt_hook\n"
-    );
-  });
+  // The OS FIFO read has a separate native witness. Application handling of
+  // runner-supplied bytes is covered by the regular/enrolled manifest cases.
 
   it.each([false, true])(
     "executes the current regular-file archive hook after preview (edited %s)",
@@ -903,8 +890,9 @@ it("reports a runner hook failure and still runs the moved checkout on each tear
   );
 });
 
-it("runs a retained launch folder's archive hook only through the real child and rejects a replaced folder", async () => {
-  const { startPublicRunner } = await import("./helpers/public-runner.js");
+it("runs a retained launch folder's archive hook through the in-process runner and rejects a replaced folder", async () => {
+  const { startInProcessCheckoutRunner } =
+    await import("./helpers/inprocess-checkout-runner.js");
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "archive-launch-child-"))
   );
@@ -926,15 +914,15 @@ it("runs a retained launch folder's archive hook only through the real child and
     workspacePath: null,
     placement: controllerPlacement(),
   } as AgentRecord;
-  const child = await startPublicRunner({
-    env: { HOME: root, PATH: process.env.PATH! },
+  const child = await startInProcessCheckoutRunner({
     agents: [agent],
+    execute: executeHook,
   });
   try {
-    await child.lifecycle
-      .connection()!
-      .call("workspace.describe", { session: agent.id as never });
-    const runners = { child: () => child.lifecycle.connection()! };
+    await child.session.call("workspace.describe", {
+      session: agent.id as never,
+    });
+    const runners = { child: () => child.session };
     await runHook("archive", agent, logger, runners);
     expect(await readFile(path.join(launch, "invoked"), "utf8")).toBe("x");
     const parked = path.join(root, "parked");
