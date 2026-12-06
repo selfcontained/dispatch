@@ -19,14 +19,37 @@ test("CI keeps its existing ordered verification and reports without rerunning",
     ]
   );
   const output = budgetReport(
-    [{ name: "test", start: 10_000, end: 20_000 }],
+    [
+      {
+        name: "test",
+        start: 10_000,
+        end: 20_000,
+        lanes: [
+          {
+            name: "lane B (keys, runner, parity, web, extension)",
+            start: 10_000,
+            end: 20_000,
+          },
+          { name: "lane A (server)", start: 10_000, end: 16_000 },
+        ],
+      },
+    ],
     0,
     310_000
   );
   assert.match(output, /setup: 10.0s/);
   assert.match(output, /test: 10.0s/);
+  assert.match(
+    output,
+    /  lane B \(keys, runner, parity, web, extension\): 10.0s/
+  );
+  assert.match(output, /  lane A \(server\): 6.0s/);
   assert.match(output, /310.0s \/ 300s target \(over budget; report only\)/);
   assert.match(budgetReport([], 0, 1_000), /1.0s \/ 300s/);
+  assert.match(
+    budgetReport([{ name: "format", start: 0, end: 2_500 }], 0, 3_000),
+    /format: 2.5s/
+  );
 });
 
 test("native witnesses stay out of ordinary CI and run at release verification", () => {

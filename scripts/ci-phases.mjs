@@ -1,5 +1,7 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const phases = [
@@ -18,9 +20,16 @@ export const phases = [
 ];
 
 export function budgetReport(rows, startedAt, now) {
-  const lines = rows.map(
-    ({ name, start, end }) => `${name}: ${((end - start) / 1000).toFixed(1)}s`
-  );
+  const lines = rows.flatMap(({ name, start, end, lanes }) => {
+    const entry = [`${name}: ${((end - start) / 1000).toFixed(1)}s`];
+    if (Array.isArray(lanes)) {
+      for (const lane of lanes)
+        entry.push(
+          `  ${lane.name}: ${((lane.end - lane.start) / 1000).toFixed(1)}s`
+        );
+    }
+    return entry;
+  });
   if (rows.length) {
     lines.unshift(`setup: ${((rows[0].start - startedAt) / 1000).toFixed(1)}s`);
     lines.push(
@@ -32,6 +41,18 @@ export function budgetReport(rows, startedAt, now) {
     `Total observed: ${elapsed.toFixed(1)}s / 300s target (${elapsed > 300 ? "over" : "within"} budget; report only)`
   );
   return lines.join("\n");
+}
+
+function readLaneTimings(laneTimingFile) {
+  if (!laneTimingFile) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(laneTimingFile, "utf8"));
+    return Array.isArray(parsed?.lanes) ? parsed.lanes : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    rmSync(laneTimingFile, { force: true });
+  }
 }
 
 function main() {
@@ -57,11 +78,30 @@ function main() {
   }
   for (const [name, [command, ...args]] of phases) {
     const start = Date.now();
-    const result = spawnSync(command, args, { stdio: "inherit" });
+    const env = { ...process.env };
+    const laneTimingFile =
+      name === "test"
+        ? path.join(
+            tmpdir(),
+            `dispatch-test-lanes-${process.pid}-${start}.json`
+          )
+        : undefined;
+    if (laneTimingFile) env.DISPATCH_TEST_LANES_TIMINGS = laneTimingFile;
+    const result = spawnSync(command, args, { stdio: "inherit", env });
     const end = Date.now();
+    const lanes = readLaneTimings(laneTimingFile);
     console.log(`CI phase ${name}: ${((end - start) / 1000).toFixed(1)}s`);
+    if (lanes) {
+      for (const lane of lanes)
+        console.log(
+          `  CI phase ${name} ${lane.name}: ${((lane.end - lane.start) / 1000).toFixed(1)}s`
+        );
+    }
     if (timingFile)
-      appendFileSync(timingFile, JSON.stringify({ name, start, end }) + "\n");
+      appendFileSync(
+        timingFile,
+        JSON.stringify({ name, start, end, ...(lanes ? { lanes } : {}) }) + "\n"
+      );
     if (result.error) console.error(result.error.message);
     if (result.status !== 0) {
       process.exitCode = result.status ?? 1;

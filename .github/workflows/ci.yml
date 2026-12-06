@@ -62,6 +62,9 @@ jobs:
       - name: Test owned command cleanup
         run: node --test scripts/run-owned.test.mjs
 
+      - name: Test parallel test lanes
+        run: node --test scripts/test-lanes.test.mjs
+
       - name: Test managed Linux runner installer
         if: steps.scope.outputs.scope != 'docs'
         run: bash scripts/remote-runner/test-installer.sh

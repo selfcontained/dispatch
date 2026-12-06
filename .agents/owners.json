@@ -960,6 +960,7 @@
     {
       "paths": [
         "scripts/ci-phases*.mjs",
+        "scripts/test-lanes*.mjs",
         "scripts/test-support/slow-tests-reporter.mjs",
         "apps/server/test/engine-host-worker.native.test.ts",
         "apps/server/test/public-runner-environment.native.test.ts",
