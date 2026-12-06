@@ -35,6 +35,7 @@ type ActiveRow = {
   status: string;
   updatedAt: string;
   lastError?: string | null;
+  updateStamp?: string;
 };
 
 const minutesAgo = (minutes: number): string =>
@@ -105,6 +106,7 @@ const makeDiagnostics = (
  */
 const setup = (args: {
   activeRows: ActiveRow[];
+  updateResumePending?: (id: string, stamp: string) => boolean;
   runtime?: AgentRuntime;
   diagnostics?: Partial<DiagnosticsRecorder>;
   /** Used to seed mocked agent rows that getAgent returns post-mutation. */
@@ -146,6 +148,7 @@ const setup = (args: {
     notifyBlocked,
     setReconnectProgress,
     settleStream,
+    updateResumePending: args.updateResumePending,
   });
 
   return {
@@ -537,4 +540,54 @@ describe("cleanupOrphanedHosts", () => {
     await reconciler.cleanupOrphanedHosts();
     expect(runtime.stop).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a held row skipped if its claim settles during another host probe", async () => {
+  let held = true;
+  let entered!: () => void;
+  let release!: () => void;
+  const probing = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const runtime = makeRuntime({
+    attach: vi.fn(async (id) => {
+      if (id === "agt_other") {
+        entered();
+        await blocked;
+      }
+      return true;
+    }),
+  });
+  const { reconciler, setAgentStatus } = setup({
+    runtime,
+    activeRows: [
+      {
+        id: "agt_resuming",
+        status: "running",
+        updatedAt: minutesAgo(5),
+        updateStamp: "1.123456",
+      },
+      {
+        id: "agt_other",
+        status: "running",
+        updatedAt: minutesAgo(5),
+        updateStamp: "2.123456",
+      },
+    ],
+    updateResumePending: (id, stamp) =>
+      held && id === "agt_resuming" && stamp === "1.123456",
+  });
+  const pass = reconciler.reconcileAgentStatuses();
+  await probing;
+  held = false; // Resume succeeded and removed the claim while another attach waited.
+  release();
+  await pass;
+  expect(runtime.attach).not.toHaveBeenCalledWith("agt_resuming");
+  expect(setAgentStatus).not.toHaveBeenCalled();
+  await reconciler.reconcileAgentStatuses();
+  expect(runtime.attach).toHaveBeenCalledWith("agt_resuming");
+  expect(setAgentStatus).not.toHaveBeenCalled();
 });

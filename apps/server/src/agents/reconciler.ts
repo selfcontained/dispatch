@@ -93,6 +93,18 @@ async function reconcileAgentStatuses(
 
   const reconciled: AgentRecord[] = [];
 
+  // A resumed claim may be released while another host's attach is pending.
+  // Rows skipped here must stay skipped for this entire query/probe/mutate pass.
+  const heldRows = new Set(
+    result.rows
+      .filter(
+        (row) =>
+          row.status === "running" &&
+          deps.updateResumePending?.(row.id, row.updateStamp)
+      )
+      .map((row) => row.id)
+  );
+
   // Reattach attempts can each wait for a hello timeout. Probe eligible
   // hosts together so several busy hosts do not stall the whole pass in
   // sequence (including cleanup of genuinely orphaned hosts afterward).
@@ -102,7 +114,7 @@ async function reconcileAgentStatuses(
         .filter(
           (row) =>
             runtime.tracksProcesses() &&
-            !deps.updateResumePending?.(row.id, row.updateStamp) &&
+            !heldRows.has(row.id) &&
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
@@ -127,11 +139,7 @@ async function reconcileAgentStatuses(
   );
 
   for (const row of result.rows) {
-    if (
-      row.status === "running" &&
-      deps.updateResumePending?.(row.id, row.updateStamp)
-    )
-      continue;
+    if (heldRows.has(row.id)) continue;
     const stuckSeconds =
       (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
 
