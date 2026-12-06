@@ -82,7 +82,14 @@ describe("scripted runner boundary", () => {
         replayComplete: true,
       });
       await replayed;
+      const acknowledged = new Promise<void>((resolve) =>
+        next.channel.onData((frame) => {
+          if (frame.type === "prompt_accepted") resolve();
+        })
+      );
       next.channel.write(prompt);
+      await acknowledged;
+      expect(host.received).toHaveLength(2);
       // Same prompt ID is acknowledged without another turn/journal append.
       expect(host.prompts).toHaveLength(1);
       expect(host.entries).toHaveLength(3);

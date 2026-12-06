@@ -12,19 +12,15 @@ import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import {
-  RunnerCallError,
   type Runner,
+  type CallResult,
 } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { finishCheckout, type ArchiveDeps } from "./helpers/archive.js";
 import { startPublicRunner } from "./helpers/public-runner.js";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
-import {
-  controllerPlacement,
-  placementForRunner,
-} from "./helpers/runner-host-public.js";
-import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
+import { controllerPlacement } from "./helpers/runner-host-public.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
 
 let fixture: string;
@@ -87,132 +83,36 @@ afterEach(async () => {
   rmSync(fixture, { recursive: true, force: true });
 });
 
-// The former tests pinned controller-side cleanup even when the child disowned
-// a checkout. The common policy trusts runner ownership and never falls back to
-// deleting the row's path. Both transports below use the real Git release port.
-const clean = async () => ({
-  ownership: "owned",
-  owner: "agent-fixture",
-  borrowers: [] as string[],
-  checkout: (
-    await publicRunner.lifecycle
-      .connection()!
-      .call("workspace.observe", { session: sessionFromWire("agent-fixture") })
-  ).checkout,
-});
-function fixtureRunner(
-  kind: "local" | "runner",
-  options: {
-    ownership?: "owned" | "external" | "borrowed" | "none";
-    borrowers?: string[];
-    observeError?: string;
-    releaseError?: string;
-    retireError?: string;
-    retireHung?: boolean;
-    ready?: boolean;
-    coOwner?: boolean;
-    stopped?: boolean;
-  } = {}
-) {
-  let notifyRetirement!: () => void;
-  const retirementStarted = new Promise<void>((resolve) => {
-    notifyRetirement = resolve;
-  });
-  const calls: { op: string; input: any }[] = [];
-  const call = vi.fn(async (op: string, input: any) => {
+function fixtureRunner(_kind: "local") {
+  const calls: Array<{ op: string; input: unknown }> = [];
+  const peer = publicRunner.lifecycle.connection()!;
+  const call: Runner["call"] = async (op, input, options) => {
     calls.push({ op, input });
-    if (op === "workspace.observe") {
-      if (options.observeError)
-        throw new RunnerCallError({
-          code: options.observeError as never,
-          message: "observe",
-        });
-      const observed = await clean();
-      return {
-        ...observed,
-        ownership: options.ownership ?? "owned",
-        owner:
-          options.ownership === "external" || options.ownership === "none"
-            ? null
-            : options.ownership === "borrowed"
-              ? "other"
-              : "agent-fixture",
-        borrowers: options.borrowers ?? [],
-        ...(options.ownership &&
-          options.ownership !== "owned" && { checkout: null }),
-      };
-    }
-    if (op === "session.retire") {
-      notifyRetirement();
-      if (options.retireHung) return new Promise(() => {});
-      if (options.retireError)
-        throw new RunnerCallError({
-          code: options.retireError as never,
-          message: "retire",
-        });
-      return {};
-    }
-    if (op === "workspace.release") {
-      if (options.releaseError)
-        throw new RunnerCallError({
-          code: options.releaseError as never,
-          message: "release",
-        });
-      return publicRunner.lifecycle
-        .connection()!
-        .call("workspace.release", input);
-    }
-    throw new Error(`Unexpected archive operation ${op}`);
-  });
-  const pool = {
-    query: vi.fn(async (sql: string) =>
-      options.coOwner && sql.includes("SELECT id")
-        ? { rows: [{ id: "other" }] }
-        : { rows: [] }
-    ),
-  } as unknown as Pool;
-  const logger = {
-    warn: vi.fn(),
-    info: vi.fn(),
-  } as unknown as FastifyBaseLogger;
-  const runtime = { clearDeliveryState: vi.fn() };
-  const child = {
-    call,
-    connection: {
-      state: options.ready === false ? "unavailable" : "ready",
-      epoch: 1,
-      onChange: () => () => {},
-    },
-  } as unknown as Runner;
-  const remote = {
-    call: (_id: string, op: string, input: any) => call(op, input),
-    connectionEpoch: () => (options.ready === false ? undefined : 1),
-  } as unknown as RemoteRunnerService;
+    // These cases repeat archive decisions against the same Git binding.
+    // Retirement policy is covered in-process; do not retire that binding here.
+    if (op === "session.retire") return {} as CallResult<typeof op>;
+    return peer.call(op, input, options);
+  };
+  const child = { ...peer, call };
   const agent = {
     id: "agent-fixture",
     cwd: repo,
     worktreePath: checkout,
     worktreeBranch: "feature",
     baseBranch: "main",
-    placement:
-      kind === "local" ? controllerPlacement() : placementForRunner("fixture"),
+    placement: controllerPlacement(),
   } as AgentRecord;
   const deps = {
-    pool,
-    logger,
-    runtime,
+    pool: { query: async () => ({ rows: [] }) } as unknown as Pool,
+    logger: { warn() {}, info() {} } as unknown as FastifyBaseLogger,
+    runtime: { clearDeliveryState: vi.fn() },
     localRunnerChild: () => child,
-    remote,
   } as unknown as ArchiveDeps;
   return {
-    retirementStarted,
     calls,
-    call,
-    pool,
-    runtime,
     agent,
     run: (mode: WorktreeCleanupMode) =>
-      finishCheckout(deps, agent, mode, options.stopped !== false, {}),
+      finishCheckout(deps, agent, mode, true, {}),
   };
 }
 
