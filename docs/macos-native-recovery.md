@@ -482,6 +482,9 @@ operation instead of silently omitting a subtree. Read/flush errors name the pat
 A read-only state **root** with media cannot carry media by rename; restore fails
 and retains all copies. PostgreSQL validation still requires a usable stopped
 cluster; this change does not repair database permissions or skip validation.
+Read-only PostgreSQL configuration files are atomically replaced only in the
+disposable validation clone; the source snapshot remains unchanged. Validation
+clones use directory-aware cleanup only after the validation server stops.
 Unknown or unfinished transactions remain protected by the existing pruning gates.
 Snapshot staging cleanup uses the same directory-aware removal as completed
 transactions. There is no separate pre-v2 Mac retention implementation in this

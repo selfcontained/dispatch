@@ -329,6 +329,13 @@ public final class NativeRecoveryStore {
         guard renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 else { throw ConfigurationError("Cannot move media into the restored state; all copies were retained.") }
         try Self.syncDirectory(source.deletingLastPathComponent()); try Self.syncDirectory(stage)
     }
+    /// Replace configuration only in the disposable validation clone. Atomic replacement
+    /// also handles readable, read-only configuration files without editing the snapshot.
+    static func writeValidationConfiguration(at validation: URL) throws {
+        try Data("listen_addresses = '127.0.0.1'\nunix_socket_directories = ''\n".utf8).write(to: validation.appendingPathComponent("postgresql.conf"), options: .atomic)
+        try Data().write(to: validation.appendingPathComponent("postgresql.auto.conf"), options: .atomic)
+        try Data("host all all 127.0.0.1/32 scram-sha-256\n".utf8).write(to: validation.appendingPathComponent("pg_hba.conf"), options: .atomic)
+    }
     public static func verifyCluster(state: URL, app: URL) throws {
         let fm = FileManager.default
         let source = state.appendingPathComponent("postgres")
@@ -344,12 +351,10 @@ public final class NativeRecoveryStore {
         let validation = state.deletingLastPathComponent().appendingPathComponent("verify-\(UUID().uuidString)")
         try RecoveryCommand.run(URL(fileURLWithPath: "/usr/bin/ditto"), [source.path, validation.path], timeout: 1800)
         var stopped = false
-        defer { if stopped { try? fm.removeItem(at: validation) } }
+        defer { if stopped { try? Self.removeArtifact(validation) } }
         // Validation uses owned minimal configuration, never archived include directives,
         // recovery hooks, tablespaces, or a configured external data_directory.
-        try Data("listen_addresses = '127.0.0.1'\nunix_socket_directories = ''\n".utf8).write(to: validation.appendingPathComponent("postgresql.conf"))
-        try Data().write(to: validation.appendingPathComponent("postgresql.auto.conf"))
-        try Data("host all all 127.0.0.1/32 scram-sha-256\n".utf8).write(to: validation.appendingPathComponent("pg_hba.conf"))
+        try writeValidationConfiguration(at: validation)
         let port = try LocalDatabase.availablePort()
         let pgctl = binaries.appendingPathComponent("pg_ctl")
         let url = URLComponents(string: config.databaseURL)!

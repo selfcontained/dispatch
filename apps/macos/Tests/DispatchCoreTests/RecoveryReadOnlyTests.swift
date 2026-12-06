@@ -25,6 +25,22 @@ final class RecoveryReadOnlyTests: XCTestCase {
         XCTAssertNoThrow(try NativeRecoveryStore.flushTree(tree))
         XCTAssertEqual(try NativeRecoveryStore.digest(tree), before)
     }
+    func testValidationCloneReplacesReadOnlyConfigurationWithoutChangingSource() throws {
+        let tree = try fixture(); defer { cleanup(tree) }
+        for name in ["postgresql.conf", "postgresql.auto.conf", "pg_hba.conf"] {
+            let file = tree.appendingPathComponent(name)
+            try Data("archived unsafe configuration".utf8).write(to: file)
+            chmod(file.path, 0o444)
+        }
+        let before = try NativeRecoveryStore.digest(tree)
+        let clone = tree.appendingPathComponent("../validation-\(UUID().uuidString)").standardizedFileURL
+        defer { cleanup(clone) }
+        try NativeRecoveryStore(root: tree).copy(tree, clone)
+        try NativeRecoveryStore.writeValidationConfiguration(at: clone)
+        XCTAssertEqual(try String(contentsOf: clone.appendingPathComponent("postgresql.conf")), "listen_addresses = '127.0.0.1'\nunix_socket_directories = ''\n")
+        XCTAssertEqual(try String(contentsOf: clone.appendingPathComponent("postgresql.auto.conf")), "")
+        XCTAssertEqual(try NativeRecoveryStore.digest(tree), before)
+    }
     func testCopyAndRestoreReadOnlyTree() throws {
         let tree = try fixture(); defer { cleanup(tree) }
         let destination = tree.appendingPathComponent("../copy-\(UUID().uuidString)").standardizedFileURL
