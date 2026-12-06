@@ -23,6 +23,7 @@ import {
   nativeDeadline,
   observeNativeProcessExits,
 } from "./helpers/native-process-exits.js";
+import { shellQuote } from "./helpers/native-script-cleanup.js";
 
 it("runs only the CLI sign-in checks and reaps an active login when the app closes", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "login-route-native-"));
@@ -58,7 +59,7 @@ else if (args === "auth login") {
     // intentionally filters controller-only variables.
     writeFileSync(
       bin,
-      `#!/bin/sh\nexport ${owned.marker}\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+      `#!/bin/sh\nexport ${owned.marker}\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`,
       { mode: 0o755 }
     );
     return bin;
