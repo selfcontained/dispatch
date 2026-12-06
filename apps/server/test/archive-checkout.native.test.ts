@@ -127,7 +127,9 @@ describe("native archive Git facts", () => {
         git(checkout, "commit", "-qm", "unlanded");
       }
       const f = fixtureRunner(kind);
+      const head = git(checkout, "rev-parse", "HEAD");
       expect(await f.run("auto")).toBe(false);
+      expect(git(checkout, "rev-parse", "HEAD")).toBe(head);
       expect(existsSync(checkout)).toBe(true);
       expect(f.calls.map((c) => c.op)).toEqual([
         "workspace.observe",
@@ -197,7 +199,12 @@ describe("native archive Git facts", () => {
   it("releases a checkout whose directory is already gone", async () => {
     rmSync(checkout, { recursive: true, force: true });
     const f = fixtureRunner(kind);
+    f.agent.baseBranch = "feature";
     expect(await f.run("auto")).toBe(false);
+    expect(git(repo, "branch", "--list", "feature")).toContain("feature");
+    expect(
+      f.calls.find((c) => c.op === "workspace.release")?.input
+    ).toMatchObject({ deleteBranch: false, originalBranch: "feature" });
     expect(f.calls.map((c) => c.op)).toEqual([
       "workspace.observe",
       "workspace.release",

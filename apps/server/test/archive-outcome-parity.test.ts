@@ -1,8 +1,4 @@
 import Fastify from "fastify";
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   beginArchive,
@@ -11,11 +7,7 @@ import {
 } from "./helpers/archive.js";
 import { registerAgentCrudRoutes } from "../src/routes/agents/crud-routes.js";
 import { createMcpHandlers } from "../src/server/mcp-handlers.js";
-import {
-  archiveParityHarness,
-  git,
-  type Kind,
-} from "./helpers/archive-parity.js";
+import { archiveParityHarness, type Kind } from "./helpers/archive-parity.js";
 
 // Independent oracle: main's documented model, not the implementation's predicate.
 const decisions = [
@@ -39,7 +31,7 @@ const cases = (
 let harness: Awaited<ReturnType<typeof archiveParityHarness>>;
 beforeAll(async () => {
   harness = await archiveParityHarness();
-}, 30000);
+});
 afterAll(async () => {
   await harness?.close();
 });
@@ -49,22 +41,7 @@ it.each(cases)(
   async ({ kind, origin, state, mode, retained }) => {
     const f = await harness.fixture(kind);
     try {
-      if (state !== "clean")
-        await writeFile(join(f.dir, "draft.txt"), "fixture change\n");
-      if (state === "unmerged") {
-        git(f.dir, "add", "draft.txt");
-        git(
-          f.dir,
-          "-c",
-          "user.name=Test",
-          "-c",
-          "user.email=test@example.test",
-          "commit",
-          "-qm",
-          "unlanded"
-        );
-      }
-      const head = git(f.dir, "rev-parse", "HEAD");
+      f.setState(state);
       const observed = await f.runner.call("workspace.observe", {
         session: f.session,
       });
@@ -118,7 +95,7 @@ it.each(cases)(
           },
         } as never);
         // Omit auto to pin main's default. As in the lifecycle runtime, teardown
-        // happens after the tool returns; no timer or operation result is faked.
+        // happens after the tool returns; the typed runner supplies checkout facts.
         await handlers.archiveAgent(f.id, {
           agentId: f.id,
           ...(mode === "auto" ? {} : { cleanupWorktree: mode }),
@@ -134,17 +111,18 @@ it.each(cases)(
       expect(f.errors).toEqual([]);
       expect(f.deleted()).toBe(true);
       expect(f.pending()).toBe(false);
-      expect(existsSync(f.dir), "checkout decision").toBe(kept);
-      const ref = spawnSync("git", [
-        `--git-dir=${f.common}`,
-        "show-ref",
-        "--verify",
-        "--quiet",
-        `refs/heads/${f.branch}`,
-      ]);
-      expect([0, 1], ref.stderr?.toString()).toContain(ref.status);
-      expect(ref.status === 0, "Dispatch-created branch").toBe(kept);
-      if (kept) expect(git(f.dir, "rev-parse", "HEAD")).toBe(head);
+      expect(f.state.checkoutExists, "checkout decision").toBe(kept);
+      expect(f.state.branchExists, "Dispatch-created branch").toBe(kept);
+      const releases = f.calls.filter(
+        (call) => call.op === "workspace.release"
+      );
+      expect(releases).toHaveLength(kept ? 0 : 1);
+      if (!kept)
+        expect(releases[0]!.input).toMatchObject({
+          session: f.id,
+          deleteBranch: true,
+          originalBranch: f.branch,
+        });
       expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
@@ -160,10 +138,15 @@ it.each(["Local folder", "Local repository", "runner"] as Kind[])(
       expect(await deleteAgentDirect(f.deps, f.id)).toEqual([f.id]);
       expect(f.errors).toEqual([]);
       expect(f.pending()).toBe(false);
-      expect(existsSync(f.dir)).toBe(false);
+      expect(f.state.checkoutExists).toBe(false);
+      expect(f.state.branchExists).toBe(true);
       expect(
-        git(f.common, "show-ref", "--verify", `refs/heads/${f.branch}`)
-      ).toContain(`refs/heads/${f.branch}`);
+        f.calls.find((call) => call.op === "workspace.release")?.input
+      ).toMatchObject({
+        session: f.id,
+        deleteBranch: false,
+        originalBranch: f.branch,
+      });
       expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
