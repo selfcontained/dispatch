@@ -39,6 +39,7 @@ test("shared notifications keep this journey's toast and exclude another journey
   // fixture filters the foreign one; Sonner still renders the owned one.
   await loadApp(page);
   expect(await waitForNotificationDecision(page, foreign.id)).toBe(false);
+  expect(await waitForNotificationDecision(page, own.id)).toBe(true);
   await expect(
     page
       .locator("[data-sonner-toast]")

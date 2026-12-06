@@ -75,8 +75,15 @@ async function isolateNotifications(
           ).__e2eOwnsNotification;
           void owns(payload.agentId ?? "").then((allowed) => {
             if (allowed) {
-              accepted.add(event);
-              this.dispatchEvent(event);
+              // stopImmediatePropagation survives redispatch in Chromium.
+              // Deliver a fresh event so owned notifications reach the app.
+              const delivered = new MessageEvent("message", {
+                data: event.data,
+                origin: event.origin,
+                lastEventId: event.lastEventId,
+              });
+              accepted.add(delivered);
+              this.dispatchEvent(delivered);
             }
             // Written after delivery so absence assertions can wait until an
             // asynchronous foreign-agent lookup has actually been handled.
