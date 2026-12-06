@@ -1472,7 +1472,7 @@ export async function start() {
   // follows it promotes the candidate.
   if (recoveryMaintenance.mode === "probation") return;
 
-  updateRecoveryRuntime.resumePending();
+  void updateRecoveryRuntime.resumePending();
 
   // The process that activated a new binary exits during the service restart,
   // so only this newly healthy process can truthfully promote the candidate.
@@ -1495,6 +1495,7 @@ async function cleanupAppResources(): Promise<void> {
     return;
   }
   shuttingDown = true;
+  updateRecoveryRuntime.close();
   const stage = async (name: string, close: () => Promise<unknown>) => {
     app.log.info({ stage: name }, "Shutdown stage started");
     await close();

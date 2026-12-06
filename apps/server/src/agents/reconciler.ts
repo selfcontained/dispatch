@@ -47,6 +47,7 @@ export type ReconcilerDeps = {
   ) => Promise<void>;
   /** Settle stream rows a dead host left open. */
   settleStream: (id: string, reason: string) => Promise<number>;
+  updateResumePending?: (id: string, stamp: string) => boolean;
 };
 
 export type Reconciler = {
@@ -82,9 +83,10 @@ async function reconcileAgentStatuses(
     id: string;
     status: string;
     updatedAt: string;
+    updateStamp: string;
     lastError: string | null;
   }>(
-    `SELECT id, status, updated_at AS "updatedAt", last_error AS "lastError" FROM agents
+    `SELECT id, status, updated_at AS "updatedAt", EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp", last_error AS "lastError" FROM agents
       WHERE deleted_at IS NULL
         AND status IN ('running', 'stopping', 'creating', 'archiving')`
   );
@@ -100,6 +102,7 @@ async function reconcileAgentStatuses(
         .filter(
           (row) =>
             runtime.tracksProcesses() &&
+            !deps.updateResumePending?.(row.id, row.updateStamp) &&
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
@@ -124,6 +127,11 @@ async function reconcileAgentStatuses(
   );
 
   for (const row of result.rows) {
+    if (
+      row.status === "running" &&
+      deps.updateResumePending?.(row.id, row.updateStamp)
+    )
+      continue;
     const stuckSeconds =
       (Date.now() - new Date(row.updatedAt).getTime()) / 1000;
 

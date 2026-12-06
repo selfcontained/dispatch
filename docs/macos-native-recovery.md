@@ -536,3 +536,20 @@ attempt; a different offered build clears the old failure. Automatic-update
 preferences are preserved. Busy deferrals retain their existing retry behavior;
 unverified activity, changed preparation state, and missing protection stop with
 an error instead of being presented as agents busy.
+
+### Late restart after a failed backup
+
+The per-agent update receipt remains durable until each unchanged agent reaches
+its resume outcome. Startup holds those exact running rows through restoration
+and reconciliation, then resumes only after the normal HTTP listeners open. A
+failed listen leaves the receipt for the next Start Server, Retry, relaunch or
+reboot. Each resume claims the original PostgreSQL timestamp conditionally;
+a user stop, edit, archive or new work supersedes that claim. Settled entries are
+retired individually. Eligibility does not expire by elapsed time, and transient
+receipt I/O failures retain the original file for retry.
+
+A healthy ordinary start of the previous build also completes an aborted update's
+service restoration. The recovery latch clears without another stop/start or
+Retry Update Recovery action. The original failure and same-version automatic
+retry stop remain in place until the user requests another attempt or a new
+version is offered.

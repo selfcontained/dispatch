@@ -134,6 +134,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             try RecoveryEnrollment.menuAcknowledgment(store: nativeStore, build: build)
             try await awaitNativeRecovery()
             reclaimStaged()
+            if let config = ServiceRuntime.read(root: root)?.configuration {
+                let healthy = await LocalServerTrust.isHealthy(configuration: config, root: root)
+                _ = try reconcileAbortedRestoration(runtime: ServiceRuntime.read(root: root), healthy: healthy)
+            }
             if recovery != nil { try await restore() }
             restoreAutomatic()
             if let native = try nativeStore.read(), native.terminal, recovery == nil { try nativeStore.markHandoffHandled(native) }
@@ -690,6 +694,22 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         targetIdentity = Self.artifactIdentity(item)
         handoff.postpone(handler)
         Task { if await prepareTermination() { handoff.resume() } }
+    }
+    /// Health is scoped to this installation by the caller; the durable journal
+    /// additionally pins the old build and instance. Keep the failure/retry gate intact.
+    private func reconcileAbortedRestoration(runtime: ServiceRuntime?, healthy: Bool) throws -> Bool {
+        guard !busy, !handoff.active, let recovery,
+              try recovery.completeAbortedRestoration(root: root, installedBuild: build, journal: nativeStore.read(), runtime: runtime, healthy: healthy) else { return false }
+        self.recovery = nil; needsRecovery = false
+        if let native = try nativeStore.read() { try nativeStore.markHandoffHandled(native) }
+        log("previous server restored by ordinary start")
+        onChange?()
+        return true
+    }
+    func serviceBecameHealthy(runtime: ServiceRuntime?, healthy: Bool) async {
+        do {
+            if try reconcileAbortedRestoration(runtime: runtime, healthy: healthy), !started { await start() }
+        } catch { log("could not finish previous-server restoration: \(error.localizedDescription)") }
     }
     private func restore() async throws {
         guard let recovery else { return }

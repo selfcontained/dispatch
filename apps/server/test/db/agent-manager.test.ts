@@ -2800,6 +2800,93 @@ describe("AgentManager", () => {
       expect(after.rows).toEqual(before.rows);
     });
 
+    it("holds exact update claims through failed startup and reconciliation until HTTP is ready", async () => {
+      const agents = await Promise.all(Array.from({ length: 4 }, running));
+      const sessions = new Map(
+        await Promise.all(
+          agents.map(
+            async (a) =>
+              [a.id, (await manager.getAgent(a.id))!.cliSessionId] as const
+          )
+        )
+      );
+      const stoppedBefore = await running();
+      await manager.stopAgent(stoppedBefore.id);
+      const snapshot = await manager.updateResumeSnapshot([
+        ...agents.map((a) => a.id),
+        stoppedBefore.id,
+      ]);
+      expect(snapshot).toHaveLength(4);
+      const before = await pool.query(
+        "SELECT id, status, updated_at::text AS at FROM agents WHERE id = ANY($1) ORDER BY id",
+        [agents.map((a) => a.id)]
+      );
+      hostGone();
+      runtime.attach.mockClear();
+      runtime.launch.mockClear();
+      await manager.setUpdateRecoveryClaims(snapshot);
+      expect(await manager.restoreRunningAgents()).toEqual({
+        attached: [],
+        lost: [],
+        resumes: [],
+      });
+      await manager.reconcileAgents();
+      expect(runtime.attach).not.toHaveBeenCalled();
+      expect(runtime.launch).not.toHaveBeenCalled();
+      expect(
+        (
+          await pool.query(
+            "SELECT id, status, updated_at::text AS at FROM agents WHERE id = ANY($1) ORDER BY id",
+            [agents.map((a) => a.id)]
+          )
+        ).rows
+      ).toEqual(before.rows);
+      // A failed listen cannot mutate the rows. Loading the same durable claims
+      // on a later process makes the same holds; only HTTP readiness starts them.
+      await manager.setUpdateRecoveryClaims(snapshot);
+      await manager.restoreRunningAgents();
+      runtime.prompt.mockClear();
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual(snapshot.map((a) => a.id));
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual([]);
+      expect(runtime.launch).toHaveBeenCalledTimes(4);
+      for (const [launch] of runtime.launch.mock.calls) {
+        expect(launch.resumeSessionId).toBe(sessions.get(launch.agentId));
+      }
+      expect(runtime.prompt).not.toHaveBeenCalled();
+      expect((await manager.getAgent(stoppedBefore.id))!.status).toBe(
+        "stopped"
+      );
+    });
+
+    it("releases a held claim on a one-microsecond edit, and lets a user stop win", async () => {
+      const edited = await running();
+      const stopped = await running();
+      const snapshot = await manager.updateResumeSnapshot([
+        edited.id,
+        stopped.id,
+      ]);
+      hostGone();
+      await manager.setUpdateRecoveryClaims(snapshot);
+      await pool.query(
+        "UPDATE agents SET updated_at = updated_at + interval '1 microsecond' WHERE id = $1",
+        [edited.id]
+      );
+      await manager.stopAgent(stopped.id);
+      const result = await manager.restoreRunningAgents();
+      expect(result.lost).toContain(edited.id);
+      expect(result.lost).not.toContain(stopped.id);
+      runtime.launch.mockClear();
+      expect(
+        await manager.resumeAgentsAfterUpdate(snapshot, "running")
+      ).toEqual([]);
+      expect(runtime.launch).not.toHaveBeenCalled();
+      expect((await manager.getAgent(stopped.id))!.status).toBe("stopped");
+    });
+
     it("resumes an untouched idle agent exactly once, resuming its session without replaying prompts", async () => {
       const agent = await running();
       const snapshot = await manager.updateResumeSnapshot([agent.id]);

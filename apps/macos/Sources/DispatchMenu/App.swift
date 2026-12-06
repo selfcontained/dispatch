@@ -196,6 +196,9 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 healthy = (response as? HTTPURLResponse)?.statusCode == 200 && body?["status"] as? String == "ok" && (externalURL != nil || (body?["macInstanceId"] as? String == expected && body?["updateOwner"] as? String == "macos-app"))
             } catch {}
             if healthy && runtime == nil { legacyActiveConfiguration = checkedConfiguration }
+            #if SPARKLE_UPDATES
+            if externalURL == nil { await appUpdater?.serviceBecameHealthy(runtime: runtime, healthy: healthy) }
+            #endif
             ready = healthy; checking = false
             if runtime?.phase == "stopping" { status = "Stopping…" }
             else if healthy { status = "Running" }
