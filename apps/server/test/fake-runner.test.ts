@@ -11,10 +11,26 @@ import {
   type Infer,
   type clientMessage,
 } from "@dispatch/runner-protocol/contract";
-import { fakeRunner } from "./helpers/fake-runner.js";
+import { fakeRunner, memoryChannel } from "./helpers/fake-runner.js";
 import { fakeSessionHost } from "./helpers/fake-session-host.js";
 
 describe("scripted runner boundary", () => {
+  it("joins an asynchronous scripted stream before adapting or tracking its carrier", async () => {
+    const fake = fakeRunner();
+    const channel = memoryChannel();
+    const gate = Promise.withResolvers<void>();
+    fake.stream("session.attach", async () => {
+      await gate.promise;
+      return { info: {}, channel: channel.client };
+    });
+    const opened = fake.session.openStream("session.attach", {
+      session: sessionFromWire("agt_async_stream"),
+    });
+    gate.resolve();
+    expect((await opened).channel).toBe(channel.client);
+    fake.close();
+    expect(channel.client.destroyed).toBe(true);
+  });
   it("requires a script and records the injected clock, including unavailable calls", async () => {
     let now = 7;
     const fake = fakeRunner({ now: () => now });

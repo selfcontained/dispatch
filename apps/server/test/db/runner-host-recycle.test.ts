@@ -1,46 +1,23 @@
 import { defaultRunnerId } from "../helpers/runner-host-public.js";
-import { attachedHost } from "../runner-update-hold-fixtures.js";
-import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import net from "node:net";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Duplex } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import {
+  applied,
+  RunnerCallError,
+  type clientMessage,
+  type Infer,
+} from "@dispatch/runner-protocol/contract";
 import { AgentManager } from "../helpers/agent-manager.js";
-import {
-  publicSessionRunnerFor as localRunnerFor,
-  stopPublicSessionRunners as stopLocalRunners,
-} from "../helpers/public-session-runner.js";
-import {
-  type ClientMessage,
-  type HostMessage,
-} from "@dispatch/runner-protocol/host";
-import {
-  encodeMessage,
-  ndjsonDecoder,
-} from "../runner-update-hold-fixtures.js";
+import { startInProcessCheckoutRunner } from "../helpers/inprocess-checkout-runner.js";
+import { fakeSessionHost } from "../helpers/fake-session-host.js";
 import { type EnrolledFixture as RemoteRunnerService } from "../helpers/runner-host-public.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
+type ClientMessage = Infer<typeof clientMessage>;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const main = path.resolve(here, "../../src/main.ts");
-const adapter = path.resolve(
-  here,
-  "../../../../packages/runner/test/helpers/recycle-acp-fixture.ts"
-);
 const logger = {
   info() {},
   warn() {},
@@ -65,29 +42,8 @@ beforeAll(async () => {
   await runTestMigrations();
 });
 afterAll(async () => {
-  await stopLocalRunners();
   await teardownTestDb();
 });
-
-function listening(socketPath: string) {
-  return new Promise<boolean>((resolve) => {
-    const probe = net.createConnection(socketPath);
-    probe.once("connect", () => {
-      probe.destroy();
-      resolve(true);
-    });
-    probe.once("error", () => resolve(false));
-  });
-}
-
-function isRunning(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The recycler's periodic rescan would cover for a first pass, or a pass on
@@ -96,17 +52,21 @@ function isRunning(pid: number) {
 async function fixture({ periodicRescan = false } = {}) {
   const directory = mkdtempSync("/tmp/dr-recycle-");
   const state = path.join(directory, "s");
-  const runnerState = path.join(directory, "r");
-  vi.stubEnv(
-    "RUNNER_HOST_COMMAND",
-    JSON.stringify(["bun", main, "agent-host"])
-  );
-  const processes = new Map<
-    string,
-    { child: ChildProcess; exited: Promise<unknown> }
-  >();
+  vi.useFakeTimers({
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
+  vi.setSystemTime(new Date("2026-12-06T00:00:00.000Z"));
+  const core = await startInProcessCheckoutRunner();
+  const hosts = new Map<string, ReturnType<typeof fakeSessionHost>>();
+  const localIds = new Set<string>();
   const launches = new Map<string, Array<string | null>>();
-  const hostPids = new Map<string, number>();
+  const hostInstances = new Map<string, string>();
   const commands: Array<{ id: string; message: ClientMessage }> = [];
   const offeredSupport = new Set<string>();
   const holdReply = new Map<string, Promise<void>>();
@@ -114,6 +74,16 @@ async function fixture({ periodicRescan = false } = {}) {
   const holdReplay = new Map<string, Promise<void>>();
   const wrongSession = new Set<string>();
   const welcomedReplacement = new Set<string>();
+  const replayBlocked = new Set<string>();
+  const order: Array<{ id: string; type: string; instance: string }> = [];
+  const record = (
+    id: string,
+    type: string,
+    instance = hostInstances.get(id)!
+  ) => {
+    order.push({ id, type, instance });
+    changed();
+  };
   const swapping = new Set<string>();
   let online = true;
   const closing = Promise.withResolvers<void>();
@@ -141,15 +111,111 @@ async function fixture({ periodicRescan = false } = {}) {
   const unlessClosing = (gate?: Promise<void>) =>
     gate && Promise.race([gate, closing.promise]);
 
-  const hostDir = (id: string) => path.join(runnerState, id);
   const checkout = (id: string) => path.join(directory, "w", id);
-  async function stop(id: string) {
-    const host = processes.get(id);
-    if (!host) return;
-    host.child.kill();
-    await host.exited;
-    processes.delete(id);
-  }
+  const host = (id: string) => {
+    const h = hosts.get(id);
+    if (!h)
+      throw new RunnerCallError({
+        code: "not_found",
+        message: "No scripted host",
+      });
+    return h;
+  };
+  core.fixture.on("session.launch", async (input) => {
+    const id = String(input.session);
+    const previous = hosts.get(id);
+    previous?.close();
+    const attempts = launches.get(id) ?? [];
+    if (!localIds.has(id)) {
+      attempts.push(input.resume ?? null);
+      launches.set(id, attempts);
+    }
+    const h = fakeSessionHost(id, () => Date.now());
+    const instance = randomUUID();
+    h.snapshot.hostInstanceId = instance;
+    h.snapshot.journalId = randomUUID();
+    h.snapshot.sessionId =
+      !localIds.has(id) && attempts.length > 1 && wrongSession.has(id)
+        ? "different-session"
+        : (input.resume ?? "sess_1");
+    h.snapshot.hostBuild = {
+      version: "1.7.28",
+      revision: attempts.length <= 1 ? oldRevision : update.revision,
+    };
+    if (!offeredSupport.has(id)) delete h.snapshot.quiesceSupported;
+    hostInstances.set(id, instance);
+    hosts.set(id, h);
+    const released = new WeakSet<object>();
+    h.controls.outbound = (message) => {
+      commands.push({ id, message });
+      record(id, `out:${message.type}`, instance);
+    };
+    h.controls.inbound = (message) => {
+      if (message.type === "welcome" && attempts.length > 1 && message.running)
+        welcomedReplacement.add(id);
+      const gate =
+        message.type === "quiesce_result"
+          ? holdReply.get(id)
+          : message.type === "replay_complete"
+            ? holdReplay.get(id)
+            : undefined;
+      if (gate && !released.has(message)) {
+        released.add(message);
+        if (message.type === "replay_complete") replayBlocked.add(id);
+        changed();
+        void unlessClosing(gate)!.then(() => h.send(message));
+        return false;
+      }
+      record(id, `in:${message.type}`, instance);
+    };
+    h.controls.onPrompt = (message) => {
+      if (message.journalId) h.receipts.set(message.id, "accepted");
+      h.send({ type: "prompt_accepted", id: message.id });
+      h.start(message);
+      h.event({
+        type: "message_chunk",
+        stream: "assistant",
+        part: {
+          type: "text",
+          text: `${h.snapshot.sessionId}: ${message.text}`,
+        },
+      });
+      if (!message.text.includes("hold-until-signal")) h.settle();
+    };
+    changed();
+    return applied(await h.session.call("session.launch", input));
+  });
+  core.fixture.on(
+    "session.alive",
+    async ({ session }) =>
+      hosts
+        .get(String(session))
+        ?.session.call("session.alive", { session }) ?? { state: "gone" }
+  );
+  core.fixture.on("session.list", async () => ({
+    sessions: (
+      await Promise.all(
+        [...hosts.values()].map((h) =>
+          h.session.call("session.list", { owner: null })
+        )
+      )
+    ).flatMap((reply) => reply.sessions),
+  }));
+  core.fixture.on("session.stop", async (input) => {
+    const id = String(input.session);
+    swapping.add(id);
+    changed();
+    await unlessClosing(holdStop.get(id));
+    return applied(await host(id).session.call("session.stop", input));
+  });
+  core.fixture.on("session.logs", async () => ({ text: "" }));
+  core.fixture.on("session.discard", async (input) => {
+    const h = hosts.get(String(input.session));
+    return h ? applied(await h.session.call("session.discard", input)) : {};
+  });
+  core.fixture.stream("session.attach", (input) =>
+    host(String(input.session)).session.openStream("session.attach", input)
+  );
 
   const remote = {
     runnerDescriptions: () => [
@@ -176,125 +242,8 @@ async function fixture({ periodicRescan = false } = {}) {
             },
           }
         : undefined,
-    async call(_runner, op, input) {
-      const id = input.session;
-      const dir = hostDir(id);
-      if (op === "session.launch") {
-        const attempts = launches.get(id) ?? [];
-        attempts.push(input.resume);
-        launches.set(id, attempts);
-        changed();
-        rmSync(dir, { recursive: true, force: true });
-        mkdirSync(dir, { recursive: true });
-        mkdirSync(checkout(id), { recursive: true });
-        const launch = {
-          agentId: id,
-          engine: input.engine,
-          model: input.model,
-          effort: input.effort,
-          resumeSessionId: input.resume,
-          systemPrompt: input.systemText,
-          firstText: input.firstText,
-          fullAccess: input.access === "full",
-          ...(attempts.length > 1 &&
-            wrongSession.has(id) && { resumeSessionId: "different-session" }),
-          hostInstanceId: randomUUID(),
-          cwd: checkout(id),
-          bins: {
-            claudeBin: "/bin/echo",
-            codexBin: null,
-            adapter: {
-              bin: "bun",
-              args: [adapter, path.join(dir, "attached")],
-            },
-          },
-          env: {},
-          pathPrefix: [],
-        };
-        writeFileSync(path.join(dir, "launch.json"), JSON.stringify(launch));
-        const child = spawn("bun", [main, "agent-host", "--state", dir], {
-          stdio: "ignore",
-        });
-        hostPids.set(id, child.pid!);
-        processes.set(id, { child, exited: once(child, "exit") });
-        while (!(await listening(path.join(dir, "host.sock")))) {
-          if (closed || child.exitCode !== null || child.signalCode !== null)
-            throw new Error("The host ended before it was listening.");
-          await delay(25);
-        }
-        return {};
-      }
-      if (op === "session.alive")
-        return { state: processes.has(id) ? "live" : "gone" };
-      if (op === "session.stop") {
-        swapping.add(id);
-        changed();
-        await unlessClosing(holdStop.get(id));
-        await stop(id);
-        return {};
-      }
-      if (op === "session.logs") return { text: "" };
-      if (op === "checkout.read" || op === "git.context") return null;
-      throw new Error("Unexpected runner operation " + op);
-    },
-    async openStream(_runner, op, { session: id }) {
-      expect(op).toBe("session.attach");
-      const dir = hostDir(id);
-
-      const host = net.createConnection(path.join(dir, "host.sock"));
-      const outbound = ndjsonDecoder<ClientMessage>();
-      const inbound = ndjsonDecoder<HostMessage>();
-      const link = new Duplex({
-        read() {},
-        write(chunk, _encoding, callback) {
-          for (const message of outbound(chunk)) {
-            commands.push({ id, message });
-            changed();
-            host.write(encodeMessage(message));
-          }
-          callback();
-        },
-        destroy(error, callback) {
-          host.destroy();
-          callback(error);
-        },
-      });
-      host.on("error", (error) => link.destroy(error));
-      host.on("close", () => link.destroy());
-      host.on("data", (chunk) => {
-        for (const message of inbound(chunk)) {
-          if (message.type === "welcome") {
-            // The engine starts once attached, so the host's start-up welcome
-            // is the last one: a later one would drop the recycler's lease.
-            writeFileSync(path.join(dir, "attached"), "");
-            if ((launches.get(id)?.length ?? 0) > 1 && message.running) {
-              welcomedReplacement.add(id);
-              changed();
-            }
-            message.hostBuild = {
-              version: "1.7.28",
-              revision:
-                launches.get(id)?.length === 1 ? oldRevision : update.revision,
-            };
-            if (!offeredSupport.has(id)) delete message.quiesceSupported;
-          }
-          const pause =
-            message.type === "quiesce_result"
-              ? holdReply.get(id)
-              : message.type === "replay_complete"
-                ? holdReplay.get(id)
-                : undefined;
-          if (pause) {
-            void unlessClosing(pause)!.then(() => {
-              if (!link.destroyed) link.push(encodeMessage(message));
-            });
-          } else {
-            link.push(encodeMessage(message));
-          }
-        }
-      });
-      return attachedHost(link, id);
-    },
+    call: (_runner, ...args) => core.session.call(...args),
+    openStream: (_runner, ...args) => core.session.openStream(...args),
   } satisfies Partial<RemoteRunnerService>;
   const config = {
     host: "127.0.0.1",
@@ -308,52 +257,43 @@ async function fixture({ periodicRescan = false } = {}) {
     opencodeBin: "/bin/echo",
     agentStateRoot: state,
     agentRuntime: "acp",
-    acpAdapter: { bin: "bun", args: [adapter] },
+    acpAdapter: { bin: "unused-in-process" },
     tls: null,
   } satisfies ConstructorParameters<typeof AgentManager>[2];
   const manager = new AgentManager(pool, logger, config, {
     remote: remote as unknown as RemoteRunnerService,
   });
-  manager.attachLocalRunner(
-    () => localRunnerFor(state, localLaunchSettings(config)).session
-  );
-  await localRunnerFor(state, localLaunchSettings(config)).session.call(
-    "runner.describe",
-    {},
-    { signal: AbortSignal.timeout(5000) }
-  );
-
-  if (!periodicRescan) {
-    const recycler = manager["hostRecycler"];
-    const scan = recycler["scan"].bind(recycler);
-    recycler["scan"] = (run) => {
-      scan(run);
-      clearTimeout(run.timer);
-    };
-  }
-  const recycle = manager["recycleRunnerHost"].bind(manager);
-  manager["recycleRunnerHost"] = (...args) =>
-    // After the recycler has counted the result.
-    recycle(...args).finally(() => setImmediate(changed));
-
-  const localIds: string[] = [];
+  manager.attachLocalRunner(() => (closed ? undefined : core.session));
+  manager.onAgentUpdated(changed);
+  manager["runtime"].onEvent(changed);
+  const recycler = manager["hostRecycler"];
+  const scan = recycler["scan"].bind(recycler);
+  recycler["scan"] = (run) => {
+    scan(run);
+    if (!periodicRescan) clearTimeout(run.timer);
+    // Join the actual promise AFTER the recycler counts and removes it.
+    for (const pending of recycler["restarts"].get("r1") ?? [])
+      void pending.then(changed, changed);
+  };
+  const passesSettled = async () => {
+    while (recycler["restarts"].get("r1")?.size)
+      await Promise.all(recycler["restarts"].get("r1") ?? []);
+  };
   let closure: Promise<void> | undefined;
   const close = () => (closure ??= teardown());
   async function teardown() {
     closed = true;
     closing.resolve();
     changed();
-    // A restart under way would spawn into, and write to, what is removed.
-    await manager.settleRunnerHostRecycling("r1");
-    await Promise.all([...processes.keys()].map(stop));
-    for (const id of localIds) {
-      await manager.stopAgent(id, { force: true });
-      // A local stop signals the host without awaiting its exit.
-      const pid = hostPids.get(id);
-      while (pid && isRunning(pid)) await delay(25);
+    try {
+      await manager.settleRunnerHostRecycling("r1");
+      for (const id of localIds) await manager.stopAgent(id, { force: true });
+    } finally {
+      for (const h of hosts.values()) h.close();
+      await core.stop();
+      rmSync(directory, { recursive: true, force: true });
+      vi.useRealTimers();
     }
-    vi.unstubAllEnvs();
-    rmSync(directory, { recursive: true, force: true });
   }
   // Also when the test times out before it reaches its own close.
   onTestFinished(close);
@@ -362,7 +302,15 @@ async function fixture({ periodicRescan = false } = {}) {
     reached,
     close,
     launches,
-    hostPids,
+    hostInstances,
+    replayBlocked,
+    order,
+    record,
+    passesSettled,
+    advance: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+    settle(id: string) {
+      host(id).settle();
+    },
     commands,
     swapping,
     holdStop,
@@ -380,7 +328,7 @@ async function fixture({ periodicRescan = false } = {}) {
     ) {
       const cwd = checkout(id);
       if (options.local) {
-        localIds.push(id);
+        localIds.add(id);
         mkdirSync(cwd, { recursive: true });
       }
       if (!options.legacy) offeredSupport.add(id);
@@ -395,12 +343,11 @@ async function fixture({ periodicRescan = false } = {}) {
           options.local ? defaultRunnerId() : "r1",
         ]
       );
+      mkdirSync(cwd, { recursive: true });
+      await core.importAgents([
+        { id, cwd, worktreePath: options.local ? cwd : null },
+      ]);
       expect((await manager.startAgent(id)).status).toBe("running");
-      if (options.local)
-        hostPids.set(
-          id,
-          Number(readFileSync(path.join(state, id, "host.pid"), "utf8"))
-        );
     },
   };
 }
@@ -414,13 +361,16 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
   const local = "agt_recycle_local";
   const stop = Promise.withResolvers<void>();
   const replay = Promise.withResolvers<void>();
+  const busyReply = Promise.withResolvers<void>();
   try {
     await f.start(busy);
     await f.start(idle);
     await f.start(legacy, { legacy: true });
     await f.start(local, { local: true });
-    const oldPid = f.hostPids.get(busy);
-    const localPid = f.hostPids.get(local)!;
+    const oldInstance = f.hostInstances.get(busy);
+    const localInstance = f.hostInstances.get(local)!;
+    expect(oldInstance).toEqual(expect.any(String));
+    expect(localInstance).toEqual(expect.any(String));
     const before = (await f.manager.getAgent(idle))!;
     const cancelSchedules = vi.fn(async () => {});
     f.manager.attachScheduleCancellation(cancelSchedules);
@@ -431,6 +381,9 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
     ]);
     const active = f.manager.promptAgent(busy, "hold-until-signal");
     await active.accepted;
+    // Keep the busy probe in flight through settlement, so only the periodic
+    // rescan (not the settlement nudge) can make it eligible again.
+    f.holdReply.set(busy, busyReply.promise);
     f.holdStop.set(idle, stop.promise);
     f.manager.startRunnerHostRecycling(update);
     expect(f.manager.runnerHostRecycleProgress("r1")).toEqual({
@@ -439,12 +392,18 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
       waiting: 1,
     });
     await f.reached(() => f.swapping.has(idle));
-    expect(f.hostPids.get(busy)).toBe(oldPid);
+    expect(f.hostInstances.get(busy)).toBe(oldInstance);
     expect(f.launches.get(busy)).toEqual([null]);
     expect(await f.manager.getTerminalAccess(idle)).toEqual({ mode: "live" });
-    const gap = f.manager.promptAgent(idle, "reply during restart");
+    const submitGap = vi.fn(async () => {
+      f.record(idle, "beforeSubmit");
+      return true;
+    });
+    const gap = f.manager.promptAgent(idle, "reply during restart", undefined, {
+      beforeSubmit: submitGap,
+    });
     await f.manager.promptAgent(local, "local continues").settled;
-    expect(() => process.kill(localPid, 0)).not.toThrow();
+    expect(f.hostInstances.get(local)).toBe(localInstance);
     expect(f.launches.has(local)).toBe(false);
     expect(
       f.commands.some(
@@ -455,12 +414,8 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
     f.holdReplay.set(idle, replay.promise);
     stop.resolve();
     await f.reached(() => f.welcomedReplacement.has(idle));
-    await expect(
-      Promise.race([
-        gap.accepted.then(() => "accepted"),
-        new Promise((resolve) => setTimeout(() => resolve("waiting"), 150)),
-      ])
-    ).resolves.toBe("waiting");
+    await f.reached(() => f.replayBlocked.has(idle));
+    expect(submitGap).not.toHaveBeenCalled();
     expect(f.manager.runnerHostRecycleProgress("r1")?.recycled).toBe(0);
     expect(
       f.commands.some(
@@ -470,6 +425,18 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
     replay.resolve();
     await gap.accepted;
     await gap.settled;
+    const idleReplay = f.order.findIndex(
+      (event) =>
+        event.id === idle &&
+        event.type === "in:replay_complete" &&
+        event.instance === f.hostInstances.get(idle)
+    );
+    expect(idleReplay).toBeGreaterThanOrEqual(0);
+    expect(
+      f.order.findIndex(
+        (event) => event.id === idle && event.type === "beforeSubmit"
+      )
+    ).toBeGreaterThan(idleReplay);
     expect(f.launches.get(idle)).toEqual([null, before.cliSessionId]);
     expect((await f.manager.getAgent(idle))?.cliSessionId).toBe(
       before.cliSessionId
@@ -486,8 +453,14 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
       )
     ).toHaveLength(1);
 
-    writeFileSync(path.join(f.checkout(busy), "finish-turn"), "");
+    f.settle(busy);
     await active.settled;
+    await f.manager["runtime"].runnerTurn?.(busy);
+    busyReply.resolve();
+    await f.passesSettled();
+    await f.advance(1_000);
+    expect(f.hostInstances.get(busy)).toBe(oldInstance);
+    await f.advance(4_000);
     await f.reached(
       () => f.manager.runnerHostRecycleProgress("r1")?.recycled === 2
     );
@@ -496,7 +469,7 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
       recycled: 2,
       waiting: 1,
     });
-    expect(f.hostPids.get(busy)).not.toBe(oldPid);
+    expect(f.hostInstances.get(busy)).not.toBe(oldInstance);
     expect(f.launches.get(busy)).toEqual([null, "sess_1"]);
     await f.manager.promptAgent(busy, "continue this conversation").settled;
     expect(f.launches.get(legacy)).toEqual([null]);
@@ -509,9 +482,10 @@ it("rolls idle hosts independently, preserves the queue and session, and leaves 
   } finally {
     stop.resolve();
     replay.resolve();
+    busyReply.resolve();
     await f.close();
   }
-}, 25_000);
+});
 
 it("delivers a child's awaited reply once to the original parent session before recycling", async () => {
   // Nothing signals a child's stop: the rescan finds the parent eligible.
@@ -521,14 +495,15 @@ it("delivers a child's awaited reply once to the original parent session before 
   try {
     await f.start(parent);
     await f.start(child, { parent, legacy: true });
-    const pid = f.hostPids.get(parent);
+    const instance = f.hostInstances.get(parent);
     f.manager.startRunnerHostRecycling(update);
     await f.reached(() =>
       f.commands.some(
         ({ id, message }) => id === parent && message.type === "release_quiesce"
       )
     );
-    expect(f.hostPids.get(parent)).toBe(pid);
+    await f.passesSettled();
+    expect(f.hostInstances.get(parent)).toBe(instance);
     const reply = f.manager.promptAgent(parent, "child result", {
       source: "chat",
       chatMessageId: randomUUID(),
@@ -536,8 +511,12 @@ it("delivers a child's awaited reply once to the original parent session before 
     });
     await reply.accepted;
     await reply.settled;
-    expect(f.hostPids.get(parent)).toBe(pid);
+    await f.manager["runtime"].runnerTurn?.(parent);
+    await f.advance(1_000);
+    await f.passesSettled();
+    expect(f.hostInstances.get(parent)).toBe(instance);
     await f.manager.stopAgent(child);
+    await f.advance(5_000);
     await f.reached(
       () => f.manager.runnerHostRecycleProgress("r1")?.recycled === 1
     );
@@ -553,7 +532,7 @@ it("delivers a child's awaited reply once to the original parent session before 
   } finally {
     await f.close();
   }
-}, 20_000);
+});
 
 it.each(["stop", "archive", "revoke", "cancel"] as const)(
   "%s wins during the lifecycle-locked eligibility check",
@@ -668,27 +647,39 @@ it("does not acquire a lease across an in-flight delivery or send around an acqu
     submit.resolve(true);
     await active.accepted;
     f.holdReply.set(id, lease.promise);
-    writeFileSync(path.join(f.checkout(id), "finish-turn"), "");
+    f.settle(id);
     await active.settled;
+    await f.manager["runtime"].runnerTurn?.(id);
+    await f.passesSettled();
+    await f.advance(1_000);
     await f.reached(() =>
       f.commands.some(
         (entry) => entry.id === id && entry.message.type === "quiesce"
       )
     );
-    const submitted = Promise.withResolvers<void>();
-    const queued = f.manager.promptAgent(id, "send to replacement", undefined, {
-      async beforeSubmit() {
-        submitted.resolve();
-        return true;
-      },
+    const submitted = vi.fn(async () => {
+      f.record(id, "beforeSubmit");
+      return true;
     });
-    const outcome = await Promise.race([
-      submitted.promise.then(() => "submitted"),
-      new Promise((resolve) => setTimeout(() => resolve("held"), 150)),
-    ]);
-    expect(outcome).toBe("held");
+    const queued = f.manager.promptAgent(id, "send to replacement", undefined, {
+      beforeSubmit: submitted,
+    });
+    expect(submitted).not.toHaveBeenCalled();
     lease.resolve();
     await queued.settled;
+    expect(submitted).toHaveBeenCalledOnce();
+    const replay = f.order.findIndex(
+      (event) =>
+        event.id === id &&
+        event.type === "in:replay_complete" &&
+        event.instance === f.hostInstances.get(id)
+    );
+    expect(replay).toBeGreaterThanOrEqual(0);
+    expect(
+      f.order.findIndex(
+        (event) => event.id === id && event.type === "beforeSubmit"
+      )
+    ).toBeGreaterThan(replay);
     expect(f.launches.get(id)).toEqual([null, "sess_1"]);
     expect(
       f.commands.filter(
@@ -700,7 +691,7 @@ it("does not acquire a lease across an in-flight delivery or send around an acqu
     lease.resolve();
     await f.close();
   }
-}, 15_000);
+});
 
 it.each(["stop", "archive"] as const)(
   "%s prevents a replacement after the old host accepted shutdown",

@@ -28,7 +28,11 @@ export function fakeRunner(options: { now?: () => number } = {}) {
   const streams = new Set<Duplex>();
   const streamHandlers = new Map<
     OpenName,
-    (input: never) => { info: unknown; channel: Duplex }
+    (
+      input: never
+    ) =>
+      | { info: unknown; channel: Duplex }
+      | Promise<{ info: unknown; channel: Duplex }>
   >();
   const record = (op: string, input: unknown) => {
     calls.push({ op, input, at: (options.now ?? Date.now)() });
@@ -41,10 +45,15 @@ export function fakeRunner(options: { now?: () => number } = {}) {
   const openStream = async <K extends OpenName>(op: K, input: Req<K>) => {
     record(op, input);
     const handler = streamHandlers.get(op) as
-      | ((input: Req<K>) => { info: Res<K>; channel: Duplex })
+      | ((
+          input: Req<K>
+        ) =>
+          | { info: Res<K>; channel: Duplex }
+          | Promise<{ info: Res<K>; channel: Duplex }>)
       | undefined;
     if (!handler) throw new Error(`Unscripted stream ${op}`);
-    const { info, channel } = handler(input);
+    const opening = handler(input);
+    const { info, channel } = "then" in opening ? await opening : opening;
     streams.add(channel);
     channel.once("close", () => streams.delete(channel));
     return operationOutcome(op, async () => ({ info, channel })) as Promise<
@@ -139,7 +148,11 @@ export function fakeRunner(options: { now?: () => number } = {}) {
     },
     stream<K extends OpenName>(
       op: K,
-      handler: (input: Req<K>) => { info: Res<K>; channel: Duplex }
+      handler: (
+        input: Req<K>
+      ) =>
+        | { info: Res<K>; channel: Duplex }
+        | Promise<{ info: Res<K>; channel: Duplex }>
     ) {
       streamHandlers.set(op, handler);
     },
