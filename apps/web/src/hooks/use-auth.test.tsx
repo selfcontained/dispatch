@@ -14,6 +14,7 @@ afterEach(() => {
   cleanup();
   focusManager.setFocused(undefined);
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function renderAuth() {
@@ -145,4 +146,32 @@ it("keeps signed-out maintenance clients out of login and accepts existing sessi
   authenticated = true;
   act(() => result.current.retryAuth());
   await waitFor(() => expect(result.current.authState).toBe("authenticated"));
+});
+
+it("leaves the updating screen when maintenance ends", async () => {
+  vi.useFakeTimers();
+  let updating = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        passwordSet: true,
+        authenticated: false,
+        exposed: false,
+        updating,
+      })
+    )
+  );
+  const { result } = renderAuth();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.authState).toBe("updating");
+  updating = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+    // React Query batches the completed fetch notification on the next tick.
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(result.current.authState).toBe("needs-login");
 });

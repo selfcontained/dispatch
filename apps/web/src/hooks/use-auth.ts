@@ -36,6 +36,7 @@ export function useAuth(): {
     retry: 3,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 5000),
     staleTime: Infinity,
+    refetchInterval: (query) => (query.state.data?.updating ? 3_000 : false),
     refetchOnWindowFocus: false,
   });
 
