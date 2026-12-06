@@ -9,16 +9,15 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   EngineUpdateOperations,
   engineUpdatePort,
   type EngineOperationStore,
 } from "../src/agents/engine-update-operations.js";
-import type { EngineCalls } from "@dispatch/runner-host";
 import { startPublicRunner } from "./helpers/public-runner.js";
 import { localLaunchSettings } from "../src/agents/acp/launch-env.js";
+import { nativeDeadline } from "./helpers/native-process-exits.js";
 
 describe("app engine updates over the public runner host", () => {
   it("detects and updates only a fixture npm installation without configured commands", async () => {
@@ -129,16 +128,22 @@ console.log('codex-cli '+require('node:fs').readFileSync(${JSON.stringify(versio
         store,
         engineUpdatePort(calls)
       );
-      await manager.start("codex", {});
-      await vi.waitFor(
-        async () =>
-          expect((await manager.read()).codex).toMatchObject({
-            status: "succeeded",
-            retryBlocked: false,
-            message: "Update completed. Verified installed version 2.0.0.",
-          }),
-        { timeout: 10_000 }
+      const executions = vi.spyOn(
+        manager as unknown as { execute(...args: unknown[]): Promise<void> },
+        "execute"
       );
+      const deadline = nativeDeadline();
+      try {
+        await manager.start("codex", {});
+        await deadline.wait(executions.mock.results[0].value);
+        expect((await manager.read()).codex).toMatchObject({
+          status: "succeeded",
+          retryBlocked: false,
+          message: "Update completed. Verified installed version 2.0.0.",
+        });
+      } finally {
+        deadline.close();
+      }
       expect(await readFile(version, "utf8")).toBe("2.0.0");
       expect((await manager.read()).codex?.output).toContain(
         "fixture npm updated"

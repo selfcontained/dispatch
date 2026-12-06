@@ -1,34 +1,18 @@
 import {
-  applied,
   operationOutcome,
   type OpName,
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
 
 import { createRunnerUsage } from "../src/agents/codex-reset.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  existsSync,
-  readFileSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { startPublicRunner } from "./helpers/public-runner.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeRunner } from "./helpers/fake-runner.js";
 
-const roots: string[] = [];
-const root = () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "dispatch-update-retention-"));
-  roots.push(dir);
-  return dir;
-};
-afterEach(() => {
-  vi.useRealTimers();
-  for (const dir of roots.splice(0))
-    rmSync(dir, { recursive: true, force: true });
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
 });
+afterEach(() => vi.useRealTimers());
 
 import {
   EngineUpdateOperations,
@@ -36,6 +20,14 @@ import {
   engineUpdatePort,
 } from "./helpers/engine-update-coordinator.js";
 import type { EngineCalls } from "@dispatch/runner-host";
+
+// Join the actual detached coordinator work rather than polling persisted state.
+function observeExecution(manager: EngineUpdateOperations) {
+  return vi.spyOn(
+    manager as unknown as { execute(...args: unknown[]): Promise<void> },
+    "execute"
+  );
+}
 
 function fixture() {
   const command = vi.fn();
@@ -136,16 +128,16 @@ describe("runner gated update execution", () => {
         });
       },
     });
+    const executions = observeExecution(manager);
     await manager.start("codex", {});
-    await vi.waitFor(async () =>
-      expect((await manager.read()).codex).toMatchObject({
-        status: "interrupted",
-        phase: "updating",
-        retryBlocked: true,
-        message:
-          "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
-      })
-    );
+    await executions.mock.results[0].value;
+    expect((await manager.read()).codex).toMatchObject({
+      status: "interrupted",
+      phase: "updating",
+      retryBlocked: true,
+      message:
+        "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
+    });
     await expect(manager.start("codex", {})).rejects.toThrow(
       "prior outcome is uncertain"
     );
@@ -189,7 +181,8 @@ describe("runner gated update execution", () => {
           throw new Error(op);
         }),
     } as EngineCalls;
-    const output = vi.fn();
+    const progress = Promise.withResolvers<void>();
+    const output = vi.fn(() => progress.resolve());
     let completed = false;
     const result = engineUpdatePort(calls)
       .runner({ spawned: async () => {}, output })("/fixture/npm", [])
@@ -197,11 +190,11 @@ describe("runner gated update execution", () => {
         completed = true;
         return value;
       });
-    await vi.waitFor(() =>
-      expect(output).toHaveBeenCalledWith("fixture working")
-    );
+    await progress.promise;
+    expect(output).toHaveBeenCalledWith("fixture working");
     expect(completed).toBe(false);
     finish();
+    await vi.advanceTimersByTimeAsync(100);
     expect((await result).exitCode).toBe(0);
   });
   it("never sends the coordinator PID to the workload runner during recovery", async () => {
@@ -246,34 +239,47 @@ describe("runner gated update execution", () => {
 });
 
 describe("engine update host lifetime", () => {
-  it("the real local child settles a timed-out gate through the same engine port", async () => {
-    const state = root();
-    const marker = path.join(state, "ran");
-    const runner = await startPublicRunner({
-      env: { HOME: state, PATH: process.env.PATH! },
+  it("surfaces an expired unreleased gate through the engine port while release is pending", async () => {
+    const fake = fakeRunner({ now: () => Date.now() });
+    const release = Promise.withResolvers<void>();
+    const error = "Start gate never released; command did not run";
+    fake.on("engine.update.spawn", async () => ({
+      operationId: "local-timeout",
+      pid: 12345,
+    }));
+    fake.on("engine.update.release", async () => {
+      await release.promise;
+      return {};
     });
+    fake.on("engine.operation", async () => ({
+      type: "operation_state",
+      operationId: "local-timeout",
+      pid: 12345,
+      running: false,
+      output: "",
+      outputOffset: 0,
+      error,
+    }));
     try {
-      const { operationId } = applied(
-        await runner.engines.call("engine.update.spawn", {
-          requestId: "local-timeout",
-          command: {
-            executable: "/bin/sh",
-            args: ["-c", 'printf ran > "$1"', "fixture", marker],
-          },
+      await expect(
+        engineUpdatePort(fake.runner).runner({})("/fixture/npm", [], {
           timeoutMs: 20,
         })
-      );
-      await vi.waitFor(async () =>
-        expect(
-          await runner.engines.call("engine.operation", { operationId })
-        ).toMatchObject({
-          running: false,
-          error: expect.stringContaining("never released; command did not run"),
-        })
-      );
-      expect(existsSync(marker)).toBe(false);
+      ).rejects.toThrow(error);
+      expect(fake.calls.map(({ op }) => op)).toEqual([
+        "engine.update.spawn",
+        "engine.update.release",
+        "engine.operation",
+      ]);
+      expect(fake.calls[0].input).toMatchObject({
+        command: { executable: "/fixture/npm", args: [] },
+        timeoutMs: 20,
+      });
+      expect(fake.calls[1].input).toEqual({ operationId: "local-timeout" });
+      expect(fake.calls[2].input).toEqual({ operationId: "local-timeout" });
     } finally {
-      await runner.stop();
+      release.resolve();
+      fake.close();
     }
   });
 
@@ -303,14 +309,14 @@ describe("engine update host lifetime", () => {
       }),
     };
     const first = new EngineUpdateOperations(store, options);
+    const executions = observeExecution(first);
     await first.start("codex", {});
-    await vi.waitFor(async () =>
-      expect((await first.read()).codex).toMatchObject({
-        status: "interrupted",
-        message:
-          "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
-      })
-    );
+    await executions.mock.results[0].value;
+    expect((await first.read()).codex).toMatchObject({
+      status: "interrupted",
+      message:
+        "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
+    });
     const restarted = new EngineUpdateOperations(store, options);
     expect((await restarted.read()).codex?.status).toBe("interrupted");
     expect(call).toHaveBeenCalledTimes(2);
@@ -352,15 +358,15 @@ describe("engine update host lifetime", () => {
         }),
       }
     );
+    const executions = observeExecution(manager);
     await manager.start("codex", {});
-    await vi.waitFor(async () =>
-      expect((await manager.read()).codex).toMatchObject({
-        status: "interrupted",
-        retryBlocked: false,
-        message:
-          "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
-      })
-    );
+    await executions.mock.results[0].value;
+    expect((await manager.read()).codex).toMatchObject({
+      status: "interrupted",
+      retryBlocked: false,
+      message:
+        "Server continuity was lost. The update outcome is unknown; verify the installed version before retrying.",
+    });
     expect(
       call.mock.calls.filter(([op]) => op === "engine.update.spawn")
     ).toHaveLength(1);

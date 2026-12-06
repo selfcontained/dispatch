@@ -94,4 +94,4 @@ it("launches and stops an app host through the public session lifecycle", async 
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }
-}, 60000);
+}, 30000);

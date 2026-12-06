@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, chmod, access } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
@@ -8,7 +8,11 @@ afterEach(() => vi.unstubAllEnvs());
 it("starts independently of application timer mocks and ignores ambient engine CLIs", async () => {
   const home = await mkdtemp("/tmp/public-runner-hermetic-");
   const cli = join(home, "claude");
-  await writeFile(cli, "#!/bin/sh\nsleep 60\n");
+  const invoked = join(home, "ambient-cli-invoked");
+  await writeFile(
+    cli,
+    '#!/bin/sh\nprintf invoked > "$(dirname "$0")/ambient-cli-invoked"\nexit 77\n'
+  );
   await chmod(cli, 0o755);
   vi.stubEnv("PATH", `${home}:${process.env.PATH}`);
   const timer = vi.spyOn(globalThis, "setTimeout");
@@ -32,6 +36,7 @@ it("starts independently of application timer mocks and ignores ambient engine C
       });
     expect(inventory.entries).toHaveLength(4);
     expect(inventory.entries.every((entry) => !entry.installed)).toBe(true);
+    await expect(access(invoked)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     timer.mockRestore();
     await fixture?.stop();
