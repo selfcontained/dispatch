@@ -21,7 +21,7 @@ const cases: [string, string[]][] = [
     ["agent-runtime-owner"],
   ],
   [
-    "packages/runner-conformance/test/helpers/child-recovery-slice-g.ts",
+    "packages/runner-conformance/test/helpers/local-runner-child.ts",
     ["agent-runtime-owner"],
   ],
   [
