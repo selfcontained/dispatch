@@ -1,4 +1,7 @@
-import { SESSION_EVENTS_VERSION } from "@dispatch/runner-protocol/contract";
+import {
+  journalEntry,
+  SESSION_EVENTS_VERSION,
+} from "@dispatch/runner-protocol/contract";
 import { HOST_SESSION_PROTOCOL_VERSION } from "@dispatch/runner-protocol/host";
 import { profileFilesLabel } from "../embedding.js";
 import { sessionCommandId } from "@dispatch/runner-protocol";
@@ -15,10 +18,10 @@ import type { HostSearchPath } from "./types.js";
  * docs/design/acp-runtime.md.
  */
 import {
-  appendFileSync,
   existsSync,
+  renameSync,
+  appendFileSync,
   rmSync,
-  unlinkSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -103,61 +106,67 @@ function parseArgs(argv: string[]): { stateDir: string } {
   return { stateDir: path.resolve(stateDir) };
 }
 
-/** Append-only event log. Sync writes: a line is on disk before it is sent. */
-class Journal {
+/** Append-only event log. Validate the whole retained history before adopting it. */
+export class Journal {
   private seq = 0;
   readonly id: string;
+  readonly retiredFile?: string;
 
   constructor(
     private readonly file: string,
-    idFile: string
+    idFile: string,
+    agentId: string
   ) {
-    // The first event is authoritative: losing only the sidecar must not
-    // turn an intact journal into a new history and replay it twice.
-    let firstLine = "";
-    let embeddedId = "";
+    let entries: JournalEntry[] = [];
+    let retainedId: string | undefined;
     if (existsSync(file)) {
-      const rawLines = readFileSync(file, "utf8").split("\n");
-      const first = rawLines.find((line) => line.trim());
-      let current = !first;
-      try {
-        current = !first || JSON.parse(first).v === SESSION_EVENTS_VERSION;
-      } catch {
-        current = false;
-      }
-      if (!current) unlinkSync(file);
-      const lines = current ? rawLines : [];
+      const lines = readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line.trim());
+      const firstLine = lines[0] ?? "";
+      let valid = true;
       for (const line of lines) {
-        if (!line.trim()) continue;
+        let value: unknown;
         try {
-          const entry = JSON.parse(line) as JournalEntry;
-          if (!Number.isInteger(entry.seq)) continue;
-          firstLine = line;
-          embeddedId = entry.journalId ?? "";
-          break;
+          value = JSON.parse(line);
         } catch {
-          continue;
+          valid = false;
+          break;
         }
+        if (!journalEntry.check(value)) {
+          valid = false;
+          break;
+        }
+        const entry = value as JournalEntry;
+        // ID-less histories adopt the hash of their original first row. New
+        // appends carry that identity; omitted IDs retain the same meaning.
+        retainedId ??=
+          entry.journalId ??
+          `legacy-${createHash("sha256").update(firstLine).digest("hex")}`;
+        if (
+          !Number.isSafeInteger(entry.seq) ||
+          entry.seq !== entries.length + 1 ||
+          entry.event.agentId !== agentId ||
+          (entry.journalId !== undefined && entry.journalId !== retainedId) ||
+          (entry.journalId !== undefined && !entry.journalId)
+        ) {
+          valid = false;
+          break;
+        }
+        entries.push(entry);
       }
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        const line = lines[i].trim();
-        if (!line) continue;
-        try {
-          this.seq = (JSON.parse(line) as JournalEntry).seq;
-          break;
-        } catch {
-          continue;
-        }
+      if (!valid) {
+        // Rollback can append v1 events after a valid v2 prefix. Keep the
+        // original as evidence; never skip an invalid row inside a history.
+        this.retiredFile = `${file}.retired-${randomUUID()}`;
+        renameSync(file, this.retiredFile);
+        entries = [];
       }
     }
-    this.id =
-      embeddedId ||
-      (firstLine
-        ? `legacy-${createHash("sha256").update(firstLine).digest("hex")}`
-        : randomUUID());
-    // The sidecar is a convenient readable identity, but can be rebuilt
-    // from a nonempty journal. A missing or empty journal gets a new ID,
-    // even if a stale sidecar survived its replacement.
+    this.seq = entries.at(-1)?.seq ?? 0;
+    this.id = entries.length && retainedId ? retainedId : randomUUID();
+    // Rebuild a lost sidecar from a valid journal. Empty/retired histories
+    // get a fresh identity even if a sidecar or prompt receipts survived.
     writeFileSync(idFile, `${this.id}\n`, { mode: 0o600 });
   }
 
@@ -166,33 +175,25 @@ class Journal {
   }
 
   append(event: DriverEvent): JournalEntry {
-    this.seq += 1;
     const entry: JournalEntry = {
       v: SESSION_EVENTS_VERSION,
-      seq: this.seq,
+      seq: ++this.seq,
       at: new Date().toISOString(),
       event,
       journalId: this.id,
     };
-    appendFileSync(this.file, `${JSON.stringify(entry)}\n`);
+    appendFileSync(this.file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
     return entry;
   }
 
-  /** Every entry after `fromSeq`, in order. */
+  /** Construction validated this history; the host is its sole writer. */
   after(fromSeq: number): JournalEntry[] {
     if (!existsSync(this.file)) return [];
-    const out: JournalEntry[] = [];
-    for (const line of readFileSync(this.file, "utf8").split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const entry = JSON.parse(trimmed) as JournalEntry;
-        if (entry.seq > fromSeq) out.push(entry);
-      } catch {
-        continue;
-      }
-    }
-    return out;
+    return readFileSync(this.file, "utf8")
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as JournalEntry)
+      .filter((entry) => entry.seq > fromSeq);
   }
 }
 
@@ -212,7 +213,8 @@ async function main(argv: string[], options: AgentHostOptions): Promise<void> {
   await writeFile(hostFile(stateDir, "pid"), `${process.pid}\n`);
   const journal = new Journal(
     hostFile(stateDir, "journal"),
-    hostFile(stateDir, "journalId")
+    hostFile(stateDir, "journalId"),
+    agentId
   );
 
   // These receipts belong to this journal. A claimed operation may have
