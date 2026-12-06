@@ -1,3 +1,11 @@
+import { json } from "node:stream/consumers";
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
+import {
+  runInProcessCli,
+  inProcessCommandOutput,
+} from "./helpers/inprocess-cli.js";
+import { runCheckoutWorker } from "../src/workload/agents/checkout-worker.js";
+import { runCheckoutCommandCli } from "../src/workload/agents/remote/checkout-command.js";
 import {
   applied,
   RunnerCallError,
@@ -20,7 +28,7 @@ import { CONNECTION_WINDOW } from "@dispatch/runner-client/v1/node";
 import type { UpdateStatusFrame } from "@dispatch/runner-protocol";
 import { connect, createServer, type Socket } from "node:net";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeAll, afterAll, afterEach, expect, it, vi } from "vitest";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 
 import {
@@ -29,6 +37,11 @@ import {
 } from "../src/local/socket-server.js";
 import { WriteFence } from "../src/local/fence.js";
 
+let disposeFixtureProcesses: () => void;
+beforeAll(() => {
+  disposeFixtureProcesses = installJsFixtureProcesses();
+});
+afterAll(() => disposeFixtureProcesses());
 const cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const close of cleanup.splice(0).reverse()) close();
@@ -247,25 +260,22 @@ it.each(["empty", "partial", "typed"] as const)(
   }
 );
 
-it("returns a native Bun worker failure with its stderr instead of dropping the reply", async () => {
-  const { json, text } = await import("node:stream/consumers");
-  const module = new URL(
-    "../src/workload/agents/remote/runner.ts",
-    import.meta.url
-  ).href;
-  const worker =
-    'process.stderr.write("native worker fault");process.exit(23);';
-  const entry = `import {streamCheckoutRead} from ${JSON.stringify(module)}; for await (const bytes of streamCheckoutRead([process.execPath,"-e",${JSON.stringify(worker)}], process.env,"{}",new AbortController().signal)) process.stdout.write(bytes);`;
-  const child = spawn("bun", ["-e", entry], {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  cleanup.push(() => child.kill());
-  const [reply, stderr, status] = await Promise.all([
-    json(child.stdout),
-    text(child.stderr),
-    once(child, "exit"),
-  ]);
-  expect(status).toEqual([0, null]);
+it("returns a failed worker status and stderr in its reply", async () => {
+  const { streamCheckoutRead } =
+    await import("../src/workload/agents/remote/runner.js");
+  const report = vi.fn();
+  const output = streamCheckoutRead(
+    [
+      process.execPath,
+      "-e",
+      'process.stderr.write("native worker fault");process.exit(23);',
+    ],
+    process.env,
+    "{}",
+    new AbortController().signal,
+    report
+  );
+  const reply = await json(output);
   expect(reply).toMatchObject({
     error: {
       code: "failed",
@@ -273,8 +283,8 @@ it("returns a native Bun worker failure with its stderr instead of dropping the 
       message: expect.stringContaining("native worker fault"),
     },
   });
-  expect(stderr).toContain("Checkout read worker failed.");
-}, 15_000);
+  expect(report).toHaveBeenCalled();
+});
 
 it("cancels a waiting enrolled checkout read before its stream opens", async () => {
   const started = Promise.withResolvers<void>();
@@ -1062,21 +1072,19 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
   const manifestWorker = async (
     args: string[],
     input: unknown,
-    signal: AbortSignal
+    _signal: AbortSignal
   ) => {
-    const child = spawn("bun", ["-e", commandEntry, ...args], { signal });
-    child.stdin.end(JSON.stringify(input));
-    const [stdout, stderr, [status, killed]] = await Promise.all([
-      text(child.stdout),
-      text(child.stderr),
-      once(child, "close"),
-    ]);
-    if (status !== 0)
+    const reply = await runInProcessCli(
+      () => runCheckoutCommandCli(args[0]!, args[1]!, undefined, undefined),
+      JSON.stringify(input)
+    );
+    if (reply.status !== 0)
       throw new Error(
-        `Checkout command worker failed (status ${status ?? killed}). ${stderr}`
+        `Checkout command worker failed (status ${reply.status}). ${reply.stderr}`
       );
-    return stdout;
+    return reply.stdout;
   };
+
   try {
     await mkdir(moved);
     await writeFile(join(moved, manifest), "selected");
@@ -1088,12 +1096,19 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
         run: async () => {
           throw new Error("Unexpected query");
         },
-        read: (cwd, input, signal) =>
-          streamCheckoutRead(
-            ["bun", "-e", readEntry, cwd],
-            process.env,
-            JSON.stringify(input),
-            signal
+        read: (cwd, input, _signal) =>
+          Readable.from(
+            (async function* () {
+              const reply = await runInProcessCli(
+                () =>
+                  runCheckoutWorker(["read", cwd], {
+                    launchProbes: {} as never,
+                  }),
+                JSON.stringify(input)
+              );
+              if (reply.status !== 0) throw new Error(reply.stderr);
+              yield Buffer.from(reply.stdout);
+            })()
           ),
         manifest: (cwd, id, input, signal) =>
           manifestWorker([cwd, id], input, signal),
@@ -1102,14 +1117,7 @@ it("runs each guard in its bound checkout and refuses stale or fenced commands b
     );
     const execute = vi.fn<Parameters<typeof enrolledCommand>[1]>(
       (cwd, id, input, send, signal) =>
-        streamCommandOutput(
-          ["bun", "-e", commandEntry, cwd, id],
-          process.env,
-          JSON.stringify(input),
-          input.maxOutput,
-          send,
-          signal
-        )
+        inProcessCommandOutput(cwd, id, input, send, signal)
     );
     const fence = new WriteFence();
     cleanup.push(() => fence.thaw());

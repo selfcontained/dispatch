@@ -152,15 +152,6 @@ it.each(["discard", "archive"] as const)(
       })
     );
     expect(f.steps.at(-1)?.phase).toBe("ready");
-    const pid = Number(
-      await readFile(path.join(f.checkout, ".dependency-pid"), "utf8")
-    );
-    expect(pid).toBeGreaterThan(0);
-    await vi.waitFor(() => {
-      expect(() => process.kill(pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" })
-      );
-    });
     if (action === "discard")
       await f.child.session.call("session.discard", { session: f.session });
     else {

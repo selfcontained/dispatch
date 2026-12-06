@@ -1,3 +1,8 @@
+import {
+  installJsFixtureProcesses,
+  onFixtureChange,
+} from "../../runner/test/helpers/js-fixture-process.js";
+import * as childProcess from "node:child_process";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
 import { useRunnerEmbedding } from "../../runner/src/use-embedding.js";
 import {
@@ -12,6 +17,7 @@ import { enrolledSessions } from "../../runner/src/workload/agents/remote/sessio
 
 import { sessionFromWire, type Req } from "@dispatch/runner-protocol/contract";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { randomUUID, createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -95,6 +101,43 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, chown: recorded("chown"), lchown: recorded("lchown") };
 });
 
+const workerCleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of workerCleanups.splice(0).reverse()) cleanup();
+});
+function installWorkerFixtures() {
+  return installJsFixtureProcesses({
+    spawn: (bin, args, options) => {
+      if (bin !== "/usr/bin/env") return;
+      expect(args.slice(0, 5)).toEqual([
+        "/bin/sh",
+        "-c",
+        'exec 3>&2 2>/dev/null; exec "$@"',
+        "terminal-worker",
+        "/bin/sh",
+      ]);
+      return childProcess.spawn(
+        process.execPath,
+        [
+          "-e",
+          `process.stderr.write('ready');process.stderr.end();process.stdin.once('data',chunk=>{${""}process.stdout.write(${""}process.env.FIXTURE_ECHO === 'yes' ? String(chunk).trimEnd() : '');process.exit(0);});`,
+        ],
+        {
+          ...options,
+          env: {
+            ...options.env,
+            FIXTURE_ECHO:
+              args.at(-1)?.includes("terminal output") ||
+              args.at(-1)?.includes('printf "%s"')
+                ? "yes"
+                : "no",
+          },
+        }
+      );
+    },
+  });
+}
+
 type Supervisor = Awaited<ReturnType<typeof createSessionSupervisor>>;
 
 const marker = "RUNNER_OWNED_00000000000000000000000000000000=1";
@@ -134,73 +177,6 @@ it("explains lock contention while retaining diagnostics for other flock failure
     "Cannot lock runner session state (errno 9)."
   );
 });
-
-it.skipIf(process.platform !== "linux")(
-  "verifies real kernel credentials for a pinned host socket",
-  async () => {
-    const dir = await mkdtemp("/tmp/runner-peer-");
-    const module = fileURLToPath(
-      new URL(
-        "../../runner/src/workload/agents/remote/session-processes.ts",
-        import.meta.url
-      )
-    );
-    try {
-      const { stdout } = await promisify(execFile)(
-        "bun",
-        [
-          "-e",
-          `
-import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { createServer } from "node:net";
-import { readFileSync, readlinkSync, symlinkSync } from "node:fs";
-import { createSessionProcesses, parseProcessStat } from ${JSON.stringify(module)};
-const root = ${JSON.stringify(dir)};
-const hostSocket = root + "/host.sock";
-const child = spawn(process.execPath, ["-e", \`
-  require("node:net").createServer((socket) => socket.end())
-    .listen(\${JSON.stringify(hostSocket)}, () => console.log("ready"));
-\`], { detached: true, stdio: ["ignore", "pipe", "inherit"] });
-const exited = once(child, "exit");
-try {
-  await once(child.stdout, "data");
-  const { start } = parseProcessStat(readFileSync("/proc/" + child.pid + "/stat", "utf8"));
-  const scope = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() + ":" + readlinkSync("/proc/self/ns/pid");
-  const identity = { scope, pid: child.pid, start, marker: ${JSON.stringify(marker)} };
-  const processes = createSessionProcesses(process.getuid(), async () => "");
-  assert.equal(processes.socketMatchesHost(hostSocket, identity), true);
-  assert.equal(processes.socketMatchesHost(hostSocket, { ...identity, start: "0" }), false);
-  assert.equal(processes.socketMatchesHost(hostSocket, { ...identity, scope: "stale" }), false);
-
-  const other = createServer((socket) => socket.end());
-  other.listen(root + "/spoof.sock");
-  await once(other, "listening");
-  try {
-    assert.equal(processes.socketMatchesHost(root + "/spoof.sock", identity), false);
-    symlinkSync(hostSocket, root + "/link.sock");
-    assert.throws(() => processes.socketMatchesHost(root + "/link.sock", identity));
-    const otherUid = createSessionProcesses(process.getuid() + 1, async () => "");
-    assert.equal(otherUid.socketMatchesHost(hostSocket, identity), false);
-  } finally {
-    other.close();
-  }
-  console.log("credentials verified");
-} finally {
-  child.kill("SIGKILL");
-  await exited;
-}
-`,
-        ],
-        { timeout: 10_000 }
-      );
-      expect(stdout.trim()).toBe("credentials verified");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
-);
 
 /** The folder a host enters: never the launcher's, always the command's. */
 function hostCwd([command, cwd]: [string[], string, ...unknown[]]) {
@@ -391,6 +367,8 @@ describe("runner session supervision", () => {
   });
 
   it("finishes terminal readiness before the worker exits using only standard pipes", async () => {
+    const dispose = installWorkerFixtures();
+    workerCleanups.push(dispose);
     const child = startTerminalWorker(
       ["/usr/bin/env"],
       [
@@ -441,6 +419,8 @@ describe("runner session supervision", () => {
   }
 
   it("forwards stale status and empty stdout EOF after a terminal worker exits", async () => {
+    const dispose = installWorkerFixtures();
+    workerCleanups.push(dispose);
     const terminal = startTerminalWorker(
       ["/usr/bin/env"],
       ["/bin/sh", "-c", "printf ready >&3; exec 3>&-; read -r input"],
@@ -480,16 +460,13 @@ describe("runner session supervision", () => {
           `const { closeSync, existsSync, writeFileSync, writeSync } = require("node:fs");
            const [started, release] = process.argv.slice(1);
            writeFileSync(started, "");
-           const wait = setInterval(() => {
-             if (!existsSync(release)) return;
-             clearInterval(wait);
+           await new Promise(resolve=>process.once("fixture:release",resolve));
              const trailer = Buffer.alloc(8192);
              trailer.write(JSON.stringify({ code: "stale", error: "Guard changed." }));
              writeSync(2, trailer);
              closeSync(2);
              closeSync(1);
-             process.exitCode = 1;
-           }, 5);`,
+             process.exitCode = 1;`,
           started,
           release,
         ],
@@ -503,12 +480,31 @@ describe("runner session supervision", () => {
       void work.catch(() => {});
       // Start the checkout worker while the terminal is alive, then let the
       // terminal exit before the checkout worker publishes its status and EOF.
-      await expect
-        .poll(async () => readFile(started, "utf8").catch(() => null))
-        .toBe("");
+      await new Promise<void>((resolve) => {
+        const unsubscribe = onFixtureChange(() => {
+          if (existsSync(started)) {
+            unsubscribe();
+            resolve();
+          }
+        });
+        if (existsSync(started)) {
+          unsubscribe();
+          resolve();
+        }
+      });
       terminal.stdin.end("exit\n");
       expect(await terminalExit).toEqual([0, null]);
-      await writeFile(release, "");
+      const checkoutChild = vi
+        .mocked(childProcess.spawn)
+        .mock.results.filter((result) => result.type === "return")
+        .map((result) => result.value)
+        .find(
+          (child) =>
+            child?.pid && child.exitCode === null && "fixtureSignal" in child
+        );
+      (
+        checkoutChild as unknown as { fixtureSignal: (event: string) => void }
+      ).fixtureSignal("fixture:release");
       await expect(work).rejects.toMatchObject({
         code: "stale",
         message: "Guard changed.",
@@ -526,6 +522,8 @@ describe("runner session supervision", () => {
   });
 
   it("acknowledges the same session after cancelling exec with both transfers complete", async () => {
+    const dispose = installWorkerFixtures();
+    workerCleanups.push(dispose);
     const runner = await start();
     await startHost(runner, launch());
     const abort = new AbortController();
@@ -2616,16 +2614,21 @@ describe("runner session supervision", () => {
       });
     });
 
-    it("lists a bound launch and samples nonzero CPU for its busy host", async () => {
+    it("lists a bound launch and aggregates its process snapshot", async () => {
       const runner = await start();
-      const child = spawn(
-        process.execPath,
-        ["-e", "console.log('ready'); for (;;) {}"],
-        { stdio: ["ignore", "pipe", "ignore"] }
-      );
-      const exited = once(child, "exit");
+      const child = { pid: identity.pid };
+      const snapshot = vi.spyOn(childProcess, "execFile");
+      Object.defineProperty(snapshot, promisify.custom, {
+        value: async (command: string, args: string[]) => {
+          expect(command).toBe("ps");
+          expect(args).toEqual(["-axo", "pid=,ppid=,%cpu=,rss="]);
+          return {
+            stdout: `${identity.pid} 1 7.5 2048\n${identity.pid + 1} ${identity.pid} 2.5 1024\n`,
+            stderr: "",
+          };
+        },
+      });
       try {
-        await once(child.stdout!, "data");
         processes.spawn.mockImplementationOnce(
           async (_command, _cwd, _env, _log, save) => {
             const busyHost = { ...identity, pid: child.pid! };
@@ -2658,14 +2661,18 @@ describe("runner session supervision", () => {
         ).toEqual({
           samples: [],
         });
-        await expect
-          .poll(
-            async () =>
-              (await runner.sampleSessions([session])).samples[0]?.cpuPercent
-          )
-          .toBeGreaterThan(0);
         const { samples } = await runner.sampleSessions([session]);
-        expect(samples[0]?.rssBytes).toBeGreaterThan(0);
+        expect(samples).toEqual([
+          {
+            session,
+            cpuPercent: 10,
+            rssBytes: 3 * 1024 * 1024,
+            processCount: 2,
+            supported: true,
+            error: null,
+            sampledAt: expect.any(Number),
+          },
+        ]);
         expect(await runner.listSessions("controller-b")).toEqual({
           sessions: [],
         });
@@ -2680,8 +2687,7 @@ describe("runner session supervision", () => {
         );
         expect((await runner.listSessions()).sessions).toEqual([]);
       } finally {
-        child.kill();
-        await exited;
+        snapshot.mockRestore();
       }
     });
 

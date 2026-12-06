@@ -41,7 +41,7 @@ import { mainLocalHosts } from "./helpers/legacy-main-hosts-slice-f.js";
 import {
   startTestLocalRunner,
   type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+} from "./helpers/native-local-runner-child.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
@@ -50,14 +50,6 @@ const mainTs = fileURLToPath(
 );
 const fakeAgent = path.join(repoRoot, "e2e/fixtures/fake-acp-agent.mjs");
 const bun = process.execPath.includes("bun") ? process.execPath : "bun";
-
-const until = async (check: () => boolean | Promise<boolean>, ms = 20_000) => {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
 
 const pidAlive = (pid: number) => {
   try {
@@ -95,14 +87,6 @@ const previousCommand = process.env.RUNNER_HOST_COMMAND;
  * after the spawn, the window a runner can die in. The command line still
  * ends with `agent-host --state <dir>` throughout, as main identifies hosts.
  */
-function hostCommandWithDelay(delay: number) {
-  return [
-    "/bin/sh",
-    "-c",
-    `sleep ${delay}; exec ${JSON.stringify(bun)} ${JSON.stringify(mainTs)} agent-host "$@"`,
-    "agent-host",
-  ];
-}
 
 beforeAll(() => {
   root = mkdtempSync("/tmp/dispatch-spawner-");

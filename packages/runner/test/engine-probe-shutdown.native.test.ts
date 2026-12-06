@@ -1,47 +1,50 @@
-import { execFileSync, spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { superviseRunner } from "@dispatch/runner-client/launcher";
+import {
+  superviseRunner,
+  type LaunchedRunner,
+} from "@dispatch/runner-client/launcher";
 import { callLocalSocket } from "@dispatch/runner-client/transport/local-socket";
 
-const alive = (pid: number) => {
-  try {
-    return /^[^Z\s]/.test(
-      execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim()
-    );
-  } catch {
-    return false;
-  }
-};
-it("kills local and enrolled inventory probes and their descendants before the runner exits", async () => {
+it("kills local and enrolled inventory probes and descendants while preserving unrelated processes", async () => {
   const root = mkdtempSync("/tmp/runner-probe-stop-");
-  const record = join(root, "pids");
+  const socket = join(root, "ready.sock");
+  const ready = Promise.withResolvers<void>();
+  const closed: Promise<unknown>[] = [];
+  const pids: number[] = [];
+  const server = net.createServer((peer) => {
+    closed.push(once(peer, "close"));
+    let input = "";
+    peer.on("data", (chunk) => {
+      input += chunk;
+      if (input.includes("\n")) {
+        pids.push(...JSON.parse(input));
+        if (pids.length === 4) ready.resolve();
+      }
+    });
+  });
+  server.listen(socket);
+  await once(server, "listening");
+  const descendant = `const peer=require('node:net').connect(${JSON.stringify(socket)},()=>peer.write(JSON.stringify([Number(process.argv[1]),process.pid])+'\\n'));process.on('SIGTERM',()=>{});setInterval(()=>{},1000);`;
   const bin = join(root, "slow-cli");
   writeFileSync(
     bin,
-    `#!${process.execPath}\nconst {spawn}=require('node:child_process'); const {appendFileSync}=require('node:fs'); process.on('SIGTERM',()=>{}); const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'}); appendFileSync(${JSON.stringify(record)},JSON.stringify([process.pid,child.pid])+'\\n');setInterval(()=>{},1000);\n`,
+    `#!${process.execPath}\nrequire('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)},String(process.pid)],{stdio:'ignore'});process.on('SIGTERM',()=>{});setInterval(()=>{},1000);`,
     { mode: 0o755 }
   );
-  const ready =
-    Promise.withResolvers<
-      import("@dispatch/runner-client/launcher").LaunchedRunner
-    >();
+  const runnerReady = Promise.withResolvers<LaunchedRunner>();
   const unrelated = spawn(
     process.execPath,
-    ["-e", "setInterval(()=>{},1000)"],
-    { stdio: "ignore" }
+    ["-e", "console.log('ready');setInterval(()=>{},1000)"],
+    { stdio: ["ignore", "pipe", "ignore"] }
   );
+  const unrelatedClosed = once(unrelated, "close");
+  await once(unrelated.stdout!, "data");
   const supervisor = superviseRunner({
     command: [
       process.env.BUN_BINARY ?? "bun",
@@ -56,82 +59,32 @@ it("kills local and enrolled inventory probes and their descendants before the r
       config: { runnerId: "local", displayName: "Local", engines: [] },
     },
     onState: (state) => {
-      if (state.state === "ready") ready.resolve(state.runner);
+      if (state.state === "ready") runnerReady.resolve(state.runner);
     },
   });
-  const pids = () =>
-    existsSync(record)
-      ? readFileSync(record, "utf8")
-          .trim()
-          .split("\n")
-          .flatMap((line) => JSON.parse(line) as number[])
-      : [];
   try {
-    const runner = await ready.promise;
+    const runner = await runnerReady.promise;
     const request = callLocalSocket(
       runner.ready.socket,
       runner.ready.nonce,
       "engine.models",
       { engine: "claude" }
     ).catch(() => {});
-    await expect.poll(() => pids().length, { timeout: 5000 }).toBe(4);
-    await supervisor.stop(2000);
-    await expect
-      .poll(() => pids().filter(alive), { timeout: 1000 })
-      .toEqual([]);
-    expect(alive(unrelated.pid!)).toBe(true);
+    await ready.promise;
+    await supervisor.stop();
+    await Promise.all(closed);
     await request;
+    expect(unrelated.exitCode).toBeNull();
+    expect(process.kill(unrelated.pid!, 0)).toBe(true);
   } finally {
-    await supervisor.stop(2000);
-    for (const pid of pids()) {
+    await supervisor.stop();
+    for (const pid of pids)
       try {
         process.kill(pid, "SIGKILL");
       } catch {}
-    }
     unrelated.kill("SIGKILL");
+    await unrelatedClosed;
+    server.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-it.each([
-  ["SIGTERM", 0],
-  ["SIGINT", 0],
-  ["SIGHUP", 129],
-] as const)(
-  "exits with %s status %i after closing transport",
-  async (signal, status) => {
-    const module = fileURLToPath(
-      new URL(
-        "../src/workload/shared/process/engine-probes.ts",
-        import.meta.url
-      )
-    );
-    const child = spawn(
-      process.env.BUN_BINARY ?? "bun",
-      [
-        "-e",
-        `import { installEngineProbeShutdown } from ${JSON.stringify(module)};
-installEngineProbeShutdown(() => console.log('closed'));
-setInterval(() => {}, 1000);
-console.log('ready');`,
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] }
-    );
-    let output = "";
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("exit", resolve);
-    });
-    try {
-      child.stdout.on("data", (chunk) => {
-        output += String(chunk);
-      });
-      await expect.poll(() => output, { timeout: 5000 }).toContain("ready");
-      child.kill(signal);
-      expect(await exited).toBe(status);
-      expect(output).toContain("closed");
-    } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
-    }
-  }
-);

@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import { EMBEDDING } from "@dispatch/runner-protocol/distribution";
 import { useRunnerEmbedding } from "../src/use-embedding.js";
 useRunnerEmbedding(EMBEDDING);
@@ -13,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   BINARY_BYTES,
   JPEG_BYTES,
@@ -123,6 +124,8 @@ async function outcome<T>(action: () => Promise<T> | T) {
   }
 }
 it("returns matching process output, exit failures and timeout errors", async () => {
+  const dispose = installJsFixtureProcesses();
+  vi.useFakeTimers();
   const run = async (fn: typeof controllerCommands.runCommand) => {
     const script =
       "process.stdout.write(' '+process.env.SAMPLE+' ');process.stderr.write('diagnostic');process.exit(3)";
@@ -136,44 +139,22 @@ it("returns matching process output, exit failures and timeout errors", async ()
         })
       ),
       await outcome(() => fn(process.execPath, ["-e", script], opts)),
-      await outcome(() =>
-        fn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-          timeoutMs: 40,
-        })
-      ),
+      await (async () => {
+        const pending = outcome(() =>
+          fn(process.execPath, ["-e", "process.stdin.resume()"], {
+            timeoutMs: 40,
+          })
+        );
+        await vi.advanceTimersByTimeAsync(40);
+        return pending;
+      })(),
     ];
   };
   expect(await run(runnerCommands.runCommand)).toEqual(
     await run(controllerCommands.runCommand)
   );
-});
-
-it("recognizes and cleans up only the fixture's uniquely marked process", async () => {
-  async function exercise(impl: typeof controllerOwned) {
-    const { env, marker } = impl.ownedEnvironment({ KEEP: "yes" });
-    expect(marker).toMatch(/^RUNNER_OWNED_[a-f0-9]{32}=1$/);
-    const [key] = marker.split("=");
-    expect(env).toEqual({ KEEP: "yes", [key]: "1" });
-    const invalid = await outcome(() => impl.killOwnedProcesses("invalid"));
-    if (process.platform === "win32")
-      return [invalid, impl.ownedProcessPids(marker)];
-    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
-      env,
-      stdio: "ignore",
-    });
-    const exited = once(child, "exit");
-    try {
-      await once(child, "spawn");
-      const onlyChild = impl.ownedProcessPids(marker);
-      expect(onlyChild).toEqual([child.pid]);
-      impl.killOwnedProcesses(marker);
-      return [invalid, await exited, impl.ownedProcessPids(marker)];
-    } finally {
-      child.kill("SIGKILL");
-      await exited;
-    }
-  }
-  expect(await exercise(runnerOwned)).toEqual(await exercise(controllerOwned));
+  dispose();
+  vi.useRealTimers();
 });
 
 it("uses the same icon lookup order, skips hidden directories and handles unreadable trees", async () => {

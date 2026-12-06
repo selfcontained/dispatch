@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import { chmodSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,12 +23,15 @@ const put = (at: string, name: string, mode: number): string => {
   return file;
 };
 
+let disposeProcesses: () => void;
 beforeAll(() => {
+  disposeProcesses = installJsFixtureProcesses();
   dir = mkdtempSync(path.join(os.tmpdir(), "dispatch-engines-"));
   home = mkdtempSync(path.join(os.tmpdir(), "dispatch-engines-home-"));
 });
 
 afterAll(() => {
+  disposeProcesses();
   rmSync(dir, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });
@@ -162,7 +166,10 @@ describe("engineStatuses", () => {
 describe("engineVersion", () => {
   const cli = (name: string, output: string, code = 0): string => {
     const file = path.join(dir, name);
-    writeFileSync(file, `#!/bin/sh\necho '${output}'\nexit ${code}\n`);
+    writeFileSync(
+      file,
+      `#!/usr/bin/env node\nconsole.log(${JSON.stringify(output)});process.exitCode=${code};\n`
+    );
     chmodSync(file, 0o755);
     return file;
   };
@@ -178,7 +185,10 @@ describe("engineVersion", () => {
 
   it("runs a CLI whose interpreter is only beside it", async () => {
     const interpreter = path.join(dir, "beside-node");
-    writeFileSync(interpreter, "#!/bin/sh\necho 'codex-cli 0.160.0'\n");
+    writeFileSync(
+      interpreter,
+      "#!/usr/bin/env node\nconsole.log('codex-cli 0.160.0');\n"
+    );
     chmodSync(interpreter, 0o755);
     const file = path.join(dir, "v-nvm-codex");
     writeFileSync(file, "#!/usr/bin/env beside-node\n");

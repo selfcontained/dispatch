@@ -21,7 +21,7 @@ import { controllerPlacement } from "./helpers/operation-directory-slice-g.js";
 import {
   startTestLocalRunner,
   type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+} from "./helpers/native-local-runner-child.js";
 
 let root: string;
 let child: TestLocalRunner;

@@ -155,26 +155,32 @@ it("logs loudly at the id safety ceiling and retains every existing id", async (
 it.each(["timeout", "shutdown"])(
   "an unreleased gate becomes terminal after %s without running",
   async (kind) => {
-    const marker = path.join(root(), "ran");
-    const host = new EngineUpdateHost();
-    const { operationId } = await host.spawn({
-      requestId: kind,
-      command: {
-        executable: "/bin/sh",
-        args: ["-c", 'printf ran > "$1"', "fixture", marker],
-      },
-      timeoutMs: kind === "timeout" ? 20 : 1000,
-    });
-    if (kind === "shutdown") host.close();
-    await vi.waitFor(async () =>
-      expect(await host.operation({ operationId })).toMatchObject({
-        running: false,
-        error: expect.stringContaining("never released; command did not run"),
-      })
+    vi.useFakeTimers();
+    const command = vi.fn();
+    const host = new EngineUpdateHost(
+      (observer) => async (_bin, _args, options) => {
+        const timer = setTimeout(
+          () => observer?.closed?.(),
+          options?.timeoutMs
+        );
+        try {
+          await observer?.spawned?.(12345);
+          command();
+          return { exitCode: 0, stdout: "", stderr: "" };
+        } finally {
+          clearTimeout(timer);
+        }
+      }
     );
-    // A late release cannot turn the rejected gate into an execution.
+    const { operationId } = await host.spawn(request(kind, 100));
+    if (kind === "shutdown") host.close();
+    await vi.advanceTimersByTimeAsync(kind === "timeout" ? 100 : 0);
+    expect(await host.operation({ operationId })).toMatchObject({
+      running: false,
+      error: expect.stringContaining("never released; command did not run"),
+    });
     await host.release({ operationId });
-    expect(existsSync(marker)).toBe(false);
+    expect(command).not.toHaveBeenCalled();
     host.close();
   }
 );

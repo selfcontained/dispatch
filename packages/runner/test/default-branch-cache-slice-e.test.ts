@@ -1,3 +1,5 @@
+import { runInProcessCli } from "./helpers/inprocess-cli.js";
+import { runCheckoutWorker } from "../src/workload/agents/checkout-worker.js";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, it, expect } from "vitest";
@@ -229,39 +231,17 @@ it("the enrolled worker reads definitions and reports a symlink in listing order
   await git(author, "add", ".");
   await git(author, "commit", "-m", "worker parser fixtures");
   await git(author, "push");
-  const reply = await new Promise<{
+  const raw = await runInProcessCli(
+    () => runCheckoutWorker(["read", checkout], { launchProbes: {} as never }),
+    JSON.stringify({
+      op: "checkout.defaultFiles",
+      request: { dirs: [".agents/personas"], wait: true },
+    })
+  );
+  expect(raw.status).toBe(0);
+  const reply = JSON.parse(raw.stdout) as {
     data: { files: Array<{ path: string }>; diagnostics: unknown[] };
-  }>((resolve, reject) => {
-    const worker = execFile(
-      "bun",
-      [
-        "--no-env-file",
-        fileURLToPath(
-          new URL("./fixtures/runner-program-entry.ts", import.meta.url)
-        ),
-        "runner-worker",
-        "read",
-        checkout,
-      ],
-      { maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout) => {
-        if (error) reject(error);
-        else {
-          try {
-            resolve(JSON.parse(stdout));
-          } catch (parseError) {
-            reject(parseError);
-          }
-        }
-      }
-    );
-    worker.stdin!.end(
-      JSON.stringify({
-        op: "checkout.defaultFiles",
-        request: { dirs: [".agents/personas"], wait: true },
-      })
-    );
-  });
+  };
   expect(reply.data.files.map((file) => file.path)).toEqual([
     ".agents/personas/a-invalid.md",
     ".agents/personas/c-valid.md",

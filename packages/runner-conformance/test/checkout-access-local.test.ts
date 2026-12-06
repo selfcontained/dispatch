@@ -1,3 +1,4 @@
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
 import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 import { checkoutWorkload } from "./helpers/checkout-workload.js";
 import { ownedCheckoutFixture } from "./helpers/owned-checkout-fixture.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>;
 let child: ReturnType<typeof startTestLocalRunner>;
 let state: string;
@@ -112,51 +113,31 @@ it.each(["child"] as const)(
     });
   }
 );
-it("reports an unavailable read without retry after a child loses an accepted access call", async () => {
-  const row = fixture.rows[0]!,
-    root = path.join(fixture.root, "lost-access"),
-    marker = path.join(fixture.root, "access-accepted");
-  await new BindingStore(root).import([
-    bindingFromRow({ ...row, workspacePath: null }),
-  ]);
-  const lost = startTestLocalRunner(root, {
-    backoffMs: 60000,
-    env: { RUNNER_FIXTURE_NATIVE_PAUSE: marker },
-  });
-  const calls = vi.spyOn(lost.session, "call");
+it("reports unavailable without retry after an accepted access call loses its carrier", async () => {
+  const carrier = scriptedCarrier();
   try {
-    await lost.session.call(
-      "runner.describe",
-      {},
-      { wait: true, signal: AbortSignal.timeout(5000) }
-    );
+    await carrier.ready();
+    const sent = carrier.sent();
     const pending = runnerDirectory(
-      { child: () => lost.session },
-      { ...row, placement: controllerPlacement() }
+      { child: () => carrier.session },
+      { ...fixture.rows[0]!, placement: controllerPlacement() }
     )
       .for(controllerPlacement())
-      .call(
-        "checkout.access",
-        {
-          target: { session: sessionFromWire(row.id), checkout: "owned" },
-          path: ".agents/owners.json",
+      .call("checkout.access", {
+        target: {
+          session: sessionFromWire(fixture.rows[0]!.id),
+          checkout: "owned",
         },
-        { signal: AbortSignal.timeout(5000) }
-      );
-    await vi.waitFor(
-      async () =>
-        expect(await readFile(marker, "utf8")).toBe("checkout.access\n"),
-      { timeout: 5000 }
-    );
-
-    process.kill(lost.current()!.pid, "SIGKILL");
-    await expect(pending).rejects.toMatchObject({ code: "unavailable" });
-    expect(
-      calls.mock.calls.filter(([op]) => op === "checkout.access")
-    ).toHaveLength(1);
+        path: ".agents/owners.json",
+      });
+    const rejected = expect(pending).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await sent;
+    carrier.disconnect();
+    await rejected;
+    expect(carrier.requests).toHaveLength(1);
   } finally {
-    calls.mockRestore();
-
-    await lost.stop();
+    carrier.close();
   }
 });

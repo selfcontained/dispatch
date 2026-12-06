@@ -18,7 +18,7 @@ import {
   fixtureOwnerMarker,
   decodeFixtureOwners,
 } from "./helpers/owned-checkout-fixture.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { startInProcessRunner as startTestLocalRunner } from "./helpers/inprocess-runner.js";
 let fixture: Awaited<ReturnType<typeof ownedCheckoutFixture>>,
   child: ReturnType<typeof startTestLocalRunner>,
   state: string;

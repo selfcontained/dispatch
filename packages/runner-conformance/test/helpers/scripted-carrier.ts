@@ -12,6 +12,8 @@ import type { RunnerDescription } from "@dispatch/runner-protocol/contract";
 export function scriptedCarrier() {
   const requests: SocketRequest[] = [];
   const waiting: Array<(request: SocketRequest) => void> = [];
+  const blobs: unknown[] = [];
+  const blobWaiters: Array<(frame: unknown) => void> = [];
   let incoming: PassThrough;
   let socket: Duplex;
   const connections: Duplex[] = [];
@@ -26,6 +28,16 @@ export function scriptedCarrier() {
       incoming.on("error", () => {});
       connections.push(socket);
       jsonLines(outgoing, (frame) => {
+        if (
+          frame &&
+          typeof frame === "object" &&
+          "type" in frame &&
+          frame.type === "blob"
+        ) {
+          blobs.push(frame);
+          blobWaiters.shift()?.(frame);
+          return;
+        }
         if (!(frame && typeof frame === "object" && "op" in frame)) return;
         const request = frame as SocketRequest;
         if (request.op === "runner.describe") {
@@ -48,7 +60,11 @@ export function scriptedCarrier() {
         requests.push(request);
         waiting.shift()?.(request);
       });
-      return LocalSocketConnection.fromAuthenticatedSocket(socket);
+      const connection = LocalSocketConnection.fromAuthenticatedSocket(socket);
+      // The public duplex factory defaults to TLS. Select the local path-blob
+      // mode without adding a product export solely for a test transport.
+      Reflect.set(connection, "enrolled", undefined);
+      return connection;
     });
   const session = new LocalRunnerSession({
     description: {} as RunnerDescription,
@@ -60,6 +76,9 @@ export function scriptedCarrier() {
   return {
     session,
     requests,
+    blobs,
+    blobSent: () =>
+      new Promise<unknown>((resolve) => blobWaiters.push(resolve)),
     replace,
     ready: () => session.call("runner.describe", {}, { wait: true }),
     sent: () => new Promise<SocketRequest>((resolve) => waiting.push(resolve)),

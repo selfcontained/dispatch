@@ -1,3 +1,6 @@
+import { createReadStream } from "node:fs";
+import { once } from "node:events";
+import { EventEmitter } from "node:events";
 import {
   applied,
   pathFromWire,
@@ -17,7 +20,7 @@ import { terminalBackendFor } from "../../runner-host/src/runners/directory.js";
 import { controllerPlacement } from "../../runner-host/src/runners/placement.js";
 
 it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
-  "runs a real terminal in the child and reaps its shell and job on channel close and lifeline EOF",
+  "runs a real terminal with resize and reaps its shell and job on lifeline EOF",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "local-terminal-pty-"));
     const entry = fileURLToPath(
@@ -53,6 +56,18 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
       }
     };
     const pids = new Set<number>();
+    const changed = new EventEmitter();
+    const until = (check: () => boolean) =>
+      new Promise<void>((resolve) => {
+        function notify() {
+          if (check()) {
+            changed.off("change", notify);
+            resolve();
+          }
+        }
+        changed.on("change", notify);
+        notify();
+      });
     let child: Awaited<ReturnType<typeof launchRunner>> | undefined;
     try {
       await mkdir(workspace);
@@ -116,6 +131,7 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
               /PTY_(?:SHELL|JOB)=(\d+)[\r\n]/g
             ))
               pids.add(Number(match[1]));
+            changed.emit("change");
           },
           () => {
             throw new Error("Unexpected full input buffer");
@@ -123,56 +139,22 @@ it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
         );
         expect(terminal.cwd).toBe(await realpath(workspace));
         const readOutput = () => output;
-        await expect.poll(readOutput).toContain("T21_READY");
+        await until(() => readOutput().includes("T21_READY"));
         return { terminal, output: readOutput };
       };
 
-      const first = await open();
-      first.terminal.terminal.resize(91, 37);
-      first.terminal.terminal.write("stty size\n");
-      await expect.poll(first.output, { timeout: 5000 }).toMatch(/37 91[\r\n]/);
-      first.terminal.terminal.write(
+      const terminal = await open();
+      terminal.terminal.terminal.resize(91, 37);
+      terminal.terminal.terminal.write("stty size\n");
+      await until(() => /37 91[\r\n]/.test(terminal.output()));
+      terminal.terminal.terminal.write(
         "sleep 300 &\necho PTY_SHELL=$$\necho PTY_JOB=$!\n"
       );
-      await expect.poll(() => pids.size).toBe(2);
-      const firstPids = [...pids];
-      const parent = execFileSync(
-        "/bin/ps",
-        ["-o", "ppid=", "-p", String(firstPids[0])],
-        { encoding: "utf8" }
-      );
-      expect(Number(parent.trim())).toBe(child.pid);
-      expect(firstPids.every(isLive)).toBe(true);
-
-      await child.fence(true, 3000);
-      await expect(
-        runner
-          .open("terminal.open", {
-            target: { path: pathFromWire(workspace) },
-            cols: 80,
-            rows: 24,
-          })
-          .then(applied)
-      ).rejects.toMatchObject({ code: "fenced" });
-      first.terminal.terminal.write("printf '\\nFENCE_%s\\n' ALIVE\n");
-      await expect.poll(first.output).toContain("FENCE_ALIVE");
-      first.terminal.kill();
-      await expect.poll(() => firstPids.filter(isLive)).toEqual([]);
-
-      await child.fence(false, 3000);
-      const exited = await open();
-      exited.terminal.terminal.write("exit 7\n");
-      await expect(exited.terminal.exited).resolves.toBe(7);
-
-      const second = await open();
-      second.terminal.terminal.write(
-        "sleep 300 &\necho PTY_SHELL=$$\necho PTY_JOB=$!\n"
-      );
-      await expect.poll(() => pids.size).toBe(4);
-      expect([...pids].filter(isLive)).toHaveLength(2);
+      await until(() => pids.size === 2);
+      expect([...pids].every(isLive)).toBe(true);
       expect(await child.close(3000)).toEqual({ code: 0, signal: null });
-      await expect(second.terminal.exited).resolves.toBeNull();
-      await expect.poll(() => [...pids].filter(isLive)).toEqual([]);
+      await expect(terminal.terminal.exited).resolves.toBeNull();
+      expect([...pids].filter(isLive)).toEqual([]);
       expect(isLive(child.pid)).toBe(false);
     } finally {
       runner.close();

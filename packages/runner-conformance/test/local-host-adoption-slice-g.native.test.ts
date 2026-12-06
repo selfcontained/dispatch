@@ -1,6 +1,8 @@
+import { EventEmitter } from "node:events";
 /** Native adoption, process ownership, carrier restart and lifeline proofs. App delivery lives in server tests. */
 import { execFileSync, spawn } from "node:child_process";
 import {
+  watch,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,7 +23,7 @@ import { mainLocalHosts } from "./helpers/legacy-main-hosts-slice-f.js";
 import {
   startTestLocalRunner,
   type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+} from "./helpers/native-local-runner-child.js";
 import { HostClient } from "../../runner-client/src/host-client.js";
 import { localHostChannel } from "../../runner-client/src/session/operations.js";
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
@@ -31,13 +33,44 @@ const entry = fileURLToPath(
 const fake = fileURLToPath(
   new URL("../../../e2e/fixtures/fake-acp-agent.mjs", import.meta.url)
 );
-const until = async (check: () => boolean | Promise<boolean>, ms = 15000) => {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error("Timed out waiting");
-    await new Promise((r) => setTimeout(r, 30));
-  }
-};
+const changed = new EventEmitter();
+const until = (check: () => boolean | Promise<boolean>, _ms?: number) =>
+  new Promise<void>((resolve, reject) => {
+    let running = false,
+      pending = false;
+    const watcher = watch(root, { recursive: true }, () => {
+      void notify();
+    });
+    function cleanup() {
+      watcher.close();
+      changed.off("change", notify);
+    }
+    async function notify() {
+      if (running) {
+        pending = true;
+        return;
+      }
+      running = true;
+      try {
+        if (await check()) {
+          cleanup();
+          resolve();
+        }
+      } catch (error) {
+        cleanup();
+        reject(error);
+      } finally {
+        running = false;
+        if (pending) {
+          pending = false;
+          void notify();
+        }
+      }
+    }
+    changed.on("change", notify);
+    void notify();
+  });
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -117,7 +150,10 @@ async function client(runner: TestLocalRunner, id: string) {
     logger: { info() {}, warn() {}, error() {}, debug() {} },
     fromSeq: () => 0,
     journalId: () => null,
-    onEvent: ({ event }) => events.push(event),
+    onEvent: ({ event }) => {
+      events.push(event);
+      changed.emit("change");
+    },
     onWelcome() {},
     onGone() {},
   });
@@ -236,12 +272,9 @@ it("reports a stale pid, refuses attachment and sweeps records without signallin
     )
   ).toMatchObject({ state: "stale" });
   await expect(localHostChannel(runner.session, id)).rejects.toBeDefined();
-  await until(() => {
-    expect(alive(foreign.pid!)).toBe(true);
-    return (
-      !existsSync(path.join(dir, "host.pid")) &&
-      !existsSync(path.join(dir, "ownership"))
-    );
+  await runner.session.call("session.stop", {
+    session: sessionFromWire(id),
+    force: true,
   });
   expect(alive(foreign.pid!)).toBe(true);
   expect(existsSync(path.join(dir, "host.pid"))).toBe(false);
@@ -253,7 +286,7 @@ it("exits on its controller lifeline while the host survives for the next contro
     script = path.join(root, "controller.ts");
   writeFileSync(
     script,
-    `import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL("./helpers/local-runner-child.ts", import.meta.url))).href)};const runner=startTestLocalRunner(${JSON.stringify(root)});await runner.ready();await runner.session.call("session.launch",${JSON.stringify(request(id))});console.log(JSON.stringify({child:runner.pids[0]}));setInterval(()=>{},1e9);`
+    `import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL("./helpers/native-local-runner-child.ts", import.meta.url))).href)};const runner=startTestLocalRunner(${JSON.stringify(root)});await runner.ready();await runner.session.call("session.launch",${JSON.stringify(request(id))});console.log(JSON.stringify({child:runner.pids[0]}));setInterval(()=>{},1e9);`
   );
   const controller = spawn("bun", [script], {
     stdio: ["pipe", "pipe", "inherit"],

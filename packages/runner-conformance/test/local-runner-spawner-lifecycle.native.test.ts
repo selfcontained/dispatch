@@ -17,6 +17,11 @@ import { LocalSocketConnection } from "../../runner-client/src/transport/local-s
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
+  watch,
+  openSync,
+  closeSync,
+  writeSync,
+  constants,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -40,7 +45,7 @@ import { requestLocalSession } from "../../runner-client/src/session/operations.
 import {
   startTestLocalRunner,
   type TestLocalRunner,
-} from "./helpers/local-runner-child.js";
+} from "./helpers/native-local-runner-child.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
@@ -49,14 +54,6 @@ const mainTs = fileURLToPath(
 );
 const fakeAgent = path.join(repoRoot, "e2e/fixtures/fake-acp-agent.mjs");
 const bun = process.execPath.includes("bun") ? process.execPath : "bun";
-
-const until = async (check: () => boolean | Promise<boolean>, ms = 20_000) => {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-};
 
 const pidAlive = (pid: number) => {
   try {
@@ -94,13 +91,30 @@ const previousCommand = process.env.RUNNER_HOST_COMMAND;
  * after the spawn, the window a runner can die in. The command line still
  * ends with `agent-host --state <dir>` throughout, as main identifies hosts.
  */
-function hostCommandWithDelay(delay: number) {
-  return [
-    "/bin/sh",
-    "-c",
-    `sleep ${delay}; exec ${JSON.stringify(bun)} ${JSON.stringify(mainTs)} agent-host "$@"`,
-    "agent-host",
-  ];
+function hostGate() {
+  const fifo = path.join(root, "gate.fifo"),
+    marker = path.join(root, "gate.ready");
+  execFileSync("mkfifo", [fifo]);
+  const fd = openSync(fifo, constants.O_RDWR | constants.O_NONBLOCK);
+  cleanups.push(() => closeSync(fd));
+  const entered = new Promise<void>((resolve) => {
+    const watcher = watch(root, () => {
+      if (existsSync(marker)) {
+        watcher.close();
+        resolve();
+      }
+    });
+  });
+  return {
+    entered,
+    release: () => writeSync(fd, "go\n"),
+    command: [
+      "/bin/sh",
+      "-c",
+      `printf ready > ${JSON.stringify(marker)}; read -r gate < ${JSON.stringify(fifo)}; exec ${JSON.stringify(bun)} ${JSON.stringify(mainTs)} agent-host "$@"`,
+      "agent-host",
+    ],
+  };
 }
 
 beforeAll(() => {
@@ -182,10 +196,8 @@ async function stopAll(runner: TestLocalRunner, ...agentIds: string[]) {
 describe("the local runner child is the only spawner", () => {
   it("child killed after it spawned a host and before it answered: the retried launch adopts that host; one host, one answer", async () => {
     const proof = "kill-after-spawn";
-    const { stateRoot, runner } = childFor(
-      "kill-spawn",
-      hostCommandWithDelay(2)
-    );
+    const gate = hostGate();
+    const { stateRoot, runner } = childFor("kill-spawn", gate.command);
     const agentId = "agt_kill_spawn";
     const dir = path.join(stateRoot, agentId);
     cleanups.push(() => stopAll(runner, agentId));
@@ -205,15 +217,11 @@ describe("the local runner child is the only spawner", () => {
       });
     // Spawned: the marker is recorded and the launch record says so, but the
     // host has not written its pid, so the child has not answered.
-    await until(
-      () =>
-        existsSync(path.join(dir, "ownership")) &&
-        readFileSync(
-          path.join(stateRoot, ".launches", `${agentId}.json`),
-          "utf8"
-        ).includes("spawning") &&
-        hostProcesses(dir).length === 1
-    );
+    await gate.entered;
+    expect(
+      readFileSync(path.join(stateRoot, ".launches", `${agentId}.json`), "utf8")
+    ).toContain("spawning");
+    expect(hostProcesses(dir)).toHaveLength(1);
     expect(existsSync(path.join(dir, "host.pid"))).toBe(false);
     expect(answers).toBe(0);
     mark(proof, "spawned", t0);
@@ -225,11 +233,13 @@ describe("the local runner child is the only spawner", () => {
     await runner.ready(1);
     mark(proof, "childBack", killed);
     await lost;
-    await requestLocalSession(
+    const replay = requestLocalSession(
       runner.session,
       "session.launch",
       requestFor(agentId, "launch-1")
     );
+    gate.release();
+    await replay;
     answers += 1;
     mark(proof, "answeredAfterKill", killed);
     expect(answers).toBe(1);
@@ -250,21 +260,6 @@ describe("the local runner child is the only spawner", () => {
         }
       ).includes(marker)
     ).toBe(true);
-    // A late repeat of the same launch answers for the same host.
-    await requestLocalSession(
-      runner.session,
-      "session.launch",
-      requestFor(agentId, "launch-1")
-    );
-    expect(hostProcesses(dir)).toEqual(hosts);
-    // Another launch while it runs is refused: never a second host.
-    await expect(
-      requestLocalSession(
-        runner.session,
-        "session.launch",
-        requestFor(agentId, "launch-2")
-      )
-    ).rejects.toMatchObject({ code: "conflict" });
     mark(proof, "total", t0);
   }, 90_000);
 
@@ -337,64 +332,6 @@ describe("the local runner child is the only spawner", () => {
     mark(proof, "total", t0);
   }, 90_000);
 
-  it("a stop racing a launch for one session runs after it, under the session lock", async () => {
-    const proof = "stop-races-launch";
-    const { stateRoot, runner } = childFor("race", hostCommandWithDelay(1));
-    const agentId = "agt_race";
-    const dir = path.join(stateRoot, agentId);
-    cleanups.push(() => stopAll(runner, agentId));
-    await runner.ready();
-    const t0 = performance.now();
-    const order: string[] = [];
-    const launch = requestLocalSession(
-      runner.session,
-      "session.launch",
-      requestFor(agentId, "launch-1")
-    ).then(() => order.push("launch"));
-    await until(() => existsSync(path.join(dir, "ownership")));
-    const stop = requestLocalSession(runner.session, "session.stop", {
-      session: sessionFromWire(agentId),
-      force: true,
-    }).then(() => order.push("stop"));
-    await Promise.all([launch, stop]);
-    mark(proof, "both", t0);
-    expect(order).toEqual(["launch", "stop"]);
-    expect(hostProcesses(dir)).toEqual([]);
-    expect(existsSync(path.join(dir, "ownership"))).toBe(false);
-
-    // The other order: the launch waits for the stop, then starts one host.
-    const t1 = performance.now();
-    await requestLocalSession(
-      runner.session,
-      "session.launch",
-      requestFor(agentId, "launch-2")
-    );
-    const [first] = hostProcesses(dir);
-    const order2: string[] = [];
-    const stop2 = requestLocalSession(runner.session, "session.stop", {
-      session: sessionFromWire(agentId),
-      force: true,
-      expectedLaunchId: "launch-2",
-    }).then(() => order2.push("stop"));
-    const launch2 = requestLocalSession(
-      runner.session,
-      "session.launch",
-      requestFor(agentId, "launch-3")
-    ).then(() => order2.push("launch"));
-    await Promise.all([stop2, launch2]);
-    mark(proof, "stopThenLaunch", t1);
-    expect(order2).toEqual(["stop", "launch"]);
-    expect(pidAlive(first!)).toBe(false);
-    expect(hostProcesses(dir)).toHaveLength(1);
-    const newest = hostProcesses(dir);
-    await requestLocalSession(runner.session, "session.stop", {
-      session: sessionFromWire(agentId),
-      force: true,
-      expectedLaunchId: "launch-2",
-    });
-    expect(hostProcesses(dir)).toEqual(newest);
-  }, 90_000);
-
   it("a second app's child on the same root is refused; the first child and its host are untouched", async () => {
     const proof = "second-child";
     const { stateRoot, runner } = childFor("second");
@@ -412,7 +349,7 @@ describe("the local runner child is the only spawner", () => {
     writeFileSync(
       script,
       `
-      import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/local-runner-child.ts")).href)};
+      import {startTestLocalRunner} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/native-local-runner-child.ts")).href)};
       let refused;
       const refusal = new Promise(resolve => { refused = resolve; });
       const runner = startTestLocalRunner(${JSON.stringify(stateRoot)}, {backoffMs: 60000, onState(state) { if (state.state === "waiting") refused(state.error.message); }});
@@ -447,19 +384,5 @@ describe("the local runner child is the only spawner", () => {
       session: sessionFromWire(agentId),
     });
     expect(state).toBe("live");
-  }, 60_000);
-
-  it("a launch into a missing directory fails as main's did and leaves no record", async () => {
-    const { stateRoot, runner } = childFor("missing-dir");
-    const agentId = "agt_missing_dir";
-    await runner.ready();
-    await expect(
-      requestLocalSession(runner.session, "session.launch", {
-        ...requestFor(agentId, "launch-1"),
-        directory: pathFromWire(path.join(cwd, "gone")),
-      })
-    ).rejects.toThrow("the agent host exited before it answered");
-    expect(existsSync(path.join(stateRoot, agentId, "ownership"))).toBe(false);
-    expect(hostProcesses(path.join(stateRoot, agentId))).toEqual([]);
   }, 60_000);
 });

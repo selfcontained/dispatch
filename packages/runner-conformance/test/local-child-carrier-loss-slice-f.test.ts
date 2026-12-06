@@ -1,3 +1,4 @@
+import { withSessionFileBlob } from "../../runner-client/src/session-files.js";
 import {
   applied,
   pathFromWire,
@@ -96,6 +97,8 @@ const answers: Partial<Record<CallName, unknown>> = {
     truncated: false,
   },
   "git.context": null,
+  "git.roots": { repositoryRoot: repo, checkoutRoot: repo },
+  "git.origin": { url: null },
   "git.branches": { branches: [], current: null },
   "git.defaultBranch": { branch: "main", currentBranch: "main" },
   "git.remoteHeads": { branches: [] },
@@ -119,6 +122,11 @@ const calls: Array<[CallName, object]> = [
       [op, req({ path: pathFromWire(repo) })],
     ]
   ),
+  ["git.roots", { target }],
+  ["git.roots", { target: { path: pathFromWire(repo) } }],
+  ["git.roots", { target: { path: pathFromWire(repo) }, checkoutOnly: true }],
+  ["git.origin", { path: repo }],
+  ["path.resolve", { path: repo, git: false, projectRoot: true }],
   ["git.context", { target }],
   ["git.branches", { target }],
   ["git.defaultBranch", { target }],
@@ -166,14 +174,16 @@ describe("scripted carrier loss, without controller workload execution", () => {
     }
   );
 
-  it.each(["checkout.write", "files.put"] as const)(
+  it.each(["checkout.write"] as const)(
     "%s distinguishes unsent from lost acknowledgement without replay",
     async (op) => {
-      const req =
-        op === "checkout.write"
-          ? { target, path: "written.txt", data: "x", expectedDigest: null }
-          : { session, name: "upload.txt", blob: "blob", size: 1, digest: "d" };
-      const runner = op === "files.put" ? carrier.session : adapter();
+      const req = {
+        target,
+        path: "written.txt",
+        data: "x",
+        expectedDigest: null,
+      };
+      const runner = adapter();
       carrier.session.setEndpoint(null);
       await expect(runner.call(op, req as never)).rejects.toMatchObject({
         code: "unavailable",
@@ -190,6 +200,43 @@ describe("scripted carrier loss, without controller workload execution", () => {
       expect(carrier.requests).toHaveLength(1);
     }
   );
+
+  it("settles an upload when both the RPC and blob acknowledgement are lost", async () => {
+    const file = {
+      path: "/virtual/upload.txt",
+      purpose: "prompt" as const,
+      digest: vi.fn(),
+      source: vi.fn(),
+    };
+    await withSessionFileBlob(file, async (blob) => {
+      const req = { session, name: "upload.txt", blob, size: 1, digest: "d" };
+      carrier.session.setEndpoint(null);
+      await expect(
+        adapter().call("files.put", req).then(applied)
+      ).rejects.toMatchObject({ code: "unavailable" });
+      expect(carrier.requests).toHaveLength(0);
+      expect(carrier.blobs).toHaveLength(0);
+      carrier.replace();
+      await carrier.ready();
+      const sent = carrier.sent();
+      const handedOff = carrier.blobSent();
+      const pending = outcome(adapter().call("files.put", req).then(applied));
+      const [rpc, transfer] = await Promise.all([sent, handedOff]);
+      expect(transfer).toMatchObject({
+        type: "blob",
+        id: (rpc.input as { blob: string }).blob,
+        path: file.path,
+        inPlace: { mustExist: true },
+      });
+      carrier.disconnect();
+      await expect(pending).resolves.toEqual({ error: "unknown_outcome" });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(carrier.requests).toHaveLength(1);
+      expect(carrier.blobs).toHaveLength(1);
+      expect(file.source).not.toHaveBeenCalled();
+      expect(file.digest).not.toHaveBeenCalled();
+    });
+  });
 
   it("preserves an operation's own timeout response", async () => {
     const sent = carrier.sent();

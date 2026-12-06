@@ -1,98 +1,122 @@
-import { describe, expect, it } from "vitest";
-
-import { runCommand as runWorkloadCommand } from "../src/workload/shared/lib/run-command.js";
-
-describe.each([["runner", runWorkloadCommand]])(
-  "%s runCommand",
-  (_name, runCommand) => {
-    it("captures stdout from a successful command", async () => {
-      const result = await runCommand("echo", ["hello"]);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe("hello");
-    });
-
-    it("captures stderr", async () => {
-      const result = await runCommand("sh", ["-c", "echo err >&2 && exit 0"]);
-      expect(result.exitCode).toBe(0);
-      expect(result.stderr).toBe("err");
-    });
-
-    it("rejects on non-zero exit code by default", async () => {
-      await expect(runCommand("sh", ["-c", "exit 1"])).rejects.toThrow(
-        "exitCode=1"
-      );
-    });
-
-    it("allows specific exit codes via allowedExitCodes", async () => {
-      const result = await runCommand("sh", ["-c", "exit 42"], {
-        allowedExitCodes: [0, 42],
-      });
-      expect(result.exitCode).toBe(42);
-    });
-
-    it("rejects on disallowed exit code even when allowedExitCodes is set", async () => {
-      await expect(
-        runCommand("sh", ["-c", "exit 2"], { allowedExitCodes: [0, 1] })
-      ).rejects.toThrow("exitCode=2");
-    });
-
-    it("respects cwd option", async () => {
-      const result = await runCommand("pwd", [], { cwd: "/tmp" });
-      expect(result.stdout).toContain("/tmp");
-    });
-
-    it("passes environment variables", async () => {
-      const result = await runCommand("sh", ["-c", "echo $TEST_VAR"], {
-        env: { TEST_VAR: "dispatch-test" },
-      });
-      expect(result.stdout).toBe("dispatch-test");
-    });
-
-    it("rejects when the command does not exist", async () => {
-      await expect(
-        runCommand("this-command-should-not-exist-9f8a7b", [])
-      ).rejects.toThrow();
-    });
-
-    it("rejects on timeout", async () => {
-      await expect(
-        runCommand("sleep", ["10"], { timeoutMs: 100 })
-      ).rejects.toThrow("timed out");
-    });
-
-    it("trims stdout and stderr whitespace", async () => {
-      const result = await runCommand("sh", ["-c", "echo '  padded  '"]);
-      expect(result.stdout).toBe("padded");
-    });
-
-    it("handles commands with multiple arguments", async () => {
-      const result = await runCommand("echo", ["one", "two", "three"]);
-      expect(result.stdout).toBe("one two three");
-    });
-
-    it("handles empty stdout", async () => {
-      const result = await runCommand("true", []);
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe("");
-    });
+import { beforeAll, afterAll, expect, it, vi } from "vitest";
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
+import { runCommand } from "../src/workload/shared/lib/run-command.js";
+let dispose: () => void;
+beforeAll(() => {
+  dispose = installJsFixtureProcesses();
+});
+afterAll(() => dispose());
+const command = (source: string, args: string[] = []) => [
+  "-e",
+  source,
+  ...args,
+];
+async function deadline<T>(run: () => Promise<T>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const pending = run();
+  void pending.catch(() => {});
+  await vi.advanceTimersByTimeAsync(100);
+  try {
+    return await pending;
+  } finally {
+    vi.useRealTimers();
   }
-);
+}
 
-it("keeps exit details and the stderr tail for runner commands", async () => {
+it.each([
+  ["captures stdout", "console.log('hello')", [], "hello", ""],
+  ["captures stderr", "console.error('err')", [], "", "err"],
+  ["trims output whitespace", "console.log('  padded  ')", [], "padded", ""],
+  [
+    "passes multiple arguments",
+    "console.log(process.argv.slice(1).join(' '))",
+    ["one", "two", "three"],
+    "one two three",
+    "",
+  ],
+  ["handles empty output", "", [], "", ""],
+] as const)("%s", async (_name, source, args, stdout, stderr) => {
+  expect(
+    await runCommand(process.execPath, command(source, [...args]))
+  ).toEqual({ exitCode: 0, stdout, stderr });
+});
+it("rejects a nonzero exit by default", async () => {
   await expect(
-    runWorkloadCommand("sh", ["-c", "printf 'install denied' >&2; exit 42"])
+    runCommand(process.execPath, command("process.exit(1)"))
+  ).rejects.toThrow("exitCode=1");
+});
+it("accepts configured exit codes", async () => {
+  expect(
+    (
+      await runCommand(process.execPath, command("process.exit(42)"), {
+        allowedExitCodes: [0, 42],
+      })
+    ).exitCode
+  ).toBe(42);
+});
+it("rejects an exit outside the configured set", async () => {
+  await expect(
+    runCommand(process.execPath, command("process.exit(2)"), {
+      allowedExitCodes: [0, 1],
+    })
+  ).rejects.toThrow("exitCode=2");
+});
+it("passes cwd", async () => {
+  expect(
+    (
+      await runCommand(
+        process.execPath,
+        command("console.log(process.cwd())"),
+        { cwd: "/tmp" }
+      )
+    ).stdout
+  ).toBe("/tmp");
+});
+it("passes environment overrides", async () => {
+  expect(
+    (
+      await runCommand(
+        process.execPath,
+        command("console.log(process.env.TEST_VAR)"),
+        { env: { TEST_VAR: "dispatch-test" } }
+      )
+    ).stdout
+  ).toBe("dispatch-test");
+});
+it("rejects an unavailable executable", async () => {
+  await expect(
+    runCommand("fixture-unregistered-command", [])
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+it("rejects at its installed fake-clock deadline", async () => {
+  await expect(
+    deadline(() =>
+      runCommand(process.execPath, command("process.stdin.resume()"), {
+        timeoutMs: 100,
+      })
+    )
+  ).rejects.toThrow("timed out");
+});
+it("retains exit details and the stderr tail", async () => {
+  await expect(
+    runCommand(
+      process.execPath,
+      command("process.stderr.write('install denied');process.exit(42)")
+    )
   ).rejects.toMatchObject({
     timedOut: false,
     exitCode: 42,
     stderrTail: "install denied",
   });
   await expect(
-    runWorkloadCommand(
-      "sh",
-      ["-c", "printf 'still installing' >&2; exec sleep 10"],
-      {
-        timeoutMs: 100,
-      }
+    deadline(() =>
+      runCommand(
+        process.execPath,
+        command(
+          "process.stderr.write('still installing');process.stdin.resume()"
+        ),
+        { timeoutMs: 100 }
+      )
     )
   ).rejects.toMatchObject({
     timedOut: true,

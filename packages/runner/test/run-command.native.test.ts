@@ -47,20 +47,7 @@ it("drains both output sockets, kills timed-out children and records failures in
     expect(killed).toMatchObject({ timedOut: true, timeoutMs: 500 });
     const pid = Number(killed.stderrTail);
     expect(pid).toBeGreaterThan(0);
-    await expect
-      .poll(
-        () => {
-          try {
-            process.kill(pid, 0);
-            return true;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-            return false;
-          }
-        },
-        { timeout: 2_000 }
-      )
-      .toBe(false);
+    expect(() => process.kill(pid, 0)).toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import { installJsFixtureProcesses } from "../../runner/test/helpers/js-fixture-process.js";
 import { EngineManager as ActualEngineManager } from "../../runner-host/src/agents/remote/engine-manager.js";
 const createTestEngineManager = (
   options: ConstructorParameters<typeof ActualEngineManager>[0]
@@ -147,6 +148,7 @@ function fakeTransport(
 
 describe("EngineManager local scope", () => {
   it("builds local inventory through the local runner's engine.list", async () => {
+    const dispose = installJsFixtureProcesses();
     // The posix-user port in process, its CLI a stand-in that is signed in.
     const port = localEngineWorkload(
       {},
@@ -169,6 +171,7 @@ describe("EngineManager local scope", () => {
       remote: fakeTransport(),
     });
     const inventory = (await manager.inventory({ runnerId: "local" }))!;
+    dispose();
     const claude = inventory.find((e) => e.id === "claude")!;
     expect(claude).toEqual({
       id: "claude",

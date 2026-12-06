@@ -1,3 +1,7 @@
+import {
+  checkoutWorkload,
+  workspaceWorkload,
+} from "./helpers/checkout-workload.js";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -66,36 +70,25 @@ it("lists folderless repository branches through actual Local and enrolled worke
   });
   cleanups.push(() => child.stop());
   await child.ready();
-  // The enrolled adapter runs the actual runner-worker Git entry under its
-  // workload environment; no Local child or Git result is mocked here.
-  const entry = path.join(root, "worker.ts");
-  const worker = new URL(
-    "../../runner/src/workload/agents/checkout-worker.ts",
-    import.meta.url
-  ).href;
-  await writeFile(
-    entry,
-    `import { runCheckoutWorker } from ${JSON.stringify(worker)}; await runCheckoutWorker(process.argv.slice(2), { launchProbes: {} as never });`
-  );
-  expect(
-    JSON.parse(
-      execFileSync("bun", [entry, "workspace.defaultBranch"], {
-        env,
-        input: JSON.stringify([source]),
-        encoding: "utf8",
-        timeout: 10_000,
-      })
-    )
-  ).toEqual({ data: "master" });
+  expect(await workspaceWorkload.defaultBranch(source)).toBe("master");
   const enrolled = enrolledCheckouts(
     {} as never,
     {
-      run: async (op: string, cwd: string | null, input: unknown) =>
-        execFileSync("bun", [entry, op, ...(cwd ? [cwd] : [])], {
-          env,
-          input: JSON.stringify(input),
-          encoding: "utf8",
-          timeout: 10_000,
+      run: async (
+        op: string,
+        cwd: string | null,
+        input: { target?: { repository?: string } }
+      ) =>
+        JSON.stringify({
+          data: await checkoutWorkload.run(
+            op as never,
+            {
+              directory: cwd ?? "/",
+              request: input,
+              repository: input.target?.repository,
+            } as never,
+            {}
+          ),
         }),
     } as never,
     new AbortController().signal

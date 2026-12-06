@@ -1,3 +1,4 @@
+import { RepositoryGit } from "./helpers/repository-git.js";
 import { inferRepositoryUrl } from "../../runner/src/workload/agents/checkout-worker.js";
 import { spawn } from "node:child_process";
 import { runnerGitArgs } from "../../runner/src/workload/agents/remote/runner.js";
@@ -114,293 +115,152 @@ it("sanitizes project origins and rejects unsupported transport or credentials",
   }
 });
 
-it("uses isolated worktrees, protects occupied and default branches, and keeps existing branches on removal", async () => {
-  const root = await realpath(
-    await mkdtemp(path.join(os.tmpdir(), "dispatch-runner-git-"))
+async function withRepositories(
+  run: (fixture: {
+    git: RepositoryGit;
+    repository: RunnerRepositories;
+    prepare: (key: string, checkout: RepositoryCheckout) => Promise<string>;
+    remove: (key: string, checkout: RepositoryCheckout) => Promise<void>;
+    restart: () => void;
+    plans: Map<string, unknown>;
+  }) => Promise<void>
+) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "repository-port-"));
+  const git = new RepositoryGit(),
+    plans = new Map<string, any>();
+  const url = "https://example.test/fixture.git";
+  let repository = new RunnerRepositories(
+    path.join(root, "cache"),
+    process.getuid!(),
+    process.getgid!(),
+    git.run,
+    async () => "!fixture-gh auth git-credential"
   );
+  const fixture = {
+    git,
+    get repository() {
+      return repository;
+    },
+    plans,
+    prepare: (key: string, checkout: RepositoryCheckout) =>
+      repository.prepare(
+        path.join(root, key),
+        { url, checkout },
+        {
+          read: async () => plans.get(key) ?? null,
+          write: async (plan) => {
+            plans.set(key, plan);
+          },
+          clear: async () => {
+            plans.delete(key);
+          },
+        }
+      ),
+    remove: (key: string, checkout: RepositoryCheckout) =>
+      repository.remove(path.join(root, key), { url, checkout }),
+    restart: () => {
+      repository = new RunnerRepositories(
+        path.join(root, "cache"),
+        process.getuid!(),
+        process.getgid!(),
+        git.run
+      );
+    },
+  };
   try {
-    const origin = path.join(root, "origin");
-    await git("init", "-b", "main", origin);
-    const commit = async (message: string) => {
-      await git(
-        "-C",
-        origin,
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.test",
-        "commit",
-        "--allow-empty",
-        "-m",
-        message
-      );
-      return (await git("-C", origin, "rev-parse", "HEAD")).trim();
-    };
-    const initial = await commit("initial");
-    await git("-C", origin, "switch", "-c", "topic");
-    const topic = await commit("topic");
-    await git("-C", origin, "update-ref", "refs/pull/1/head", topic);
-    await git("-C", origin, "update-ref", "refs/pull/2/head", initial);
-    await git("-C", origin, "switch", "main");
-    const url = "https://example.test/fixture.git";
-    const cache = path.join(root, "cache");
-    const sessions = path.join(root, "sessions");
-    const uid = process.getuid!();
-    const gid = process.getgid!();
-    const gh = path.join(root, "fixture gh");
-    await writeFile(
-      gh,
-      "#!/bin/sh\ncat >/dev/null\nprintf 'username=checkout-user\\npassword=fixture\\n'\n",
-      { mode: 0o700 }
-    );
-    let failReviewBase = false;
-    let failTrunkTracking = false;
-    const makeRepositories = () =>
-      new RunnerRepositories(
-        cache,
-        uid,
-        gid,
-        (bin, args) => {
-          expect(bin).toBe("git");
-          if (
-            failReviewBase &&
-            args.some((arg) => arg.endsWith(".runnerReviewBase"))
-          ) {
-            failReviewBase = false;
-            return Promise.reject(new Error("interrupted Git configuration"));
-          }
-          if (
-            failTrunkTracking &&
-            args.includes("--set-upstream-to=refs/remotes/origin/trunk")
-          ) {
-            failTrunkTracking = false;
-            return Promise.reject(
-              new Error("interrupted tracking configuration")
-            );
-          }
-          return git("-c", `url.file://${origin}.insteadOf=${url}`, ...args);
-        },
-        async () => `!'${gh}' auth git-credential`
-      );
-    let repositories = makeRepositories();
-    type Journal = Parameters<RunnerRepositories["prepare"]>[2];
-    type Plan = Parameters<Journal["write"]>[0];
-    const plans = new Map<string, Plan>();
-    const prepare = (
-      directory: string,
-      repository: Parameters<RunnerRepositories["prepare"]>[1]
-    ) =>
-      repositories.prepare(directory, repository, {
-        read: async () => plans.get(directory) ?? null,
-        write: async (plan) => {
-          plans.set(directory, plan);
-        },
-        clear: async () => {
-          plans.delete(directory);
-        },
-      });
-    const spec = (checkout: RepositoryCheckout) => ({ url, checkout });
-    const session = (key: string) =>
-      prepareScratchSession(sessions, key, uid, gid);
-
-    const a = await session("a");
-    const b = await session("b");
-    const c = await session("c");
-    const newBranch = spec({ kind: "new", branch: "work" });
-    const existing = spec({ kind: "branch", branch: "topic" });
-    const interrupted = await session("interrupted");
-    const retry = spec({ kind: "new", branch: "retry", base: "topic" });
-    failReviewBase = true;
-    await expect(prepare(interrupted, retry)).rejects.toThrow(
+    await run(fixture);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+it("resumes a reserved worktree after its review-base write is interrupted", () =>
+  withRepositories(async (f) => {
+    const checkout = { kind: "new", branch: "retry", base: "topic" } as const;
+    f.git.failReviewBase = true;
+    await expect(f.prepare("retry", checkout)).rejects.toThrow(
       "Could not update"
     );
-    const retryPath = path.join(interrupted, "checkout");
-    expect(await git("-C", retryPath, "rev-parse", "HEAD")).toBe(topic + "\n");
-    await expect(prepare(interrupted, retry)).resolves.toBe(retryPath);
-    expect(
-      (
-        await git("-C", retryPath, "config", "branch.retry.runnerReviewBase")
-      ).trim()
-    ).toBe("topic");
-    expect(plans.has(interrupted)).toBe(false);
-
+    const reserved = [...f.git.worktrees.keys()][0];
+    f.restart();
+    await expect(f.prepare("retry", checkout)).resolves.toBe(reserved);
+    expect(f.git.configs.get("branch.retry.runnerReviewBase")).toBe("topic");
+    expect(f.plans.has("retry")).toBe(false);
+  }));
+it("isolates worktrees, refuses occupied/default branches, and preserves branches on removal", () =>
+  withRepositories(async (f) => {
+    const a = { kind: "new", branch: "work" } as const,
+      b = { kind: "branch", branch: "topic" } as const;
     const [first, second] = await Promise.all([
-      prepare(a, newBranch),
-      prepare(b, existing),
+      f.prepare("a", a),
+      f.prepare("b", b),
     ]);
-    const fill = (cwd: string, host: string) =>
-      new Promise<string>((resolve, reject) => {
-        const child = execFile(
-          "git",
-          ["-C", cwd, "credential", "fill"],
-          {
-            env: {
-              PATH: process.env.PATH,
-              HOME: root,
-              GIT_CONFIG_GLOBAL: "/dev/null",
-              GIT_CONFIG_NOSYSTEM: "1",
-              GIT_TERMINAL_PROMPT: "0",
-            },
-          },
-          (error, stdout) => (error ? reject(error) : resolve(stdout))
-        );
-        child.stdin!.end(`protocol=https\nhost=${host}\n\n`);
-      });
-    await expect(fill(first, "github.com")).resolves.toContain(
-      "username=checkout-user"
-    );
-    await expect(fill(second, "github.com")).resolves.toContain(
-      "username=checkout-user"
-    );
-    await expect(fill(first, "example.test")).rejects.toThrow(
-      "terminal prompts disabled"
-    );
-    await expect(fill(origin, "github.com")).rejects.toThrow(
-      "terminal prompts disabled"
-    );
-
-    expect((await git("-C", first, "rev-parse", "HEAD")).trim()).toBe(initial);
-    expect((await git("-C", first, "branch", "--show-current")).trim()).toBe(
-      "work"
-    );
-    expect((await git("-C", second, "rev-parse", "HEAD")).trim()).toBe(topic);
-    expect((await git("-C", second, "branch", "--show-current")).trim()).toBe(
-      "topic"
-    );
-    expect(await prepare(a, newBranch)).toBe(first);
-    await expect(prepare(c, existing)).rejects.toThrow("occupied");
+    expect(first).not.toBe(second);
+    expect(f.git.worktrees.get(first)).toBe("work");
+    expect(f.git.worktrees.get(second)).toBe("topic");
+    await expect(f.prepare("a", a)).resolves.toBe(first);
+    await expect(f.prepare("c", b)).rejects.toThrow("occupied");
     await expect(
-      prepare(c, spec({ kind: "branch", branch: "main" }))
+      f.prepare("c", { kind: "branch", branch: "main" })
     ).rejects.toThrow("default branch");
     await expect(
-      prepare(c, spec({ kind: "new", branch: "topic" }))
+      f.prepare("c", { kind: "new", branch: "topic" })
     ).rejects.toThrow("already exists");
-
-    const defaultBranch = spec({
+    await f.remove("b", b);
+    await f.remove("b", b);
+    expect(f.git.refs.get("topic")).toBe("b".repeat(40));
+    const allowed = {
       kind: "branch",
       branch: "main",
       allowDefault: true,
-    });
-    const defaultCheckout = await prepare(c, defaultBranch);
-    expect(
-      (await git("-C", defaultCheckout, "branch", "--show-current")).trim()
-    ).toBe("main");
-    const competing = await session("competing");
-    await expect(prepare(competing, defaultBranch)).rejects.toThrow("occupied");
-    await repositories.remove(c, defaultBranch);
-
-    await repositories.remove(b, existing);
-    await repositories.remove(b, existing);
-    expect(
-      (await git("-C", first, "rev-parse", "refs/heads/topic")).trim()
-    ).toBe(topic);
-    const pr = spec({ kind: "pr", branch: "topic", number: 1 });
-    expect(
-      (await git("-C", await prepare(c, pr), "rev-parse", "HEAD")).trim()
-    ).toBe(topic);
-    await repositories.remove(c, pr);
-    await git("-C", origin, "switch", "topic");
-    const updatedTopic = await commit("updated PR head");
-    await git("-C", origin, "update-ref", "refs/pull/1/head", updatedTopic);
-    await git("-C", origin, "switch", "main");
-    const updated = await prepare(c, pr);
-    expect((await git("-C", updated, "rev-parse", "HEAD")).trim()).toBe(
-      updatedTopic
-    );
-    expect(
-      (
-        await git("-C", updated, "rev-parse", "--abbrev-ref", "@{upstream}")
-      ).trim()
-    ).toBe("origin/topic");
-    await git(
-      "-C",
-      updated,
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.test",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "local-only work"
-    );
-    const localHead = (await git("-C", updated, "rev-parse", "HEAD")).trim();
-    await repositories.remove(c, pr);
-    await git("-C", origin, "switch", "topic");
-    const divergent = await commit("different remote work");
-    await git("-C", origin, "switch", "main");
-    await expect(prepare(c, existing)).rejects.toThrow("has local work");
-    expect(
-      (await git("-C", first, "rev-parse", "refs/heads/topic")).trim()
-    ).toBe(localHead);
-
+    } as const;
+    await f.prepare("c", allowed);
+    await expect(f.prepare("other", allowed)).rejects.toThrow("occupied");
+  }));
+it("refreshes PR heads, rejects mismatches and preserves divergent local work", () =>
+  withRepositories(async (f) => {
+    const pr = { kind: "pr", branch: "topic", number: 1 } as const;
+    await f.prepare("pr", pr);
+    await f.remove("pr", pr);
+    const old = "b".repeat(40),
+      updated = "c".repeat(40);
+    f.git.remote.set("topic", updated);
+    f.git.pulls.set(1, updated);
+    f.git.ancestors.add(`${old}:${updated}`);
+    await f.prepare("pr", pr);
+    expect(f.git.refs.get("topic")).toBe(updated);
+    expect(f.git.upstreams.get("topic")).toBe("refs/remotes/origin/topic");
+    await f.remove("pr", pr);
+    f.git.remote.set("topic", "d".repeat(40));
     await expect(
-      prepare(c, spec({ kind: "pr", branch: "topic", number: 2 }))
+      f.prepare("pr", { kind: "branch", branch: "topic" })
+    ).rejects.toThrow("has local work");
+    expect(f.git.refs.get("topic")).toBe(updated);
+    await expect(
+      f.prepare("other", { kind: "pr", branch: "topic", number: 2 })
     ).rejects.toThrow("does not match");
-    const selectedBase = spec({
-      kind: "new",
-      branch: "from-topic",
-      base: "topic",
-    });
-    expect(
-      (
-        await git("-C", await prepare(c, selectedBase), "rev-parse", "HEAD")
-      ).trim()
-    ).toBe(divergent);
-
-    await git("-C", origin, "switch", "-c", "trunk");
-    const trunk = await commit("trunk differs from main");
-    const implicit = spec({ kind: "default" });
-    const implicitSession = await session("implicit");
-    const waitingSession = await session("waiting");
-    const mainSession = await session("explicit-main");
-    const currentBranch = async (cwd: string) =>
-      (await git("-C", cwd, "branch", "--show-current")).trim();
-    const implicitPath = path.join(implicitSession, "checkout");
-
-    failTrunkTracking = true;
-    await expect(prepare(implicitSession, implicit)).rejects.toThrow(
+  }));
+it("pins an implicit default through occupied and interrupted tracking retries", () =>
+  withRepositories(async (f) => {
+    f.git.defaultBranch = "trunk";
+    f.git.remote.set("trunk", "c".repeat(40));
+    const checkout = { kind: "default" } as const;
+    f.git.failTracking = true;
+    await expect(f.prepare("implicit", checkout)).rejects.toThrow(
       "Could not update"
     );
-    expect(await currentBranch(implicitPath)).toBe("trunk");
-    expect((await git("-C", implicitPath, "rev-parse", "HEAD")).trim()).toBe(
-      trunk
-    );
-    await expect(prepare(waitingSession, implicit)).rejects.toThrow("occupied");
-    const mainPath = await prepare(mainSession, defaultBranch);
-    expect(await currentBranch(mainPath)).toBe("main");
-    expect((await git("-C", mainPath, "rev-parse", "HEAD")).trim()).toBe(
-      initial
-    );
-
-    await git("-C", origin, "switch", "main");
-    repositories = makeRepositories();
-    await expect(prepare(implicitSession, implicit)).resolves.toBe(
-      implicitPath
-    );
-    expect(
-      (
-        await git(
-          "-C",
-          implicitPath,
-          "rev-parse",
-          "--abbrev-ref",
-          "@{upstream}"
-        )
-      ).trim()
-    ).toBe("origin/trunk");
-    await expect(prepare(waitingSession, implicit)).rejects.toThrow("occupied");
-    await repositories.remove(implicitSession, implicit);
-    const recovered = await prepare(waitingSession, implicit);
-    expect(await currentBranch(recovered)).toBe("trunk");
-    expect((await git("-C", recovered, "rev-parse", "HEAD")).trim()).toBe(
-      trunk
-    );
-    await expect(prepare(waitingSession, implicit)).resolves.toBe(recovered);
-  } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
+    f.git.defaultBranch = "main";
+    f.restart();
+    await f.prepare("implicit", checkout);
+    expect(f.git.upstreams.get("trunk")).toBe("refs/remotes/origin/trunk");
+    // Busy retries keep the initially selected branch after HEAD moves.
+    f.git.defaultBranch = "trunk";
+    await expect(f.prepare("waiting", checkout)).rejects.toThrow("occupied");
+    f.git.defaultBranch = "main";
+    await f.remove("implicit", checkout);
+    const recovered = await f.prepare("waiting", checkout);
+    expect(f.git.worktrees.get(recovered)).toBe("trunk");
+    await expect(f.prepare("waiting", checkout)).resolves.toBe(recovered);
+  }));
 
 it("uses only the runner GitHub helper for a private repository credential request", async () => {
   const root = await mkdtemp(

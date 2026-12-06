@@ -1,3 +1,4 @@
+import { startInProcessRunner } from "./helpers/inprocess-runner.js";
 import {
   applied,
   pathFromWire,
@@ -51,7 +52,13 @@ const session = sessionFromWire(agentId);
 let root: string;
 let repo: string;
 let worktree: string;
-let local: LocalRunnerProcess;
+let local: {
+  runner: ReturnType<typeof startInProcessRunner>["session"];
+  stop: () => Promise<void>;
+  freeze: () => Promise<void>;
+  thaw: () => Promise<void>;
+  readonly frozen: boolean;
+};
 let readies = 0;
 
 const row = (worktreePath: string | null = null) => ({
@@ -167,26 +174,17 @@ beforeAll(async () => {
   await writeFile(join(repo, "a.txt"), "a");
   await writeFile(join(root, "upload.txt"), "u");
   await mkdir(join(root, "state"));
-  const ready = new Promise<void>((resolve) => {
-    const started = startLocalRunnerProcess({
-      stateRoot: join(root, "state"),
-      filesRoot: join(root, "state"),
-      build: {
-        version: embeddedBuild.version,
-        revision: embeddedBuild.revision,
-      },
-      log: { info() {}, warn() {} },
-      command: [bun, entry, "local-runner"],
-      onReady: () => {
-        readies += 1;
-        resolve();
-      },
-    });
-    if (!started)
-      throw new Error("Local runner fixture requires a built-in registration");
-    local = started;
-  });
-  await ready;
+  const fixture = startInProcessRunner(join(root, "state"));
+  local = {
+    runner: fixture.session,
+    stop: fixture.stop,
+    freeze: () => fixture.setFence(true),
+    thaw: () => fixture.setFence(false),
+    get frozen() {
+      return fixture.frozen();
+    },
+  };
+  await fixture.ready();
   applied(
     await local.runner.call("workspace.prepare", {
       session,

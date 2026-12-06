@@ -31,7 +31,7 @@ const request = (requestId: string, timeoutMs = 1000) => ({
   timeoutMs,
 });
 import { localEngineCalls } from "../../runner-host/src/runners/local.js";
-import { startTestLocalRunner } from "./helpers/local-runner-child.js";
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
 const fencedMutations = [
   [
     "engine.quota.reset",
@@ -59,31 +59,42 @@ const fencedMutations = [
     },
   ],
 ] as const;
-it("never retries a possibly delivered local spawn in a restarted or fallback host", async () => {
-  const state = root();
-  const crash = path.join(state, "crash-after-spawn");
-  writeFileSync(crash, "");
-  const runner = startTestLocalRunner(state, {
-    env: { HOME: state, RUNNER_DIE_AFTER_ENGINE_SPAWN: crash },
-  });
-  try {
-    await runner.ready();
-    await runner.session.call("runner.health", {});
-    const calls = localEngineCalls(() => runner.session);
-    await expect(
-      calls.call("engine.update.spawn", request("lost-ack", 20)).then(applied)
-    ).rejects.toMatchObject({
-      code: "unknown_outcome",
-    });
-    await runner.ready(1);
-    expect(runner.pids).toHaveLength(2);
-    await expect(
-      runner.session.call("engine.operation", { operationId: "lost-ack" })
-    ).rejects.toMatchObject({ code: "not_found" });
-  } finally {
-    await runner.stop();
+it.each([
+  ["engine.update.spawn", request("lost-ack", 20)],
+  [
+    "engine.quota.reset",
+    {
+      engine: "codex",
+      account: "",
+      requestId: "a8b3cda6-7890-4a17-a031-9affc78a1eba",
+    },
+  ],
+] as const)(
+  "does not replay %s after losing its acknowledgement",
+  async (op, input) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const carrier = scriptedCarrier();
+    try {
+      await carrier.ready();
+      const sent = carrier.sent();
+      const pending = expect(
+        localEngineCalls(() => carrier.session)
+          .call(op, input)
+          .then(applied)
+      ).rejects.toMatchObject({ code: "unknown_outcome" });
+      expect(await sent).toMatchObject({ op, input });
+      carrier.disconnect();
+      await pending;
+      carrier.replace();
+      await carrier.ready();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(carrier.requests).toHaveLength(1);
+    } finally {
+      carrier.close();
+      vi.useRealTimers();
+    }
   }
-});
+);
 it.each(fencedMutations)(
   "a child fence on %s never reaches the fallback host",
   async (op, method, input) => {
@@ -125,36 +136,4 @@ it("model discovery preserves a child fence and reports an absent child", async 
   await expect(
     localEngineCalls(() => undefined).call("engine.models", { engine: "codex" })
   ).rejects.toMatchObject({ code: "unavailable" });
-});
-it("records one fake provider act when a real child loses its reset reply", async () => {
-  const state = root(),
-    log = path.join(state, "spends"),
-    crash = path.join(state, "crash");
-  writeFileSync(crash, "");
-  const runner = startTestLocalRunner(state, {
-    env: {
-      HOME: state,
-      RUNNER_FIXTURE_RESET_LOG: log,
-      RUNNER_DIE_AFTER_RESET: crash,
-    },
-  });
-  try {
-    await runner.ready();
-    await runner.session.call("runner.health", {});
-    const key = "a8b3cda6-7890-4a17-a031-9affc78a1eba";
-    await expect(
-      localEngineCalls(() => runner.session)
-        .call("engine.quota.reset", {
-          engine: "codex",
-          account: "",
-          requestId: key,
-        })
-        .then(applied)
-    ).rejects.toMatchObject({ code: "unknown_outcome" });
-    await runner.ready(1);
-    expect(runner.pids).toHaveLength(2);
-    expect(readFileSync(log, "utf8")).toBe(key + "\n");
-  } finally {
-    await runner.stop();
-  }
 });

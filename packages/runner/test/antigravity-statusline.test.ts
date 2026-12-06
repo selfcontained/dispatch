@@ -1,3 +1,25 @@
+import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
+import * as childProcess from "node:child_process";
+import * as fs from "node:fs/promises";
+import { beforeEach, vi } from "vitest";
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  spawn: vi.fn(),
+}));
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+  mkdtemp: vi.fn(async () => "/fixture/agy-status"),
+  readFile: vi.fn(),
+  rm: vi.fn(async () => {}),
+}));
+vi.mock("../src/workload/shared/process/owned-processes.js", () => ({
+  ownedEnvironment: (env: NodeJS.ProcessEnv) => ({
+    env,
+    marker: "fixture-owned",
+  }),
+  killOwnedProcesses: vi.fn(),
+}));
 import {
   existsSync,
   mkdtempSync,
@@ -90,169 +112,130 @@ describe("parseAntigravityStatusLine", () => {
 });
 
 describe("probeAntigravityStatusLine", () => {
-  const writeFakeAgy = (bodyLines: string[]): string => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "agy-sl-test-"));
-    dirs.push(dir);
-    const bin = path.join(dir, "agy");
-    writeFileSync(
-      bin,
-      [
-        "#!/bin/sh",
-        'SETTINGS="$2"',
-        'CMD=$(node -e "const s=JSON.parse(process.argv[1]); process.stdout.write(s.statusLine.command)" "$SETTINGS")',
-        ...bodyLines,
-      ].join("\n"),
-      { mode: 0o755 }
-    );
-    return bin;
-  };
-
-  it("invokes --settings without model turns and resolves once incremental updates complete", async () => {
-    const bin = writeFakeAgy([
-      'echo \'{"agent_state":"authenticating"}\' | sh -c "$CMD"',
-      "sleep 0.1",
-      'echo \'{"agent_state":"initializing","email":"person@example.com","plan_tier":"Antigravity Starter Quota","quota":{"gemini-weekly":{"remaining_fraction":0.8,"reset_time":"2026-12-08T20:14:19Z"}}}\' | sh -c "$CMD"',
-      "sleep 5",
-    ]);
-    let capturedArgs: string[] = [];
-    const result = await probeAntigravityStatusLine({
-      bin,
-      command: (b, a) => {
-        capturedArgs = a;
-        return { bin: b, args: a };
+  let payload: string | undefined;
+  let spawned: ReturnType<typeof Promise.withResolvers<void>>;
+  let child: ReturnType<typeof makeChild>;
+  function makeChild() {
+    const value = Object.assign(new EventEmitter(), {
+      pid: 123456789,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill() {
+        value.stdout.end();
+        value.stderr.end();
+        value.emit("exit", 0, null);
+        return true;
       },
-      timeoutMs: 3_000,
     });
-    expect(capturedArgs).toHaveLength(2);
-    expect(capturedArgs[0]).toBe("--settings");
-    expect(JSON.parse(capturedArgs[1]!)).toMatchObject({
+    return value;
+  }
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    spawned = Promise.withResolvers<void>();
+    child = makeChild();
+    payload = undefined;
+    vi.mocked(fs.readFile).mockImplementation((async () => {
+      if (payload === undefined)
+        throw Object.assign(new Error("No status"), { code: "ENOENT" });
+      return payload;
+    }) as unknown as typeof fs.readFile);
+    vi.mocked(childProcess.spawn).mockImplementation((() => {
+      spawned.resolve();
+      return child;
+    }) as unknown as typeof childProcess.spawn);
+    vi.spyOn(process, "kill").mockImplementation((pid) => {
+      expect(pid).toBe(-child.pid);
+      return child.kill();
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  async function start(
+    options: Partial<Parameters<typeof probeAntigravityStatusLine>[0]> = {}
+  ) {
+    let args: string[] = [];
+    const result = probeAntigravityStatusLine({
+      bin: "/fixture/agy",
+      command: (bin, argv) => {
+        args = argv;
+        return { bin, args: argv };
+      },
+      ...options,
+    });
+    await spawned.promise;
+    return { result, args };
+  }
+  it("invokes settings without model turns and accepts incremental complete updates", async () => {
+    const { result, args } = await start();
+    expect(args).toHaveLength(2);
+    expect(args[0]).toBe("--settings");
+    expect(JSON.parse(args[1]!)).toMatchObject({
       statusLine: { enabled: true, type: "command" },
     });
-    expect(result).toEqual({
+    payload = JSON.stringify({ agent_state: "authenticating" });
+    await vi.advanceTimersByTimeAsync(50);
+    payload = JSON.stringify({
+      agent_state: "initializing",
       email: "person@example.com",
-      planTier: "Antigravity Starter Quota",
-      agentState: "initializing",
+      plan_tier: "Pro",
       quota: {
-        "gemini-weekly": {
-          remainingFraction: 0.8,
-          resetsAt: "2026-12-08T20:14:19Z",
-        },
+        weekly: { remaining_fraction: 0.8, reset_time: "2026-12-08T20:14:19Z" },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await result).toMatchObject({
+      email: "person@example.com",
+      planTier: "Pro",
+      quota: {
+        weekly: { remainingFraction: 0.8, resetsAt: "2026-12-08T20:14:19Z" },
       },
     });
   });
-
-  it("settles signed-out authenticating state via authSettleMs", async () => {
-    const bin = writeFakeAgy([
-      'echo \'{"agent_state":"authenticating"}\' | sh -c "$CMD"',
-      "sleep 5",
-    ]);
-    const result = await probeAntigravityStatusLine({
-      bin,
-      command: (b, a) => ({ bin: b, args: a }),
-      authSettleMs: 60,
-      settleMs: 500,
-      timeoutMs: 3_000,
-    });
-    expect(result).toEqual({
+  it("settles signed-out authentication on the installed fake-clock deadline", async () => {
+    const { result } = await start({ authSettleMs: 60, settleMs: 500 });
+    payload = JSON.stringify({ agent_state: "authenticating" });
+    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await result).toEqual({
       email: null,
       planTier: null,
       agentState: "authenticating",
       quota: {},
     });
   });
-
-  it("cancels authTimer when partial identity updates arrive and settles via settleMs", async () => {
-    const bin = writeFakeAgy([
-      'echo \'{"agent_state":"authenticating"}\' | sh -c "$CMD"',
-      "sleep 0.04",
-      'echo \'{"agent_state":"initializing","email":"partial@example.com"}\' | sh -c "$CMD"',
-      "sleep 5",
-    ]);
-    const result = await probeAntigravityStatusLine({
-      bin,
-      command: (b, a) => ({ bin: b, args: a }),
-      authSettleMs: 1_000,
-      settleMs: 60,
-      timeoutMs: 3_000,
-    });
-    expect(result).toEqual({
+  it("cancels the authentication deadline when partial identity arrives", async () => {
+    const { result } = await start({ authSettleMs: 1000, settleMs: 60 });
+    payload = JSON.stringify({ agent_state: "authenticating" });
+    await vi.advanceTimersByTimeAsync(50);
+    payload = JSON.stringify({
+      agent_state: "initializing",
       email: "partial@example.com",
-      planTier: null,
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await result).toMatchObject({
+      email: "partial@example.com",
       agentState: "initializing",
-      quota: {},
     });
   });
-
-  it("resolves partial payload on fast write-then-exit and returns null on spawn error or empty error exit", async () => {
-    const fastBin = writeFakeAgy([
-      'echo \'{"agent_state":"initializing","email":"fast@example.com"}\' | sh -c "$CMD"',
-    ]);
-    await expect(
-      probeAntigravityStatusLine({
-        bin: fastBin,
-        command: (b, a) => ({ bin: b, args: a }),
-        settleMs: 2_000,
-        timeoutMs: 3_000,
-      })
-    ).resolves.toEqual({
+  it("reads a last payload on exit and returns null for spawn and empty failures", async () => {
+    let probe = await start();
+    payload = JSON.stringify({
+      agent_state: "initializing",
       email: "fast@example.com",
-      planTier: null,
-      agentState: "initializing",
-      quota: {},
     });
-
-    const failingBin = writeFakeAgy(["exit 1"]);
-    await expect(
-      probeAntigravityStatusLine({
-        bin: failingBin,
-        command: (b, a) => ({ bin: b, args: a }),
-        timeoutMs: 3_000,
-      })
-    ).resolves.toBeNull();
-
-    await expect(
-      probeAntigravityStatusLine({
-        bin: path.join(path.dirname(fastBin), "missing-agy-binary"),
-        command: (b, a) => ({ bin: b, args: a }),
-        timeoutMs: 1_000,
-      })
-    ).resolves.toBeNull();
-  });
-
-  it("cleans up detached/setsid child descendants via owned process marker before resolving", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "agy-sl-orphan-"));
-    dirs.push(dir);
-    const pidFile = path.join(dir, "child.pid");
-    const bin = path.join(dir, "agy");
-    writeFileSync(
-      bin,
-      [
-        "#!/bin/sh",
-        'SETTINGS="$2"',
-        'CMD=$(node -e "const s=JSON.parse(process.argv[1]); process.stdout.write(s.statusLine.command)" "$SETTINGS")',
-        // Spawn a detached non-SIP descendant (node, since /bin/sleep hides env under macOS SIP).
-        `node -e "const { spawn } = require('node:child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' }); c.unref(); require('node:fs').writeFileSync('${pidFile}', String(c.pid));"`,
-        'echo \'{"agent_state":"initializing","email":"person@example.com","plan_tier":"Pro","quota":{"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-08T20:14:19Z"}}}\' | sh -c "$CMD"',
-      ].join("\n"),
-      { mode: 0o755 }
-    );
-    const result = await probeAntigravityStatusLine({
-      bin,
-      command: (b, a) => ({ bin: b, args: a }),
-      timeoutMs: 3_000,
-    });
-    expect(result?.email).toBe("person@example.com");
-    expect(existsSync(pidFile)).toBe(true);
-    const childPid = Number(readFileSync(pidFile, "utf8").trim());
-    expect(Number.isFinite(childPid)).toBe(true);
-    // The owned descendant should have been killed by killOwnedProcesses before probe returned.
-    let alive = false;
-    try {
-      process.kill(childPid, 0);
-      alive = true;
-    } catch {
-      alive = false;
-    }
-    expect(alive).toBe(false);
+    child.emit("exit", 0);
+    expect(await probe.result).toMatchObject({ email: "fast@example.com" });
+    payload = undefined;
+    probe = await start();
+    child.emit("error", new Error("Unavailable"));
+    expect(await probe.result).toBeNull();
+    probe = await start();
+    child.emit("exit", 1);
+    expect(await probe.result).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { startInProcessRunner } from "../../runner-conformance/test/helpers/inprocess-runner.js";
 /*
  * The one-time binding import in the real child: this test process is the
  * parent, the runner is a real bun process on a temp state root, and every
@@ -38,7 +39,7 @@ const entry = fileURLToPath(
 const bun = process.env.BUN_BINARY ?? "bun";
 const build = { version: "0.0.0-test" };
 
-const supervisors: RunnerSupervisor[] = [];
+const supervisors: Array<{ stop(grace?: number): Promise<void> }> = [];
 const temps: string[] = [];
 
 function temp(prefix: string) {
@@ -59,35 +60,16 @@ const git = (cwd: string, ...args: string[]) =>
   ).trim();
 
 /** Start one runner; resolves with its first ready child. */
-function start(root: string, frozen = false) {
-  return new Promise<LaunchedRunner>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("No ready runner")),
-      10_000
-    );
-    const supervisor = superviseRunner({
-      command: [bun, entry, "local-runner"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        TMPDIR: process.env.TMPDIR,
-        RUNNER_TEST_BUILD: JSON.stringify(build),
-      },
-      start: {
-        build,
-        roots: { state: root, files: root },
-        config: { runnerId: "local", displayName: "Local", engines: [] },
-      },
-      backoff: { initialMs: 50, maxMs: 200 },
-      frozen: () => frozen,
-      onState(state) {
-        if (state.state !== "ready") return;
-        clearTimeout(timer);
-        resolve(state.runner);
-      },
-    });
-    supervisors.push(supervisor);
-  });
+async function start(root: string, frozen = false) {
+  const fixture = startInProcessRunner(root, { frozen });
+  await fixture.ready();
+  supervisors.push(fixture);
+  return {
+    ready: { ...fixture.endpoint, frozen },
+    importBindings: (rows: LauncherBinding[], _timeout: number) =>
+      fixture.importBindings(rows),
+    fence: (on: boolean, _timeout: number) => fixture.setFence(on),
+  };
 }
 
 const stored = (root: string, session: string): StoredBinding | null => {

@@ -1,3 +1,4 @@
+import { scriptedCarrier } from "./helpers/scripted-carrier.js";
 /*
  * Pins origin/main: on the local runner the user's own Git configuration and
  * credential helpers are theirs. main's server never runs `git config` or
@@ -142,57 +143,36 @@ printf '%s' '{"url":"https://github.com/org/fork.git","branch":"topic"}'
   }
 });
 
-it("reads the PR head once at a real child and uses the port once when the connection is lost", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "pr-head-child-"));
-  const bin = path.join(root, "gh");
-  const head = { url: "https://github.com/org/repo.git", branch: "topic" };
+it("preserves PR-head responses and loses a sent read without fallback", async () => {
+  const carrier = scriptedCarrier();
+  const fallback = vi.spyOn(githubWorkload, "pullRequestHead");
   const request = {
     owner: "org",
     repo: "repo",
     number: 1,
-    cwd: pathFromWire(root),
+    cwd: pathFromWire("/virtual/project"),
   };
-  const signal = AbortSignal.timeout(10_000);
-  const fallback = vi
-    .spyOn(githubWorkload, "pullRequestHead")
-    .mockResolvedValue(head);
-  const child = startTestLocalRunner(root, {
-    env: { PATH: root + path.delimiter + process.env.PATH },
-    backoffMs: 60_000,
-  });
+  const runner = runnerDirectory({ child: () => carrier.session }).for(
+    controllerPlacement()
+  );
   try {
-    await child.ready();
-    await child.session.call("runner.describe", {}, { wait: true, signal });
-    const call = vi.spyOn(child.session, "call");
-    const runner = runnerDirectory({ child: () => child.session }).for(
-      controllerPlacement()
-    );
-    const read = () => runner.call("github.pr.head", request, { signal });
-    await writeFile(bin, `#!/bin/sh\nprintf '%s' '${JSON.stringify(head)}'\n`, {
-      mode: 0o700,
-    });
-    expect(await read()).toEqual(head);
-    expect(call).toHaveBeenCalledExactlyOnceWith("github.pr.head", request, {
-      signal,
-      wait: false,
-    });
-    expect(fallback).not.toHaveBeenCalled();
-    call.mockClear();
-    await writeFile(bin, "#!/bin/sh\nprintf '{}'\n");
-    await expect(read()).rejects.toThrow(
-      "GitHub pull request source branch is unavailable."
-    );
-    expect(call).toHaveBeenCalledTimes(1);
-    expect(fallback).not.toHaveBeenCalled();
-    call.mockClear();
-    // The fixture gh is the child's direct subprocess. Lose the connection mid-read.
-    await writeFile(bin, '#!/bin/sh\nkill -KILL "$PPID"\n');
-    await expect(read()).rejects.toMatchObject({ code: "unavailable" });
-    expect(call).toHaveBeenCalledTimes(1);
+    await carrier.ready();
+    const sent = carrier.sent(),
+      healthy = runner.call("github.pr.head", request);
+    const head = { url: "https://github.com/org/repo.git", branch: "topic" };
+    carrier.ack(await sent, head);
+    await expect(healthy).resolves.toEqual(head);
+    const accepted = carrier.sent(),
+      lost = expect(
+        runner.call("github.pr.head", request)
+      ).rejects.toMatchObject({ code: "unavailable" });
+    await accepted;
+    carrier.disconnect();
+    await lost;
+    expect(carrier.requests).toHaveLength(2);
     expect(fallback).not.toHaveBeenCalled();
   } finally {
-    await child.stop();
+    carrier.close();
     fallback.mockRestore();
-    await rm(root, { recursive: true, force: true });
   }
 });

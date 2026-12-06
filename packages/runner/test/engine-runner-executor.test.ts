@@ -1,3 +1,5 @@
+import * as childProcess from "node:child_process";
+import { installJsFixtureProcesses } from "./helpers/js-fixture-process.js";
 import {
   existsSync,
   mkdtempSync,
@@ -8,12 +10,26 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   localEngineWorkload,
   EngineRunnerExecutor as ActualEngineRunnerExecutor,
 } from "../src/workload/agents/remote/engine-runner-executor.js";
+
+let disposeFixtureProcesses: ReturnType<typeof installJsFixtureProcesses>;
+beforeAll(() => {
+  disposeFixtureProcesses = installJsFixtureProcesses();
+});
+afterAll(() => disposeFixtureProcesses());
 
 // Existing legacy tests inject a manual/detected plan; the persistent workload
 // process is exercised separately without a real privilege drop or engine.
@@ -48,6 +64,33 @@ class EngineRunnerExecutor extends ActualEngineRunnerExecutor {
         }),
     });
     executor = this;
+  }
+}
+
+async function settleLogin(
+  executor: ActualEngineRunnerExecutor,
+  id: string,
+  action: () => unknown
+) {
+  const logins = Reflect.get(Reflect.get(executor, "workload"), "logins") as {
+    finish: (...args: unknown[]) => void;
+  };
+  const finished = Promise.withResolvers<void>();
+  const original = logins.finish;
+  const spy = vi.spyOn(logins, "finish").mockImplementation(function (
+    this: typeof logins,
+    ...args: unknown[]
+  ) {
+    original.apply(this, args);
+    const entry = args[0] as { view: { id: string } };
+    if (entry.view.id === id) finished.resolve();
+  });
+  try {
+    await action();
+    await finished.promise;
+    return await executor.callHost("engine.login.status", { loginId: id });
+  } finally {
+    spy.mockRestore();
   }
 }
 
@@ -337,10 +380,9 @@ import { writeFileSync } from "node:fs";
 const args = process.argv.slice(2).join(" ");
 if (args === "login --device-auth") {
   process.stdout.write("Open: https://auth.openai.com/codex/device\\nEnter code: ABCD-1234\\n");
-  setTimeout(() => {
-    writeFileSync(process.env.CODEX_HOME + "/auth.json", "{}");
-    process.exit(0);
-  }, 30);
+  await new Promise(resolve=>process.once("fixture:authorize",resolve));
+  writeFileSync(process.env.CODEX_HOME + "/auth.json", "{}");
+  process.exit(0);
 } else if (args === "login status") {
   console.log("Logged in using ChatGPT");
 } else {
@@ -374,19 +416,15 @@ if (args === "login --device-auth") {
     expect(started.status).toBe("waiting");
     expect(started.userCode).toBe("ABCD-1234");
 
-    const untilTerminal = async (loginId: string, timeoutMs = 5_000) => {
-      const start = Date.now();
-      while (Date.now() - start < timeoutMs) {
-        const status = await executor!.callHost("engine.login.status", {
-          loginId,
-        });
-        if (status.status === "succeeded" || status.status === "failed")
-          return status;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      throw new Error("timed out waiting for the sign-in to settle");
-    };
-    const status = await untilTerminal(started.id);
+    const status = await settleLogin(executor, started.id, () => {
+      const child = disposeFixtureProcesses
+        .children()
+        .reverse()
+        .find((child) => child.exitCode === null && "fixtureSignal" in child);
+      (
+        child as unknown as { fixtureSignal: (event: string) => void }
+      ).fixtureSignal("fixture:authorize");
+    });
     expect(status.status).toBe("succeeded");
     // The final credential landed under the workload home we configured
     // — proof the staged script's $HOME-derived path actually resolved
@@ -477,24 +515,12 @@ else if (args === "auth login") {
       engine: "claude",
     });
     expect(started.status).toBe("waiting");
-    await executor.callHost("engine.login.submit", {
-      loginId: started.id,
-      code: "good",
-    });
-    await expect
-      .poll(
-        async () =>
-          (
-            await executor!.callHost("engine.login.status", {
-              loginId: started.id,
-            })
-          ).status,
-        { timeout: 5000 }
-      )
-      .toBe("succeeded");
-    const done = await executor.callHost("engine.login.status", {
-      loginId: started.id,
-    });
+    const done = await settleLogin(executor, started.id, () =>
+      executor!.callHost("engine.login.submit", {
+        loginId: started.id,
+        code: "good",
+      })
+    );
     // Signed in as the workload: the status check ran with its HOME.
     expect(done.detail).toBe("workload@example.com");
     // The login itself and its status check both went through the wrap.
