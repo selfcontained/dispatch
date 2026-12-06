@@ -236,3 +236,39 @@ it("does not inherit a replaced app's retry capability", async () => {
     ).statusCode
   ).toBe(409);
 });
+
+it("allows explicit check/install for a stopped failure without a latch, and retry only for genuine recovery", async () => {
+  const control = await connect();
+  await control.next();
+  await postState({
+    ...STATE,
+    phase: "error",
+    error: "Backup failed: unreadable file.",
+    recoveryRetry: true,
+  });
+  const command = (action: string) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/mac-app/update",
+      payload: { action },
+    });
+  expect(
+    (await app.inject({ method: "POST", url: "/api/v1/mac-app/update/retry" }))
+      .statusCode
+  ).toBe(409);
+  for (const action of ["check", "install"]) {
+    expect((await command(action)).statusCode).toBe(202);
+    expect(await control.next()).toMatchObject({ action });
+  }
+  await postState({
+    ...STATE,
+    phase: "recovery",
+    error: "Backup failed: unreadable file.",
+    recoveryRetry: true,
+  });
+  expect(
+    (await app.inject({ method: "POST", url: "/api/v1/mac-app/update/retry" }))
+      .statusCode
+  ).toBe(202);
+  expect(await control.next()).toMatchObject({ action: "retry" });
+});
