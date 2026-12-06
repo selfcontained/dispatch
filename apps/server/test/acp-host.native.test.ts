@@ -7,6 +7,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { once } from "node:events";
+import net from "node:net";
+import { encodeMessage, ndjsonDecoder } from "./runner-update-hold-fixtures.js";
+import type { HostMessage } from "@dispatch/runner-protocol/host";
 import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
@@ -222,6 +225,29 @@ describe("native ACP controller handoff", () => {
         activity: "unknown",
         capabilities: null,
       });
+      // The orphan is known busy at the controller's permission checkpoint.
+      // Reject idle-only shutdown on the host itself, before attaching this app.
+      const probe = net.createConnection(
+        path.join(handoffRoot, id, "host.sock")
+      );
+      try {
+        await once(probe, "connect");
+        const decode = ndjsonDecoder<HostMessage>();
+        const pong = new Promise<void>((resolve) => {
+          probe.on("data", (chunk) => {
+            if (decode(chunk).some((frame) => frame.type === "pong")) resolve();
+          });
+        });
+        probe.write(
+          encodeMessage({ type: "shutdown", idleOnly: true }) +
+            encodeMessage({ type: "ping" })
+        );
+        await pong;
+      } finally {
+        const closed = once(probe, "close");
+        probe.destroy();
+        await closed;
+      }
       expect(await runtime.attach(id)).toBe(true);
       expect(await runtime.inspectHost!(id)).toMatchObject({
         processState: "live",
@@ -270,6 +296,9 @@ describe("native ACP controller handoff", () => {
       );
       await parent.runtime.prompt(parentId, "proof-reviewed-checkout").settled;
       await marker;
+      const beforeProbation = seen.length;
+      expect(await runtime.stopIdleHostForRecovery!(id)).toBe(true);
+      expect(seen).toHaveLength(beforeProbation);
     } finally {
       await parent.runtime.stop(parentId, true);
       await parent.runtime.discard(parentId);
@@ -293,11 +322,9 @@ describe("native ACP controller handoff", () => {
   }, 40_000);
 
   it("cleans detached owned children without stopping an unrelated process", async () => {
-    const mode: string = "graceful";
-    const force = mode === "force";
-    const id = `agt_owned_${mode[0]}`;
-    const wrapper = path.join(stateRoot, `adapter-${mode}.mjs`);
-    const pidFile = path.join(stateRoot, `child-${mode}.pid`);
+    const id = "agt_owned_cleanup";
+    const wrapper = path.join(stateRoot, "adapter.mjs");
+    const pidFile = path.join(stateRoot, "child.pid");
     writeFileSync(
       wrapper,
       `#!/usr/bin/env node
@@ -315,10 +342,15 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       ["-e", "setInterval(() => {}, 1000)"],
       { stdio: "ignore" }
     );
+    const controlExited = once(control, "exit");
     const { runtime, seen } = runtimeWith(stateRoot, () => 0, null, {
       bin: wrapper,
     });
-    const launch = launchFor(id, cwd);
+    const launch = {
+      ...launchFor(id, cwd),
+      engine: "antigravity" as const,
+      fullAccess: false,
+    };
     const alive = (pid: number) => {
       try {
         return !execFileSync("ps", ["-p", String(pid), "-o", "stat="], {
@@ -331,14 +363,26 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         return false;
       }
     };
-    const secondId = `agt_peer_${mode[0]}`;
+    const secondId = "agt_peer_cleanup";
+    const native = runtimeWith(stateRoot, () => 0, null, null);
+    const nativeId = "agt_native_opencode";
+    writeFileSync(
+      path.join(cwd, ".env"),
+      `DISPATCH_ACP_ADAPTER_COMMAND='["/definitely/invalid-adapter"]'\n`
+    );
     const before = execFileSync("git", ["status", "--porcelain"], {
       cwd,
       encoding: "utf8",
     });
     try {
       const context = "Persona rule\n".repeat(6000) + "FINAL BRIEFING RULE";
-      await runtime.launch({ ...launchFor(secondId, cwd), firstText: context });
+      const peerLaunch = {
+        ...launchFor(secondId, cwd),
+        engine: "codex" as const,
+        firstText: context,
+        systemPrompt: "COMPLETE NATIVE GUIDANCE",
+      };
+      await runtime.launch(peerLaunch);
       expect(
         readFileSync(path.join(stateRoot, secondId, "first-text.md"), "utf8")
       ).toBe(context);
@@ -349,12 +393,37 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
         secondId,
         "normal completion before cleanup"
       );
-      await runtime.launch(launch);
-      const { child: pid, adapter } = JSON.parse(readFileSync(pidFile, "utf8"));
+      expect(
+        seen.some(
+          ({ agentId, event }) =>
+            agentId === secondId &&
+            event.type === "message_chunk" &&
+            event.part.type === "text" &&
+            event.part.text.includes("COMPLETE NATIVE GUIDANCE")
+        )
+      ).toBe(true);
+      const initial = await runtime.launch(launch);
+      const { child: pid } = JSON.parse(readFileSync(pidFile, "utf8"));
       expect(alive(pid)).toBe(true);
-      if (mode === "early-exit") process.kill(adapter, "SIGKILL");
-      else await runtime.stop(id, force);
+      await runtime.stop(id, false);
       expect(alive(pid)).toBe(false);
+      expect(
+        await runtime.launch({
+          ...launch,
+          resumeSessionId: initial.sessionId,
+          model: "retired-model",
+          effort: "max",
+        })
+      ).toMatchObject({ sessionId: initial.sessionId, resumed: true });
+      expect(runtime.getConfigOptions(id)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "model", current: "fixture-default" }),
+          expect.objectContaining({ id: "thought_level", current: "high" }),
+        ])
+      );
+      const resumedPid = JSON.parse(readFileSync(pidFile, "utf8")).child;
+      await runtime.stop(id, true);
+      expect(alive(resumedPid)).toBe(false);
       expect(alive(control.pid!)).toBe(true);
       expect(await runtime.isAlive(secondId)).toBe(true);
       await expectEcho(
@@ -366,13 +435,24 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       // A missing or empty sidecar is reconstructed from the intact journal.
       const journalFile = path.join(stateRoot, secondId, "journal.id");
       const journalId = readFileSync(journalFile, "utf8").trim();
+      await runtime.stop(secondId, false);
       for (const missing of [true, false]) {
-        await runtime.stop(secondId, false);
         if (missing) rmSync(journalFile);
         else writeFileSync(journalFile, "");
-        await runtime.launch(launchFor(secondId, cwd));
+        await runtime.launch(peerLaunch);
         expect(readFileSync(journalFile, "utf8").trim()).toBe(journalId);
+        await runtime.stop(secondId, false);
       }
+      const session = await native.runtime.launch({
+        ...launchFor(nativeId, cwd),
+        engine: "opencode",
+        bins: { claudeBin: "", codexBin: null, opencodeBin: fakeAgent },
+        env: {
+          DISPATCH_ACP_ADAPTER_COMMAND: '["/definitely/invalid-adapter"]',
+        },
+      });
+      expect(session.sessionId).toMatch(/^fake_opencode_/);
+      await native.runtime.stop(nativeId, true);
       expect(readFileSync(path.join(cwd, "user-notes.txt"), "utf8")).toBe(
         "preserve user work\n"
       );
@@ -384,14 +464,17 @@ await import(${JSON.stringify(pathToFileURL(fakeAgent).href)});
       ).toBe(before);
     } finally {
       try {
-        await runtime.stop(id, true);
+        await native.runtime.stop(nativeId, true);
       } finally {
         try {
-          await runtime.stop(secondId, true);
+          await runtime.stop(id, true);
         } finally {
-          const exited = once(control, "exit");
-          control.kill("SIGKILL");
-          await exited;
+          try {
+            await runtime.stop(secondId, true);
+          } finally {
+            control.kill("SIGKILL");
+            await controlExited;
+          }
         }
       }
     }

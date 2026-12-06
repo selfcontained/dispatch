@@ -436,13 +436,21 @@ describe("host acknowledgement recovery", () => {
     const delivery = f.runtime.prompt(f.id, "proof-count", undefined, {
       signal: abort.signal,
     });
-    const result = delivery.accepted.then(
-      () => "accepted",
-      (error: Error) => error.message
-    );
+    let outcome: string | undefined;
+    const result = delivery.accepted
+      .then(
+        () => "accepted",
+        (error: Error) => error.message
+      )
+      .then((value) => (outcome = value));
     await vi.advanceTimersByTimeAsync(0);
     expect(host.controls.offline).toBe(true);
     expect(f.runtime.getPermissions(f.id).connected).toBe(false);
+    expect(outcome).toBe(mode === "unheld" ? uncertain : undefined);
+    if (mode === "expired") {
+      await vi.advanceTimersByTimeAsync(999);
+      expect(outcome).toBeUndefined();
+    }
     if (mode === "rotated") host.rotate();
     if (unclaimed) dropped = true;
     if (mode === "aborted") abort.abort();
@@ -471,22 +479,31 @@ describe("host acknowledgement recovery", () => {
       unclaimed && mode !== "unclaimed" ? 0 : 1
     );
     if (claimed) {
+      const next = f.runtime.prompt(f.id, "next prompt", undefined, {
+        delivery: "queue",
+      });
+      let accepted = false;
+      void next.accepted.then(() => {
+        accepted = true;
+      });
       await f.holds.release("update-runner", attempt, "committed");
       expect(f.runtime.hasOpenTurn(f.id)).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(accepted).toBe(false);
+      expect(
+        host.commands.some(
+          (m) => m.type === "prompt" && m.text === "next prompt"
+        )
+      ).toBe(false);
       host.controls.onPrompt = undefined;
       host.controls.autoSettle = true;
       host.settle();
       await vi.advanceTimersByTimeAsync(0);
+      await next.accepted;
+      await next.settled;
+      expect(f.runtime.isBusy(f.id)).toBe(false);
     }
-    if (
-      [
-        "aborted",
-        "rotated",
-        "silent-receipt",
-        "claimed",
-        "claimed-without-receipt",
-      ].includes(mode)
-    ) {
+    if (["aborted", "rotated", "silent-receipt"].includes(mode)) {
       // A known open turn gates the next queued prompt until its explicit settlement.
       if (mode === "aborted" || mode === "rotated")
         host.event({ type: "turn", state: "settled", stopReason: "end_turn" });
