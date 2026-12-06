@@ -16,12 +16,11 @@ import {
  * real ACP runtime, holds and coordinator, over scripted hosts that keep
  * their journal and prompt receipts across a relaunch as a runner's do.
  */
-import { localLaunchSettings } from "../../src/agents/acp/launch-env.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { Duplex } from "node:stream";
-import { fileURLToPath } from "node:url";
 
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
@@ -51,10 +50,8 @@ import {
 } from "./runner-host-public.js";
 import { identity, target } from "../runner-update-fixtures.js";
 import { trackHoldWork } from "./hold-work.js";
-import {
-  publicSessionRunnerFor as localRunnerFor,
-  stopPublicSessionRunners as stopLocalRunners,
-} from "./public-session-runner.js";
+import { startInProcessCheckoutRunner } from "./inprocess-checkout-runner.js";
+import { fakeSessionHost } from "./fake-session-host.js";
 
 export const RUNNER = "r1";
 
@@ -135,11 +132,64 @@ export type Host = {
 
 export async function forceWorld(pool: Pool) {
   await seedEnrolledProject(pool);
-  // Short on purpose: each host binds host.sock under here, and unix socket paths
-  // are capped (~104 bytes on macOS), which os.tmpdir() would overflow.
+  vi.useFakeTimers({
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
+  vi.setSystemTime(new Date("2026-12-06T00:00:00.000Z"));
+  // Files are fixture data; all runner and host traffic stays in memory.
   const dir = await mkdtemp("/tmp/dr-force-");
   const hosts = new Map<string, Host>();
-  const localAgents = new Map<string, number>();
+  const localAgents = new Map<string, ReturnType<typeof fakeSessionHost>>();
+  const checkout = await startInProcessCheckoutRunner();
+  const localHost = (id: string) => {
+    let h = localAgents.get(id);
+    if (!h) {
+      h = fakeSessionHost(id, () => now());
+      h.snapshot.sessionId = `local_${id}`;
+      h.snapshot.hostInstanceId = randomUUID();
+      const host = h;
+      h.controls.onLaunch = () => {
+        host.snapshot.hostInstanceId = randomUUID();
+      };
+      h.gone();
+      localAgents.set(id, h);
+    }
+    return h;
+  };
+  const local: typeof checkout.session = {
+    ...checkout.session,
+    async call(op, input, opts) {
+      if (op === "session.list") {
+        const replies = await Promise.all(
+          [...localAgents.values()].map((h) =>
+            h.session.call("session.list", { owner: null })
+          )
+        );
+        return {
+          sessions: replies.flatMap((reply) => reply.sessions),
+        } as never;
+      }
+      if (op.startsWith("session.") && "session" in input)
+        return localHost(String(input.session)).session.call(op, input, opts);
+      return checkout.session.call(op, input, opts);
+    },
+    openStream(op, input) {
+      if (op === "session.attach" && "session" in input)
+        return localHost(String(input.session)).session.openStream(op, input);
+      return checkout.session.openStream(op, input);
+    },
+    open(op, input, opts) {
+      if (op === "session.attach" && "session" in input)
+        return localHost(String(input.session)).session.open(op, input, opts);
+      return checkout.session.open(op, input, opts);
+    },
+  };
   const saved = {
     records: [] as RunnerUpdateRecord[],
     holds: { holds: [], resuming: [] } as RunnerHoldState,
@@ -152,8 +202,32 @@ export async function forceWorld(pool: Pool) {
   };
   /** Every side effect, in the order the runner saw it. */
   const effects: string[] = [];
-  let offset = 0;
-  const now = () => Date.now() + offset;
+  const now = () => Date.now();
+  const observers = new Set<() => void>();
+  const notify = () => {
+    for (const observer of observers) observer();
+  };
+  let tickWanted = false;
+  let driving = false;
+  const changed = () => {
+    notify();
+    tickWanted = true;
+    queueMicrotask(() => void drive());
+  };
+  // Only a scripted transition requests another pass; a no-op tick never spins.
+  const drive = async () => {
+    if (driving || !observers.size) return;
+    driving = true;
+    try {
+      while (tickWanted && observers.size) {
+        tickWanted = false;
+        await current.coordinator.tick();
+        notify();
+      }
+    } finally {
+      driving = false;
+    }
+  };
   let epoch: number | undefined = 1;
   let connections = 1;
   let installed = { ...identity };
@@ -199,6 +273,7 @@ export async function forceWorld(pool: Pool) {
           event: { agentId: id, ...event },
         } as JournalEntry;
         created.journal.push(entry);
+        changed();
         if (created.socket && !created.socket.destroyed)
           created.socket.write(encodeMessage({ type: "event", ...entry }));
       },
@@ -228,10 +303,17 @@ export async function forceWorld(pool: Pool) {
 
   function channel(h: Host) {
     const [ours, theirs] = socketPair();
+    ours.once("close", () => queueMicrotask(notify));
+    theirs.once("close", () => queueMicrotask(notify));
     h.socket?.destroy();
     h.socket = theirs;
     const send = (message: HostMessage) => {
       if (!theirs.destroyed) theirs.write(encodeMessage(message));
+      queueMicrotask(
+        message.type === "welcome" || message.type === "replay_complete"
+          ? changed
+          : notify
+      );
     };
     const decode = ndjsonDecoder<ClientMessage>();
     theirs.on("data", (chunk) => {
@@ -306,6 +388,7 @@ export async function forceWorld(pool: Pool) {
         } else if (message.type === "interrupt") {
           effects.push(`interrupt:${h.id}`);
           h.interrupts.push(message.turnSeq);
+          notify();
           if (h.onInterrupt === "silent") continue;
           const current = h.turn?.seq === message.turnSeq;
           if (current && h.onInterrupt === "crashes") {
@@ -353,7 +436,10 @@ export async function forceWorld(pool: Pool) {
     h.alive = false;
     const socket = h.socket;
     h.socket = undefined;
-    setImmediate(() => socket?.destroy());
+    queueMicrotask(() => {
+      socket?.destroy();
+      changed();
+    });
   }
 
   function controller(build = target) {
@@ -363,6 +449,7 @@ export async function forceWorld(pool: Pool) {
       if (!available()) throw new RunnerUnavailable("offline");
     };
     const channels = new Set<Duplex>();
+    let disconnected = Promise.resolve();
     const remote = {
       runnerDescriptions: () => [
         {
@@ -488,13 +575,23 @@ export async function forceWorld(pool: Pool) {
         read: async () => structuredClone(saved.holds),
         async write(state) {
           if (dead) throw new Error("controller stopped");
+          const before = JSON.stringify(saved.holds);
           saved.holds = structuredClone(state);
+          if (JSON.stringify(saved.holds) !== before) changed();
+          else notify();
         },
       },
       logger,
       now,
     });
     const work = trackHoldWork(holds);
+    const wait = holds.wait.bind(holds);
+    holds.wait = (...args) => {
+      const pending = wait(...args);
+      notify();
+      void pending.then(notify, notify);
+      return pending;
+    };
     const config = {
       host: "127.0.0.1",
       port: 6767,
@@ -507,25 +604,24 @@ export async function forceWorld(pool: Pool) {
       opencodeBin: "/bin/opencode",
       agentStateRoot: path.join(dir, "agents"),
       agentRuntime: "acp",
-      acpAdapter: {
-        bin: "bun",
-        args: [
-          fileURLToPath(
-            new URL(
-              "../../../../packages/runner/test/helpers/recycle-acp-fixture.ts",
-              import.meta.url
-            )
-          ),
-        ],
-      },
+      acpAdapter: { bin: "unused-in-process" },
       tls: null,
     } satisfies ConstructorParameters<typeof AgentManager>[2];
     const manager = new AgentManager(pool, logger, config, { remote, holds });
-    manager.attachLocalRunner(
-      () =>
-        localRunnerFor(config.agentStateRoot, localLaunchSettings(config))
-          .session
-    );
+    manager.attachLocalRunner(() => (dead ? undefined : local));
+    manager.onAgentUpdated(changed);
+    (manager as any).runtime.onEvent(notify);
+    // createAgent hands the launch off; observe its actual promise, not a status poll.
+    const launches = new Map<string, Promise<unknown>>();
+    const launchOwner = manager as unknown as {
+      launchAgent(input: { id: string }): Promise<unknown>;
+    };
+    const launch = launchOwner.launchAgent.bind(manager);
+    launchOwner.launchAgent = (input) => {
+      const pending = launch(input);
+      launches.set(input.id, pending);
+      return pending;
+    };
     let receive: ((event: RunnerUpdateEvent) => unknown) | undefined;
     let connected: ((runnerId: string) => unknown) | undefined;
     const frame = (value: object) => {
@@ -534,7 +630,7 @@ export async function forceWorld(pool: Pool) {
       return { epoch: epoch! };
     };
     const status = (value: object) =>
-      setImmediate(() => {
+      queueMicrotask(() => {
         if (dead || epoch === undefined) return;
         receive?.({
           runnerId: RUNNER,
@@ -549,6 +645,7 @@ export async function forceWorld(pool: Pool) {
             ...value,
           },
         } as RunnerUpdateEvent);
+        notify();
       });
     const service = {
       isRegistered: () => true,
@@ -637,30 +734,57 @@ export async function forceWorld(pool: Pool) {
         read: async () => structuredClone(saved.records),
         async write(records) {
           if (dead) throw new Error("controller stopped");
+          const before = JSON.stringify(saved.records);
           saved.beforeWrite?.(records);
           saved.records = structuredClone(records);
           saved.afterWrite?.(records);
+          if (JSON.stringify(saved.records) !== before) changed();
+          else notify();
         },
       },
     });
+    // Observe completions at the actual queue boundary, including background frames.
+    const queue = coordinator as unknown as {
+      enqueue<T>(runnerId: string, work: () => Promise<T>): Promise<T>;
+      attaching: Set<string>;
+    };
+    const enqueue = queue.enqueue.bind(coordinator);
+    queue.enqueue = (runnerId, work) => {
+      const pending = enqueue(runnerId, work);
+      void pending.then(notify, notify);
+      return pending;
+    };
+    const remove = queue.attaching.delete.bind(queue.attaching);
+    queue.attaching.delete = (key) => {
+      const removed = remove(key);
+      notify();
+      return removed;
+    };
+    // An explicit test pass joins the previous pass, rather than silently
+    // returning while production's overlap guard still owns it.
+    const tick = coordinator.tick.bind(coordinator);
+    let ticking = Promise.resolve();
+    coordinator.tick = () => {
+      if ((coordinator as unknown as { closed: boolean }).closed)
+        return Promise.resolve();
+      const pending = ticking.catch(() => {}).then(tick);
+      ticking = pending;
+      return pending;
+    };
     return {
-      async readyLocal() {
-        await localRunnerFor(
-          config.agentStateRoot,
-          localLaunchSettings(config)
-        ).session.call(
-          "runner.describe",
-          {},
-          { wait: true, signal: AbortSignal.timeout(5000) }
-        );
-      },
+      launches,
       manager,
       holds,
       work,
       coordinator,
       status,
       reconnected: () => connected?.(RUNNER),
+      connectionClosed: () => disconnected,
       disconnect() {
+        const closing = [...channels]
+          .filter((socket) => !socket.closed)
+          .map((socket) => once(socket, "close"));
+        disconnected = Promise.all(closing).then(() => {});
         for (const socket of channels) socket.destroy();
         channels.clear();
       },
@@ -672,6 +796,7 @@ export async function forceWorld(pool: Pool) {
         work.abandon();
         for (const socket of channels) socket.destroy();
         channels.clear();
+        for (const host of localAgents.values()) host.close();
       },
     };
   }
@@ -682,6 +807,13 @@ export async function forceWorld(pool: Pool) {
   await current.coordinator.load();
   current.holds.start();
   await current.coordinator.start();
+  clearInterval(
+    (
+      current.coordinator as unknown as {
+        timer?: ReturnType<typeof setInterval>;
+      }
+    ).timer
+  );
 
   const runtime = () => (current.manager as any).runtime;
   const recorded = async () => {
@@ -704,7 +836,7 @@ export async function forceWorld(pool: Pool) {
       return current.holds;
     },
     advance(ms: number) {
-      offset += ms;
+      vi.setSystemTime(now() + ms);
     },
     async agent(options: { legacy?: boolean; recyclable?: boolean } = {}) {
       const agent = await current.manager.createAgent(enrolledTarget(RUNNER), {
@@ -715,13 +847,14 @@ export async function forceWorld(pool: Pool) {
       });
       made.push(agent.id);
       const h = host(agent.id);
-      await vi.waitFor(async () => {
-        expect((await current.manager.getAgent(agent.id))?.status).toBe(
-          "running"
-        );
-        expect(h.turn).toBeNull();
-        expect(runtime().isBusy(agent.id)).toBe(false);
-      });
+      const launch = current.launches.get(agent.id);
+      if (!launch) throw new Error("Agent launch was not observed");
+      await launch;
+      expect((await current.manager.getAgent(agent.id))?.status).toBe(
+        "running"
+      );
+      expect(h.turn).toBeNull();
+      expect(runtime().isBusy(agent.id)).toBe(false);
       await recorded();
       h.prompts.length = 0;
       return h;
@@ -729,46 +862,23 @@ export async function forceWorld(pool: Pool) {
     async localAgent() {
       const cwd = path.join(dir, "local");
       await mkdir(cwd, { recursive: true });
-      vi.stubEnv(
-        "RUNNER_HOST_COMMAND",
-        JSON.stringify([
-          "bun",
-          fileURLToPath(new URL("../../src/main.ts", import.meta.url)),
-          "agent-host",
-        ])
-      );
       const id = `agt_local_${randomUUID().slice(0, 12)}`;
       await pool.query(
         `INSERT INTO agents (id, name, type, status, cwd, worktree_path)
          VALUES ($1, $1, 'claude', 'stopped', $2, $2)`,
         [id, cwd]
       );
-      await current.readyLocal();
+      await checkout.importAgents([{ id, cwd, worktreePath: cwd }]);
+      const host = localHost(id);
       const agent = await current.manager.startAgent(id);
-      const hostDir = path.join(dir, "agents", id);
-      const pidFile = path.join(hostDir, "host.pid");
-      const pid = Number(await readFile(pidFile, "utf8"));
-      localAgents.set(id, pid);
+      const instance = host.snapshot.hostInstanceId;
       return {
         async assertContinues(marker: string) {
           await current.manager.promptAgent(id, marker).settled;
-          const journal = await readFile(
-            path.join(hostDir, "journal.jsonl"),
-            "utf8"
-          );
-          const events = journal
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line).event);
           expect(
-            events.filter(
-              (event) =>
-                event?.type === "turn" &&
-                event.state === "started" &&
-                event.text === marker
-            )
+            host.received.filter((prompt) => prompt.text === marker)
           ).toHaveLength(1);
-          expect(Number(await readFile(pidFile, "utf8"))).toBe(pid);
+          expect(host.snapshot.hostInstanceId).toBe(instance);
           expect(await current.manager.getAgent(id)).toMatchObject({
             status: "running",
             cliSessionId: agent.cliSessionId,
@@ -778,10 +888,54 @@ export async function forceWorld(pool: Pool) {
     },
     /** An open turn Dispatch has recorded. */
     async working(h: Host, source?: PromptSource) {
+      const observed = new Promise<void>((resolve) => {
+        const off = runtime().onEvent(
+          (id: string, event: { type: string; state?: string }) => {
+            if (
+              id === h.id &&
+              event.type === "turn" &&
+              event.state === "started"
+            ) {
+              off();
+              resolve();
+            }
+          }
+        );
+      });
       h.startTurn("work", source);
-      await vi.waitFor(() => expect(runtime().hasOpenTurn(h.id)).toBe(true));
+      await observed;
+      expect(runtime().hasOpenTurn(h.id)).toBe(true);
       await recorded();
       return h.turn!.seq;
+    },
+    async advanceRecycling() {
+      await recorded();
+      const recycler = (current.manager as any).hostRecycler as {
+        restarts: Map<string, Set<Promise<unknown>>>;
+      };
+      await Promise.all(recycler.restarts.get(RUNNER) ?? []);
+      // Recorded settlement-rescan input, not a wall-clock silence window.
+      await vi.advanceTimersByTimeAsync(1_000);
+      changed();
+    },
+    async settleForRecycle(h: Host) {
+      const observed = new Promise<void>((resolve) => {
+        const off = runtime().onEvent(
+          (id: string, event: { type: string; state?: string }) => {
+            if (
+              id === h.id &&
+              event.type === "turn" &&
+              event.state === "settled"
+            ) {
+              off();
+              resolve();
+            }
+          }
+        );
+      });
+      h.settle();
+      await observed;
+      await api.advanceRecycling();
     },
     prompt(h: Host, text: string) {
       const { accepted, settled } = runtime().prompt(h.id, text, {
@@ -796,21 +950,39 @@ export async function forceWorld(pool: Pool) {
     entry: (id: string) =>
       saved.records[0]?.attempt.drain?.agents.find((e) => e.id === id),
     view: () => current.coordinator.view(RUNNER),
-    /** Tick until true, without moving the clock. */
-    async until(check: () => unknown, timeoutMs = 10_000) {
-      const deadline = Date.now() + timeoutMs;
-      while (!(await check())) {
-        if (Date.now() > deadline)
-          throw new Error(
-            `not reached: ${check}\nview ${JSON.stringify(
-              current.coordinator.view(RUNNER)
-            )}\neffects ${effects.join(", ")}`
-          );
-        await current.coordinator.tick();
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+    /** Observe actual queue, host, or persisted-state transitions; no timer or status polling. */
+    observe(check: () => unknown | Promise<unknown>) {
+      return new Promise<void>((resolve, reject) => {
+        let checking = false;
+        let dirty = false;
+        const look = () => {
+          dirty = true;
+          if (checking) return;
+          checking = true;
+          void (async () => {
+            try {
+              while (dirty) {
+                dirty = false;
+                if (await check()) {
+                  observers.delete(look);
+                  resolve();
+                  return;
+                }
+              }
+            } catch (error) {
+              observers.delete(look);
+              reject(error);
+            } finally {
+              checking = false;
+            }
+          })();
+        };
+        observers.add(look);
+        look();
+        changed();
+      });
     },
-    activated: () => api.until(() => effects.includes("activate")),
+    activated: () => api.observe(() => effects.includes("activate")),
     /** The updater swaps, and the trial is confirmed. */
     swap() {
       installed = {
@@ -841,10 +1013,15 @@ export async function forceWorld(pool: Pool) {
       epoch = undefined;
       current.disconnect();
     },
-    reconnect(pendingAttempt?: string) {
+    async reconnect(pendingAttempt?: string) {
       pending = pendingAttempt;
       epoch = ++connections;
       current.reconnected();
+      await current.connectionClosed();
+      // Exercise the real HostClient's first retry on its injected fake clock.
+      // The carrier's welcome/replay remains the readiness evidence.
+      await vi.advanceTimersByTimeAsync(500);
+      changed();
     },
     crash: () => current.kill(),
     /** A new Dispatch process, as server.ts starts one. */
@@ -864,28 +1041,42 @@ export async function forceWorld(pool: Pool) {
       await current.manager.reconcileAgentStatuses();
       current.holds.start();
       await current.coordinator.start();
+      clearInterval(
+        (
+          current.coordinator as unknown as {
+            timer?: ReturnType<typeof setInterval>;
+          }
+        ).timer
+      );
     },
     async close() {
+      observers.clear();
       saved.beforeWrite = saved.afterWrite = undefined;
-      // Let the pass in flight finish before its hosts go away.
-      current.coordinator.close();
-      await current.coordinator.tick();
-      for (const hold of saved.holds.holds)
-        await current.holds.release(hold.runnerId, hold.attemptId, "cancelled");
-      await current.work.settled();
-      await current.manager.settleRunnerHostRecycling(RUNNER);
-      for (const [id, pid] of localAgents) {
-        await current.manager.stopAgent(id, { force: true });
-        await vi.waitFor(() => {
-          expect(() => process.kill(pid, 0)).toThrow();
-        });
+      try {
+        current.coordinator.close();
+        await current.coordinator.tick();
+        for (const hold of saved.holds.holds)
+          await current.holds.release(
+            hold.runnerId,
+            hold.attemptId,
+            "cancelled"
+          );
+        await current.work.settled();
+        await current.manager.settleRunnerHostRecycling(RUNNER);
+        for (const [id, host] of localAgents) {
+          await current.manager.stopAgent(id, { force: true });
+          host.close();
+        }
+        await recorded().catch(() => {});
+      } finally {
+        current.kill();
+        try {
+          await checkout.stop();
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+          vi.useRealTimers();
+        }
       }
-      if (localAgents.size) vi.unstubAllEnvs();
-      await recorded().catch(() => {});
-      current.kill();
-      // The native child can still write bindings while its root is removed.
-      await stopLocalRunners();
-      await rm(dir, { recursive: true, force: true });
     },
   };
   return api;

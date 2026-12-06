@@ -74,7 +74,7 @@ const statusOf = async (id: string) =>
   (await pool.query("SELECT status FROM agents WHERE id = $1", [id])).rows[0]
     ?.status;
 const finished = (state = "updated") =>
-  world.until(() => world.view()?.result?.state === state);
+  world.observe(() => world.view()?.result?.state === state);
 async function updated() {
   await world.activated();
   world.swap();
@@ -120,7 +120,7 @@ describe("runner receipt recovery after rolling back Dispatch", () => {
           expect(continuations(busy)).toHaveLength(0);
           return;
         }
-        await world.until(() => Boolean(world.attempt()?.outcome));
+        await world.observe(() => Boolean(world.attempt()?.outcome));
         resumedOnce(busy);
         expect(continuations(busy)).toHaveLength(1);
         // Simulate subsequent normal saves and prove the backup was moved.
@@ -149,13 +149,13 @@ describe("automatic runner updates", () => {
     expect(offers()).toEqual([]);
     world.runner.trust = true;
     world.advance(UPDATE_TIMING.automaticSpacingMs);
-    await world.until(() => offers().length === 1);
+    await world.observe(() => offers().length === 1);
   });
 
   it("honors opt-out during staging", async () => {
     world.runner.holdStaging = true;
     await enable();
-    await world.until(() => offers().length === 1);
+    await world.observe(() => offers().length === 1);
     await world.coordinator.setAutomatic(RUNNER, false);
     await finished("deferred");
     // Ready frames from the old offer can arrive after cancel.
@@ -178,7 +178,7 @@ describe("automatic runner updates", () => {
       await world.working(busy);
       world.runner.incompatible = true;
       await enable();
-      await world.until(
+      await world.observe(
         () => !idle.alive && world.view()?.attempt?.agents === 1
       );
       const { id, automatic } = world.attempt()!;
@@ -211,7 +211,7 @@ describe("automatic runner updates", () => {
         attempt.force = true;
     };
     await enable();
-    await world.until(() => world.view()?.attempt?.phase !== "staging");
+    await world.observe(() => world.view()?.attempt?.phase === "draining");
     expect(world.view()?.attempt?.phase).toBe("draining");
     expect(busy.alive).toBe(true);
     expect(continuations(busy)).toHaveLength(0);
@@ -268,7 +268,7 @@ describe("a forced update", () => {
       append(event);
     };
     const { attemptId } = await force();
-    await world.until(() => world.view()?.attempt?.phase === "interrupting");
+    await world.observe(() => world.view()?.attempt?.phase === "interrupting");
     const ordinary = world.prompt(long, "ordinary");
     await world.activated();
 
@@ -318,7 +318,7 @@ describe("a forced update", () => {
     const busy = await world.agent({ legacy: true });
     const seq = await world.working(busy);
     const { attemptId } = await world.coordinator.request(RUNNER, "update");
-    await world.until(
+    await world.observe(
       () => !drained.alive && world.view()?.attempt?.agents === 1
     );
     expect(world.view()?.attempt?.phase).toBe("draining");
@@ -402,7 +402,7 @@ describe("a forced update", () => {
     stuck.onInterrupt = "ignores";
     await world.working(stuck);
     await force();
-    await world.until(() => stuck.interrupts.length === 1);
+    await world.observe(() => stuck.interrupts.length === 1);
     expect(stuck.stops).toBe(0);
     world.advance(UPDATE_TIMING.interruptMs);
     await updated();
@@ -419,7 +419,7 @@ describe("a forced update", () => {
     const seq = await world.working(busy);
     await world.working(other);
     await force();
-    await world.until(() => !busy.turn && other.interrupts.length);
+    await world.observe(() => !busy.turn && other.interrupts.length);
     // The engine goes on by itself while the other host is still settling.
     await world.working(busy, { source: "engine", text: "goal" });
     world.advance(UPDATE_TIMING.interruptMs);
@@ -433,10 +433,10 @@ describe("a forced update", () => {
     busy.onInterrupt = "silent";
     const seq = await world.working(busy);
     await force();
-    await world.until(() => busy.interrupts.length === 1);
+    await world.observe(() => busy.interrupts.length === 1);
     world.disconnect();
     busy.onInterrupt = "cancel";
-    world.reconnect();
+    await world.reconnect();
     await updated();
     expect(busy.interrupts).toEqual([seq, seq]);
     resumedOnce(busy);
@@ -448,10 +448,10 @@ describe("a forced update", () => {
     busy.onInterrupt = "silent";
     const seq = await world.working(busy);
     await force();
-    await world.until(() => busy.interrupts.length === 1);
+    await world.observe(() => busy.interrupts.length === 1);
     world.disconnect();
     busy.settle("end_turn");
-    world.reconnect();
+    await world.reconnect();
     await updated();
     expect(busy.interrupts).toEqual([seq]);
     expect(busy.prompts).toEqual([]);
@@ -463,7 +463,7 @@ describe("a forced update", () => {
     await force();
     await world.activated();
     world.swap();
-    await world.until(() => world.view()?.attempt?.phase === "resuming");
+    await world.observe(() => world.view()?.attempt?.phase === "resuming");
     world.report("confirmed");
     world.report("rolled_back", "boot_failed");
     await finished();
@@ -497,7 +497,7 @@ describe("failure after interruption", () => {
     await world.working(stays);
     await world.working(stops);
     await force();
-    await world.until(() => !stops.alive && stays.stops > 0);
+    await world.observe(() => !stops.alive && stays.stops > 0);
     expect(world.effects).not.toContain("activate");
     world.advance(UPDATE_TIMING.interruptingMs);
     await finished("deferred");
@@ -516,7 +516,7 @@ describe("failure after interruption", () => {
     await world.activated();
     broken.resumeFails = true;
     world.swap();
-    await world.until(
+    await world.observe(
       () => continuations(fine).length && world.entry(broken.id)?.failedAt
     );
     expect(world.holds.isHeld(RUNNER)).toBe(true);
@@ -584,7 +584,7 @@ describe("failure after interruption", () => {
         if (restarted) world.crash();
       };
       world.swap();
-      await world.until(() => !world.saved.afterWrite);
+      await world.observe(() => !world.saved.afterWrite);
       const stops = busy.stops;
       if (restarted) await world.restart();
       await finished();
@@ -632,7 +632,7 @@ describe("hosts that go down untidily", () => {
     busy.stopLosesExit = true;
     await world.working(busy);
     await force();
-    await world.until(() => world.view()?.attempt?.phase === "interrupting");
+    await world.observe(() => world.view()?.attempt?.phase === "interrupting");
     const ordinary = world.prompt(busy, "ordinary");
     await updated();
     await ordinary.accepted;
@@ -648,7 +648,7 @@ describe("hosts that go down untidily", () => {
     await force();
     await world.activated();
     world.disconnect();
-    world.reconnect(crypto.randomUUID());
+    await world.reconnect(crypto.randomUUID());
     await finished("deferred");
     resumedOnce(busy);
     expect(continuations(busy)).toHaveLength(1);
@@ -689,9 +689,9 @@ describe("agents the user changed during the update", () => {
     busy.onInterrupt = "ignores";
     await world.working(busy);
     await force();
-    await world.until(() => busy.interrupts.length === 1);
+    await world.observe(() => busy.interrupts.length === 1);
     const stop = world.manager.stopAgent(busy.id);
-    await world.until(() => (world.manager as any).stoppingOrArchiving.size);
+    await world.observe(() => (world.manager as any).stoppingOrArchiving.size);
     world.advance(UPDATE_TIMING.interruptMs);
     await updated();
     await stop;
@@ -721,13 +721,13 @@ describe("agents the user changed during the update", () => {
       world.disconnect();
     };
     world.swap();
-    await world.until(() => first !== undefined);
+    await world.observe(() => first !== undefined);
     expect(first).toBe(2);
     expect(world.view()?.attempt?.agents).toBe(2);
 
     await world.manager.beginArchive(goesLater.id);
-    await world.until(() => world.view()?.attempt?.agents === 1);
-    world.reconnect();
+    await world.observe(() => world.view()?.attempt?.agents === 1);
+    await world.reconnect();
     await finished();
     resumedOnce(kept);
     for (const host of [archived, stopped, deleted, goesLater])
@@ -761,7 +761,7 @@ describe("an agent stopped and started again during the update", () => {
       world.disconnect();
     };
     world.swap();
-    await world.until(() => !world.saved.afterWrite);
+    await world.observe(() => !world.saved.afterWrite);
   }
 
   it.each([
@@ -792,7 +792,7 @@ describe("an agent stopped and started again during the update", () => {
       );
       const launched = busy.launches.length;
       await world.holds.release(RUNNER, world.attempt()!.id, "expired");
-      world.reconnect();
+      await world.reconnect();
       try {
         const { cliSessionId } = (await world.manager.getAgent(busy.id))!;
         await world.manager.stopAgent(busy.id);
@@ -806,7 +806,7 @@ describe("an agent stopped and started again during the update", () => {
         if (dies) {
           busy.alive = false;
           world.disconnect();
-          world.reconnect();
+          await world.reconnect();
         }
       } finally {
         queue.resolve();
@@ -849,7 +849,7 @@ describe("an agent stopped and started again during the update", () => {
       await pool.query("UPDATE agents SET status = 'running' WHERE id = $1", [
         busy.id,
       ]);
-      world.reconnect();
+      await world.reconnect();
       await world.restart();
       await finished();
       expect(busy.launches).toHaveLength(1);
@@ -893,7 +893,7 @@ describe("an agent stopped and started again during the update", () => {
     const blocker = await world.agent();
     await world.working(blocker);
     const { attemptId } = await world.coordinator.request(RUNNER, "update");
-    await world.until(() => !drained.alive && world.entry(drained.id));
+    await world.observe(() => !drained.alive && world.entry(drained.id));
     let after: unknown = "not saved";
     await world.holds.wait(RUNNER, "stop");
     await (world.coordinator as any).endResume(drained.id);
@@ -934,7 +934,7 @@ describe("stop and archive while a drain waits", () => {
     for (const host of [stopping, archiving, blocker])
       await world.working(host);
     const { attemptId } = await world.coordinator.request(RUNNER, "update");
-    await world.until(
+    await world.observe(
       () =>
         !drained.alive && !keeps.alive && world.view()?.attempt?.agents === 3
     );
@@ -951,7 +951,7 @@ describe("stop and archive while a drain waits", () => {
         throw error;
       },
     });
-    await world.until(
+    await world.observe(
       () => !world.entry(drained.id) && world.view()?.attempt?.agents === 1
     );
     expect(world.view()?.attempt?.phase).toBe("draining");
@@ -972,9 +972,9 @@ describe("stop and archive while a drain waits", () => {
     const busy = await world.agent();
     await world.working(busy);
     const { attemptId } = await world.coordinator.request(RUNNER, "update");
-    await world.until(() => world.view()?.attempt?.phase === "draining");
+    await world.observe(() => world.view()?.attempt?.phase === "draining");
     const restart = world.manager.restartHost(busy.id);
-    await world.until(() => (world.holds as any).waiters.get(RUNNER)?.length);
+    await world.observe(() => (world.holds as any).waiters.get(RUNNER)?.length);
     expect(busy.alive).toBe(true);
     await world.manager.stopAgent(busy.id);
     await world.coordinator.cancelDrain(RUNNER, attemptId);
@@ -992,7 +992,7 @@ describe("stop and archive while a drain waits", () => {
     await world.holds.begin(RUNNER, crypto.randomUUID());
     const waiting = world.holds.current(RUNNER)!.attemptId;
     const stop = world.manager.stopAgent(busy.id);
-    await world.until(() => world.holds.counts(RUNNER).stops === 1);
+    await world.observe(() => world.holds.counts(RUNNER).stops === 1);
     world.holds.setStopPhase(RUNNER, waiting, "draining");
     await stop;
     expect(await statusOf(busy.id)).toBe("stopped");
@@ -1001,7 +1001,7 @@ describe("stop and archive while a drain waits", () => {
     // Fenced again: the next one waits.
     world.holds.setStopPhase(RUNNER, waiting, undefined);
     const next = world.manager.stopAgent(later.id);
-    await world.until(() => world.holds.counts(RUNNER).stops === 1);
+    await world.observe(() => world.holds.counts(RUNNER).stops === 1);
     expect(later.alive).toBe(true);
     await world.holds.release(RUNNER, waiting, "cancelled");
     await next;
@@ -1017,21 +1017,20 @@ describe("liveness while a drain waits", () => {
     await world.working(busy);
     detached.attachFails = true;
     detached.socket!.destroy();
-    await vi.waitFor(() =>
-      expect(
+    await world.observe(
+      () =>
         (world.manager as any).runtime
           .runnerHosts(RUNNER)
           .find((h: { agentId: string }) => h.agentId === detached.id)
-          ?.attachedEpoch
-      ).toBeUndefined()
+          ?.attachedEpoch === undefined
     );
     await world.coordinator.request(RUNNER, "update");
-    await world.until(() => !idle.alive && world.view()?.attempt?.agents === 2);
+    await world.observe(
+      () => !idle.alive && world.view()?.attempt?.agents === 2
+    );
     await world.coordinator.tick();
     // Attaches run beside the pass that started them.
-    await vi.waitFor(() =>
-      expect((world.coordinator as any).attaching.size).toBe(0)
-    );
+    await world.observe(() => (world.coordinator as any).attaching.size === 0);
     const hosts = [busy, idle, detached];
     for (const host of hosts) host.asked = 0;
     for (let i = 0; i < 5; i++) await world.coordinator.tick();
@@ -1050,13 +1049,15 @@ describe("liveness while a drain waits", () => {
     const gone = await world.agent();
     await world.working(busy);
     await world.coordinator.request(RUNNER, "update");
-    await world.until(() => !gone.alive && world.view()?.attempt?.agents === 1);
+    await world.observe(
+      () => !gone.alive && world.view()?.attempt?.agents === 1
+    );
     await world.coordinator.tick();
     // Back, as a launch admitted before the hold would be.
     gone.alive = gone.attachFails = true;
     const before = world.runner.inventories;
     busy.settle();
-    await world.until(
+    await world.observe(
       () =>
         !busy.alive &&
         world.runner.inventories > before &&
@@ -1083,8 +1084,8 @@ describe("a runner that stays offline while resuming", () => {
       world.disconnect();
     };
     world.swap();
-    await world.until(() => !world.saved.afterWrite);
-    await world.until(
+    await world.observe(() => !world.saved.afterWrite);
+    await world.observe(
       () =>
         Date.parse(world.saved.holds.holds[0]!.expiresAt) <=
         world.attempt()!.deadline
@@ -1104,7 +1105,7 @@ describe("a runner that stays offline while resuming", () => {
       if (restarted) world.crash();
       world.advance(UPDATE_TIMING.resumingMs);
       if (restarted) await world.restart();
-      await world.until(
+      await world.observe(
         () => !world.holds.isHeld(RUNNER) && !world.view()?.attempt
       );
 
@@ -1125,7 +1126,7 @@ describe("a runner that stays offline while resuming", () => {
           status: "running",
           lastError: RECONNECT_WARNING,
         });
-      world.reconnect();
+      await world.reconnect();
       await world.manager.reconcileAgentStatuses();
       for (const host of [busy, idle]) {
         expect(await statusOf(host.id)).toBe("stopped");
@@ -1144,7 +1145,7 @@ describe("a runner that stays offline while resuming", () => {
       if (restarted) await world.restart();
       await world.coordinator.tick();
       expect(world.view()?.attempt?.phase).toBe("resuming");
-      world.reconnect();
+      await world.reconnect();
       await finished();
       resumedOnce(busy);
       resumedOnce(idle);
@@ -1172,7 +1173,7 @@ describe("a runner that stays offline while resuming", () => {
         world.disconnect();
       };
       world.swap();
-      await world.until(() => world.view()?.attempt?.phase === "resuming");
+      await world.observe(() => world.view()?.attempt?.phase === "resuming");
       expect(world.view()?.attempt?.agents).toBe(3);
 
       const stop = world.manager.stopAgent(stopped.id);
@@ -1194,12 +1195,12 @@ describe("a runner that stays offline while resuming", () => {
         // The disconnected runner cannot tell us whether the checkout has a hook.
         expect(await statusOf(archived.id)).toBe("archiving");
         expect(onComplete).not.toHaveBeenCalled();
-        await world.until(() => world.view()?.attempt?.agents === 1);
+        await world.observe(() => world.view()?.attempt?.agents === 1);
         expect(world.holds.isHeld(RUNNER)).toBe(true);
         expect(world.entry(stopped.id)).toBeUndefined();
         expect(world.entry(archived.id)).toBeUndefined();
       } finally {
-        world.reconnect();
+        await world.reconnect();
       }
       await finished();
       await world.manager.executeArchive(archived.id, callbacks);
@@ -1221,16 +1222,16 @@ describe("a runner that stays offline while resuming", () => {
     const busy = await world.agent();
     await world.working(busy);
     const { attemptId } = await world.coordinator.request(RUNNER, "update");
-    await world.until(
+    await world.observe(
       () => !drained.alive && world.view()?.attempt?.agents === 1
     );
     world.disconnect();
     await world.coordinator.cancelDrain(RUNNER, attemptId);
     const { deadline } = world.attempt()!;
-    await world.until(
+    await world.observe(
       () => Date.parse(world.saved.holds.holds[0]!.expiresAt) === deadline
     );
-    world.reconnect();
+    await world.reconnect();
     await finished("deferred");
     resumedOnce(drained);
   });
@@ -1280,8 +1281,8 @@ describe("a runner that stays offline while resuming", () => {
     const { busy, idle } = await offlineResuming();
     busy.resumeFails = idle.resumeFails = true;
     world.advance(UPDATE_TIMING.resumingMs - 60_000);
-    world.reconnect();
-    await world.until(() => world.entry(busy.id)?.failedAt);
+    await world.reconnect();
+    await world.observe(() => world.entry(busy.id)?.failedAt);
     world.advance(60_000);
     await finished();
     for (const host of [busy, idle])
@@ -1300,7 +1301,7 @@ describe("a controller crash", () => {
       world.crash();
     };
     await force();
-    await world.until(() => !world.saved.afterWrite);
+    await world.observe(() => !world.saved.afterWrite);
     expect(busy.interrupts).toEqual([]);
     expect(idle.stops).toBe(0);
     await world.restart();
@@ -1321,7 +1322,7 @@ describe("a controller crash", () => {
       throw new Error("controller stopped");
     };
     await force();
-    await world.until(() => !world.saved.beforeWrite);
+    await world.observe(() => !world.saved.beforeWrite);
     await world.restart();
     await updated();
     resumedOnce(busy);
@@ -1337,7 +1338,7 @@ describe("a controller crash", () => {
       world.crash();
     };
     await force();
-    await world.until(() => !world.saved.afterWrite);
+    await world.observe(() => !world.saved.afterWrite);
     expect(busy.alive).toBe(false);
     await world.restart();
     expect(await statusOf(busy.id)).toBe("running");
@@ -1376,7 +1377,7 @@ describe("a controller crash", () => {
       throw new Error("controller stopped");
     };
     world.swap();
-    await world.until(() => !world.saved.beforeWrite);
+    await world.observe(() => !world.saved.beforeWrite);
     await world.restart();
     await finished();
     resumedOnce(busy);
@@ -1394,7 +1395,7 @@ describe("a controller crash", () => {
       world.crash();
     };
     world.swap();
-    await world.until(() => !world.saved.afterWrite);
+    await world.observe(() => !world.saved.afterWrite);
     expect(busy.prompts).toEqual([]);
     await world.restart();
     await finished();
@@ -1415,7 +1416,7 @@ describe("a controller crash", () => {
       throw new Error("controller stopped");
     };
     world.swap();
-    await world.until(() => !world.saved.beforeWrite);
+    await world.observe(() => !world.saved.beforeWrite);
     await world.restart();
     await finished();
     expect(busy.launches).toHaveLength(2);
@@ -1436,7 +1437,7 @@ describe("a controller crash", () => {
       throw new Error("controller stopped");
     };
     world.swap();
-    await world.until(() => !world.saved.beforeWrite);
+    await world.observe(() => !world.saved.beforeWrite);
     await world.restart();
     await finished();
     expect(continuations(busy)).toHaveLength(1);
@@ -1455,7 +1456,7 @@ describe("a controller crash", () => {
       throw new Error("controller stopped");
     };
     world.swap();
-    await world.until(() => !world.saved.beforeWrite);
+    await world.observe(() => !world.saved.beforeWrite);
     await world.restart();
     await finished();
     expect(continuations(busy)).toHaveLength(1);
@@ -1474,14 +1475,14 @@ async function startUpdate(path: UpdatePath) {
 
 async function swapOverNewConnection(attemptId: string) {
   world.disconnect();
-  world.reconnect(attemptId);
+  await world.reconnect(attemptId);
   world.swap();
   await finished();
 }
 
 async function runningInOriginalSession(host: Host) {
   // A successful launch reply precedes the manager's running-row update.
-  await world.until(async () => (await statusOf(host.id)) === "running");
+  await world.observe(async () => (await statusOf(host.id)) === "running");
   expect(await world.manager.getAgent(host.id)).toMatchObject({
     status: "running",
     cliSessionId: host.sessionId,
@@ -1510,10 +1511,10 @@ describe("runner update scenarios", () => {
       const instance = remote.instanceId;
 
       const { attemptId } = await startUpdate(path);
-      await world.until(() => world.holds.isHeld(RUNNER));
+      await world.observe(() => world.holds.isHeld(RUNNER));
       await local.assertContinues(`local-${marker}`);
       if (path === "drain") {
-        await world.until(() => world.view()?.attempt?.phase === "draining");
+        await world.observe(() => world.view()?.attempt?.phase === "draining");
         expect(world.view()?.attempt?.agents).toBe(1);
         expect(world.effects).not.toContain("activate");
         remote.settle();
@@ -1525,8 +1526,8 @@ describe("runner update scenarios", () => {
         expect(remote.instanceId).toBe(instance);
         expect(remote.turn?.seq).toBe(turn);
         expect(remote.launches).toHaveLength(1);
-        remote.settle();
-        await world.until(() => remote.launches.length === 2);
+        await world.settleForRecycle(remote);
+        await world.observe(() => remote.launches.length === 2);
       }
       await world.recorded();
       await runningInOriginalSession(remote);
@@ -1595,13 +1596,13 @@ describe("runner update scenarios", () => {
         );
 
       const { attemptId } = await startUpdate(path);
-      await world.until(() => world.holds.isHeld(RUNNER));
+      await world.observe(() => world.holds.isHeld(RUNNER));
       await local.assertContinues(`local-${marker}`);
       if (path === "drain") {
-        await world.until(() => world.view()?.attempt?.agents === 2);
+        await world.observe(() => world.view()?.attempt?.agents === 2);
         child.settle();
         const delivered = reply();
-        await world.until(() => parent.prompts.length === 1);
+        await world.observe(() => parent.prompts.length === 1);
         await delivered.settled;
         expect(parent.instanceId).toBe(originalInstance);
       }
@@ -1614,14 +1615,15 @@ describe("runner update scenarios", () => {
         expect(child.alive).toBe(true);
         child.settle();
         const delivered = reply();
-        await world.until(() => parent.prompts.length === 1);
+        await world.observe(() => parent.prompts.length === 1);
         await delivered.settled;
         expect(parent.instanceId).toBe(originalInstance);
         await world.manager.stopAgent(child.id);
-        await world.until(() => parent.launches.length === 2);
+        await world.advanceRecycling();
+        await world.observe(() => parent.launches.length === 2);
       }
       if (queued) {
-        await world.until(() => parent.prompts.length === 2);
+        await world.observe(() => parent.prompts.length === 2);
         await queued.settled;
       }
       await world.recorded();
@@ -1649,7 +1651,7 @@ describe("runner update scenarios", () => {
       if (path === "drain") await world.working(prior);
       const { attemptId } = await startUpdate(path);
       if (path === "drain") {
-        await world.until(() => world.view()?.attempt?.agents === 1);
+        await world.observe(() => world.view()?.attempt?.agents === 1);
       } else {
         await world.activated();
       }
@@ -1667,7 +1669,7 @@ describe("runner update scenarios", () => {
       }
 
       await swapOverNewConnection(attemptId);
-      await world.until(
+      await world.observe(
         async () =>
           world.hosts.get(queued.id)?.prompts.length &&
           (await statusOf(queued.id)) === "running"
@@ -1677,7 +1679,7 @@ describe("runner update scenarios", () => {
       expect(launched.prompts.map(({ text }) => text)).toEqual([marker]);
       await runningInOriginalSession(launched);
       if (path === "live") {
-        await world.until(() => prior.launches.length === 2);
+        await world.observe(() => prior.launches.length === 2);
       } else {
         expect(world.effects.lastIndexOf(`launch:${prior.id}`)).toBeLessThan(
           world.effects.indexOf(`launch:${queued.id}`)
@@ -1731,7 +1733,7 @@ describe("runner update scenarios", () => {
       const instance = remote.instanceId;
       const { attemptId } = await startUpdate(path);
       if (path === "drain") {
-        await world.until(() => world.view()?.attempt?.agents === 1);
+        await world.observe(() => world.view()?.attempt?.agents === 1);
       } else {
         await world.activated();
       }
@@ -1742,7 +1744,7 @@ describe("runner update scenarios", () => {
       expect(remote.prompts).toEqual([]);
       await local.assertContinues(`local-${marker}`);
 
-      world.reconnect(path === "drain" ? undefined : attemptId);
+      await world.reconnect(path === "drain" ? undefined : attemptId);
       if (path === "drain") {
         expect(world.view()?.attempt?.phase).toBe("draining");
         expect(world.view()?.attempt?.agents).toBe(1);
@@ -1756,18 +1758,18 @@ describe("runner update scenarios", () => {
         world.disconnect();
       };
       world.swap();
-      await world.until(() => !world.saved.afterWrite);
+      await world.observe(() => !world.saved.afterWrite);
       expect(world.holds.isHeld(RUNNER)).toBe(true);
       expect(remote.launches).toHaveLength(1);
       expect(remote.prompts).toEqual([]);
-      world.reconnect(attemptId);
+      await world.reconnect(attemptId);
       world.swap();
       await finished();
 
       if (path === "live") {
         expect(remote.instanceId).toBe(instance);
         expect(remote.turn?.seq).toBe(seq);
-        remote.settle();
+        await world.settleForRecycle(remote);
       }
       await held.accepted;
       await runningInOriginalSession(remote);
@@ -1796,7 +1798,7 @@ describe("runner update scenarios", () => {
       const frameCount = world.runner.frames.length;
 
       await world.restart({ olderBuild: true });
-      await world.until(() => !world.holds.isHeld(RUNNER));
+      await world.observe(() => !world.holds.isHeld(RUNNER));
       if (path === "live") remote.settle();
       await world.prompt(remote, marker).accepted;
       await local.assertContinues(`local-after-${marker}`);

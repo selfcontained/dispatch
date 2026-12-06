@@ -384,5 +384,8 @@ export function fakeSessionHost(agentId: string, now: () => number = () => 0) {
     stale() {
       state = "stale";
     },
+    gone() {
+      state = "gone";
+    },
   };
 }
