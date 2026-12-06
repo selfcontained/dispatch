@@ -1051,6 +1051,23 @@
     {
       "paths": ["apps/server/test/runner-owned-processes.native.test.ts"],
       "personas": ["agent-runtime-owner"]
+    },
+    {
+      "paths": [
+        "apps/server/test/helpers/database-templates.ts",
+        "apps/server/test/db/database-templates.test.ts",
+        "apps/server/test/http-helpers.test.ts"
+      ],
+      "personas": ["code-review"]
+    },
+    {
+      "paths": [
+        "apps/server/test/helpers/database-templates.ts",
+        "apps/server/test/db/database-templates.test.ts",
+        "apps/server/test/db/setup.ts",
+        "apps/server/vitest.config.ts"
+      ],
+      "personas": ["release-update-owner"]
     }
   ],
   "fallback": ["code-review"]

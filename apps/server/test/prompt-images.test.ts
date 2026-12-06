@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { expect, it } from "vitest";
 import { isPromptImageMimeType } from "../src/agents/acp/prompt-source.js";
 it.each(["image/png", "image/jpeg", "image/gif", "image/webp"])(

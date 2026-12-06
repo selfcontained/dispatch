@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 /* The observed archive rule protects live users on the same runner. */
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";

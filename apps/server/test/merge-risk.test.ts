@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { projectPullRequest } from "../src/agents/pull-request-reader.js";
 import { RiskExplanations } from "../src/agents/merge-risk/explanations.js";
 import {

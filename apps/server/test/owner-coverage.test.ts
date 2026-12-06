@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdtempSync,

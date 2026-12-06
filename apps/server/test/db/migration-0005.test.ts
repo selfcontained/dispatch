@@ -109,7 +109,7 @@ async function insert(values: {
 }
 
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
   // Everything up to 0005, then the rows 0004's schema held.
   await runMigrations({ databaseUrl: getTestDatabaseUrl(), count: 4 });
   await pool.query(

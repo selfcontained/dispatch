@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

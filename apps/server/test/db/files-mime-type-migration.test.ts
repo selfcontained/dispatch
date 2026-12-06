@@ -7,7 +7,7 @@ import { getTestDatabaseUrl, setupTestDb, teardownTestDb } from "./setup.js";
 let pool: Pool;
 
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
 });
 
 afterAll(async () => {

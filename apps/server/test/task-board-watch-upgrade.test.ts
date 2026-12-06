@@ -6,7 +6,7 @@ import { getTestDatabaseUrl, setupTestDb, teardownTestDb } from "./db/setup.js";
 
 let pool: Pool;
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
   const beforeBoard = migrationFiles.findIndex(
     (file) => file.name === "0030_task_board_watches.sql"
   );

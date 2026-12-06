@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import {
   ROUTING_INSTRUCTIONS,
   ROUTING_EVAL_FIXTURES,

@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it } from "vitest";
 
 import { getBearerToken } from "../src/server/http-helpers.js";

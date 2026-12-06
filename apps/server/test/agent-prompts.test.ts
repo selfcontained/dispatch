@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { createPromptInjector } from "../src/server/agent-prompts.js";

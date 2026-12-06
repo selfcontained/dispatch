@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 /** App recovery over scripted typed engine results; no installer or host process. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Res } from "@dispatch/runner-protocol/contract";

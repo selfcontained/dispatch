@@ -10,7 +10,7 @@ import { registerActivityHistoryRoutes } from "../src/routes/activity/history-ro
 let pool: Awaited<ReturnType<typeof setupTestDb>>;
 const app = Fastify();
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
   await pool.query(`CREATE TABLE runner_registrations(id text PRIMARY KEY,built_in boolean); INSERT INTO runner_registrations VALUES ('local',true); CREATE TABLE agents (
     id text PRIMARY KEY, parent_agent_id text, launch_cwd text, git_context jsonb, cwd text,
     created_at timestamptz, runner_id text DEFAULT 'local', project_id text,

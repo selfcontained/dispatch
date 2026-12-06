@@ -28,7 +28,7 @@ async function seed(
 it.each([52, 65])(
   "re-encodes existing directories after %i migrations",
   async (count) => {
-    const pool = await setupTestDb();
+    const pool = await setupTestDb({ schema: "empty" });
     const databaseUrl = getTestDatabaseUrl();
     await runMigrations({ databaseUrl, count });
     await pool.query(
@@ -87,7 +87,7 @@ it.each([52, 65])(
 );
 
 it("scopes saved job and template names to the runner before a project has a checkout", async () => {
-  const pool = await setupTestDb();
+  const pool = await setupTestDb({ schema: "empty" });
   await runMigrations(getTestDatabaseUrl());
   for (const table of ["templates", "jobs"]) {
     const insert = (id: string, runner: string) =>

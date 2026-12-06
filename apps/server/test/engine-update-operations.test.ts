@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import type { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {

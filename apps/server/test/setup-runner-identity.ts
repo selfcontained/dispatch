@@ -1,4 +1,5 @@
 /** Unit adapters use an explicit synthetic registration; production has no sentinel fallback. */
+import "./setup-runner-embedding.js";
 import { createRunnerDirectory } from "@dispatch/runner-host";
 const unused = () => {
   throw new Error("Identity setup does not use service ports");

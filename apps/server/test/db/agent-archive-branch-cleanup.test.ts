@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 /**
  * Verifies that archiving an agent's worktree only deletes the branch that
  * Dispatch created — never the user's pre-existing starting branch. This is

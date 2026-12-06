@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { expect, it } from "vitest";
 import { parseCodeowners } from "../src/personas/codeowners.js";
 import { buildMergeRiskEvidence } from "../src/agents/merge-risk/evidence.js";

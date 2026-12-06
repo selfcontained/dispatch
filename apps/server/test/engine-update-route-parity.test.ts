@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerSystemRoutes } from "../src/routes/system.js";

@@ -6,7 +6,7 @@ import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 let pool: Pool;
 
 beforeAll(async () => {
-  pool = await setupTestDb();
+  pool = await setupTestDb({ schema: "empty" });
   await runTestMigrations();
 });
 

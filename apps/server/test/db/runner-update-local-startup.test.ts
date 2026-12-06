@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ afterEach(async () => {
 });
 
 it("starts the child after identity migration without awaiting its readiness", async () => {
-  await setupTestDb();
+  await setupTestDb({ schema: "empty" });
   root = mkdtempSync(join(tmpdir(), "dispatch-startup-"));
   vi.stubEnv("DATABASE_URL", getTestDatabaseUrl());
   vi.stubEnv("DISPATCH_AGENT_RUNTIME", "inert");

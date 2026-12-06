@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";

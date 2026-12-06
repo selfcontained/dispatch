@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

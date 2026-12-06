@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { registerAgentPullRequestRoutes } from "../src/routes/agents/pull-request-routes.js";
 import { PullRequestRefresher } from "../src/agents/pull-request-refresher.js";
 import { describe, expect, it, vi } from "vitest";

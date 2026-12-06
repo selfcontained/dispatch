@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it, vi } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAgentLaunchTools } from "../src/shared/mcp/agent-launch-tools.js";

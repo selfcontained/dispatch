@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { RunnerRevoked } from "@dispatch/runner-host";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";

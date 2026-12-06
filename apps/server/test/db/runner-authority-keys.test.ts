@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import {
   chmodSync,

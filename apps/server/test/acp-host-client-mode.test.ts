@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { expect, it } from "vitest";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import { hostReconnectDisposition } from "../src/agents/acp/runtime.js";

@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { BlockStore } from "../src/chat/store.js";
 import {
   afterAll,

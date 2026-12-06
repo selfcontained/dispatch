@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { riskFixture } from "./pull-request-risk-fixture.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mapPullRequestChecks } from "../src/agents/pull-request-reader.js";

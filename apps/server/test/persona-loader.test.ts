@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import path from "node:path";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 

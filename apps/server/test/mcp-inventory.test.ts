@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerAgentPromptRoutes } from "../src/routes/agents/prompt-routes.js";

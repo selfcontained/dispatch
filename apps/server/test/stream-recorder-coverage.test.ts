@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { beforeAll, afterAll, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { hostEvent, type Shape } from "@dispatch/runner-protocol/contract";

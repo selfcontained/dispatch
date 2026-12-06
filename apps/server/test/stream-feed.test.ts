@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import type { BlockAuthor, StreamBlockEntry } from "@dispatch/shared";

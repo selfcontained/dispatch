@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import { expect, it, vi } from "vitest";

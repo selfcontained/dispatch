@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
 import { registerRunnerRoutes } from "../src/routes/runners.js";

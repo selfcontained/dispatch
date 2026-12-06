@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 /*
  * Merge-risk evidence through the agent's runner. Local grades, records and
  * GitHub calls are pinned to main's: the golden values below were captured

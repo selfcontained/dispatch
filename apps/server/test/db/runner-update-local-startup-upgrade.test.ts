@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Pool } from "pg";
 import type { RunnerSnapshotsService } from "@dispatch/runner-host";
@@ -20,7 +21,7 @@ afterEach(async () => {
 });
 
 it("opens the runner database gate only after migrating legacy live rows", async () => {
-  const pool = await setupTestDb();
+  const pool = await setupTestDb({ schema: "empty" });
   root = mkdtempSync(join(tmpdir(), "dispatch-startup-upgrade-"));
   vi.stubEnv("DATABASE_URL", getTestDatabaseUrl());
   vi.stubEnv("DISPATCH_AGENT_RUNTIME", "inert");

@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {

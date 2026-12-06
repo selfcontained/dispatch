@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 /**
  * Which project an unscoped local launch joins, as origin/main decides it
  * (`projects/matching.ts`, `resolveProjectRoot`): no projects, no Git; with

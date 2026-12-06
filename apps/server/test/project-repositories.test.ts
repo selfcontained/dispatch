@@ -125,7 +125,7 @@ async function projectApp(pool: Pool) {
 it.each([52, 65])(
   "upgrades schema after %i migrations and accepts main's inserts",
   async (count) => {
-    const pool = await setupTestDb();
+    const pool = await setupTestDb({ schema: "empty" });
     try {
       await migrate(pool, count);
       await legacyProject(pool, "before", await checkout(), 2024);

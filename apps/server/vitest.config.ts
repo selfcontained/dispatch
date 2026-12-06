@@ -30,11 +30,10 @@ export default defineConfig({
       ? ["default", "../../scripts/test-support/slow-tests-reporter.mjs"]
       : ["default"],
     globals: true,
+    globalSetup: ["./test/helpers/database-templates.ts"],
     setupFiles: [
       "../../scripts/test-support/isolated-git.mjs",
       "./test/setup-isolated-state.ts",
-      "./test/setup-runner-identity.ts",
-      "./test/setup-runner-embedding.ts",
     ],
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -1,3 +1,4 @@
+import "../setup-runner-identity.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";

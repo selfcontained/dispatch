@@ -1,19 +1,11 @@
 import { afterEach, expect, it } from "vitest";
 import { runMigrations } from "../../src/db/migrate.js";
-import { migrationFiles } from "../../src/generated/runtime-assets.js";
 import { getTestDatabaseUrl, setupTestDb, teardownTestDb } from "./setup.js";
 
 afterEach(teardownTestDb);
-const previousCount = migrationFiles.filter(
-  (file) => file.name < "0074"
-).length;
 
 it("preserves staging identities, saved targets and counts and supports main rollback writes", async () => {
-  const pool = await setupTestDb();
-  await runMigrations({
-    databaseUrl: getTestDatabaseUrl(),
-    count: previousCount,
-  });
+  const pool = await setupTestDb({ schema: "pre0074" });
   await pool.query(
     "INSERT INTO runner_registrations(id,name,endpoint_host) VALUES ('rnr_ubu','ubu','ubu')"
   );
@@ -163,11 +155,7 @@ it("preserves staging identities, saved targets and counts and supports main rol
 });
 
 it("installs on a fresh DB and fails atomically with a named active Local conflict", async () => {
-  const pool = await setupTestDb();
-  await runMigrations({
-    databaseUrl: getTestDatabaseUrl(),
-    count: previousCount,
-  });
+  const pool = await setupTestDb({ schema: "pre0074" });
   await pool.query(
     "INSERT INTO runner_registrations(id,name,endpoint_host) VALUES ('rnr_conflict','Local','host')"
   );

@@ -1,4 +1,5 @@
 /** Existing runner-host public composition, configured with application test ports. */
+import "../setup-runner-identity.js";
 import {
   createRunnerDirectory,
   type RunnerDirectory,

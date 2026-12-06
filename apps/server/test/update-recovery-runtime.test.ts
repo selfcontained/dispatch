@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";

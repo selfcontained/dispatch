@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import {
   afterAll,
   beforeAll,

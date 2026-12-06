@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 /*
  * The protected update's fence and probation with the local runner child in
  * them (L3): busy checks read through the child, the fence freezes it after

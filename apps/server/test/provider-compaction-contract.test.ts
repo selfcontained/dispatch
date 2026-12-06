@@ -1,3 +1,4 @@
+import "./setup-runner-identity.js";
 import { describe, expect, it } from "vitest";
 import fixtures from "./fixtures/provider-compaction-steps.json";
 import { assembleTurns, type TurnSourceRow } from "../src/chat/turns.js";

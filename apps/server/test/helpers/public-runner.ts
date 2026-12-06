@@ -1,4 +1,5 @@
 import { setTimeout, clearTimeout } from "node:timers";
+import "../setup-runner-identity.js";
 import { preparePublicRunnerEnvironment } from "../fixtures/public-runner-environment.js";
 import { execFileSync } from "node:child_process";
 /** Real runner for app integration tests, through public host composition only. */
