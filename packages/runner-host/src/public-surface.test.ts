@@ -6,9 +6,21 @@ import { createRequire } from "node:module";
 import { expect, it, vi } from "vitest";
 import * as host from "./index.js";
 import * as testing from "./testing.js";
+import * as runnerTesting from "@dispatch/runner/testing";
 
 it("exports a factory and contract errors, with no implementation entry paths", () => {
   expect(Object.keys(testing)).toEqual(["createInProcessCheckout"]);
+  expect(Object.keys(runnerTesting)).toEqual(["createInProcessCheckout"]);
+  expect(testing.createInProcessCheckout).toBe(
+    runnerTesting.createInProcessCheckout
+  );
+  const hostRequire = createRequire(import.meta.url);
+  expect(hostRequire.resolve("@dispatch/runner/testing")).toContain(
+    "runner/src/testing.ts"
+  );
+  expect(() =>
+    hostRequire.resolve("@dispatch/runner/testing/internal")
+  ).toThrow();
   expect(Object.keys(host).sort()).toEqual(
     [
       "RunnerAcknowledgementLost",
@@ -44,6 +56,7 @@ it("exports a factory and contract errors, with no implementation entry paths", 
     for (const specifier of [
       "@dispatch/runner",
       "@dispatch/runner/composition",
+      "@dispatch/runner/testing",
       "@dispatch/runner-client",
       "@dispatch/runner-client/session",
       "@dispatch/runner-host/runners/local",

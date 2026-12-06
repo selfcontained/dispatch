@@ -137,7 +137,23 @@ it("checks static, type, dynamic, require and mock imports without treating fixt
     expect(privateImports(file, example), example).toEqual([]);
 });
 
-it("allows exactly the test-support subpath only from server tests", () => {
+it("keeps the runner testing entry behind the host facade for server tests", () => {
+  for (const file of [
+    "apps/server/src/example.ts",
+    "apps/server/test/example.ts",
+    "apps/web/src/example.ts",
+    "apps/web/test/example.ts",
+  ])
+    for (const target of [
+      "@dispatch/runner/testing",
+      "../../../packages/runner/src/testing.js",
+    ])
+      expect(
+        privateImports(path.join(root, file), `import("${target}");`)
+      ).toHaveLength(1);
+});
+
+it("allows exactly the host test-support subpath only from server tests", () => {
   const support = "@dispatch/runner-host/testing";
   const examples = [
     `import {x} from "${support}";`,

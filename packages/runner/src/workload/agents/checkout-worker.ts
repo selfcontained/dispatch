@@ -725,7 +725,7 @@ async function readGitQuery<K extends GitQueryName>(
 const watches = new SharedCheckoutWatches(watchCheckout);
 
 export function createCheckoutWorkload(
-  fixture: { executeCommand?: CheckoutCommandExecutor } = {}
+  dependencies: { executeCommand?: CheckoutCommandExecutor } = {}
 ) {
   return {
     watch(directory: string, changed: () => void, closed: () => void) {
@@ -767,7 +767,7 @@ export function createCheckoutWorkload(
           return (await execCheckoutCommand(
             input as unknown as Input<"checkout.exec">,
             options.signal,
-            fixture.executeCommand
+            dependencies.executeCommand
           )) as Res<K>;
         return (await work(
           op as WorkerOp,

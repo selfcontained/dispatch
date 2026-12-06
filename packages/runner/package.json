@@ -20,7 +20,8 @@
     "./host/engine-bin-dir": "./src/host/engine-bin-dir.ts",
     "./host/background-ingress": "./src/host/background-ingress.ts",
     "./host/background-work": "./src/host/background-work.ts",
-    "./composition": "./src/composition.ts"
+    "./composition": "./src/composition.ts",
+    "./testing": "./src/testing.ts"
   },
   "files": [
     "src"

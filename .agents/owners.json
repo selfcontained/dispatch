@@ -974,6 +974,7 @@
         "apps/server/test/helpers/file-checkout-runner.ts",
         "apps/server/test/helpers/inprocess-checkout-runner.ts",
         "packages/runner-host/src/testing.ts",
+        "packages/runner/src/testing.ts",
         "packages/runner-host/src/testing.test.ts",
         "apps/server/test/pack-release.native.test.ts",
         "apps/server/test/helpers/manager-memory-runner.ts"
