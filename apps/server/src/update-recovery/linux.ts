@@ -1,3 +1,4 @@
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -606,7 +607,8 @@ async function effects(
       new URL(expected.databaseUrl).pathname.slice(1)
     );
     const deadline = Date.now() + 180_000;
-    let stableSince: number | null = null;
+    // A pathologically slow machine safely rolls back to the previous version.
+    // Success is the proof event, never a fixed observation delay.
     while (Date.now() < deadline) {
       try {
         const value = await recoveryRequest(
@@ -622,6 +624,7 @@ async function effects(
           { nonce: plan.nonce }
         );
         assertLinuxRecoveryBoundary(value, installation.stateRoot);
+        if (!restored) assertLinuxRunnerReadiness(value);
         const database = value.database as
           | { name?: string; oid?: string }
           | undefined;
@@ -636,10 +639,11 @@ async function effects(
           value.transactionId !== id
         )
           throw new Error("Wrong trial identity");
-        stableSince ??= Date.now();
-        if (Date.now() - stableSince >= 60_000) return;
+        if (Date.now() >= deadline)
+          throw new Error("Trial readiness timed out");
+        return;
       } catch {
-        stableSince = null;
+        // The server may still be starting; retry only within the outer bound.
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
@@ -1270,4 +1274,18 @@ export async function observeLinuxHandoff(
   throw new Error(
     "Recovery helper did not finish admission; inspect the recovery transaction before retrying"
   );
+}
+
+/** A fresh Local health answer from the location used by the ordinary service. */
+export function assertLinuxRunnerReadiness(
+  value: Record<string, unknown>
+): void {
+  const runner = value.localRunner as
+    | { runtimeDirectory?: unknown; sessions?: unknown }
+    | undefined;
+  if (
+    runner?.runtimeDirectory !== runnerRuntimeDirectory("linux") ||
+    runner.sessions !== 0
+  )
+    throw new Error("Local runner readiness location mismatch");
 }

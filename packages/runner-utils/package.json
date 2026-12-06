@@ -7,6 +7,7 @@
     "./files/image-dimensions": "./src/files/image-dimensions.ts",
     "./shared/icon-scan": "./src/shared/icon-scan.ts",
     "./shared/process/owned-processes": "./src/shared/process/owned-processes.js",
+    "./shared/process/runner-runtime": "./src/shared/process/runner-runtime.ts",
     "./shared/process/child-environment": "./src/shared/process/child-environment.js",
     "./shared/lib/tool-environment": "./src/shared/lib/tool-environment.ts",
     "./shared/lib/resolve-tilde": "./src/shared/lib/resolve-tilde.ts",

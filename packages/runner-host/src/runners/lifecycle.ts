@@ -18,6 +18,7 @@ export type RunnerWriterFence = {
   freeze(): Promise<void>;
   thaw(): Promise<void>;
   frozenSessions(): Promise<number>;
+  frozenProof(): Promise<{ sessions: number; runtimeDirectory: string }>;
 };
 
 // File-transfer optimizations are private carrier operations. Directory composition
@@ -98,6 +99,11 @@ export function createRunnerLifecycle(options: {
     },
     thaw: async () => {
       await process?.thaw();
+    },
+    frozenProof: async () => {
+      await assertNoResidualWriters();
+      if (!process) throw new Error("The local runner is not running");
+      return process.frozenProof();
     },
     frozenSessions: async () => {
       await assertNoResidualWriters();

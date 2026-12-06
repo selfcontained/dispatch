@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import { expect, it, describe, vi } from "vitest";
 import {
   runnerIdFromWire,
@@ -23,7 +25,7 @@ describe("local runner fence", () => {
   const child = (frozen: boolean, fence = vi.fn(async () => {})) =>
     ({
       pid: 4242,
-      ready: { frozen },
+      ready: { frozen, socket: join(runnerRuntimeDirectory(), "fixture.sock") },
       fence,
     }) as unknown as LaunchedRunner;
   const health = (sessions: number, working = 0) => ({
@@ -72,6 +74,10 @@ describe("local runner fence", () => {
     });
     probation.ready(startedFrozen);
     await expect(probation.frozenSessions()).resolves.toBe(1);
+    await expect(probation.frozenProof()).resolves.toEqual({
+      sessions: 1,
+      runtimeDirectory: runnerRuntimeDirectory(),
+    });
   });
 
   it("a freeze without the child's answer, or with no child, rejects and keeps restarts frozen", async () => {
@@ -136,4 +142,45 @@ describe("local runner fence", () => {
     ).toBe("busy");
     unavailable.close();
   });
+});
+
+it("rejects a different runtime directory and a child replaced during the fresh health answer", async () => {
+  const child = {
+    pid: 42,
+    ready: { frozen: true, socket: "/unexpected/fixture.sock" },
+    fence: vi.fn(),
+  };
+  let current: typeof child | null = child;
+  const runner = { call: vi.fn(async () => ({ sessions: 0 })) };
+  const fence = createLocalRunnerFence({
+    runner: runner as never,
+    current: () => current,
+    frozen: true,
+    log: log(),
+  });
+  fence.ready(child);
+  await expect(fence.frozenProof()).rejects.toThrow(
+    "different runtime directory"
+  );
+  child.ready.socket = join(runnerRuntimeDirectory(), "fixture.sock");
+  runner.call.mockImplementationOnce(async () => {
+    current = null;
+    return { sessions: 0 };
+  });
+  await expect(fence.frozenProof()).rejects.toThrow(
+    "changed while it was read"
+  );
+  await expect(fence.frozenProof()).rejects.toThrow("not confirmed frozen");
+});
+
+it("uses a fixed Linux runtime directory regardless of the helper or service temp environment", () => {
+  expect(runnerRuntimeDirectory("linux", "/trial", 501)).toBe(
+    "/tmp/runner-501"
+  );
+  expect(runnerRuntimeDirectory("linux", "/ordinary", 501)).toBe(
+    "/tmp/runner-501"
+  );
+  expect(runnerRuntimeDirectory("darwin", "/var/folders/user/T/", 501)).toBe(
+    "/var/folders/user/T/runner-501"
+  );
 });
