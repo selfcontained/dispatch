@@ -134,9 +134,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             try RecoveryEnrollment.menuAcknowledgment(store: nativeStore, build: build)
             try await awaitNativeRecovery()
             reclaimStaged()
-            if let config = ServiceRuntime.read(root: root)?.configuration {
+            if let runtime = ServiceRuntime.read(root: root), let config = runtime.configuration {
                 let healthy = await LocalServerTrust.isHealthy(configuration: config, root: root)
-                _ = try reconcileAbortedRestoration(runtime: ServiceRuntime.read(root: root), healthy: healthy)
+                _ = try reconcileAbortedRestoration(runtime: runtime, healthy: healthy)
             }
             if recovery != nil { try await restore() }
             restoreAutomatic()
