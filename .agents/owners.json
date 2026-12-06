@@ -944,6 +944,16 @@
         "test-fixtures/provider-compactions.json"
       ],
       "personas": ["agent-runtime-owner"]
+    },
+    {
+      "paths": [
+        "apps/server/test/helpers/fake-runner.ts",
+        "apps/server/test/helpers/fake-session-host.ts",
+        "apps/server/test/fake-runner.test.ts",
+        "apps/server/test/local-runner-host-inventory.test.ts",
+        "apps/server/test/archive-checkout.native.test.ts"
+      ],
+      "personas": ["code-review"]
     }
   ],
   "fallback": ["code-review"]

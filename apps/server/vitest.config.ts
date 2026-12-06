@@ -40,6 +40,7 @@ export default defineConfig({
     },
     include: ["test/**/*.test.ts"],
     exclude: [
+      "**/*.native.test.ts",
       "**/node_modules/**",
       "**/.claude/**",
       // Legacy non-vitest test

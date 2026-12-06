@@ -1,103 +1,41 @@
-import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
+/** App archive policy consumes runner facts. Native Git observation/release is covered in runner-conformance. */
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import {
+  pathFromWire,
   RunnerCallError,
-  type Runner,
+  type Res,
 } from "@dispatch/runner-protocol/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 import { finishCheckout, type ArchiveDeps } from "./helpers/archive.js";
-import { startPublicRunner } from "./helpers/public-runner.js";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import { fakeRunner } from "./helpers/fake-runner.js";
 import {
   controllerPlacement,
   placementForRunner,
+  type EnrolledFixture as RemoteRunnerService,
 } from "./helpers/runner-host-public.js";
-import { type EnrolledFixture as RemoteRunnerService } from "./helpers/runner-host-public.js";
 import type { AgentRecord, WorktreeCleanupMode } from "../src/agents/types.js";
-
-let fixture: string;
-let repo: string;
-let checkout: string;
-let publicRunner: Awaited<ReturnType<typeof startPublicRunner>>;
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-}
-
-beforeEach(async () => {
-  vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  fixture = realpathSync(
-    mkdtempSync(path.join(os.tmpdir(), "archive-policy-"))
-  );
-  repo = path.join(fixture, "origin");
-  checkout = path.join(fixture, "worktree");
-  execFileSync("mkdir", [repo]);
-  git(repo, "init", "-q", "-b", "main");
-  git(repo, "config", "user.email", "test@example.com");
-  git(repo, "config", "user.name", "Test");
-  writeFileSync(path.join(repo, "README.md"), "base\n");
-  git(repo, "add", ".");
-  git(repo, "commit", "-qm", "base");
-  git(repo, "worktree", "add", "-q", "-b", "feature", checkout);
-  publicRunner = await startPublicRunner({
-    env: {
-      HOME: fixture,
-      PATH: process.env.PATH!,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
+const repo = "/fixture/repository";
+const checkout = "/fixture/checkout";
+let observation: Res<"workspace.observe">;
+beforeEach(() => {
+  observation = {
+    ownership: "owned",
+    owner: "agent-fixture",
+    borrowers: [],
+    checkout: {
+      path: pathFromWire(checkout),
+      branch: "feature",
+      stateId: "a".repeat(64),
+      unmerged: false,
+      changedFiles: [],
+      uncommittedFiles: [],
     },
-    agents: [
-      {
-        id: "agent-fixture",
-        cwd: checkout,
-        worktreePath: checkout,
-        workspacePath: null,
-        worktreeBranch: "feature",
-        baseBranch: "main",
-      },
-    ],
-  });
-  await publicRunner.lifecycle
-    .connection()!
-    .call("workspace.describe", { session: sessionFromWire("agent-fixture") });
+  };
 });
-
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers();
-  await publicRunner?.stop();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  rmSync(fixture, { recursive: true, force: true });
-});
-
-// The former tests pinned controller-side cleanup even when the child disowned
-// a checkout. The common policy trusts runner ownership and never falls back to
-// deleting the row's path. Both transports below use the real Git release port.
-const clean = async () => ({
-  ownership: "owned",
-  owner: "agent-fixture",
-  borrowers: [] as string[],
-  checkout: (
-    await publicRunner.lifecycle
-      .connection()!
-      .call("workspace.observe", { session: sessionFromWire("agent-fixture") })
-  ).checkout,
 });
 function fixtureRunner(
   kind: "local" | "runner",
@@ -117,52 +55,47 @@ function fixtureRunner(
   const retirementStarted = new Promise<void>((resolve) => {
     notifyRetirement = resolve;
   });
-  const calls: { op: string; input: any }[] = [];
-  const call = vi.fn(async (op: string, input: any) => {
-    calls.push({ op, input });
-    if (op === "workspace.observe") {
-      if (options.observeError)
-        throw new RunnerCallError({
-          code: options.observeError as never,
-          message: "observe",
-        });
-      const observed = await clean();
-      return {
-        ...observed,
-        ownership: options.ownership ?? "owned",
-        owner:
-          options.ownership === "external" || options.ownership === "none"
+  const fake = fakeRunner({ now: () => 0 });
+  const calls = fake.calls;
+  fake.on("workspace.observe", async () => {
+    if (options.observeError)
+      throw new RunnerCallError({
+        code: options.observeError as never,
+        message: "observe",
+      });
+    return {
+      ...observation,
+      ownership: options.ownership ?? "owned",
+      owner:
+        options.ownership === "borrowed"
+          ? "other"
+          : options.ownership === "external" || options.ownership === "none"
             ? null
-            : options.ownership === "borrowed"
-              ? "other"
-              : "agent-fixture",
-        borrowers: options.borrowers ?? [],
-        ...(options.ownership &&
-          options.ownership !== "owned" && { checkout: null }),
-      };
-    }
-    if (op === "session.retire") {
-      notifyRetirement();
-      if (options.retireHung) return new Promise(() => {});
-      if (options.retireError)
-        throw new RunnerCallError({
-          code: options.retireError as never,
-          message: "retire",
-        });
-      return {};
-    }
-    if (op === "workspace.release") {
-      if (options.releaseError)
-        throw new RunnerCallError({
-          code: options.releaseError as never,
-          message: "release",
-        });
-      return publicRunner.lifecycle
-        .connection()!
-        .call("workspace.release", input);
-    }
-    throw new Error(`Unexpected archive operation ${op}`);
+            : "agent-fixture",
+      borrowers: options.borrowers ?? [],
+      ...(options.ownership &&
+        options.ownership !== "owned" && { checkout: null }),
+    };
   });
+  fake.on("workspace.release", async () => {
+    if (options.releaseError)
+      throw new RunnerCallError({
+        code: options.releaseError as never,
+        message: "release",
+      });
+    return { removed: true };
+  });
+  fake.on("session.retire", async () => {
+    notifyRetirement();
+    if (options.retireHung) return new Promise(() => {});
+    if (options.retireError)
+      throw new RunnerCallError({
+        code: options.retireError as never,
+        message: "retire",
+      });
+    return {};
+  });
+  const call = vi.fn(fake.runner.call.bind(fake.runner));
   const pool = {
     query: vi.fn(async (sql: string) =>
       options.coOwner && sql.includes("SELECT id")
@@ -175,16 +108,10 @@ function fixtureRunner(
     info: vi.fn(),
   } as unknown as FastifyBaseLogger;
   const runtime = { clearDeliveryState: vi.fn() };
-  const child = {
-    call,
-    connection: {
-      state: options.ready === false ? "unavailable" : "ready",
-      epoch: 1,
-      onChange: () => () => {},
-    },
-  } as unknown as Runner;
+  if (options.ready === false) fake.state("unavailable");
+  const child = { ...fake.runner, call };
   const remote = {
-    call: (_id: string, op: string, input: any) => call(op, input),
+    call: (_id: string, op: string, input: any) => call(op as never, input),
     connectionEpoch: () => (options.ready === false ? undefined : 1),
   } as unknown as RemoteRunnerService;
   const agent = {
@@ -223,11 +150,10 @@ describe.each(["local", "runner"] as const)(
       async (mode) => {
         const f = fixtureRunner(kind);
         expect(await f.run(mode)).toBe(false);
-        expect(existsSync(checkout)).toBe(mode === "keep");
-        expect(git(repo, "branch", "--list", "feature") !== "").toBe(
-          mode === "keep"
-        );
-        expect(f.calls.at(-1)).toEqual({
+        expect(
+          f.calls.filter((c) => c.op === "workspace.release")
+        ).toHaveLength(mode === "keep" ? 0 : 1);
+        expect(f.calls.at(-1)).toMatchObject({
           op: "session.retire",
           input: { session: "agent-fixture" },
         });
@@ -239,28 +165,26 @@ describe.each(["local", "runner"] as const)(
     it.each(["dirty", "unmerged"] as const)(
       "auto retains %s; force removes",
       async (state) => {
-        writeFileSync(path.join(checkout, "draft.txt"), "draft");
-        if (state === "unmerged") {
-          git(checkout, "add", ".");
-          git(checkout, "commit", "-qm", "unlanded");
-        }
+        if (state === "dirty")
+          observation.checkout!.uncommittedFiles = ["draft.txt"];
+        else observation.checkout!.unmerged = true;
         const f = fixtureRunner(kind);
         expect(await f.run("auto")).toBe(false);
-        expect(existsSync(checkout)).toBe(true);
         expect(f.calls.map((c) => c.op)).toEqual([
           "workspace.observe",
           "session.retire",
         ]);
         expect(await f.run("force")).toBe(false);
-        expect(existsSync(checkout)).toBe(false);
+        expect(
+          f.calls.filter((c) => c.op === "workspace.release")
+        ).toHaveLength(1);
       }
     );
     it.each(["external", "borrowed"] as const)(
-      "never removes a %s checkout, including force",
+      "never releases %s ownership, including force",
       async (ownership) => {
         const f = fixtureRunner(kind, { ownership });
         expect(await f.run("force")).toBe(false);
-        expect(existsSync(checkout)).toBe(true);
         expect(f.calls.some((c) => c.op === "workspace.release")).toBe(false);
         expect(f.calls.at(-1)?.op).toBe("session.retire");
       }
@@ -268,7 +192,7 @@ describe.each(["local", "runner"] as const)(
     it("observes ownership without a Git status read for force", async () => {
       const f = fixtureRunner(kind);
       expect(await f.run("force")).toBe(false);
-      expect(f.calls[0]).toEqual({
+      expect(f.calls[0]).toMatchObject({
         op: "workspace.observe",
         input: { session: "agent-fixture", policy: "ownership" },
       });
@@ -281,12 +205,11 @@ describe.each(["local", "runner"] as const)(
           hold === "borrower" ? { borrowers: ["child"] } : { coOwner: true }
         );
         expect(await f.run("force")).toBe(true);
-        expect(existsSync(checkout)).toBe(true);
         expect(f.calls.map((c) => c.op)).toEqual([
           "workspace.observe",
           "session.retire",
         ]);
-        expect(f.calls.at(-1)?.input.checkoutPending).toBe(true);
+        expect(f.calls.at(-1)?.input).toMatchObject({ checkoutPending: true });
         expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
       }
     );
@@ -301,7 +224,6 @@ describe.each(["local", "runner"] as const)(
       async (observeError) => {
         const f = fixtureRunner(kind, { observeError });
         expect(await f.run("auto")).toBe(true);
-        expect(existsSync(checkout)).toBe(true);
         expect(f.calls.map((c) => c.op)).toEqual([
           "workspace.observe",
           "session.retire",
@@ -317,107 +239,65 @@ describe.each(["local", "runner"] as const)(
       async (releaseError) => {
         const f = fixtureRunner(kind, { releaseError });
         expect(await f.run("force")).toBe(true);
-        expect(existsSync(checkout)).toBe(true);
         expect(
           f.calls.filter((c) => c.op === "workspace.release")
         ).toHaveLength(1);
-        expect(f.calls.at(-1)?.input.checkoutPending).toBe(true);
+        expect(f.calls.at(-1)?.input).toMatchObject({ checkoutPending: true });
       }
     );
     it("bounds a hung host retirement and retains delivery state for retry", async () => {
-      const f = fixtureRunner(kind, { retireHung: true });
       vi.useFakeTimers();
-      try {
-        let result: boolean | undefined;
-        const flight = f.run("force").then((value) => {
-          result = value;
-        });
-        // Wait for the real runner I/O before advancing the retirement deadline.
-        await f.retirementStarted;
-        await vi.advanceTimersByTimeAsync(60_001);
-        expect(result).toBe(true);
-        await flight;
-        expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
-      } finally {
-        vi.useRealTimers();
-      }
+      const f = fixtureRunner(kind, { retireHung: true });
+      const flight = f.run("force");
+      await f.retirementStarted;
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect(await flight).toBe(true);
+      expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
     });
-    it("retries host retirement even after checkout release has completed", async () => {
+    it("retries host retirement after checkout release completes", async () => {
       const f = fixtureRunner(kind, { retireError: "unavailable" });
       expect(await f.run("force")).toBe(true);
-      expect(existsSync(checkout)).toBe(false);
+      expect(f.calls.filter((c) => c.op === "workspace.release")).toHaveLength(
+        1
+      );
       expect(f.runtime.clearDeliveryState).not.toHaveBeenCalled();
     });
     it.each([false, true])(
-      "does not release before the host is stopped (ready=%s)",
+      "does not release before the host stops (ready=%s)",
       async (ready) => {
         const f = fixtureRunner(kind, { ready, stopped: false });
         expect(await f.run("force")).toBe(true);
         expect(f.calls).toEqual([]);
-        expect(existsSync(checkout)).toBe(true);
       }
     );
-
     it("keeps a switched branch with unlanded work despite the recorded base", async () => {
-      writeFileSync(path.join(checkout, "draft.txt"), "draft");
-      git(checkout, "add", ".");
-      git(checkout, "commit", "-qm", "unlanded");
-      git(repo, "branch", "release", "feature");
-      git(repo, "branch", "pre-existing", "release");
-      git(checkout, "switch", "pre-existing");
+      observation.checkout!.branch = "pre-existing";
+      observation.checkout!.unmerged = true;
       const f = fixtureRunner(kind);
       f.agent.baseBranch = "release";
       expect(await f.run("auto")).toBe(false);
-      expect(existsSync(checkout)).toBe(true);
-      expect(git(repo, "branch", "--list", "pre-existing")).toContain(
-        "pre-existing"
-      );
-      expect(git(repo, "branch", "--list", "feature")).toContain("feature");
+      expect(f.calls.some((c) => c.op === "workspace.release")).toBe(false);
     });
-    it.each(["missing base", "reverted diff"] as const)(
-      "preserves automatic cleanup for %s",
-      async (state) => {
-        writeFileSync(path.join(checkout, "draft.txt"), "draft");
-        git(checkout, "add", ".");
-        git(checkout, "commit", "-qm", "unlanded");
-        if (state === "missing base")
-          git(repo, "branch", "-m", "main", "trunk");
-        else {
-          git(checkout, "rm", "draft.txt");
-          git(checkout, "commit", "-qm", "revert");
-        }
+    it.each(["missing base", "reverted diff"])(
+      "releases a clean runner observation for %s",
+      async () => {
         const f = fixtureRunner(kind);
         expect(await f.run("auto")).toBe(false);
-        expect(existsSync(checkout)).toBe(false);
-        expect(git(repo, "branch", "--list", "feature")).toBe("");
+        expect(
+          f.calls.filter((c) => c.op === "workspace.release")
+        ).toHaveLength(1);
       }
     );
     it.each(["metadata", "index", "index with commits"])(
-      "retries unreadable %s without losing checkout or branch",
-      async (state) => {
-        if (state === "metadata")
-          writeFileSync(path.join(checkout, ".git"), "invalid metadata");
-        else {
-          if (state === "index with commits") {
-            writeFileSync(path.join(checkout, "draft.txt"), "draft");
-            git(checkout, "add", ".");
-            git(checkout, "commit", "-qm", "unlanded");
-          }
-          const index = path.resolve(
-            checkout,
-            git(checkout, "rev-parse", "--git-path", "index")
-          );
-          writeFileSync(index, Buffer.alloc(16, 7));
-        }
-        const f = fixtureRunner(kind);
+      "retries unreadable %s without releasing",
+      async () => {
+        const f = fixtureRunner(kind, { observeError: "failed" });
         expect(await f.run("auto")).toBe(true);
-        expect(existsSync(checkout)).toBe(true);
-        expect(git(repo, "branch", "--list", "feature")).toContain("feature");
         expect(f.calls.some((c) => c.op === "workspace.release")).toBe(false);
       }
     );
     it("releases a checkout whose directory is already gone", async () => {
-      rmSync(checkout, { recursive: true, force: true });
+      observation.checkout = null;
       const f = fixtureRunner(kind);
       expect(await f.run("auto")).toBe(false);
       expect(f.calls.map((c) => c.op)).toEqual([
