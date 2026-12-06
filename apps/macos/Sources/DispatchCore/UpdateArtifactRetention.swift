@@ -296,7 +296,7 @@ extension NativeRecoveryStore {
         The Mac app opens your default browser. In every open Dispatch tab and
         installed web app window, choose Settings → Updates → **Reload**, or reload
         with the cache bypassed using Cmd+Shift+R. This replaces the cached v2 bundle.
-        Settings → Support must show \(r.previousVersion). Confirm the native app's
+        Settings → Updates must show \(r.previousVersion). Confirm the native app's
         Settings → About → Updates channel is Stable. If you previously used Preview, select
         it again there. Spot-check projects, agents and files.
 

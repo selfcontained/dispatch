@@ -335,6 +335,8 @@ pkill() { case "$1" in -TERM) ${stubborn ? ":" : "alive=0"};; -KILL) alive=0;; e
       'sudo journalctl _SYSTEMD_USER_UNIT="$SERVICE.service" _UID="$(id -u)"'
     );
     expect(guide).toContain("press\n**Reload**");
+    expect(guide).toContain("Settings → Updates shows 1.8.2");
+    expect(guide).not.toContain("Settings → Support");
     // The runner's hosts outlive its unit; the guide ends them.
     expect(guide).toContain(
       "sudo systemctl disable --now dispatch-runner.service\n"

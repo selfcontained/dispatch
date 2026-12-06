@@ -114,12 +114,14 @@ final class UpdateArtifactRetentionTests: XCTestCase {
                          "local-database.json", "Postgres/bin/psql", "ON_ERROR_STOP=1",
                          "WHERE key = 'release_channel' AND value = 'v2'", "UPDATE 0",
                          "Settings → Updates → **Reload**", "Cmd+Shift+R",
+                         "Settings → Updates must show 1.8.2",
                          "pgrep -fl", "kill -TERM <PID>", "kill -KILL <PID>",
                          "PG_VERSION\"\necho", "find \"$DATA/files\" -type f -newer",
                          "has no record of files uploaded", "dispatch-runner.service",
                          "Settings → Runners", "reason for rolling back"] {
             XCTAssertTrue(guide.contains(required), "Missing restore instruction: \(required)")
         }
+        XCTAssertFalse(guide.contains("Settings → Support"))
         let blocks = guide.components(separatedBy: "```sh\n").dropFirst().map {
             String($0.components(separatedBy: "```")[0])
         }
