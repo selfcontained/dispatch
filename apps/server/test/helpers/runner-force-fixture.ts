@@ -749,8 +749,10 @@ export async function forceWorld(pool: Pool) {
       attaching: Set<string>;
     };
     const enqueue = queue.enqueue.bind(coordinator);
+    let queued: Promise<unknown> = Promise.resolve();
     queue.enqueue = (runnerId, work) => {
       const pending = enqueue(runnerId, work);
+      queued = pending;
       void pending.then(notify, notify);
       return pending;
     };
@@ -777,6 +779,13 @@ export async function forceWorld(pool: Pool) {
       holds,
       work,
       coordinator,
+      async settled() {
+        let pending: Promise<unknown>;
+        do {
+          pending = queued;
+          await pending.catch(() => {});
+        } while (pending !== queued);
+      },
       status,
       reconnected: () => connected?.(RUNNER),
       connectionClosed: () => disconnected,
@@ -826,6 +835,7 @@ export async function forceWorld(pool: Pool) {
     effects,
     runner,
     recorded,
+    coordinatorSettled: () => current.settled(),
     get manager() {
       return current.manager;
     },

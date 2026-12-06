@@ -762,6 +762,9 @@ describe("an agent stopped and started again during the update", () => {
     };
     world.swap();
     await world.observe(() => !world.saved.afterWrite);
+    // The cut is inside a save: join that pass while still offline before
+    // reconnecting and deliberately blocking the next pass below.
+    await world.coordinatorSettled();
   }
 
   it.each([
