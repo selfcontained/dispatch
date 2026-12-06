@@ -24,6 +24,16 @@ final class UpdateNotifierTests: XCTestCase {
         XCTAssertEqual(delivered["dispatch.update.postponed"]?.body, "Agents stayed busy")
     }
 
+    func testCompletedUpdateDoesNotClaimAgentsWorkWhenLocalIsDown() {
+        let notifier = UpdateNotifier()
+        var delivered: UpdateNotifier.Message?
+        notifier.deliver = { message, completion in delivered = message; completion(true) }
+        let runner = LocalRunnerPresentation(body: ["localRunner": ["state": "failed", "reason": "Runtime permissions or ownership are unsafe"]])
+        notifier.notifyUpdated(serverRunning: true, runner: runner)
+        XCTAssertEqual(delivered?.body, "Local runner unavailable: Runtime permissions or ownership are unsafe")
+        XCTAssertFalse(delivered?.body.contains("is running") ?? true)
+    }
+
     func testPermissionDeniedOrUnavailableUsesFallback() {
         let notifier = UpdateNotifier()
         let fallback = expectation(description: "nonactivating fallback")

@@ -414,7 +414,7 @@ export function createReleaseRuntime(deps: CreateReleaseRuntimeDeps) {
             step: "restarting-service",
             label: "Restarting and verifying Dispatch",
             detail:
-              "The recovery helper verifies the backup and checks the new version for at least a minute before committing. This page will reload automatically when ready.",
+              "The recovery helper verifies the backup and Local runner readiness before committing.",
           });
           setReleasePhase(job, "restarting");
         },

@@ -191,6 +191,7 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     let readiness = Promise.resolve();
     const lifecycle: ReturnType<typeof composition.createRunnerLifecycle> = {
       connection: () => (started ? checkout.session : undefined),
+      status: () => (started ? { state: "ready" } : { state: "starting" }),
       writers: {
         activity: async () => "idle",
         freeze: checkout.freeze,

@@ -1,3 +1,7 @@
+import {
+  createLocalRunnerStatus,
+  type LocalRunnerStatus,
+} from "./local-status.js";
 import { dirname } from "node:path";
 import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 import {
@@ -134,6 +138,7 @@ export function localRunnerOf(process: LocalRunnerProcess | undefined) {
 }
 
 export type LocalRunnerProcess = LocalRunnerFence & {
+  readonly status: LocalRunnerStatus;
   readonly frozen: boolean;
   /** The child as a `Runner`: one connection, retried while unavailable. */
   runner: LocalRunnerSession;
@@ -296,6 +301,7 @@ export function startLocalRunnerProcess(options: {
     }
   };
   // The child callers can reach now; the health watchdog counts from here.
+  const startupStatus = createLocalRunnerStatus();
   let exposed: LaunchedRunner | null = null;
   const runnerId = runnerIdToWire(LOCAL_RUNNER_ID());
   const runner = new LocalRunnerSession({
@@ -344,14 +350,37 @@ export function startLocalRunnerProcess(options: {
     },
     frozen: () => fence.wanted,
     health: {
-      probe: (signal) =>
-        runner.call("runner.health", {}, { wait: false, signal }),
+      probe: async (signal) => {
+        const child = exposed;
+        try {
+          const answer = await runner.call(
+            "runner.health",
+            {},
+            { wait: false, signal }
+          );
+          if (startupStatus.current.state !== "ready")
+            await runner.call("runner.describe", {}, { wait: false, signal });
+          if (
+            child &&
+            exposed === child &&
+            startupStatus.current.state !== "ready"
+          ) {
+            startupStatus.ready();
+            options.onReady?.();
+          }
+          return answer;
+        } catch (error) {
+          if (child && exposed === child) startupStatus.failed(error);
+          throw error;
+        }
+      },
       // A child still importing bindings has no endpoint yet; it is not hung.
       exposed: (child) => exposed === child,
     },
     onStderr: (line) => log.info({ localRunner: line }, "Local runner output"),
     onState(state) {
       fence.ready(state.state === "ready" ? state.runner : null);
+      if (state.state === "starting") startupStatus.starting();
       if (state.state === "ready") {
         const { pid, ready } = state.runner;
         log.info({ pid }, "Local runner ready");
@@ -378,7 +407,10 @@ export function startLocalRunnerProcess(options: {
                 supervisor.state.runner !== state.runner
               )
                 return;
-              options.onReady?.();
+              if (startupStatus.current.state !== "ready") {
+                startupStatus.ready();
+                options.onReady?.();
+              }
               log.info(
                 {
                   pid,
@@ -389,16 +421,22 @@ export function startLocalRunnerProcess(options: {
                 "Local runner answered describe and health"
               );
             })
-            .catch((err: unknown) =>
+            .catch((err: unknown) => {
+              if (
+                supervisor.state.state === "ready" &&
+                supervisor.state.runner === state.runner
+              )
+                startupStatus.failed(err);
               log.warn(
                 { pid, err },
                 "Local runner did not answer describe and health"
-              )
-            );
+              );
+            });
         })().catch((err: unknown) =>
           log.warn({ pid, err }, "Local runner startup failed")
         );
       } else if (state.state === "waiting") {
+        startupStatus.failed(state.error);
         exposed = null;
         runner.setEndpoint(null);
         log.warn(
@@ -414,6 +452,9 @@ export function startLocalRunnerProcess(options: {
   });
   return {
     runner,
+    get status() {
+      return startupStatus.current;
+    },
     get frozen() {
       return fence.wanted;
     },

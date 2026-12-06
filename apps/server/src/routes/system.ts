@@ -87,6 +87,10 @@ const ModelAvailabilityBodySchema = z.union([
 ]);
 
 type SystemRouteDeps = {
+  localRunnerStatus?: () => {
+    state: "starting" | "failed" | "ready";
+    reason?: string;
+  };
   runners?: CheckoutCommandRunners;
   defaultEngines?: () => {
     engineCalls: EngineCalls;
@@ -174,9 +178,13 @@ export async function registerSystemRoutes(
     const result = await deps.pool.query("SELECT NOW() AS now");
     const maintenance = deps.maintenanceMode?.() ?? "normal";
     const runnerDownloads = deps.runnerDownloads?.();
+    const localRunner = deps.localRunnerStatus?.() ?? { state: "starting" };
     return {
       status: "ok",
       db: "ok",
+      // HTTP/database liveness stays independent of agent readiness.
+      agentReadiness: localRunner.state === "ready" ? "ready" : "unavailable",
+      localRunner,
       now: result.rows[0]?.now,
       // Not a readiness signal: the helper uses the signed readiness route.
       ...(maintenance !== "normal" ? { maintenance } : {}),

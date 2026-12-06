@@ -213,3 +213,29 @@ it("tells the watchdog a child counts only once it is exposed", async () => {
     vi.useRealTimers();
   }
 });
+
+it("reports failed retries and late recovery through fresh self-checks without starting a process", async () => {
+  const { local, options, state } = startWithChild(async () => []);
+  try {
+    expect(local!.status).toEqual({ state: "starting" });
+    await vi.waitFor(() => expect(local!.status.state).toBe("ready"));
+    options.onState?.({
+      state: "waiting",
+      error: new launcher.LauncherError(
+        "invalid",
+        "Runtime directory /private/secret is not private to this user"
+      ),
+      retryInMs: 1000,
+    });
+    expect(local!.status).toEqual({
+      state: "failed",
+      reason: "Runtime permissions or ownership are unsafe",
+    });
+    options.onState?.({ state: "starting" });
+    expect(local!.status.state).toBe("failed");
+    options.onState?.(state);
+    await vi.waitFor(() => expect(local!.status).toEqual({ state: "ready" }));
+  } finally {
+    await local?.stop();
+  }
+});

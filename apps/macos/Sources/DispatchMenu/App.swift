@@ -23,6 +23,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var appControl: AppControlChannel?
     #endif
     /// A pre-release install is being moved to the release identity.
+    private var runnerReason: String?
     private var migrating = false
     /// Blocks setup until a failed migration is retried, so it never creates a second database.
     private var migrationError: String?
@@ -140,6 +141,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func rebuildMenuContents(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(item(status, nil, enabled: false))
+        if let runnerReason { menu.addItem(item(runnerReason, nil, enabled: false)) }
         if let message = notificationStatus {
             menu.addItem(item(message.title, nil, enabled: false))
             let detail = item(message.body, nil, enabled: false)
@@ -184,18 +186,21 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let expected = checkedConfiguration.instanceID
         Task {
             var healthy = false
+            var runner: LocalRunnerPresentation?
             do {
                 var request = URLRequest(url: url.appendingPathComponent("api/v1/health")); request.timeoutInterval = 1; request.cachePolicy = .reloadIgnoringLocalCacheData
                 let session = externalURL != nil || url.scheme != "https" ? URLSession.shared : URLSession(configuration: .ephemeral, delegate: LocalServerTrust(root: AppPaths.root), delegateQueue: nil)
                 defer { if session !== URLSession.shared { session.invalidateAndCancel() } }
                 let (data, response) = try await session.data(for: request)
                 let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                runner = body.flatMap { LocalRunnerPresentation(body: $0) }
                 healthy = (response as? HTTPURLResponse)?.statusCode == 200 && body?["status"] as? String == "ok" && (externalURL != nil || (body?["macInstanceId"] as? String == expected && body?["updateOwner"] as? String == "macos-app"))
             } catch {}
             if healthy && runtime == nil { legacyActiveConfiguration = checkedConfiguration }
             ready = healthy; checking = false
+            runnerReason = healthy ? runner?.reason : nil
             if runtime?.phase == "stopping" { status = "Stopping…" }
-            else if healthy { status = "Running" }
+            else if healthy { status = runner?.label ?? "Running" }
             else if runtime?.isActive == true { status = "Starting…" }
             else if service.status == .requiresApproval { status = "Needs permission in System Settings" }
             else { status = "Stopped" }

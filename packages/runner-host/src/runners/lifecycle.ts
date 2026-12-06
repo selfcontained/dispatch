@@ -1,3 +1,4 @@
+import type { LocalRunnerStatus } from "./local-status.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 import type { RunnerSessionConnection } from "./session.js";
 import { readdir, lstat } from "node:fs/promises";
@@ -31,6 +32,7 @@ export function lifecycleCarrier<T extends Runner | undefined>(runner: T): T {
 /** The application can supervise writers, but never own or retarget their carrier. */
 export interface RunnerLifecycle {
   writers: RunnerWriterFence;
+  status(): LocalRunnerStatus;
   connection(): RunnerSessionConnection | undefined;
   start(input: { command?: string[]; frozen: boolean; onReady(): void }): void;
   stop(): Promise<void>;
@@ -112,6 +114,11 @@ export function createRunnerLifecycle(options: {
   };
   return {
     writers,
+    status: () =>
+      process?.status ??
+      (runnerIdentities.builtIn()
+        ? { state: "starting" }
+        : { state: "failed", reason: "Local runner is not registered" }),
     connection() {
       const carrier = process?.runner;
       if (!carrier) return undefined;

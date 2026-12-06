@@ -6,7 +6,15 @@ import {
   recordHealthPollSkip,
 } from "@/lib/energy-metrics";
 
-type HealthData = { apiState: ServiceState; dbState: ServiceState };
+export type LocalRunnerHealth = {
+  state: "starting" | "failed" | "ready";
+  reason?: string;
+};
+type HealthData = {
+  apiState: ServiceState;
+  dbState: ServiceState;
+  localRunner?: LocalRunnerHealth;
+};
 
 export function useHealth(enabled: boolean): HealthData {
   const { data } = useQuery<HealthData>({
@@ -17,12 +25,15 @@ export function useHealth(enabled: boolean): HealthData {
         throw new Error("skipped — tab hidden");
       }
       recordHealthPollFire();
-      const health = await api<{ status: string; db: string }>(
-        "/api/v1/health"
-      );
+      const health = await api<{
+        status: string;
+        db: string;
+        localRunner?: LocalRunnerHealth;
+      }>("/api/v1/health");
       return {
         apiState: health.status === "ok" ? "ok" : "down",
         dbState: health.db === "ok" ? "ok" : "down",
+        localRunner: health.localRunner,
       };
     },
     enabled,

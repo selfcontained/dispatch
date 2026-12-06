@@ -206,7 +206,7 @@ export function useReleaseStream(
             report(
               "restart-health-check",
               "Checking startup health",
-              "Dispatch is back in recovery mode. The helper checks stability for at least a minute before committing and restarting normally."
+              "The helper is checking Local runner readiness."
             );
           } else {
             report(
@@ -227,6 +227,25 @@ export function useReleaseStream(
           );
           return;
         }
+        const healthResponse = await statusFetch("/api/v1/health", {
+          cache: "no-store",
+          signal: requestController.signal,
+        });
+        if (!healthResponse.ok) return;
+        const health = (await healthResponse.json()) as {
+          localRunner?: { state: string; reason?: string };
+        };
+        if (health.localRunner && health.localRunner.state !== "ready") {
+          report(
+            "restart-local-runner",
+            health.localRunner.state === "starting"
+              ? "Local runner starting"
+              : "Local runner unavailable",
+            health.localRunner.reason ?? "Local agents are unavailable"
+          );
+          return;
+        }
+        if (cancelled) return;
         cancelled = true;
         clearInterval(healthPollRef.current!);
         healthPollRef.current = null;
