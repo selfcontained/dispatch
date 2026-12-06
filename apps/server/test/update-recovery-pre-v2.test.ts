@@ -8,6 +8,7 @@ import {
   readdir,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -314,6 +315,9 @@ pkill() { case "$1" in -TERM) ${stubborn ? ":" : "alive=0"};; -KILL) alive=0;; e
       ).not.toThrow();
       await mkdir(path.join(mediaRoot, "point"));
       await writeFile(path.join(mediaRoot, "point/manifest.json"), "");
+      // -newer compares mtimes; a file written in the same clock tick is not newer.
+      const before = new Date(Date.now() - 60_000);
+      await utimes(path.join(mediaRoot, "point/manifest.json"), before, before);
       await mkdir(env.STATE + ".v2-test/files", { recursive: true });
       await writeFile(env.STATE + ".v2-test/files/attachment", "media");
       expect(
