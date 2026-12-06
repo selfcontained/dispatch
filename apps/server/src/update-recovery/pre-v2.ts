@@ -630,7 +630,7 @@ Every open Dispatch tab and installed app window still runs the cached v2 app,
 which calls v2-only APIs that ${tx.previous.version} answers with 404, and can show the
 right version number anyway. In each one, open Settings → Updates and press
 **Reload**, or reload with the cache bypassed (Ctrl+Shift+R, or Cmd+Shift+R on
-a Mac). Then confirm Settings shows ${tx.previous.version}, the channel is Stable and no
+a Mac). Then confirm Settings → Updates shows ${tx.previous.version}, the channel is Stable and no
 update is offered, and spot-check projects, agents and files.
 
 Do not apply the ${tx.target.version} update again until the reason for rolling back is

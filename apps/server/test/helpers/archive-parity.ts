@@ -1,26 +1,12 @@
 import {
-  applied,
-  displayPath,
-  sessionFromWire,
   pathFromWire,
+  sessionFromWire,
   RunnerCallError,
   type Runner,
+  type Res,
 } from "@dispatch/runner-protocol/contract";
-
-import { execFileSync } from "node:child_process";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  rm,
-  realpath,
-  readdir,
-} from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { vi } from "vitest";
-
-import { startPublicRunner } from "./public-runner.js";
+import { fakeRunner } from "./fake-runner.js";
 import { createInertRuntime } from "../../src/agents/runtime.js";
 import {
   controllerPlacement,
@@ -31,124 +17,70 @@ import type {
   AgentRecord,
   WorktreeCleanupMode,
 } from "../../src/agents/types.js";
-
 export type Kind = "Local folder" | "Local repository" | "runner";
-export const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-
-/** App placements share a public host backend; enrolled storage proofs live in conformance. */
+/** App archive routes receive explicit runner facts. Native Git release lives in archive-checkout.native.test.ts. */
 export async function archiveParityHarness() {
-  const root = await realpath(await mkdtemp("/tmp/archive-parity-"));
-  const home = join(root, "home"),
-    source = join(root, "source"),
-    bare = join(root, "origin.git");
-  await mkdir(home);
-  await mkdir(source);
-  git(source, "init", "-q", "-b", "main");
-  await writeFile(join(source, "base.txt"), "base\n");
-  git(source, "add", ".");
-  git(
-    source,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.test",
-    "commit",
-    "-qm",
-    "base"
-  );
-  for (const name of ["folder", "repository", "runner"])
-    git(source, "branch", `user/${name}`);
-  git(root, "clone", "--bare", "-q", source, bare);
-  git(source, "remote", "add", "origin", bare);
-  git(source, "fetch", "-q", "origin");
-  const repository = "https://github.com/fixture/archive-parity";
-  const config = join(home, "gitconfig");
-  execFileSync("git", [
-    "config",
-    "--file",
-    config,
-    `url.file://${bare}.insteadOf`,
-    repository,
-  ]);
-  const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH ?? "/usr/bin:/bin",
-    HOME: home,
-    TMPDIR: process.env.TMPDIR,
-    GH_CONFIG_DIR: join(home, "gh"),
-    XDG_CONFIG_HOME: join(home, "config"),
-    GIT_CONFIG_GLOBAL: config,
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  vi.stubEnv("GIT_CONFIG_GLOBAL", config);
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  const local = await startPublicRunner({
-    env: Object.fromEntries(
-      Object.entries(env).filter(
-        (x): x is [string, string] => typeof x[1] === "string"
-      )
-    ),
-  });
-  const remote = {
-    connectionEpoch: () => 1,
-    call: async (
-      _id: string,
-      op: Parameters<Runner["call"]>[0],
-      input: never
-    ) => local.lifecycle.connection()!.call(op, input),
-  };
   let next = 0;
+  const fixtures: ReturnType<typeof fakeRunner>[] = [];
   return {
-    root,
     async close() {
-      await local.stop();
-      vi.unstubAllEnvs();
-      await rm(root, { recursive: true, force: true });
+      for (const fixture of fixtures) fixture.close();
     },
     async fixture(kind: Kind, existingBranch = false) {
       const id = `agt_parity${++next}`,
         session = sessionFromWire(id),
-        branch = existingBranch
-          ? `user/${kind === "Local folder" ? "folder" : kind === "Local repository" ? "repository" : "runner"}`
-          : `parity/case${next}`;
-      const runner = local.lifecycle.connection()!;
-      const request = {
-        session,
-        source:
-          kind === "Local folder"
-            ? { directory: pathFromWire(source) }
-            : {
-                repository,
-                checkout: {
-                  kind: existingBranch ? ("branch" as const) : ("new" as const),
-                  branch,
-                },
-              },
-        ...(kind === "Local folder"
-          ? {
-              worktree: {
-                name: id,
-                branch,
-                base: existingBranch ? branch : "main",
-                create: !existingBranch,
-                location: "sibling" as const,
-              },
-            }
-          : {}),
-        copyIgnored: [],
-        installDependencies: false,
+        dir = `/fixture/archive/${id}`,
+        branch = existingBranch ? "user/existing" : `parity/case${next}`;
+      const fake = fakeRunner({ now: () => 0 });
+      fixtures.push(fake);
+      const runner = fake.runner;
+      const state = {
+        checkoutExists: true,
+        branchExists: true,
+        retired: false,
       };
-      const prepared = applied(await runner.call("workspace.prepare", request));
-      const dir = displayPath(prepared.path),
-        common = git(
-          dir,
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir"
-        );
+      const observation: Res<"workspace.observe"> = {
+        ownership: "owned",
+        owner: id,
+        borrowers: [],
+        checkout: {
+          path: pathFromWire(dir),
+          branch,
+          stateId: "a".repeat(64),
+          unmerged: false,
+          changedFiles: [],
+          uncommittedFiles: [],
+        },
+      };
+      fake.on("workspace.observe", async () => observation);
+      fake.on("workspace.release", async (input) => {
+        state.checkoutExists = false;
+        if (input.deleteBranch) state.branchExists = false;
+        return { removed: true };
+      });
+      fake.on("session.retire", async (input) => {
+        if (input.session === session && input.checkoutPending !== true)
+          state.retired = true;
+        return {};
+      });
+      fake.on("session.stop", async () => ({}));
+      fake.on("checkout.read", async () => null);
+      fake.on("workspace.describe", async (input) => {
+        if (input.session !== session || state.retired)
+          throw new RunnerCallError({
+            code: "not_found",
+            message: "Retired fixture binding",
+          });
+        return { path: pathFromWire(dir), moved: false, origin: null };
+      });
+      const remote = {
+        connectionEpoch: () => 1,
+        call: async (
+          _id: string,
+          op: Parameters<Runner["call"]>[0],
+          input: never
+        ) => runner.call(op, input),
+      };
       const agent = {
         id,
         name: id,
@@ -210,7 +142,7 @@ export async function archiveParityHarness() {
         },
         ...(kind === "runner"
           ? { remote }
-          : { localRunnerChild: () => local.lifecycle.connection()! }),
+          : { localRunnerChild: () => runner }),
         diffStatsRefresher: null,
         getAgent: async () => agent,
         getRequiredAgent: async () => agent,
@@ -232,15 +164,21 @@ export async function archiveParityHarness() {
         session,
         branch,
         dir,
-        common,
         agent,
         deps,
         runner,
         errors,
+        state,
+        calls: fake.calls,
+        setState(value: "clean" | "uncommitted" | "unmerged") {
+          observation.checkout!.unmerged = value === "unmerged";
+          observation.checkout!.uncommittedFiles =
+            value === "uncommitted" ? ["draft.txt"] : [];
+        },
         callbacks: {
-          onPhaseChange: () => {},
-          onComplete: () => {},
-          onError: (err: unknown) => errors.push(err),
+          onPhaseChange() {},
+          onComplete() {},
+          onError: (error: unknown) => errors.push(error),
         },
         deleted: () => deleted,
         pending: () => pending,
@@ -255,17 +193,7 @@ export async function archiveParityHarness() {
           }
         },
         async cleanup() {
-          if (existsSync(dir))
-            execFileSync("git", [
-              `--git-dir=${common}`,
-              "worktree",
-              "remove",
-              "--force",
-              dir,
-            ]);
-          execFileSync("git", [`--git-dir=${common}`, "branch", "-D", branch], {
-            stdio: "ignore",
-          });
+          fake.close();
         },
       };
     },

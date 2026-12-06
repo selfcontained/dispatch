@@ -1,4 +1,4 @@
-import { createFakeAcpAgent } from "../../runner/test/helpers/fake-acp-agent.js";
+import { createQuiescenceAgent } from "../../runner/test/helpers/quiescence-agent.js";
 import { onFixtureChange } from "../../runner/test/helpers/js-fixture-process.js";
 import {
   createInProcessHost,
@@ -36,7 +36,6 @@ import type {
   HostMessage,
 } from "@dispatch/runner-protocol/host";
 import { prepareFirstText } from "../../runner/src/host/host-env.js";
-import { hostFixtureUpdates } from "../../runner/test/helpers/host-fixture-updates.js";
 const here = path.dirname(fileURLToPath(import.meta.url)),
   repoRoot = path.resolve(here, "../../..");
 const mainTs = fileURLToPath(
@@ -319,18 +318,7 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
       hostInstanceId: "01234567-89ab-4cde-8fab-0123456789ab",
     })
   );
-  const turnHeld = Promise.withResolvers<void>();
-  const fake = createFakeAcpAgent({
-    backgroundTasks: true,
-    async turn(prompt, emit) {
-      await emit({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: prompt },
-      });
-      if (prompt.includes("hold-turn")) await turnHeld.promise;
-      return "end_turn";
-    },
-  });
+  const fake = createQuiescenceAgent();
   const host = await startInProcessHost(dir, { spawn: () => fake.child });
   const exited = once(host, "exit");
   const clients: net.Socket[] = [];
@@ -375,12 +363,9 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
     return { socket, messages, send, quiesce, shutdown };
   }
   let answered: Promise<unknown> | undefined;
-  async function control(value: unknown) {
-    const session =
-      fake.seen.newSession.at(-1) ?? fake.seen.resumeSession.at(-1)!;
-    const id = "sessionId" in session ? session.sessionId : "sess_1";
-    if (value === "ask") answered = fake.ask(id);
-    else fake.wireUpdate(id, value);
+  async function control(value: "ask" | Parameters<typeof fake.update>[0]) {
+    if (value === "ask") answered = fake.askPermission();
+    else fake.update(value);
   }
   try {
     await until(() => existsSync(path.join(dir, "session.json")));
@@ -406,7 +391,7 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
       id: "during-pickup",
       state: "busy",
     });
-    turnHeld.resolve();
+    fake.releaseTurn();
     await until(() =>
       a.messages.some(
         (m) =>
@@ -436,17 +421,17 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
 
     // A state-only background entry is awaiting its metadata and cannot be
     // shown yet. It must still keep the host alive.
-    await control(hostFixtureUpdates.watchStarted);
+    await control("watchStarted");
     await a.quiesce("background", "busy");
-    await control(hostFixtureUpdates.watchCompleted);
+    await control("watchCompleted");
 
     await a.quiesce("before-background", "idle");
-    await control(hostFixtureUpdates.lateWorkStarted);
+    await control("lateWorkStarted");
     await a.shutdown("before-background", false);
-    await control(hostFixtureUpdates.lateWorkCompleted);
+    await control("lateWorkCompleted");
 
     await a.quiesce("before-self-turn", "idle");
-    await control(hostFixtureUpdates.engineTurnStarted);
+    await control("engineTurnStarted");
     await until(() =>
       a.messages.some(
         (m) =>
@@ -458,7 +443,7 @@ it("checks live host quiescence and invalidates the lease on lost attachment", a
     );
     await a.shutdown("before-self-turn", false);
     await a.quiesce("self-turn", "busy");
-    await control(hostFixtureUpdates.engineTurnSettled);
+    await control("engineTurnSettled");
     await until(
       () =>
         a.messages.filter(
