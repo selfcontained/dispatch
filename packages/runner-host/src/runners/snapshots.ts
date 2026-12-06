@@ -36,6 +36,8 @@ export class RunnerSnapshots {
   private readonly entries = new Map<string, Map<RunnerSnapshotKind, Entry>>();
   /** The last JSON written per key, so unchanged reports skip the database. */
   private readonly written = new Map<string, string>();
+  private closing = false;
+  private abandoned = false;
   private writes: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<
     (runnerId: string, kind: RunnerSnapshotKind) => void
@@ -78,6 +80,7 @@ export class RunnerSnapshots {
 
   /** Record a report; unchanged values only move the timestamp in memory. */
   set(runnerId: string, kind: RunnerSnapshotKind, value: unknown): void {
+    if (this.closing) return;
     const at = new Date();
     this.slot(runnerId).set(kind, { value, at });
     const key = `${runnerId}\0${kind}`;
@@ -89,13 +92,15 @@ export class RunnerSnapshots {
     const pool = this.pool;
     this.writes = this.writes
       .then(() =>
-        pool.query(
-          `INSERT INTO runner_snapshots (runner_id, kind, value, received_at)
+        this.abandoned
+          ? undefined
+          : pool.query(
+              `INSERT INTO runner_snapshots (runner_id, kind, value, received_at)
            VALUES ($1, $2, $3::jsonb, $4)
            ON CONFLICT (runner_id, kind)
            DO UPDATE SET value = EXCLUDED.value, received_at = EXCLUDED.received_at`,
-          [runnerId, kind, json, at]
-        )
+              [runnerId, kind, json, at]
+            )
       )
       .catch((error) => {
         // A later report retries the write.
@@ -158,6 +163,24 @@ export class RunnerSnapshots {
   /** Settles once every write so far has reached the database. */
   flush(): Promise<unknown> {
     return this.writes;
+  }
+
+  /** Refuse late reports and drain writes while the database is still available. */
+  async close(timeoutMs: number): Promise<boolean> {
+    this.closing = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const settled = await Promise.race([
+        this.flush().then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs);
+        }),
+      ]);
+      if (!settled) this.abandoned = true;
+      return settled;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private slot(runnerId: string) {

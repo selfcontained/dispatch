@@ -392,3 +392,49 @@ describe("runner snapshots", () => {
     });
   });
 });
+
+describe("snapshot shutdown", () => {
+  it("drains accepted writes and refuses late reports", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const snapshots = createTestSnapshots({ query } as unknown as Pool);
+    snapshots.set("local", "health", { version: 1 });
+    const close = snapshots.close(1000);
+    snapshots.set("local", "health", { version: 2 });
+    expect(await close).toBe(true);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(snapshots.get("local", "health")).toEqual({ version: 1 });
+  });
+
+  it("bounds a stuck write and discards queued and late reports", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = Promise.withResolvers<{ rows: never[] }>();
+      const query = vi.fn().mockReturnValue(pending.promise);
+      const snapshots = createTestSnapshots({ query } as unknown as Pool);
+      snapshots.set("local", "health", { version: 1 });
+      await Promise.resolve();
+      snapshots.set("local", "github", { status: "signed-out" });
+      const close = snapshots.close(5000);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await close).toBe(false);
+      snapshots.set("local", "health", { version: 2 });
+      pending.resolve({ rows: [] });
+      await snapshots.flush();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles a failed write during close", async () => {
+    const query = vi.fn().mockRejectedValue(new Error("database unavailable"));
+    const warn = vi.fn();
+    const snapshots = createTestSnapshots({ query } as unknown as Pool, {
+      warn,
+    });
+    snapshots.set("local", "health", {});
+    expect(await snapshots.close(1000)).toBe(true);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});

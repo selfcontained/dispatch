@@ -1484,6 +1484,7 @@ async function registerRoutes() {
   // on each (re)connect, on every pushed inventory, and on an interval.
   const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
   const refreshSnapshot = (runnerId: string) => {
+    if (shuttingDown) return;
     void refreshRunnerHealth(
       snapshotRunners.for(placementForRunner(runnerId)),
       runnerId,
@@ -1537,7 +1538,9 @@ async function registerRoutes() {
     clearTimeout(firstSnapshot);
     clearInterval(snapshotInterval);
     clearInterval(healthInterval);
-    await runnerSnapshots.flush();
+    runnerConnectionChanged = undefined;
+    if (!(await runnerSnapshots.close(5_000)))
+      app.log.warn("Runner snapshot writes did not finish before shutdown");
   });
   await registerEngineLoginRoutes(app, engineManager, () =>
     defaultEngineScope(agentManager.checkoutReadRunners())
@@ -1799,6 +1802,7 @@ let repositoryBackfillPending = false;
 /** Startup probes use the child after both its socket and the schema are ready. */
 function backfillRepositoriesWhenReady() {
   if (
+    shuttingDown ||
     !repositoryBackfillPending ||
     runnerLifecycle.connection()?.connection.state !== "ready"
   )
@@ -1958,6 +1962,7 @@ function startRunnerSupervision(command?: string[]) {
     command,
     frozen: updateRecoveryRuntime.writersStartFrozen(),
     onReady: () => {
+      if (shuttingDown) return;
       app.log.info(
         {
           sessionEvents: runnerLifecycle.connection()?.describe().capabilities
@@ -2102,10 +2107,28 @@ async function cleanupAppResources(): Promise<void> {
     );
   }
 
-  await stage("database", () => pool.end().catch(() => null));
+  // Close hooks drain snapshots and dispose DB-backed observers before the pool.
   await stage("http", () => app.close().catch(() => null));
   // Closes the lifeline; detached hosts are untouched.
   await stage("runner-writers", () => runnerLifecycle.stop());
+  await stage("database", async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        pool
+          .end()
+          .catch((err) => app.log.warn({ err }, "Database close failed")),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            app.log.warn("Database close did not finish before shutdown");
+            resolve();
+          }, 5_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 }
 
 async function shutdown(code: number): Promise<void> {

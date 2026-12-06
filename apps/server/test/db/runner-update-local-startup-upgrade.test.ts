@@ -1,5 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import type { Pool } from "pg";
+import type { RunnerSnapshotsService } from "@dispatch/runner-host";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -58,8 +60,19 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   const healthy = Promise.withResolvers<void>();
   const compose = publicHost.createRunnerDirectory;
   let lifecycle: ReturnType<typeof compose>["lifecycle"];
+  let snapshots: RunnerSnapshotsService;
+  let appPool: Pool;
+  let defaultRunnerId: () => string;
   vi.spyOn(publicHost, "createRunnerDirectory").mockImplementation((ports) => {
-    if (!ports.lifecycle) return compose(ports);
+    if (!ports.lifecycle) {
+      const directory = compose(ports);
+      if (ports.snapshots) {
+        snapshots = directory.snapshots!;
+        defaultRunnerId = directory.defaultRunnerId;
+        appPool = ports.snapshots.pool as Pool;
+      }
+      return directory;
+    }
     const databaseReady = ports.lifecycle.databaseReady;
     const directory = compose({
       ...ports,
@@ -142,4 +155,20 @@ it("imports main-era live rows only after the opaque runner identity has migrate
   await healthy.promise;
   expect(databaseReadyTimes).toEqual([true, true]);
   expect(stopTimes).toEqual([true]);
+
+  // Reproduce the pg-pool race without depending on host speed: a report
+  // arriving at pool.end queues its checkout for nextTick. Ending the pool
+  // first abandons that checkout, so the later snapshot flush never settles.
+  await snapshots!.flush();
+  const end = appPool!.end.bind(appPool!);
+  let pendingAtEnd: number | undefined;
+  vi.spyOn(appPool!, "end").mockImplementation(async () => {
+    snapshots!.set(defaultRunnerId!(), "health", { closing: true });
+    await Promise.resolve();
+    pendingAtEnd = appPool!.waitingCount;
+    await end();
+  });
+  await close();
+  close = undefined;
+  expect(pendingAtEnd).toBe(0);
 });
