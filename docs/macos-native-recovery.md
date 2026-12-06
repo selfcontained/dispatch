@@ -503,6 +503,8 @@ Make the identified offending files owner-writable, then retry the update.
 
 State snapshots omit sockets and FIFOs only after a bounded `lsof` descriptor
 inspection finds no owner. Names and stale PID files are not evidence of absence.
+Hard-linked socket aliases are outside this check; Dispatch never creates them,
+and host quiescence is verified independently.
 Open sockets, including bound sockets that are not listening, and open FIFOs block
 the backup. Inspection failures or diagnostics also block it. Each state traversal
 uses one inspection result; copying rechecks independently. Other special files
