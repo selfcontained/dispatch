@@ -17,7 +17,9 @@ export function useMacAppUpdate() {
     // Installing stops this server and with it the UI stream. Failed polls keep
     // the last data, so this polls until the updated server answers.
     refetchInterval: (query) =>
-      query.state.data?.state?.phase === "installing" ? 3_000 : false,
+      ["installing", "recovery"].includes(query.state.data?.state?.phase ?? "")
+        ? 3_000
+        : false,
     retry: false,
   });
 }
@@ -25,9 +27,14 @@ export function useMacAppUpdate() {
 export function useMacAppUpdateAction() {
   return useMutation({
     mutationFn: (action: MacAppUpdateAction) =>
-      api<{ ok: true }>("/api/v1/mac-app/update", {
-        method: "POST",
-        body: JSON.stringify({ action }),
-      }),
+      api<{ ok: true }>(
+        action === "retry"
+          ? "/api/v1/mac-app/update/retry"
+          : "/api/v1/mac-app/update",
+        {
+          method: "POST",
+          body: JSON.stringify({ action }),
+        }
+      ),
   });
 }

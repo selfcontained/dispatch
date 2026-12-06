@@ -56,7 +56,7 @@ export async function registerMacAppRoutes(
   deps: MacAppRouteDeps
 ): Promise<void> {
   const appOnly = {
-    config: { macAppBearer: true },
+    config: { macAppBearer: true, updateRecovery: "user" as const },
     preHandler: async (request: FastifyRequest, reply: FastifyReply) =>
       requireControlToken(deps.controlToken, request, reply),
   };
@@ -90,7 +90,24 @@ export async function registerMacAppRoutes(
     return { ok: true };
   });
 
-  app.get("/api/v1/mac-app/update", async () => deps.bridge.snapshot());
+  const recoveryAccess = { config: { updateRecovery: "user" as const } };
+  app.get("/api/v1/mac-app/update", recoveryAccess, async () =>
+    deps.bridge.snapshot()
+  );
+
+  // A separate route admits only recovery, never check/install, during a fence.
+  app.post(
+    "/api/v1/mac-app/update/retry",
+    recoveryAccess,
+    async (_request, reply) => {
+      if (!deps.bridge.send("retry")) {
+        return reply
+          .code(409)
+          .send({ error: "Recovery retry is unavailable." });
+      }
+      return reply.code(202).send({ ok: true });
+    }
+  );
 
   app.post("/api/v1/mac-app/update", async (request, reply) => {
     const input = parseInput(ActionBodySchema, request.body, reply);

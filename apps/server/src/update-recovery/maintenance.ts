@@ -73,6 +73,7 @@ export type MaintenanceDeps = {
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const PROBATION_OPEN = new Set([
   "/api/v1/health",
+  "/api/v1/auth/status",
   "/api/v1/app/branding",
   "/ping",
 ]);
@@ -169,9 +170,14 @@ export class RecoveryMaintenance {
     method: string;
     url: string;
     headers: Record<string, unknown>;
+    routeOptions?: { config?: { updateRecovery?: boolean | "user" } };
   }): Admission | null {
     const url = request.url.split("?")[0];
-    if (url.startsWith(RECOVERY_ROUTE_PREFIX)) return null;
+    if (
+      request.routeOptions?.config?.updateRecovery ||
+      url.startsWith(RECOVERY_ROUTE_PREFIX)
+    )
+      return null;
     if (!url.startsWith("/api/") && !request.headers.upgrade) return null;
     if (this.state === "probation") {
       if (PROBATION_OPEN.has(url) && request.method === "GET") return null;

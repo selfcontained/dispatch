@@ -7,6 +7,7 @@ export type AuthStatus = {
   passwordSet: boolean;
   authenticated: boolean;
   exposed: boolean;
+  updating?: boolean;
 };
 
 export async function fetchAuthStatus(): Promise<AuthStatus> {
@@ -42,7 +43,7 @@ export function useAuth(): {
     if (data) {
       passwordSetRef.current = data.passwordSet;
       if (data.passwordSet && !data.authenticated) {
-        setAuthState("needs-login");
+        setAuthState(data.updating ? "updating" : "needs-login");
       } else {
         setAuthState("authenticated");
       }

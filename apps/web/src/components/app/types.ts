@@ -91,7 +91,12 @@ export type SubAgentFiles = {
 export type ConnState = "connected" | "reconnecting" | "disconnected";
 export type ServiceState = "ok" | "down" | "checking";
 export type AgentVisualState = "stopped" | "idle" | "active";
-export type AuthState = "loading" | "needs-login" | "authenticated" | "error";
+export type AuthState =
+  | "loading"
+  | "needs-login"
+  | "authenticated"
+  | "error"
+  | "updating";
 
 /**
  * Wire shape of the server's diff stats. Derived from the shared contract

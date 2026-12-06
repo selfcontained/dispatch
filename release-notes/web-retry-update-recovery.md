@@ -1,1 +1,1 @@
-Retry a failed Mac app update from Settings → Updates when the app supports remote recovery.
+Retry a failed Mac app update from Settings → Updates when the app supports remote recovery, including while the server is in update maintenance. Already signed-in browsers can reconnect; signed-out browsers wait until the update finishes.

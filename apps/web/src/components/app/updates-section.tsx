@@ -1,4 +1,5 @@
 import { EngineUpdatesCard } from "@/components/app/engine-updates-card";
+import { useMacAppUpdate } from "@/hooks/use-mac-app-update";
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
 import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
@@ -17,6 +18,7 @@ type UpdatesSectionProps = {
 };
 
 export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
+  const { data: macApp } = useMacAppUpdate();
   const {
     status,
     infoProgress,
@@ -79,7 +81,9 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
         onToggleNotes={() => setNotesExpanded(!notesExpanded)}
       />
 
-      {!versionInfo ? (
+      {macApp?.connected && macApp.state ? (
+        <MacAppUpdatesCard />
+      ) : !versionInfo ? (
         versionInfoError ? (
           <LoadError
             thing="update settings"

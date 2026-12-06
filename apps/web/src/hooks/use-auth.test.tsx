@@ -126,3 +126,23 @@ it("keeps the signed-in state when the logout request rejects", async () => {
   expect(result.current.authState).toBe("authenticated");
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("keeps signed-out maintenance clients out of login and accepts existing sessions", async () => {
+  let authenticated = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        passwordSet: true,
+        authenticated,
+        exposed: false,
+        updating: true,
+      })
+    )
+  );
+  const { result } = renderAuth();
+  await waitFor(() => expect(result.current.authState).toBe("updating"));
+  authenticated = true;
+  act(() => result.current.retryAuth());
+  await waitFor(() => expect(result.current.authState).toBe("authenticated"));
+});
