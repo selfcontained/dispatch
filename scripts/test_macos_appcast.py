@@ -530,14 +530,30 @@ class PublicationTests(unittest.TestCase):
                     appcast.main()
 
     def test_runner_and_recovery_contract(self):
-        subprocess.run(['node', '--test', 'scripts/test-release-workflow.mjs'], cwd=appcast.ROOT, check=True)
+        subprocess.run(['node', '--test', 'scripts/macos-build-number.test.mjs', 'scripts/test-release-workflow.mjs'], cwd=appcast.ROOT, check=True)
+
+    def test_offset_builds_replace_old_betas_and_keep_legacy_feed_independent(self):
+        old = new_item('47545232204.1', '2.0.0', SIGNATURE, 7, 1)
+        old['tag'] = 'v2.0.0-beta.5'
+        new = new_item('1047545232204.1', '2.0.0', SIGNATURE, 7, 1)
+        new['tag'] = 'v2.0.0-beta.6'
+        published = add([old], new, v2=True)
+        self.assertEqual(published, [{**new, 'channel': None}])
+        with patch.dict(os.environ, KEYS):
+            self.assertEqual(parse(appcast.sign(render(published)), v2=True), published)
+        self.assertIn('dispatch-macos-1047545232204.1-arm64.zip', appcast.archive_url(new))
+        stable = {**new_item('47595555601.1', '1.8.3', SIGNATURE, 7, 1), 'channel': None}
+        self.assertEqual(add([stable], new_item('47595555602.1', '1.8.4', SIGNATURE, 7, 1))[-1], stable)
+        self.assertLess(build_version(stable['build']), build_version(new['build']))
+        with self.assertRaisesRegex(ValueError, 'Int64'):
+            build_version('9223372036854775808.1')
 
     def test_release_workflow_contract(self):
         workflow = (appcast.ROOT / '.github/workflows/release.yml').read_text()
         self.assertIn('tags: ["v*.*.*"]', workflow)
         self.assertIn('group: dispatch-release', workflow)
         self.assertIn('cancel-in-progress: false', workflow)
-        self.assertIn('${{ github.run_id }}.${{ github.run_attempt }}', workflow)
+        self.assertIn('node scripts/macos-build-number.mjs', workflow)
         self.assertIn('https://dispatch.berad.dev/updates/macos/appcast-arm64.xml', workflow)
         self.assertIn('macos_appcast.py publish', workflow)
         self.assertLess(workflow.index('Download verified Sparkle SDK'), workflow.index('Test appcast publisher'))

@@ -513,7 +513,6 @@ jobs:
       # The channel a fresh install follows until the person picks one.
       # Stable follows promoted builds only, including before the first promotion.
       DISPATCH_DEFAULT_UPDATE_CHANNEL: ${{ vars.MACOS_DEFAULT_UPDATE_CHANNEL || 'stable' }}
-      DISPATCH_MAC_BUILD: ${{ github.run_id }}.${{ github.run_attempt }}
 
     steps:
       - uses: actions/checkout@v6
@@ -541,6 +540,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.3.13"
+
+      - name: Compute macOS build number
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p 'require("./package.json").version')
+          BUILD=$(node scripts/macos-build-number.mjs "$VERSION" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")
+          echo "DISPATCH_MAC_BUILD=$BUILD" >> "$GITHUB_ENV"
 
       - name: Download verified Sparkle SDK
         run: |

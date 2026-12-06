@@ -58,10 +58,13 @@ FEED_SIGNER = Path(__file__).resolve().parent / 'sparkle-feed-signature.mjs'
 
 
 def build_version(value):
-    """CFBundleVersion is github.run_id.run_attempt, compared as integers."""
+    """CFBundleVersion is build_id.attempt; build_id may include the v2 offset."""
     if not re.fullmatch(r'[1-9][0-9]*\.[1-9][0-9]*', value):
-        raise ValueError('Build must be run_id.run_attempt, both positive integers')
-    return tuple(map(int, value.split('.')))
+        raise ValueError('Build must be build_id.attempt, both positive integers')
+    parts = tuple(map(int, value.split('.')))
+    if any(part > 9223372036854775807 for part in parts):
+        raise ValueError('Build component exceeds Sparkle Int64')
+    return parts
 
 
 def short_version(value):
