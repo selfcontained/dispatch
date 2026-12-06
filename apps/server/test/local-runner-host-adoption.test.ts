@@ -47,10 +47,20 @@ const logger = {
 
 type Seen = { agentId: string; event: DriverEvent; seq: number };
 
-const until = async (check: () => boolean | Promise<boolean>, ms = 15_000) => {
+const until = async (
+  check: () => boolean | Promise<boolean>,
+  waitingFor: string,
+  diagnostics?: () => unknown | Promise<unknown>,
+  ms = 15_000
+) => {
   const deadline = Date.now() + ms;
   while (!(await check())) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
+    if (Date.now() > deadline) {
+      const details = diagnostics
+        ? `\n${JSON.stringify(await diagnostics(), null, 2)}`
+        : "";
+      throw new Error(`timed out waiting for ${waitingFor}${details}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };
@@ -263,7 +273,10 @@ describe("local hosts tracked by the runner child", () => {
     expect(await runtime.isAlive(agentId)).toBe(true);
     expect(await runtime.attach(agentId)).toBe(true);
     await runtime.prompt(agentId, "after adoption").settled;
-    await until(() => echoed(seen, agentId, "after adoption") > 0);
+    await until(
+      () => echoed(seen, agentId, "after adoption") > 0,
+      "adopted host to echo after adoption"
+    );
 
     // The log tail reads through the child in main's wording.
     const log = (
@@ -303,7 +316,10 @@ describe("local hosts tracked by the runner child", () => {
     connected = true;
     const back = Date.now();
     await queued.settled;
-    await until(() => echoed(seen, agentId, "while down") > 0);
+    await until(
+      () => echoed(seen, agentId, "while down") > 0,
+      "queued input to echo after runner replacement"
+    );
     const delivered = Date.now();
     expect(accepted).toBe(true);
     // The prompt reached the engine exactly once.
@@ -346,7 +362,10 @@ describe("local hosts tracked by the runner child", () => {
     const down = Date.now() - killedAt;
     await queued.accepted;
     await queued.settled;
-    await until(() => echoed(seen, agentId, "kept across the outage") > 0);
+    await until(
+      () => echoed(seen, agentId, "kept across the outage") > 0,
+      "queued input to echo after the long outage"
+    );
     expect(down).toBeGreaterThan(30_000);
     expect(seen.some(({ event }) => event.type === "exit")).toBe(false);
     console.info(`child down ${down} ms; no exit recorded; prompt delivered`);
@@ -386,9 +405,69 @@ describe("local hosts tracked by the runner child", () => {
     const next = runtimeWith(() => runner.session);
     runtime = next.runtime;
     cleanups.push(() => runtime.stop(agentId, true));
-    expect(await runtime.listHosted()).toContain(agentId);
-    expect(await runtime.attach(agentId)).toBe(true);
-    await runtime.prompt(agentId, "next app").settled;
-    await until(() => echoed(next.seen, agentId, "next app") > 0);
+    const hosted = await runtime.listHosted();
+    expect(hosted).toContain(agentId);
+    const attached = await runtime.attach(agentId);
+    expect(attached).toBe(true);
+    const delivery = runtime.prompt(agentId, "next app");
+    let acceptance = "pending";
+    let deliveryError: string | undefined;
+    void delivery.accepted.then(
+      () => {
+        acceptance = "accepted";
+      },
+      (error: unknown) => {
+        acceptance = "rejected";
+        deliveryError = String(error);
+      }
+    );
+    await delivery.settled;
+    await until(
+      () => echoed(next.seen, agentId, "next app") > 0,
+      "replacement app to receive the next app echo",
+      async () => {
+        const status = {
+          agentId,
+          adopted: hosted.includes(agentId),
+          attached,
+          acceptance,
+          settled: true,
+          deliveryError,
+          queued: runtime.isBusy(agentId) && !runtime.hasOpenTurn(agentId),
+          busy: runtime.isBusy(agentId),
+          openTurn: runtime.hasOpenTurn(agentId),
+          runnerConnection: {
+            state: runner.session.connection.state,
+            epoch: runner.session.connection.epoch,
+          },
+          lastEvents: next.seen
+            .filter((event) => event.agentId === agentId)
+            .slice(-12),
+        };
+        // Failure-only probes are bounded and never reconnect a stopped runner.
+        const options = {
+          wait: false,
+          signal: AbortSignal.timeout(500),
+          timeoutMs: 500,
+        };
+        const [runnerHealth, hostAlive] = await Promise.allSettled([
+          runner.session.call("runner.health", {}, options),
+          runner.session.call(
+            "session.alive",
+            { session: sessionFromWire(agentId) },
+            options
+          ),
+        ]);
+        const probe = (result: PromiseSettledResult<unknown>) =>
+          result.status === "fulfilled"
+            ? result.value
+            : { error: String(result.reason) };
+        return {
+          ...status,
+          runnerHealth: probe(runnerHealth),
+          hostAlive: probe(hostAlive),
+        };
+      }
+    );
   }, 60000);
 });
