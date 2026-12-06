@@ -959,6 +959,13 @@
         "apps/server/test/archive-checkout.native.test.ts"
       ],
       "personas": ["code-review"]
+    },
+    {
+      "paths": [
+        "apps/server/test/acp-host.test.ts",
+        "apps/server/test/acp-host.native.test.ts"
+      ],
+      "personas": ["agent-runtime-owner"]
     }
   ],
   "fallback": ["code-review"]
