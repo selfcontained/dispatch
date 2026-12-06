@@ -1,4 +1,4 @@
-import { checkoutEnvironment } from "./helpers/public-checkout-environment-slice-g.js";
+import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,19 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { resolveProjectRoot as routedProjectRoot } from "../src/routes/projects.js";
 
-const resolveProjectRoot = async (input: string) =>
-  routedProjectRoot(
-    input,
-    await checkoutEnvironment(
-      undefined,
-      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
-        ? {
-            GIT_TEST_ASSUME_DIFFERENT_OWNER:
-              process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER,
-          }
-        : {}
-    )
-  );
+const resolveProjectRoot = (input: string) =>
+  routedProjectRoot(input, testCheckoutRunners());
 
 describe("resolveProjectRoot", () => {
   let root: string;

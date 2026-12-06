@@ -1,12 +1,5 @@
 import { execFileSync } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -14,7 +7,7 @@ import {
   type Req,
   type Res,
 } from "@dispatch/runner-protocol/contract";
-import { startPublicRunner } from "./public-runner.js";
+import { startInProcessCheckoutRunner } from "./inprocess-checkout-runner.js";
 import { buildMergeRiskEvidence } from "../../src/agents/merge-risk/evidence.js";
 import {
   loadCodeowners,
@@ -138,19 +131,14 @@ export async function ownedCheckoutFixture(_workload?: unknown) {
     home: r.worktreePath ?? r.cwd,
   }));
 
-  let runner: Awaited<ReturnType<typeof startPublicRunner>>;
-  const start = async () => {
-    runner = await startPublicRunner({
-      env: { HOME: root, PATH: process.env.PATH! },
-      agents: rows.map((row) => ({ ...row, cwd: row.home })),
+  const runner = await startInProcessCheckoutRunner({
+    agents: rows.map((row) => ({ ...row, cwd: row.home })),
+  });
+  for (const row of rows)
+    await runner.session.call("workspace.describe", {
+      session: sessionFromWire(row.id),
     });
-    for (const row of rows)
-      await runner.lifecycle
-        .connection()!
-        .call("workspace.describe", { session: sessionFromWire(row.id) });
-  };
-  await start();
-  const peer = () => runner.lifecycle.connection()!;
+  const peer = () => runner.session;
   return {
     root,
     repo,
