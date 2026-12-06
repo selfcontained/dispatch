@@ -28,6 +28,8 @@ public struct AppUpdateState: Codable, Equatable {
     public var availableVersion: String?
     public var checkedAt: Date?
     public var error: String?
+    public var recoveryRetry = true
+    public var recoveryBusy = false
     public var automatic: Bool
     public init(version: String, phase: Phase, availableVersion: String?, checkedAt: Date?, error: String?, automatic: Bool) {
         self.version = version; self.phase = phase; self.availableVersion = availableVersion
@@ -37,6 +39,7 @@ public struct AppUpdateState: Codable, Equatable {
     public func encoded() throws -> Data {
         let body: [String: Any] = [
             "version": version, "phase": phase.rawValue, "automatic": automatic,
+            "recoveryRetry": recoveryRetry, "recoveryBusy": recoveryBusy,
             "availableVersion": availableVersion ?? NSNull(),
             "checkedAt": checkedAt.map { $0.ISO8601Format() } ?? NSNull(),
             "error": error ?? NSNull(),
@@ -83,5 +86,12 @@ public enum AppControlEvent: Equatable {
             self = .command(action)
         default: return nil
         }
+    }
+}
+
+/// Shared by local and remote recovery entry points.
+public enum AppRecoveryRetry {
+    public static func allowed(needsRecovery: Bool, busy: Bool, maintainingArtifacts: Bool, retrying: Bool) -> Bool {
+        needsRecovery && !busy && !maintainingArtifacts && !retrying
     }
 }

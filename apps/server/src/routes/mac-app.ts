@@ -23,6 +23,8 @@ const StateBodySchema = z.object({
   checkedAt: z.iso.datetime({ offset: true }).nullable(),
   error: z.string().max(2000).nullable(),
   automatic: z.boolean(),
+  recoveryRetry: z.boolean().optional(),
+  recoveryBusy: z.boolean().optional(),
 });
 
 const ActionBodySchema = z.object({ action: z.enum(MAC_APP_UPDATE_ACTIONS) });
@@ -93,8 +95,18 @@ export async function registerMacAppRoutes(
   app.post("/api/v1/mac-app/update", async (request, reply) => {
     const input = parseInput(ActionBodySchema, request.body, reply);
     if (!input) return;
-    const phase = deps.bridge.snapshot().state?.phase;
-    if (phase === "installing" || phase === "recovery") {
+    const state = deps.bridge.snapshot().state;
+    const phase = state?.phase;
+    if (
+      input.action === "retry" &&
+      (!state?.recoveryRetry || phase !== "recovery" || state.recoveryBusy)
+    ) {
+      return reply.code(409).send({ error: "Recovery retry is unavailable." });
+    }
+    if (
+      phase === "installing" ||
+      (phase === "recovery" && input.action !== "retry")
+    ) {
       return reply
         .code(409)
         .send({ error: "The Mac app is already installing an update." });

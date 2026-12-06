@@ -165,7 +165,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let notice = item("Update failed", nil, enabled: false)
                 notice.toolTip = failure; menu.addItem(notice)
             } else if let note = updater.deferredNote { menu.addItem(item(note, nil, enabled: false)) }
-            if updater.needsRecovery { menu.addItem(item("Retry Update Recovery", #selector(retryUpdate), enabled: !updater.busy)) }
+            if updater.needsRecovery { menu.addItem(item("Retry Update Recovery", #selector(retryUpdate), enabled: updater.canRetryRecovery)) }
         }
         #endif
         // Quit stays available during a pending handoff: termination either completes the

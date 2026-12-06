@@ -27,7 +27,11 @@ afterEach(() => {
 });
 
 /** Serves `snapshot` for GET and records POSTed actions. */
-function serve(snapshot: MacAppUpdateSnapshot, postStatus = 202) {
+function serve(
+  snapshot: MacAppUpdateSnapshot,
+  postStatus = 202,
+  pending?: Promise<Response>
+) {
   const posted: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -36,6 +40,7 @@ function serve(snapshot: MacAppUpdateSnapshot, postStatus = 202) {
         posted.push(
           (JSON.parse(String(init.body)) as { action: string }).action
         );
+        if (pending) return pending;
         return new Response(
           JSON.stringify(
             postStatus === 202 ? { ok: true } : { error: "Mac app went away." }
@@ -117,4 +122,71 @@ it("shows a failed request's error", async () => {
   serve({ connected: true, state: IDLE }, 409);
   fireEvent.click(await screen.findByTestId("mac-app-check-button"));
   await screen.findByText("Mac app went away.");
+});
+
+it("offers retry for supported recovery and sends the command", async () => {
+  const posted = serve({
+    connected: true,
+    state: { ...IDLE, phase: "recovery", recoveryRetry: true },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(posted).toEqual(["retry"]));
+  expect(screen.queryByText("Retry Update Recovery")).toBeNull();
+});
+it.each([undefined, false])(
+  "keeps legacy recovery instructions for capability %s",
+  async (recoveryRetry) => {
+    serve({
+      connected: true,
+      state: { ...IDLE, phase: "recovery", recoveryRetry },
+    });
+    await screen.findByText("Retry Update Recovery");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  }
+);
+it("locks retry during recovery work", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "recovery",
+      recoveryRetry: true,
+      recoveryBusy: true,
+    },
+  });
+  await screen.findByText("Retrying recovery");
+  expect(
+    (screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement)
+      .disabled
+  ).toBe(true);
+});
+it("hides retry outside recovery", async () => {
+  serve({ connected: true, state: { ...IDLE, recoveryRetry: true } });
+  await screen.findByTestId("mac-app-check-button");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("disables retry until the command request settles and shows failures", async () => {
+  let resolve!: (value: Response) => void;
+  const pending = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  serve(
+    {
+      connected: true,
+      state: { ...IDLE, phase: "recovery", recoveryRetry: true },
+    },
+    202,
+    pending
+  );
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(true));
+  resolve(
+    new Response(JSON.stringify({ error: "Recovery failed." }), { status: 409 })
+  );
+  await screen.findByText("Recovery failed.");
+  await waitFor(() =>
+    expect((retry as HTMLButtonElement).disabled).toBe(false)
+  );
 });

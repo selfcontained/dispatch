@@ -18,7 +18,7 @@ final class AppControlTests: XCTestCase {
     func testStateSendsEveryFieldWithExplicitNulls() throws {
         let state = AppUpdateState(version: "1.0.1", phase: .idle, availableVersion: nil, checkedAt: nil, error: nil, automatic: false)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: state.encoded()) as? [String: Any])
-        XCTAssertEqual(Set(body.keys), ["version", "phase", "availableVersion", "checkedAt", "error", "automatic"])
+        XCTAssertEqual(Set(body.keys), ["version", "phase", "availableVersion", "checkedAt", "error", "automatic", "recoveryRetry", "recoveryBusy"])
         XCTAssertTrue(body["availableVersion"] is NSNull)
         XCTAssertTrue(body["checkedAt"] is NSNull)
         XCTAssertEqual(body["phase"] as? String, "idle")
@@ -55,7 +55,22 @@ final class AppControlTests: XCTestCase {
         // The two requests made during the first send collapse into one.
         XCTAssertEqual(sent.count, 2)
     }
+    func testRecoveryRetryGuards() {
+        XCTAssertTrue(AppRecoveryRetry.allowed(needsRecovery: true, busy: false, maintainingArtifacts: false, retrying: false))
+        XCTAssertFalse(AppRecoveryRetry.allowed(needsRecovery: false, busy: false, maintainingArtifacts: false, retrying: false))
+        XCTAssertFalse(AppRecoveryRetry.allowed(needsRecovery: true, busy: true, maintainingArtifacts: false, retrying: false))
+        XCTAssertFalse(AppRecoveryRetry.allowed(needsRecovery: true, busy: false, maintainingArtifacts: true, retrying: false))
+        XCTAssertFalse(AppRecoveryRetry.allowed(needsRecovery: true, busy: false, maintainingArtifacts: false, retrying: true))
+    }
+    func testRecoveryStateCapabilityAndProgress() throws {
+        var state = AppUpdateState(version: "1", phase: .recovery, availableVersion: nil, checkedAt: nil, error: nil, automatic: false)
+        state.recoveryBusy = true
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: state.encoded()) as? [String: Any])
+        XCTAssertEqual(body["recoveryRetry"] as? Bool, true)
+        XCTAssertEqual(body["recoveryBusy"] as? Bool, true)
+    }
     func testParsesControlStreamLines() {
+        XCTAssertEqual(AppControlEvent(line: #"data: {"type":"command","action":"retry"}"#), .command("retry"))
         XCTAssertEqual(AppControlEvent(line: #"data: {"type":"ready"}"#), .ready)
         XCTAssertEqual(AppControlEvent(line: #"data: {"type":"command","id":"x","action":"install"}"#), .command("install"))
         XCTAssertNil(AppControlEvent(line: ": keepalive"))

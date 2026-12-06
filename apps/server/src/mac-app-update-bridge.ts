@@ -28,6 +28,7 @@ export class MacAppUpdateBridge {
   attach(stream: ControlStream): () => void {
     const previous = this.control;
     this.control = stream;
+    this.state = null;
     previous?.end();
     this.changed();
     return () => {
@@ -49,6 +50,13 @@ export class MacAppUpdateBridge {
   /** False when no menu app is connected to receive the command. */
   send(action: MacAppUpdateAction): boolean {
     if (!this.control) return false;
+    if (
+      action === "retry" &&
+      (!this.state?.recoveryRetry ||
+        this.state.phase !== "recovery" ||
+        this.state.recoveryBusy)
+    )
+      return false;
     const command = { type: "command", id: randomUUID(), action };
     this.control.write(`data: ${JSON.stringify(command)}\n\n`);
     return true;

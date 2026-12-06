@@ -106,8 +106,30 @@ export function MacAppUpdatesCard(): JSX.Element {
 
         {state.phase === "recovery" && (
           <Alert title="The last update didn’t finish.">
-            On the Mac, open the Dispatch menu bar icon and choose{" "}
-            <strong>Retry Update Recovery</strong>.
+            {state.recoveryRetry ? (
+              <div className="flex items-center gap-3">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={state.recoveryBusy || action.isPending}
+                  onClick={() => action.mutate("retry")}
+                  data-testid="mac-app-retry-button"
+                >
+                  Retry
+                </Button>
+                {state.recoveryBusy && (
+                  <>
+                    <Spinner />
+                    <span>Retrying recovery</span>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                On the Mac, open the Dispatch menu bar icon and choose{" "}
+                <strong>Retry Update Recovery</strong>.
+              </>
+            )}
           </Alert>
         )}
         {(state.error || action.error) && !confirming && (
