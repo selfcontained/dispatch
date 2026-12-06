@@ -80,8 +80,8 @@ final class RecoveryIPCTests: XCTestCase {
         XCTAssertThrowsError(try NativeRecoveryStore.digest(root)) { XCTAssertTrue($0.localizedDescription.contains(fifo.path)) }
     }
     func testOwnedSocketsWithUnicodeAndBackslashPathsBlockBackup() throws {
-        let root = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(root.deletingLastPathComponent()) }
         for name in ["café", "back\\slash", "control\u{1}", "caret^A"] {
+            let root = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(root.deletingLastPathComponent()) }
             let directory = root.appendingPathComponent(name)
             try fm.createDirectory(at: directory, withIntermediateDirectories: false)
             let endpoint = directory.appendingPathComponent("endpoint")
