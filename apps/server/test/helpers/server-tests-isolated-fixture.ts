@@ -82,7 +82,8 @@ esac
       env: { ...env, ...extraEnv },
     });
 
-  const runAsync = () => spawn("/bin/bash", [script], { env });
+  const runAsync = (extraEnv: Record<string, string> = {}) =>
+    spawn("/bin/bash", [script], { env: { ...env, ...extraEnv } });
 
   return { run, runAsync, calls, dir };
 }

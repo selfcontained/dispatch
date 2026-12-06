@@ -4,12 +4,20 @@ import { once } from "node:events";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { expect } from "vitest";
 import {
+  ownedEnvironment,
+  killOwnedProcesses,
+} from "@dispatch/runner-utils/shared/process/owned-processes";
+import {
   nativeKeepAlive,
   processTreeReady,
   readFixturePid,
   writeProcessTreeFixture,
 } from "./process-tree-fixture.js";
-import { observeNativeProcessExits } from "./native-process-exits.js";
+import {
+  cleanupNativeFixture,
+  nativeDeadline,
+  observeNativeProcessExits,
+} from "./native-process-exits.js";
 export const shellQuote = (value: string) =>
   "'" + value.replaceAll("'", "'\\''") + "'";
 export function nativePidLive(pid: number) {
@@ -28,7 +36,7 @@ export async function assertScriptTreeCleanup(options: {
   stubborn?: boolean;
   cleanups: Array<() => void | Promise<void>>;
   fixture(command: string): {
-    runAsync(): ReturnType<typeof spawn>;
+    runAsync(extraEnv: Record<string, string>): ReturnType<typeof spawn>;
     calls: string;
   };
 }) {
@@ -47,31 +55,36 @@ export async function assertScriptTreeCleanup(options: {
     if (sentinel.exitCode === null) sentinel.kill("SIGKILL");
     await sentinelClosed;
   });
-  const child = fixture.runAsync();
+  const owned = ownedEnvironment({});
+  const child = fixture.runAsync(owned.env as Record<string, string>);
   const closed = once(child, "close");
+  const deadline = nativeDeadline();
   const ready = processTreeReady(child);
   let observer:
     | Awaited<ReturnType<typeof observeNativeProcessExits>>
     | undefined;
   let pid: number | undefined;
   options.cleanups.push(async () => {
-    child.stdin?.destroy();
-    if (child.exitCode === null) child.kill("SIGKILL");
-    if (pid && !observer?.observed.has(pid) && nativePidLive(pid))
-      process.kill(pid, "SIGKILL");
-    await closed.catch(() => {});
-    await observer?.close();
+    deadline.close();
+    await cleanupNativeFixture(
+      () => {
+        child.stdin?.destroy();
+        killOwnedProcesses(owned.marker);
+      },
+      closed.catch(() => {}),
+      observer
+    );
   });
   let stderr = "";
   child.stderr!.on("data", (chunk) => {
     stderr += chunk.toString();
   });
-  pid = await ready;
+  pid = await deadline.wait(ready);
   expect(readFixturePid(tree.workerReadyFile)).toBe(pid);
   expect(readFixturePid(tree.launcherReadyFile)).toBe(pid);
-  observer = await observeNativeProcessExits([pid]);
+  observer = await observeNativeProcessExits([pid], deadline.signal);
   child.kill(options.signal);
-  const [code] = await closed;
+  const [code] = await deadline.wait(closed);
   if (options.stubborn) expect(existsSync(tree.markerFile)).toBe(false);
   else {
     expect(readFileSync(tree.markerFile, "utf8")).toContain(
@@ -81,7 +94,7 @@ export async function assertScriptTreeCleanup(options: {
       `Interrupted (${options.signal}); forwarding to the running test process`
     );
   }
-  await observer.exited;
+  await deadline.wait(observer.exited);
   expect([...observer.observed]).toEqual([pid]);
   expect(code).toBe(options.signal === "SIGINT" ? 130 : 143);
   expect(

@@ -10,17 +10,22 @@ import {
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ownedEnvironment,
+  killOwnedProcesses,
+} from "@dispatch/runner-utils/shared/process/owned-processes";
+import {
   fixture,
   cleanups,
   readCalls,
   isCall,
   bin,
 } from "./helpers/dispatch-dev-up-cleanup-fixture.js";
+import { nativeChildLine } from "./helpers/native-script-cleanup.js";
 import {
-  nativeChildLine,
-  nativePidLive,
-} from "./helpers/native-script-cleanup.js";
-import { observeNativeProcessExits } from "./helpers/native-process-exits.js";
+  cleanupNativeFixture,
+  nativeDeadline,
+  observeNativeProcessExits,
+} from "./helpers/native-process-exits.js";
 
 describe("dispatch-dev up native ownership", () => {
   it("detects a concurrent sibling that finished while this run waited for the lock", async () => {
@@ -34,23 +39,32 @@ exec node -e 'process.stdin.once("data", () => process.exit(0)); process.stdin.o
 `,
       { mode: 0o755 }
     );
-    const child = f.runAsync();
+    const owned = ownedEnvironment({});
+    const child = f.runAsync(owned.env as Record<string, string>);
     const closed = once(child, "close");
+    const deadline = nativeDeadline();
     let stderr = "";
     child.stderr!.on("data", (chunk) => {
       stderr += chunk.toString();
     });
     cleanups.push(async () => {
-      child.stdin!.destroy();
-      if (child.exitCode === null) child.kill("SIGKILL");
-      await closed.catch(() => {});
+      deadline.close();
+      await cleanupNativeFixture(
+        () => {
+          child.stdin!.destroy();
+          killOwnedProcesses(owned.marker);
+        },
+        closed.catch(() => {})
+      );
     });
-    await nativeChildLine(child, child.stdout!, /LOCK_WAITING\r?\n/);
+    await deadline.wait(
+      nativeChildLine(child, child.stdout!, /LOCK_WAITING\r?\n/)
+    );
     // Publish before releasing the lock; no scheduling gap can expose no state.
     writeFileSync(f.state, `DEV_SUFFIX=${f.suffix}\nDEV_API_PID=\n`);
     rmSync(f.lockDir, { recursive: true, force: true });
     child.stdin!.write("\n");
-    const [code] = await closed;
+    const [code] = await deadline.wait(closed);
     expect(code).not.toBe(0);
     expect(stderr).toContain(
       "created by a concurrent 'up' while this one waited for its lock"
@@ -64,8 +78,10 @@ exec node -e 'process.stdin.once("data", () => process.exit(0)); process.stdin.o
       const f = fixture({
         up: `trap 'exit 130' INT; trap 'exit 143' TERM; printf 'COMPOSE_READY=%s\\n' "$$" >&3; IFS= read -r native_gate; exit 0`,
       });
-      const child = f.runAsync();
+      const owned = ownedEnvironment({});
+      const child = f.runAsync(owned.env as Record<string, string>);
       const closed = once(child, "close");
+      const deadline = nativeDeadline();
       let stderr = "";
       child.stderr!.on("data", (chunk) => {
         stderr += chunk.toString();
@@ -75,32 +91,33 @@ exec node -e 'process.stdin.once("data", () => process.exit(0)); process.stdin.o
         | undefined;
       let compose: number | undefined;
       cleanups.push(async () => {
-        child.stdin!.destroy();
-        if (child.exitCode === null) child.kill("SIGKILL");
-        if (
-          compose &&
-          !observer?.observed.has(compose) &&
-          nativePidLive(compose)
-        )
-          process.kill(compose, "SIGKILL");
-        await closed.catch(() => {});
-        await observer?.close();
+        deadline.close();
+        await cleanupNativeFixture(
+          () => {
+            child.stdin!.destroy();
+            killOwnedProcesses(owned.marker);
+          },
+          closed.catch(() => {}),
+          observer
+        );
       });
       compose = Number(
         (
-          await nativeChildLine(
-            child,
-            child.stdio[3] as import("node:stream").Readable,
-            /COMPOSE_READY=(\d+)\r?\n/
+          await deadline.wait(
+            nativeChildLine(
+              child,
+              child.stdio[3] as import("node:stream").Readable,
+              /COMPOSE_READY=(\d+)\r?\n/
+            )
           )
         )[1]
       );
-      observer = await observeNativeProcessExits([compose]);
+      observer = await observeNativeProcessExits([compose], deadline.signal);
       // Arm the wrapper's trap while its foreground child is still blocked.
       child.kill(signal);
       process.kill(compose, signal);
-      const [code] = await closed;
-      await observer.exited;
+      const [code] = await deadline.wait(closed);
+      await deadline.wait(observer.exited);
       expect(code).toBe(signal === "SIGINT" ? 130 : 143);
       expect(stderr).toContain(`Interrupted (${signal})`);
       expect(readCalls(f.calls).some((line) => isCall(line, "down"))).toBe(
@@ -122,16 +139,18 @@ esac
 `,
       { mode: 0o755 }
     );
+    const owned = ownedEnvironment({ ...f.env, DISPATCH_HOST: "127.0.0.1" });
     const child = spawn(
       "/bin/bash",
       [bin, "up", "--suffix", f.suffix, "--no-seed"],
       {
         cwd: f.dir,
-        env: { ...f.env, DISPATCH_HOST: "127.0.0.1" },
+        env: owned.env,
         stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
       }
     );
     const closed = once(child, "close");
+    const deadline = nativeDeadline();
     let stdout = "";
     child.stdout!.on("data", (chunk) => {
       stdout += chunk.toString();
@@ -141,29 +160,36 @@ esac
       | undefined;
     let api: number | undefined;
     cleanups.push(async () => {
-      (child.stdio[4] as import("node:stream").Duplex).end();
-      if (child.exitCode === null) child.kill("SIGTERM");
-      await closed.catch(() => {});
-      if (api && !observer?.observed.has(api) && nativePidLive(api))
-        process.kill(api, "SIGKILL");
-      await observer?.close();
+      deadline.close();
+      await cleanupNativeFixture(
+        () => {
+          (child.stdio[4] as import("node:stream").Duplex).end();
+          // Includes a surviving API holding FD3/FD4, even if packaging never
+          // announced readiness. Stop all pipe writers before joining close.
+          killOwnedProcesses(owned.marker);
+        },
+        closed.catch(() => {}),
+        observer
+      );
     });
     const apiReady = nativeChildLine(
       child,
       child.stdout!,
       /API server starting on port[^\n]*PID (\d+)/
-    );
+    ).then((match) => {
+      api = Number(match[1]);
+      return api;
+    });
     const packageReady = nativeChildLine(
       child,
       child.stdio[3] as import("node:stream").Readable,
       /PACKAGING_READY\n/
     );
-    const [match] = await Promise.all([apiReady, packageReady]);
-    api = Number(match[1]);
-    observer = await observeNativeProcessExits([api]);
+    const [apiPid] = await deadline.wait(Promise.all([apiReady, packageReady]));
+    observer = await observeNativeProcessExits([apiPid], deadline.signal);
     (child.stdio[4] as import("node:stream").Duplex).write("\n");
-    const [code] = await closed;
-    await observer.exited;
+    const [code] = await deadline.wait(closed);
+    await deadline.wait(observer.exited);
     expect(code).not.toBe(0);
     expect(readFileSync(path.join(logDir, "vite.log"), "utf8")).toContain(
       "fixture: extension packaging failed"

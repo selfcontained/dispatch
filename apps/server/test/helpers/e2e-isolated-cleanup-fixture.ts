@@ -112,8 +112,11 @@ esac
       env,
     });
 
-  const runAsync = () =>
-    spawn("/bin/bash", [scriptToRun], { cwd: repoRoot, env });
+  const runAsync = (extraEnv: Record<string, string> = {}) =>
+    spawn("/bin/bash", [scriptToRun], {
+      cwd: repoRoot,
+      env: { ...env, ...extraEnv },
+    });
 
   return { run, runAsync, calls, pnpmCalls };
 }

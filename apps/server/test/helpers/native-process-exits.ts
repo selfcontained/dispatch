@@ -36,7 +36,10 @@ else:
 `;
 
 /** Registers before returning, so the caller can then cause an owned exit. */
-export async function observeNativeProcessExits(pids: number[]) {
+export async function observeNativeProcessExits(
+  pids: number[],
+  signal?: AbortSignal
+) {
   if (
     new Set(pids).size !== pids.length ||
     pids.some((pid) => !Number.isSafeInteger(pid) || pid <= 1)
@@ -99,16 +102,81 @@ export async function observeNativeProcessExits(pids: number[]) {
       doneFailed(error);
     }
   );
+  const abort = () => {
+    const error =
+      signal!.reason instanceof Error
+        ? signal!.reason
+        : new Error(String(signal!.reason));
+    readyFailed(error);
+    doneFailed(error);
+    void close();
+  };
   const close = async () => {
+    signal?.removeEventListener("abort", abort);
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
     await closed.catch(() => {});
   };
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   try {
     await registered;
     return { observed, exited, close };
   } catch (error) {
     await close();
     throw error;
+  }
+}
+
+/** A failure watchdog only; successful observations still come from the kernel. */
+export function nativeDeadline(timeoutMs = 20_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () =>
+      controller.abort(
+        new Error("Native fixture did not finish before its cleanup deadline")
+      ),
+    timeoutMs
+  );
+  return {
+    signal: controller.signal,
+    wait: <T>(work: Promise<T>) => nativeWait(work, controller.signal),
+    close: () => clearTimeout(timer),
+  };
+}
+export function nativeWait<T>(
+  work: Promise<T>,
+  signal: AbortSignal
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      signal.removeEventListener("abort", abort);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      }
+    );
+    if (signal.aborted) abort();
+  });
+}
+/** Stop every owned writer BEFORE joining inherited pipes; always dispose the observer. */
+export async function cleanupNativeFixture(
+  kill: () => void,
+  closed: Promise<unknown>,
+  observer?: { close(): Promise<void> }
+) {
+  try {
+    kill();
+    await closed;
+  } finally {
+    await observer?.close();
   }
 }

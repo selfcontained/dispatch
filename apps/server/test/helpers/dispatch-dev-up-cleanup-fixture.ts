@@ -81,10 +81,10 @@ esac
       env: { ...env, ...extraEnv },
     });
 
-  const runAsync = () =>
+  const runAsync = (extraEnv: Record<string, string> = {}) =>
     spawn("/bin/bash", [bin, "up", "--suffix", suffix], {
       cwd: dir,
-      env,
+      env: { ...env, ...extraEnv },
       stdio: ["pipe", "pipe", "pipe", "pipe"],
     });
 

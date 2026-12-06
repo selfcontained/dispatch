@@ -979,6 +979,7 @@
         "apps/server/test/e2e-isolated-cleanup.native.test.ts",
         "apps/server/test/dispatch-dev-up-cleanup.native.test.ts",
         "apps/server/test/helpers/native-process-exits.ts",
+        "apps/server/test/native-process-exits.test.ts",
         "apps/server/test/helpers/native-script-cleanup.ts",
         "apps/server/test/helpers/server-tests-isolated-fixture.ts",
         "apps/server/test/helpers/e2e-isolated-cleanup-fixture.ts",
