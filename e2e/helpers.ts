@@ -6,6 +6,12 @@ const API = "/api/v1";
 const AUTH_TOKEN = process.env.AUTH_TOKEN ?? "dev-token";
 
 const trackedAgentIds = new Set<string>();
+let notificationOwners: Set<string> | undefined;
+
+/** Test-scoped notification ownership, independent of worker-scoped cleanup. */
+export function setNotificationOwners(owners: Set<string> | undefined): void {
+  notificationOwners = owners;
+}
 
 /**
  * Click an agent row to attach/focus it. Clicks the icon area (left edge)
@@ -23,6 +29,7 @@ export async function clickAgentRow(
 /** Register an agent ID for cleanup — use when creating agents outside createAgentViaAPI. */
 export function trackAgent(id: string): void {
   trackedAgentIds.add(id);
+  notificationOwners?.add(id);
 }
 
 /** Return Authorization header for API requests. */
@@ -74,7 +81,7 @@ export async function createAgentViaAPI(
   });
   const body = (await res.json()) as { agent: AgentResult };
   let agent = body.agent;
-  trackedAgentIds.add(agent.id);
+  trackAgent(agent.id);
 
   // When using worktrees, workspace preparation runs asynchronously.
   // Poll until the agent transitions to 'running' (setup complete).
