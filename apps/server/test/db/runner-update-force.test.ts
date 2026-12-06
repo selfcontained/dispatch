@@ -1296,6 +1296,42 @@ describe("a runner that stays offline while resuming", () => {
 });
 
 describe("a controller crash", () => {
+  it("closes without restarting while an event query is pending", async () => {
+    const remote = await world.agent();
+    await world.localAgent();
+    await world.recorded();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const original = pool.query.bind(pool);
+    const query = vi
+      .spyOn(pool, "query")
+      .mockImplementation((...args: any[]) => {
+        if (String(args[0]).includes("UPDATE agents SET host_seq = $3")) {
+          entered.resolve();
+          return release.promise.then(() =>
+            Reflect.apply(original, pool, args)
+          );
+        }
+        return Reflect.apply(original, pool, args);
+      });
+    try {
+      remote.append({
+        type: "message_chunk",
+        stream: "assistant",
+        part: { type: "text", text: "pending projection" },
+      });
+      await entered.promise;
+      world.crash();
+      const closing = world.close();
+      release.resolve();
+      await closing;
+      expect(vi.isFakeTimers()).toBe(false);
+    } finally {
+      release.resolve();
+      query.mockRestore();
+    }
+  });
+
   it("after the receipt, before any interrupt", async () => {
     const busy = await world.agent();
     const idle = await world.agent();

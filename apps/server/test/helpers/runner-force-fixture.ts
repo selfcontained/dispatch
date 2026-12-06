@@ -798,6 +798,9 @@ export async function forceWorld(pool: Pool) {
       connectionClosed: () => disconnected,
       databaseStopped: () => databaseStopped,
       stopped: stopped.promise,
+      get dead() {
+        return dead;
+      },
       disconnect() {
         const closing = [...channels]
           .filter((socket) => !socket.closed)
@@ -840,6 +843,7 @@ export async function forceWorld(pool: Pool) {
     for (const id of made) await runtime().runnerTurn(id);
   };
 
+  let closed = false;
   const api = {
     hosts,
     saved,
@@ -1073,9 +1077,13 @@ export async function forceWorld(pool: Pool) {
       );
     },
     async close() {
+      if (closed) return;
+      closed = true;
       observers.clear();
       saved.beforeWrite = saved.afterWrite = undefined;
       try {
+        // A crashed controller's SQL/event continuations deliberately never settle.
+        if (current.dead) return;
         current.coordinator.close();
         await current.coordinator.tick();
         for (const hold of saved.holds.holds)
