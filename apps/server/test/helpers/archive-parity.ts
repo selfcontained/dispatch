@@ -58,14 +58,15 @@ export async function archiveParityHarness() {
         if (input.deleteBranch) state.branchExists = false;
         return { removed: true };
       });
-      fake.on("session.retire", async () => {
-        state.retired = true;
+      fake.on("session.retire", async (input) => {
+        if (input.session === session && input.checkoutPending !== true)
+          state.retired = true;
         return {};
       });
       fake.on("session.stop", async () => ({}));
       fake.on("checkout.read", async () => null);
-      fake.on("workspace.describe", async () => {
-        if (state.retired)
+      fake.on("workspace.describe", async (input) => {
+        if (input.session !== session || state.retired)
           throw new RunnerCallError({
             code: "not_found",
             message: "Retired fixture binding",

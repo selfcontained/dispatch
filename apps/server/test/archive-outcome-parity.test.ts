@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   beginArchive,
@@ -123,6 +124,12 @@ it.each(cases)(
           deleteBranch: true,
           originalBranch: f.branch,
         });
+      expect(
+        f.calls.filter((call) => call.op === "session.retire")
+      ).toMatchObject([{ input: { session: f.session } }]);
+      expect(
+        f.calls.find((call) => call.op === "session.retire")?.input
+      ).not.toMatchObject({ checkoutPending: true });
       expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
@@ -147,9 +154,39 @@ it.each(["Local folder", "Local repository", "runner"] as Kind[])(
         deleteBranch: false,
         originalBranch: f.branch,
       });
+      expect(
+        f.calls.filter((call) => call.op === "session.retire")
+      ).toMatchObject([{ input: { session: f.session } }]);
+      expect(
+        f.calls.find((call) => call.op === "session.retire")?.input
+      ).not.toMatchObject({ checkoutPending: true });
       expect(await f.retired()).toBe(true);
     } finally {
       await f.cleanup().catch(() => {});
     }
   }
 );
+
+it("preserves a pending binding and never retires another session", async () => {
+  const f = await harness.fixture("Local folder");
+  try {
+    await f.runner.call("session.retire", {
+      session: sessionFromWire("agt_other"),
+    });
+    expect(await f.retired()).toBe(false);
+    await expect(
+      f.runner.call("workspace.describe", {
+        session: sessionFromWire("agt_other"),
+      })
+    ).rejects.toMatchObject({ code: "not_found" });
+    await f.runner.call("session.retire", {
+      session: f.session,
+      checkoutPending: true,
+    });
+    expect(await f.retired()).toBe(false);
+    await f.runner.call("session.retire", { session: f.session });
+    expect(await f.retired()).toBe(true);
+  } finally {
+    await f.cleanup();
+  }
+});

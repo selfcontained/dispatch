@@ -1,5 +1,5 @@
 /** Typed runner replies backed only by the test's explicit filesystem fixture. */
-import { readdir, readFile, access } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
@@ -60,14 +60,6 @@ export function fileCheckoutRunners(directory: string) {
     } catch (error) {
       if (error instanceof RunnerCallError) throw error;
       return failure(error);
-    }
-  });
-  fake.on("checkout.access", async (request) => {
-    try {
-      await access(file(request.target, request.path));
-      return true;
-    } catch {
-      return false;
     }
   });
   return { child: () => fake.runner, fixture: fake };
