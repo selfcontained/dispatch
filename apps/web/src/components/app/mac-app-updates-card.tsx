@@ -61,6 +61,8 @@ export function MacAppUpdatesCard(): JSX.Element {
   const progress = PROGRESS[state.phase];
   const crossing = isV2Crossing(state.version, state.availableVersion);
   const idle = state.phase === "idle" || state.phase === "error";
+  const recovery = state.phase === "recovery";
+  const error = action.error ?? state.error;
 
   return (
     <Card>
@@ -104,39 +106,37 @@ export function MacAppUpdatesCard(): JSX.Element {
           </div>
         </div>
 
-        {state.phase === "recovery" && (
-          <Alert title="The last update didn’t finish.">
-            {state.recoveryRetry ? (
-              <div className="flex items-center gap-3">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={state.recoveryBusy || action.isPending}
-                  onClick={() => action.mutate("retry")}
-                  data-testid="mac-app-retry-button"
-                >
-                  Retry
-                </Button>
-                {state.recoveryBusy && (
-                  <>
-                    <Spinner />
-                    <span>Retrying recovery</span>
-                  </>
-                )}
-              </div>
-            ) : (
+        {(recovery || error) && !confirming && (
+          <Alert
+            title={
+              recovery
+                ? "The last update didn’t finish."
+                : "Couldn’t update Dispatch."
+            }
+            error={error}
+            action={
+              recovery && state.recoveryRetry
+                ? {
+                    label: "Retry",
+                    onClick: () => action.mutate("retry"),
+                    pending: action.isPending || state.recoveryBusy,
+                    disabled: state.recoveryBusy || action.isPending,
+                    testId: "mac-app-retry-button",
+                  }
+                : undefined
+            }
+          >
+            {recovery && !state.recoveryRetry ? (
               <>
                 On the Mac, open the Dispatch menu bar icon and choose{" "}
                 <strong>Retry Update Recovery</strong>.
               </>
+            ) : recovery && state.recoveryBusy ? (
+              <span>Retrying recovery</span>
+            ) : (
+              false
             )}
           </Alert>
-        )}
-        {(state.error || action.error) && !confirming && (
-          <Alert
-            title="Couldn’t update Dispatch."
-            error={action.error ?? state.error}
-          />
         )}
 
         {state.availableVersion && state.phase !== "installing" && (

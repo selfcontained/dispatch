@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -30,7 +31,8 @@ afterEach(() => {
 function serve(
   snapshot: MacAppUpdateSnapshot,
   postStatus = 202,
-  pending?: Promise<Response>
+  pending?: Promise<Response>,
+  client = new QueryClient()
 ) {
   const posted: string[] = [];
   vi.stubGlobal(
@@ -52,7 +54,7 @@ function serve(
     })
   );
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MacAppUpdatesCard />
     </QueryClientProvider>
   );
@@ -189,4 +191,95 @@ it("disables retry until the command request settles and shows failures", async 
   await waitFor(() =>
     expect((retry as HTMLButtonElement).disabled).toBe(false)
   );
+});
+
+it("combines recovery cause, Details and Retry into one alert", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "recovery",
+      recoveryRetry: true,
+      error: "Backup failed: access denied.",
+    },
+  });
+  const retry = await screen.findByTestId("mac-app-retry-button");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  const details = screen.getByText("Details").closest("details")!;
+  expect(
+    details.contains(screen.getByText("Backup failed: access denied."))
+  ).toBe(true);
+  expect(details.open).toBe(false);
+  fireEvent.click(screen.getByText("Details"));
+  expect(details.open).toBe(true);
+  expect(screen.getByRole("alert").contains(retry)).toBe(true);
+  expect(screen.queryByText("Couldn’t update Dispatch.")).toBeNull();
+  expect(screen.queryByText("Try again.")).toBeNull();
+});
+
+it("keeps the remaining cause in Details after retry clears the recovery latch", async () => {
+  const client = new QueryClient();
+  const posted = serve(
+    {
+      connected: true,
+      state: {
+        ...IDLE,
+        phase: "recovery",
+        recoveryRetry: true,
+        error: "Backup failed.",
+      },
+    },
+    202,
+    undefined,
+    client
+  );
+  fireEvent.click(await screen.findByTestId("mac-app-retry-button"));
+  await waitFor(() => expect(posted).toEqual(["retry"]));
+  act(() => {
+    client.setQueryData(["mac-app", "update"], {
+      connected: true,
+      state: {
+        ...IDLE,
+        phase: "error",
+        recoveryRetry: true,
+        error: "Backup failed.",
+      },
+    });
+  });
+  await screen.findByText("Couldn’t update Dispatch.");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(
+    screen
+      .getByText("Details")
+      .closest("details")!
+      .contains(screen.getByText("Backup failed."))
+  ).toBe(true);
+  expect(screen.queryByTestId("mac-app-retry-button")).toBeNull();
+  client.clear();
+});
+
+it("preserves a stopped preparation error without offering recovery retry", async () => {
+  const posted = serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "error",
+      recoveryRetry: true,
+      error: "Update protection stopped: unreadable file.",
+      availableVersion: "1.0.2",
+    },
+  });
+  await screen.findByText("Couldn’t update Dispatch.");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(
+    screen
+      .getByText("Update protection stopped: unreadable file.")
+      .closest("details")
+  ).toBeTruthy();
+  expect(screen.queryByTestId("mac-app-retry-button")).toBeNull();
+  expect(
+    (screen.getByTestId("mac-app-install-button") as HTMLButtonElement).disabled
+  ).toBe(false);
+  fireEvent.click(screen.getByTestId("mac-app-check-button"));
+  await waitFor(() => expect(posted).toEqual(["check"]));
 });
