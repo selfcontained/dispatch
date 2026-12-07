@@ -315,18 +315,19 @@ describe("runner artifact routes", () => {
     expect(archive).not.toHaveBeenCalled();
     expect(companion).not.toHaveBeenCalled();
     expect(verifications(gh)).toHaveLength(2);
-    for (const [, args] of verifications(gh))
+    for (const [, args] of verifications(gh)) {
+      expect(args).not.toContain("--custom-trusted-root");
+      expect(args).not.toContain(root);
       expect(args).toEqual(
         expect.arrayContaining([
           "--bundle",
-          "--custom-trusted-root",
-          root,
           "--repo",
           "selfcontained/dispatch",
           "--signer-workflow",
           "selfcontained/dispatch/.github/workflows/release.yml",
         ])
       );
+    }
   });
 
   it("coalesces concurrent cache misses into one fetch per asset", async () => {

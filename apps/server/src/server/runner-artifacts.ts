@@ -154,7 +154,10 @@ export function createRunnerArtifactSource(
 ) {
   const { revision, version, compiled } = build;
   const devDir = process.env.DISPATCH_RUNNER_ARTIFACT_DEV_DIR?.trim();
-  const trustedRoot = process.env.DISPATCH_RUNNER_ARTIFACT_TRUST_ROOT?.trim();
+  const trustedRoot =
+    !compiled || compiledRunnerDevKey()
+      ? process.env.DISPATCH_RUNNER_ARTIFACT_TRUST_ROOT?.trim()
+      : undefined;
   const tag = packageVersionTag(version);
   const source = devDir ? "dev" : "release";
   const directory = devDir
