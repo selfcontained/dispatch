@@ -64,10 +64,6 @@ release_fetch() {
     return
   fi
   fetch_asset "$asset.sigstore.json" || error "Could not download the attestation for $asset ($tag)"
-  if [[ ${#release_account[@]} -gt 0 ]]; then
-    chmod 0711 "$stage"
-    chmod 0644 "$stage/$asset" "$stage/$asset.sigstore.json"
-  fi
   run_release_gh attestation verify "$stage/$asset" --hostname github.com \
     --bundle "$stage/$asset.sigstore.json" --repo selfcontained/dispatch \
     --signer-workflow selfcontained/dispatch/.github/workflows/release.yml
@@ -105,7 +101,7 @@ account_command() {
     *) shell=/bin/bash ;;
   esac
   setpriv --reuid="$uid" --regid="$gid" --init-groups \
-    env -i HOME="$home" USER="$account" LOGNAME="$account" PATH="${account_base_path:-/usr/local/bin:/usr/bin:/bin}" \
+    env -i HOME="$home" USER="$account" LOGNAME="$account" PATH=/usr/local/bin:/usr/bin:/bin \
     "$shell" -lc '[ -f "$HOME/.dispatch/env" ] && . "$HOME/.dispatch/env"; export PATH="${PATH:+$PATH:}$HOME/.local/bin"; '"$command" \
     dispatch-account-command "$@" < /dev/null
 }
@@ -114,29 +110,38 @@ account_tool() {
   account_command "${@:1:5}" 'command -v "$1"' "$6" 2> /dev/null | grep '^/' | tail -n 1 || :
 }
 
-release_account=()
+# Verification must never execute workload-controlled profiles or tools.
+trusted_system_path() {
+  local target metadata owner mode
+  target=$(command /usr/bin/readlink -f -- "$1") || return 1
+  while :; do
+    metadata=$(command /usr/bin/stat -Lc '%u %a' -- "$target") || return 1
+    read -r owner mode <<< "$metadata"
+    [[ "$owner" == 0 && "$mode" =~ ^[0-7]+$ ]] || return 1
+    (( (8#$mode & 0022) == 0 )) || return 1
+    [[ "$target" != / ]] || break
+    target=${target%/*}
+    [[ -n "$target" ]] || target=/
+  done
+}
+
 resolve_release_gh() {
-  local sudo_entry uid gid home shell
-  release_account=()
+  local candidate
   gh_bin=
-  if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-    sudo_entry=$(getent -- passwd "$SUDO_USER") || error "Cannot look up $SUDO_USER for release verification"
-    IFS=: read -r _ _ uid gid _ home shell <<< "$sudo_entry"
-    [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[0-9]+$ && "$home" == /* ]] ||
-      error "Invalid invoking account for release verification"
-    release_account=("$SUDO_USER" "$uid" "$gid" "$home" "$shell")
-    gh_bin=$(account_tool "${release_account[@]}" gh)
-  else
-    gh_bin=$(command -v gh) || gh_bin=
-  fi
+  for candidate in /usr/bin /bin /usr/bin/env /usr/bin/readlink /usr/bin/stat /usr/bin/sed /usr/bin/sort /bin/bash; do
+    trusted_system_path "$candidate" || error "A system-wide gh is needed"
+  done
+  for candidate in /usr/bin/gh /usr/local/bin/gh /bin/gh; do
+    if [[ -f "$candidate" && -x "$candidate" ]] && trusted_system_path "$candidate"; then
+      gh_bin=$(command /usr/bin/readlink -f -- "$candidate")
+      return
+    fi
+  done
+  error "A system-wide gh is needed"
 }
 
 run_release_gh() {
-  if [[ ${#release_account[@]} -gt 0 ]]; then
-    account_command "${release_account[@]}" 'exec "$@"' "$gh_bin" "$@"
-  else
-    "${gh_bin:-gh}" "$@"
-  fi
+  command /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin GH_CONFIG_DIR=/root/.config/gh "$gh_bin" "$@"
 }
 
 # >>> dispatch gh version check (generated from apps/server/src/server/gh-version-check.ts)
@@ -148,6 +153,14 @@ dispatch_gh_version_ok() {
   printf '%s\n%s\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
 }
 # <<< dispatch gh version check
+
+# Run the version parser in a clean shell too: no inherited functions/PATH.
+system_gh_version() {
+  command /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root \
+    /bin/bash --noprofile --norc -c "$(declare -f dispatch_gh_version_ok)
+      dispatch_gh_min_version=\$1; shift; dispatch_gh_version_ok \"\$@\"" \
+    dispatch-system-version "$dispatch_gh_min_version" "$gh_bin"
+}
 
 # Report each dependency the installer itself uses. Nothing is installed or
 # upgraded here: a present tool is used as it is, a missing one is named.
@@ -180,7 +193,7 @@ check_dependencies() {
   fi
   [[ ${#missing[@]} -eq 0 ]] || error "Install ${missing[*]}. The installer does not install or upgrade packages"
   local gh_found
-  [[ "${allow_dev:-0}" == 1 ]] || gh_found=$(dispatch_gh_version_ok run_release_gh) ||
+  [[ "${allow_dev:-0}" == 1 ]] || gh_found=$(system_gh_version) ||
     error "GitHub CLI${gh_found:+ $gh_found} at $gh_bin cannot verify release attestations (needs gh $dispatch_gh_min_version or newer). Update that gh; the installer will not install another one"
 }
 

@@ -66,6 +66,8 @@ gh() {
      "$*" == *'--signer-workflow selfcontained/dispatch/.github/workflows/release.yml'* ]] || return 1
   openssl dgst -sha256 -verify "$root/public.pem" -signature "$3.sigstore.json" "$3"
 }
+resolve_release_gh() { gh_bin=fixture; }
+run_release_gh() { gh "$@"; }
 stat() {
   if [[ "$(uname -s)" == Darwin && "$1" == -c && "$2" == '%d:%i' ]]; then
     command stat -f '%d:%i' "$3"
@@ -229,6 +231,9 @@ case "$action" in
     (
       unset -f gh curl
       PATH="$root/rootbin"
+      resolve_release_gh() { gh_bin="$root/installer home/tools/bin/gh"; }
+      run_release_gh() { "$gh_bin" "$@"; }
+      system_gh_version() { dispatch_gh_version_ok run_release_gh; }
       check_dependencies
       check_workload_tools installer 1000 1001 "$root/installer home" /bin/bash
     )
@@ -802,7 +807,7 @@ grep -q 'release-new' "$hosted/runtime/dispatch" && exit 1
 grep -Fq '"uid": 1000' "$hosted/settings/runner.json"
 ! grep -q github.com "$hosted/curl" || fail
 grep -Fq "$https_source/dispatch-runner-linux-x64.tar.gz.sigstore.json" "$hosted/curl"
-grep -Fxq installer "$hosted/gh-users"
+[[ ! -e "$hosted/gh-users" ]] || fail
 if grep -Fq dispatch-runner-linux-arm64 "$hosted/curl"; then exit 1; fi
 # An old controller with only an aggregate must fail without requesting it.
 mv "$hosted/served/dispatch-runner-linux-x64.tar.gz" "$hosted/served/dispatch-server.tar.gz"
@@ -897,3 +902,24 @@ cmp "$root/before-reinstall.json" "$root/settings/runner.json" || fail
 [[ "$root/runtime/update/activate-helper" -ef "$root/runtime/dispatch" ]] || fail
 
 printf 'Runner installer fixtures passed.\n'
+
+# The real resolver must ignore all workload code, even with a hostile env.
+(
+  source bin/install-dispatch-runner.sh
+  hostile="$root/hostile"
+  mkdir -p "$hostile/.local/bin" "$hostile/.dispatch"
+  printf '#!/bin/sh\necho compromised > "%s"\n' "$hostile/used" > "$hostile/.local/bin/gh"
+  chmod +x "$hostile/.local/bin/gh"
+  printf 'gh() { echo compromised; }; export -f gh\n' > "$hostile/.bash_profile"
+  printf 'echo compromised > "%s"\n' "$hostile/used" > "$hostile/.dispatch/env"
+  export HOME="$hostile" SUDO_USER=installer account_base_path="$hostile/.local/bin"
+  export PATH="$hostile/.local/bin:$PATH"
+  gh() { : > "$hostile/used"; }
+  export -f gh
+  if (resolve_release_gh); then
+    resolve_release_gh
+    [[ "$gh_bin" == /usr/*/gh || "$gh_bin" == /usr/bin/gh ]] || fail
+    run_release_gh --version >/dev/null 2>&1 || :
+  fi
+  [[ ! -e "$hostile/used" ]] || fail
+)

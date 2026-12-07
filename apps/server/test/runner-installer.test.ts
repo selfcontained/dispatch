@@ -87,6 +87,8 @@ printf 'gh %s\\n' "$*" >> "$LOG"
 [ ! -e "$SERVED/reject" ]`,
     uname: `#!/bin/sh\ncase "$1" in -s) echo "\${STUB_OS:-Linux}" ;; -m) echo "\${STUB_ARCH:-x86_64}" ;; esac`,
     id: `#!/bin/sh\necho "\${STUB_UID:-0}"`,
+    stat: `#!/bin/sh\ncase "$*" in */usr/local*) echo "0 2775" ;; *) echo "0 755" ;; esac`,
+    cleanenv: `#!/bin/sh\nshift\nexec /usr/bin/env -i LOG='${path.join(temp, "log")}' SERVED='${path.join(temp, "served")}' "$@"`,
     getent: `#!/bin/sh\nprintf 'build:x:1000:1001::%s:/bin/sh\\n' "$SERVED/../home"`,
     setpriv: `#!/bin/sh
 [ "$1 $2 $3" = '--reuid=1000 --regid=1001 --init-groups' ] || exit 1
@@ -140,6 +142,11 @@ function pipe(
           log: log.split("\n").filter(Boolean),
         });
       });
+      // Model system-owned paths without installing anything on the host.
+      script = script
+        .replaceAll("/usr/bin/stat", path.join(temp, "bin/stat"))
+        .replaceAll("/usr/bin/gh", path.join(temp, "bin/gh"))
+        .replaceAll("/usr/bin/env", path.join(temp, "bin/cleanenv"));
       child.stdin.end(script);
     }
   );
@@ -201,17 +208,48 @@ describe.each(["sh", "bash", "dash"])(
       expect(await leftovers()).toEqual([]);
     });
 
-    it("uses the invoking account's login shell for release verification", async () => {
+    it("ignores the invoking account's login shell for release verification", async () => {
       const { code, log } = await pipe(runnerInstallScript(release), [], {
         shell,
         env: { SUDO_USER: "build" },
       });
       expect(code).toBe(0);
       expect(log.slice(2)).toEqual([
-        "login gh as build",
         expect.stringMatching(/^gh attestation verify /),
         expect.stringMatching(/^installer install /),
       ]);
+    });
+
+    it("ignores hostile PATH, local gh, profile functions and account_base_path", async () => {
+      const home = path.join(temp, "hostile");
+      const bin = path.join(home, ".local/bin");
+      await mkdir(bin, { recursive: true });
+      await mkdir(path.join(home, ".dispatch"));
+      const marker = path.join(temp, "compromised");
+      const hostile = `echo compromised > '${marker}'`;
+      await writeFile(path.join(bin, "gh"), `#!/bin/sh\n${hostile}\n`, {
+        mode: 0o755,
+      });
+      await writeFile(path.join(home, ".profile"), `gh() { ${hostile}; }\n`);
+      await writeFile(path.join(home, ".dispatch/env"), hostile);
+      const result = await pipe(
+        `gh() { ${hostile}; }\n` + runnerInstallScript(release),
+        [],
+        {
+          shell,
+          env: {
+            SUDO_USER: "build",
+            HOME: home,
+            account_base_path: bin,
+            PATH: `${bin}:${path.join(temp, "bin")}:/usr/bin:/bin`,
+          },
+        }
+      );
+      expect(result.code).toBe(0);
+      await expect(readFile(marker)).rejects.toThrow();
+      expect(
+        result.log.some((line) => line.startsWith("gh attestation verify"))
+      ).toBe(true);
     });
 
     it("finds the gh version behind a login profile that prints first", async () => {
