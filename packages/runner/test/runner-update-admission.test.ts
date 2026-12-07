@@ -233,8 +233,10 @@ describe("file fence store", () => {
     ],
     [
       "readable by others",
-      async (file: string) =>
-        writeFile(file, JSON.stringify(fenceRecord), { mode: 0o644 }),
+      async (file: string) => {
+        await writeFile(file, JSON.stringify(fenceRecord), { mode: 0o644 });
+        await chmod(file, 0o644);
+      },
     ],
     [
       "symlink",

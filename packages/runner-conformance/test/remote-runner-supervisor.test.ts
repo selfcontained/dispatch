@@ -751,6 +751,7 @@ describe("runner session supervision", () => {
     await mkdir(state, { mode: 0o711 });
     await mkdir(sessions, { mode: 0o711 });
     await mkdir(legacyParent, { mode: 0o711 });
+    for (const dir of [state, sessions, legacyParent]) await chmod(dir, 0o711);
     await mkdir(checkout, { mode: 0o700 });
     await mkdir(scratch, { mode: 0o700 });
 
