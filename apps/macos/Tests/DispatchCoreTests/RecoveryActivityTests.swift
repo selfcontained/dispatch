@@ -69,25 +69,7 @@ final class RecoveryActivityTests: XCTestCase {
         try Data("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n".utf8).write(to: root.appendingPathComponent("server.cnf"))
         try openssl(["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem", "-CAcreateserial", "-days", "2", "-sha256", "-extfile", "server.cnf", "-out", "server.pem"])
 
-        let listener = socket(AF_INET, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw ConfigurationError("Cannot allocate test port") }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let named = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &size) } }
-        close(listener)
-        XCTAssertEqual(bound, 0); XCTAssertEqual(named, 0)
-        let configuration = Configuration(port: Int(UInt16(bigEndian: address.sin_port)), databaseURL: "postgres://test@127.0.0.1/isolated", instanceID: UUID().uuidString, localTLS: true)
-        try configuration.save(to: root.appendingPathComponent("configuration.json"))
-        try configuration.save(to: root.appendingPathComponent("running-configuration.json"))
-        var saved = configuration
-        // Settings may reload a pre-HTTPS local-database.json while the worker
-        // has already upgraded its active configuration to HTTPS.
-        saved.localTLS = nil
-        saved.hosts = ["127.0.0.1", "192.168.1.210"]
-        try saved.save(to: root.appendingPathComponent("configuration.json"))
+        let instanceID = UUID().uuidString
         let token = try AppControlToken.create(root: root)
         let serverModules = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -100,26 +82,59 @@ final class RecoveryActivityTests: XCTestCase {
         app.get('/api/v1/system/update-recovery/status', (req, res) => {
           if (req.headers.authorization !== 'Dispatch-Recovery \(token)') return res.code(401).send({});
           const challenge = new URL(req.url, 'https://localhost').searchParams.get('challenge');
-          const body = {busy: false, instance: {macInstanceId: '\(configuration.instanceID)'}};
+          const body = {busy: false, instance: {macInstanceId: '\(instanceID)'}};
           const payload = 'dispatch-recovery-v1\\n/api/v1/system/update-recovery/status\\n' + challenge + '\\n' + JSON.stringify(body) + '\\n{}';
           const proof = createHmac('sha256', '\(token)').update(payload).digest('hex');
           return {...body, proof};
         });
-        app.listen({port: \(configuration.port), host: '127.0.0.1'}).then(() => require('node:fs').writeFileSync('ready', 'ready'));
+        app.listen({port: 0, host: '127.0.0.1'}).then(() => {
+          process.stdout.write(JSON.stringify({ready: true, port: app.server.address().port}) + '\\n');
+        }).catch(error => { console.error(error); process.exit(1); });
         """
         try Data(script.utf8).write(to: root.appendingPathComponent("server.cjs"))
         let server = Process()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         server.arguments = ["bun", "server.cjs"]
         server.currentDirectoryURL = root
-        server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
+        let readiness = Pipe()
+        let errors = root.appendingPathComponent("startup-errors.log")
+        XCTAssertTrue(FileManager.default.createFile(atPath: errors.path, contents: nil))
+        let errorOutput = try FileHandle(forWritingTo: errors)
+        server.standardOutput = readiness; server.standardError = errorOutput
         try server.run()
-        defer { if server.isRunning { server.terminate() }; server.waitUntilExit() }
-        for _ in 0..<50 {
-            if FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path) { break }
-            try await Task.sleep(nanoseconds: 100_000_000)
+        // Close our writer so a child startup failure produces EOF instead of a hang.
+        try readiness.fileHandleForWriting.close()
+        defer {
+            if server.isRunning { server.terminate() }; server.waitUntilExit()
+            try? readiness.fileHandleForReading.close(); try? errorOutput.close()
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path), "The isolated HTTPS server must start")
+        // Signal only after listen succeeds. Scheduling speed is never the assertion;
+        // exit/EOF, malformed output, and startup errors fail with their actual cause.
+        let ready: Data = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                do {
+                    var line = Data()
+                    while let byte = try readiness.fileHandleForReading.read(upToCount: 1), !byte.isEmpty {
+                        if byte == Data([10]) { continuation.resume(returning: line); return }
+                        line.append(byte)
+                        guard line.count <= 1024 else { throw ConfigurationError("Invalid HTTPS fixture readiness signal.") }
+                    }
+                    let diagnostics = (try? String(contentsOf: errors)) ?? ""
+                    throw ConfigurationError("HTTPS fixture exited before readiness: \(diagnostics)")
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+        struct Ready: Decodable { let ready: Bool; let port: Int }
+        let signal = try JSONDecoder().decode(Ready.self, from: ready)
+        XCTAssertTrue(signal.ready)
+        let configuration = Configuration(port: signal.port, databaseURL: "postgres://test@127.0.0.1/isolated", instanceID: instanceID, localTLS: true)
+        try configuration.save(to: root.appendingPathComponent("running-configuration.json"))
+        var saved = configuration
+        // Settings may reload a pre-HTTPS local-database.json while the worker
+        // has already upgraded its active configuration to HTTPS.
+        saved.localTLS = nil
+        saved.hosts = ["127.0.0.1", "192.168.1.210"]
+        try saved.save(to: root.appendingPathComponent("configuration.json"))
         let busy = try await RecoveryProtocol.updateBusy(root: root, strict: true)
         XCTAssertFalse(busy)
         // Legacy installations without a worker snapshot still use saved settings.

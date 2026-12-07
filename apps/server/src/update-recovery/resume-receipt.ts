@@ -110,7 +110,10 @@ export async function readResumeReceipt(
   }
   if (!parsed.success) return setAside(file, now, "invalid");
   const age = now - Date.parse(parsed.data.createdAt);
-  if (!(age >= 0 && age <= (options.maxAgeMs ?? RESUME_RECEIPT_MAX_AGE_MS)))
+  if (
+    options.maxAgeMs !== Infinity &&
+    !(age >= 0 && age <= (options.maxAgeMs ?? RESUME_RECEIPT_MAX_AGE_MS))
+  )
     return setAside(file, now, "expired");
   return { status: "ok", receipt: parsed.data };
 }

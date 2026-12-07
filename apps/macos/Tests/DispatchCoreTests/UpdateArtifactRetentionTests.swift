@@ -267,24 +267,46 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         try Data("broken journal".utf8).write(to: store.journalURL)
         XCTAssertThrowsError(try store.pruneHistory())
     }
-    func testFailedHistoryEntryDoesNotBlockOtherBackupsOrInstallerCleanup() throws {
+    func testUnreadableHistoryKeepsManifestForRetryAndOtherEntriesCanPrune() throws {
+        let (base, store) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
+        let blocked = try transaction(store, phase: .aborted)
+        let unreadable = store.transaction(blocked).appendingPathComponent("unreadable")
+        try fm.createDirectory(at: unreadable, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: unreadable.appendingPathComponent("payload"))
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path) }
+        let current = try transaction(store, phase: .committed)
+        try store.markHandoffHandled(current)
+        XCTAssertThrowsError(try store.pruneHistory())
+        XCTAssertTrue(fm.fileExists(atPath: store.transaction(blocked).appendingPathComponent("manifest.json").path))
+        XCTAssertFalse(exists(store, current))
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: unreadable.path)
+        XCTAssertEqual(try store.pruneHistory(), 1)
+    }
+    func testReadOnlyHistoryAndFailedStateAreRemovedAfterHandoff() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
         let blocked = try transaction(store, phase: .aborted)
         let readOnly = store.transaction(blocked).appendingPathComponent("readonly")
         try fm.createDirectory(at: readOnly, withIntermediateDirectories: false)
         try Data("keep".utf8).write(to: readOnly.appendingPathComponent("payload"))
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: readOnly.appendingPathComponent("payload").path)
         try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnly.path)
         defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnly.path) }
         let removable = try transaction(store, phase: .committed)
         try store.markHandoffHandled(removable)
         let cache = try SparkleInstallationCache(caches: base.appendingPathComponent("caches"), bundleIdentifier: "test.dispatch")
         try fm.createDirectory(at: cache.directory.appendingPathComponent("old"), withIntermediateDirectories: true)
-        XCTAssertThrowsError(try store.pruneHistory())
-        XCTAssertTrue(fm.fileExists(atPath: store.transaction(blocked).appendingPathComponent("manifest.json").path))
+        let failedState = store.directory.appendingPathComponent("failed-state-" + blocked.id)
+        try fm.createDirectory(at: failedState, withIntermediateDirectories: false)
+        try Data("failed".utf8).write(to: failedState.appendingPathComponent("data"))
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: failedState.appendingPathComponent("data").path)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: failedState.path)
+        XCTAssertEqual(try store.pruneHistory(), 2)
+        XCTAssertFalse(exists(store, blocked))
+        XCTAssertFalse(fm.fileExists(atPath: failedState.path))
         XCTAssertFalse(exists(store, removable))
         XCTAssertEqual(try cache.prune(installerAbsent: { true }), 1)
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnly.path)
-        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertEqual(try store.pruneHistory(), 0)
     }
     func testIdleInstallerCleanupLeavesDownloadsAndOtherBundlesAlone() throws {
         let (base, _) = try fixture(); defer { try? fm.removeItem(at: base) }
@@ -299,6 +321,8 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         }
         XCTAssertEqual(try cache.prune(installerAbsent: { false }), 0)
         XCTAssertTrue(fm.fileExists(atPath: installer.path))
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: installer.path)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: installer.deletingLastPathComponent().path)
         XCTAssertEqual(try cache.prune(installerAbsent: { true }), 1)
         XCTAssertFalse(fm.fileExists(atPath: installer.path))
         XCTAssertTrue(fm.fileExists(atPath: downloads.path)); XCTAssertTrue(fm.fileExists(atPath: other.path))

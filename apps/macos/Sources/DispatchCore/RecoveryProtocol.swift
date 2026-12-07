@@ -12,11 +12,12 @@ public struct RecoveryDeferral: LocalizedError, Equatable {
     public init(code: String, reasons: [String]) { self.code = code; self.reasons = reasons }
     public var errorDescription: String? {
         if code == "ACTIVITY_UNVERIFIED" {
-            return "Dispatch postponed the automatic update because it could not verify agent activity. It will retry automatically; no work was interrupted."
+            return "Dispatch could not verify agent activity. Choose Check for Updates to try again."
         }
         if code == "ATTEMPT_CHANGED" {
-            return "Dispatch postponed the update because its preparation state changed. It will retry automatically; no work was interrupted."
+            return "Update preparation changed. Choose Check for Updates to try again."
         }
+        if code == "UNPROTECTED_STAGE" { return "Dispatch could not verify update protection. Choose Check for Updates to try again." }
         return "Dispatch postponed the update because agents are still working\(reasons.isEmpty ? "" : " (\(reasons.joined(separator: ", ")))"). Wait for these agents to finish, then retry the update."
     }
 }
