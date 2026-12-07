@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import {
   fileUpdateJournal,
   fileUpdateRuntime,
+  psProcessIdentity,
 } from "../src/workload/agents/engine-update-operations.js";
 import { fakeEngineUpdates } from "./helpers/fake-engine-updates.js";
 it("reads only a bounded output tail and truncates the append file on reattachment", async () => {
@@ -69,3 +70,18 @@ it("a corrupt update journal leaves other engine reads available and update fail
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["S", "R", "Ss", "S+"])(
+  "uses stable process birth identity across POSIX state %s",
+  (state) => {
+    expect(psProcessIdentity(`Mon Dec  7 12:34:56 2026 ${state}\n`)).toBe(
+      "Mon Dec  7 12:34:56 2026"
+    );
+  }
+);
+it.each(["Z", "Zs", "Z+"])(
+  "treats POSIX zombie state %s as exited",
+  (state) => {
+    expect(psProcessIdentity(`Mon Dec  7 12:34:56 2026 ${state}`)).toBeNull();
+  }
+);

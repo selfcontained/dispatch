@@ -86,6 +86,11 @@ export function fileUpdateJournal(root: string): UpdateJournal {
   };
 }
 const execute = promisify(execFile);
+/** ps state changes while a process runs; only its birth label identifies it. */
+export function psProcessIdentity(output: string): string | null {
+  const fields = /^(.*?)\s+(\S+)$/.exec(output.trim());
+  return !fields || fields[2]!.startsWith("Z") ? null : fields[1]!;
+}
 export function fileUpdateRuntime(root: string): UpdateRuntime {
   const outputPath = (id: string) => path.join(root, `${id}.output`);
   const runtime: UpdateRuntime = {
@@ -107,8 +112,7 @@ export function fileUpdateRuntime(root: string): UpdateRuntime {
           ["-p", String(pid), "-o", "lstart=", "-o", "stat="],
           { timeout: 2000 }
         );
-        const value = stdout.trim();
-        return !value || /\bZ\S*$/.test(value) ? null : value;
+        return psProcessIdentity(stdout);
       } catch (error) {
         if (
           (error as NodeJS.ErrnoException).code === "ENOENT" ||
