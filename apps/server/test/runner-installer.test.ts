@@ -74,7 +74,8 @@ case "$name" in
   install-dispatch-runner-linux-*.sh*) name=install-dispatch-runner.sh\${name#*.sh} ;;
 esac
 case " $* " in *" -w "*) ;; *) [ -z "\${STUB_BODY:-}" ] || { printf '%s\\n' "$STUB_BODY"; exit 0; } ;; esac
-if [ -n "\${STUB_HTTP:-}" ]; then printf %s "$STUB_HTTP"; exit 22; fi
+if [ -n "\${STUB_HTTP:-}" ]; then printf %s "\${STUB_BODY:-}" > "$arg"; printf %s "$STUB_HTTP"; exit 0; fi
+printf 200
 cp "$SERVED/$name" "$arg"`,
     // The version check is answered, not logged.
     gh: `#!/bin/sh
@@ -185,7 +186,7 @@ describe.each(["sh", "bash", "dash"])(
       expect(code).toBe(0);
       for (const line of log.slice(0, 2))
         expect(line).toMatch(
-          /^curl -qfsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem -w %\{http_code\} https:\/\//
+          /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem -w %\{http_code\} https:\/\//
         );
       expect(await readFile(path.join(temp, "trusted-ca.pem"), "utf8")).toBe(
         caPem.trim() + "\n"
@@ -258,19 +259,27 @@ describe.each(["sh", "bash", "dash"])(
         shell,
         env: { STUB_HTTP: "404" },
       });
+      const html404 = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: { STUB_HTTP: "404", STUB_BODY: "<html>Not found</html>" },
+      });
+      expect(html404.code).toBe(1);
+      expect(html404.stderr).toContain(
+        "must publish attested native runner payloads"
+      );
       expect(release404.code).toBe(1);
       expect(release404.stderr).toContain(
         "must publish attested native runner payloads"
       );
       const failed = await pipe(runnerInstallScript(release), [], {
         shell,
-        env: { STUB_HTTP: "503", STUB_ARCH: "aarch64" },
+        env: { STUB_HTTP: "503", STUB_BODY: "", STUB_ARCH: "aarch64" },
       });
       expect(failed.code).toBe(1);
       expect(failed.stderr).toContain(
-        "could not fetch or verify the Linux arm64 runner payload"
+        "Could not download the runner installer"
       );
-      expect(failed.stderr).toContain("Check the controller logs.");
+      expect(failed.stderr).toContain("Check the controller logs");
       expect(failed.stderr).not.toContain("must publish");
       const explained = await pipe(runnerInstallScript(release), [], {
         shell,
@@ -280,6 +289,21 @@ describe.each(["sh", "bash", "dash"])(
             '{"error":"GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.","code":"runner_downloads_unverifiable"}',
         },
       });
+      const pending = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: {
+          STUB_HTTP: "503",
+          STUB_BODY:
+            '{"error":"Dispatch is still preparing the runner download. Try again in a minute."}',
+        },
+      });
+      expect(pending.code).toBe(1);
+      expect(pending.stderr).toBe(
+        "error: Dispatch is still preparing the runner download. Try again in a minute.\n"
+      );
+      expect(
+        pending.log.filter((line) => line.startsWith("curl "))
+      ).toHaveLength(1);
       expect(explained.code).toBe(1);
       expect(explained.stderr).toBe(
         "error: GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.\n"
@@ -644,6 +668,10 @@ describe("runner installer routes", () => {
     registerRunnerInstaller(app, {
       runners: {
         artifactEndpoint,
+        trustedListenerOrigin: (headers) =>
+          headers["x-dispatch-runner-listener-proof"] === "fixture-proof"
+            ? (headers["x-dispatch-runner-listener"] as string)
+            : undefined,
         listenerInstall: () =>
           "listener" in options ? options.listener : { caPem, pin },
       },
@@ -670,7 +698,10 @@ describe("runner installer routes", () => {
   const script = { url: "/api/v1/runner-artifacts/install" };
   const relayed = {
     ...script,
-    headers: { "x-dispatch-runner-listener": listenerOrigin },
+    headers: {
+      "x-dispatch-runner-listener": listenerOrigin,
+      "x-dispatch-runner-listener-proof": "fixture-proof",
+    },
   };
 
   it("copies the pinned listener one-liner", async () => {
@@ -780,6 +811,21 @@ describe("runner installer routes", () => {
     expect(result.stderr).not.toContain("GitHub CLI");
   });
 
+  it("ignores an inbound listener marker and forged proof on the web origin", async () => {
+    const ordinary = await serve({}, script);
+    for (const headers of [
+      { "x-dispatch-runner-listener": listenerOrigin },
+      {
+        "x-dispatch-runner-listener": listenerOrigin,
+        "x-dispatch-runner-listener-proof": "forged",
+      },
+    ]) {
+      const marked = await serve({}, { ...script, headers });
+      expect(marked.response.body).toBe(ordinary.response.body);
+      expect(marked.response.body).not.toContain(caPem.split("\n")[1]);
+    }
+  });
+
   it("serves the listener script with its CA, and the web script without", async () => {
     const viaListener = await serve({}, relayed);
     expect(viaListener.response.statusCode).toBe(200);
@@ -820,6 +866,9 @@ describe("runner installer routes", () => {
       {},
       { ...script, headers: { "x-dispatch-runner-listener": "https://a'b" } }
     );
-    expect(bad.response.statusCode).toBe(400);
+    expect(bad.response.statusCode).toBe(200);
+    const ordinary = await serve({}, script);
+    expect(bad.response.body).toBe(ordinary.response.body);
+    expect(bad.response.body).not.toContain(caPem.split("\n")[1]);
   });
 });

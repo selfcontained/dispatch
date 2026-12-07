@@ -9,6 +9,7 @@ export {
   RUNNER_INSTALL_PATH,
   RUNNER_LISTENER_INSTALL_PATH,
   RUNNER_LISTENER_ORIGIN_HEADER,
+  RUNNER_PREPARATION_RETRY_MESSAGE,
 } from "./enrolled/service.js";
 export type { RunnerSummary, RunnerUpdateEvent } from "./enrolled/service.js";
 
@@ -23,6 +24,7 @@ export type RunnerAdministration = Pick<
   | "revoke"
   | "artifactEndpoint"
   | "listenerInstall"
+  | "trustedListenerOrigin"
   | "connectCommand"
   | "createConnectRequest"
   | "pollConnectRequest"
@@ -66,6 +68,7 @@ export function createManagedRunnerDirectory(
           "revoke",
           "artifactEndpoint",
           "listenerInstall",
+          "trustedListenerOrigin",
           "connectCommand",
           "createConnectRequest",
           "pollConnectRequest",

@@ -1,4 +1,5 @@
 import { Readable } from "node:stream";
+import { RUNNER_PREPARATION_RETRY_MESSAGE } from "../runners/host.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   resolveRunnerUpdatePath,
@@ -122,9 +123,8 @@ export function registerRunnerArtifacts(
           });
         }
         request.log.error({ err }, "Could not prepare runner artifacts");
-        return reply.code(503).send({
-          error:
-            "Runner artifacts could not be prepared or verified. Check the controller logs.",
+        return reply.code(503).header("Retry-After", "60").send({
+          error: RUNNER_PREPARATION_RETRY_MESSAGE,
         });
       }
     }
@@ -179,9 +179,8 @@ export function registerRunnerArtifacts(
         });
       }
       request.log.error({ err }, "Could not prepare runner update");
-      return reply.code(503).send({
-        error:
-          "Runner update could not be prepared or verified. Check the controller logs.",
+      return reply.code(503).header("Retry-After", "60").send({
+        error: RUNNER_PREPARATION_RETRY_MESSAGE,
       });
     }
   };
