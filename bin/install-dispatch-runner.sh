@@ -808,7 +808,7 @@ update_runner() {
   # Keep the original tool error on the runner. Only the bounded status record
   # goes to Dispatch. The lock serializes writers, and tee must not inherit it.
   install -m 0600 /dev/null "$runtime/last-maintenance.log"
-  exec 2> >(exec 9>&-; tee "$runtime/last-maintenance.log" >&2)
+  exec 2> >(exec 9>&-; tee --output-error=warn "$runtime/last-maintenance.log" >&2)
   [[ -f "$runtime/managed-install" && -x "$runtime/dispatch" && -f "$config" ]] ||
     error "No managed Dispatch runner is installed"
   if [[ "${clear_unreadable_fence:-0}" == 1 &&
@@ -897,8 +897,17 @@ update_runner() {
   printf 'Runner updated to %s.\n' "$tag"
 }
 
+install_cleanup_traps() {
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 141' PIPE
+}
+
 cleanup() {
   local status=$?
+  trap '' PIPE
   thaw || printf 'Could not thaw %s. Run the recovery command.\n' "$unit" >&2
   if [[ -n "${paused_target:-}" ]]; then
     systemctl kill "$paused_target" --signal=SIGCONT "$unit" || :
@@ -1064,9 +1073,7 @@ main() {
   flock -n 9 || error "Another runner install or update is running"
   stage=$(mktemp -d "$runtime/.stage.XXXXXX")
   frozen=0
-  trap cleanup EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  install_cleanup_traps
   run_action
 }
 

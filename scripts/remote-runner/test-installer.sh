@@ -40,7 +40,7 @@ mkdir -p "$runtime" "$stage" "$cgroup_root/service"
 if [[ ! -e "$cgroup_root/service/cgroup.events" ]]; then
   printf 'populated 0\nfrozen 0\n' > "$cgroup_root/service/cgroup.events"
 fi
-trap cleanup EXIT
+install_cleanup_traps
 
 curl() {
   local destination="${@: -1}" url="${@: -3:1}"
@@ -151,6 +151,12 @@ systemctl() {
       : > "$root/frozen"
       printf 'populated 1\nfrozen 1\n' > "$cgroup_root/service/cgroup.events"
       printf '%s\n' 101 > "$cgroup_root/service/cgroup.procs"
+      if [[ -e "$root/interrupt-hup" ]]; then kill -HUP "$$"; fi
+      if [[ -e "$root/close-stderr" ]]; then
+        printf 'frozen-ready\n'
+        read -r _
+        printf 'closed downstream\n' >&2
+      fi
       if [[ -e "$root/busy" ]]; then
         mkdir -p "$cgroup_root/service/child"
         printf '%s\n' 102 > "$cgroup_root/service/child/cgroup.procs"
@@ -161,7 +167,8 @@ systemctl() {
     kill)
       local target=--kill-whom=main
       [[ ! -e "$root/legacy-systemctl" ]] || target=--kill-who=main
-      [[ "$*" == "kill $target --signal=SIGKILL dispatch-runner.service" || "$*" == "kill $target --signal=SIGSTOP dispatch-runner.service" ]]
+      [[ "$*" == "kill $target --signal=SIGKILL dispatch-runner.service" || "$*" == "kill $target --signal=SIGSTOP dispatch-runner.service" || "$*" == "kill $target --signal=SIGCONT dispatch-runner.service" ]]
+      if [[ "$*" == *SIGSTOP* && -e "$root/interrupt-paused" ]]; then kill -HUP "$$"; fi
       ;;
     daemon-reload)
       if fixture_update_units_ready; then : > "$root/loaded-update-units"
@@ -215,6 +222,10 @@ apt-get() { printf 'apt-get %s\n' "$*" >> "$root/package-installs"; }
 apt() { printf 'apt %s\n' "$*" >> "$root/package-installs"; }
 
 case "$action" in
+  freeze-test)
+    exec 2> >(exec 9>&-; tee --output-error=warn "$runtime/last-maintenance.log" >&2)
+    stop_runner_for_update
+    ;;
   install) parse_install_options "${@:5}"; stage_release; install_runner ;;
   apply)
     # The copied command's entry point: install, or update a managed runner.
@@ -923,3 +934,33 @@ printf 'Runner installer fixtures passed.\n'
   fi
   [[ ! -e "$hostile/used" ]] || fail
 )
+
+
+# Interrupt at fixture-controlled freeze/pause points, without timing races.
+for point in interrupt-hup interrupt-paused; do
+  fixture_root="$root/$point"
+  mkdir -p "$fixture_root"
+  touch "$fixture_root/$point" "$fixture_root/running"
+  expect_status 129 freeze-test v1.0.0
+  [[ ! -e "$fixture_root/frozen" ]] || fail
+  grep -Fxq 'thaw dispatch-runner.service' "$fixture_root/systemctl" || fail
+  if [[ "$point" == interrupt-paused ]]; then
+    grep -Fq -- '--signal=SIGCONT' "$fixture_root/systemctl" || fail
+  fi
+done
+unset fixture_root
+fixture_root="$root/closed-pipe"
+mkdir -p "$fixture_root"
+touch "$fixture_root/close-stderr" "$fixture_root/running"
+python3 - "$root/run" "$fixture_root" <<'DRIVER'
+import subprocess, sys
+p = subprocess.Popen(["bash", sys.argv[1], sys.argv[2], "freeze-test", "v1.0.0"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+assert p.stdout.readline() == b"frozen-ready\n"
+p.stderr.close()
+p.stdin.write(b"continue\n")
+p.stdin.close()
+assert p.wait(timeout=10) == 0
+DRIVER
+[[ ! -e "$fixture_root/frozen" ]] || fail
+unset fixture_root
