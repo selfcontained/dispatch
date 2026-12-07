@@ -69,12 +69,13 @@ export function AgentModelSelect({
           onChange(nextValue === fallback ? null : nextValue);
         }}
       >
-        <SelectTrigger
-          data-testid={testId}
-          disabled={loading || options.length === 0}
-        >
+        <SelectTrigger data-testid={testId} disabled={options.length === 0}>
           <SelectValue>
-            {loading ? "Loading models…" : selectedLabel}
+            {loading && options.length === 0
+              ? "Loading models…"
+              : options.length === 0 && !(value && savedOption?.id === value)
+                ? "Use engine setting"
+                : selectedLabel}
           </SelectValue>
         </SelectTrigger>
         <SelectContent className="max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]">

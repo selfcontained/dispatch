@@ -265,6 +265,7 @@ export function PersonaLauncher({
       )}
 
       <PersonaLauncherDialog
+        launchQueries={[target.list, data]}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         reviewerTypes={reviewerTypes}
