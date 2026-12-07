@@ -83,9 +83,14 @@ export async function registerLaunchTargetRoutes(
     url: string,
     payload?: object
   ): Promise<T> {
-    const headers = { ...request.headers };
-    delete headers["content-length"];
-    delete headers["content-type"];
+    // Replay only credentials: these server-selected reads still pass auth, but
+    // must not replay browser transport/origin metadata on an injected socket.
+    const headers = {
+      ...(request.headers.authorization && {
+        authorization: request.headers.authorization,
+      }),
+      ...(request.headers.cookie && { cookie: request.headers.cookie }),
+    };
     const response = await app.inject({
       method: payload ? "POST" : "GET",
       url,

@@ -11,6 +11,7 @@ import {
 } from "./helpers/runner-host-public.js";
 import { vi } from "vitest";
 import Fastify from "fastify";
+import { registerBrowserOriginProtection } from "../src/browser-origin.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import { resolveSavedTarget } from "./helpers/runner-host-public.js";
@@ -48,7 +49,8 @@ afterEach(async () => {
 });
 async function setup(
   projectFailure = false,
-  projectRoot: string | null = "/repo"
+  projectRoot: string | null = "/repo",
+  https = false
 ) {
   setAgentModelAvailability("claude", {
     autoEnable: true,
@@ -56,7 +58,8 @@ async function setup(
     unseen: [],
     known: null,
   });
-  const app = Fastify();
+  const app = Fastify({ https: https ? {} : undefined });
+  registerBrowserOriginProtection(app);
   apps.push(app);
   let catalogFailure = false;
   let enabledAgentTypes = ["claude", "codex"];
@@ -86,7 +89,10 @@ async function setup(
       legacyReads(request.url);
   });
   app.addHook("onRequest", async (req, reply) => {
-    if (req.headers.authorization !== "Bearer fixture")
+    if (
+      req.headers.authorization !== "Bearer fixture" &&
+      req.headers.cookie !== "session=fixture"
+    )
       return reply.code(401).send({ error: "Unauthorized" });
   });
   const runnerRows = [
@@ -270,6 +276,28 @@ async function setup(
     },
   };
 }
+
+describe("HTTPS launch reads", () => {
+  it.each([{ authorization: "Bearer fixture" }, { cookie: "session=fixture" }])(
+    "authenticates the internal catalog read without replaying browser origin headers: %j",
+    async (credentials) => {
+      const { app, operations } = await setup(false, "/repo", true);
+      const headers = {
+        ...credentials,
+        host: "dispatch.example:6768",
+        referer: "https://dispatch.example:6768/agents",
+        "sec-fetch-site": "same-origin",
+      };
+      const list = await app.inject({ url: "/api/v1/launch-targets", headers });
+      const url = list.json().targets[0].dataUrl;
+      const result = await app.inject({ url, headers });
+      expect(result.statusCode).toBe(200);
+      expect(operations).toHaveBeenCalledOnce();
+      const unauthorized = await app.inject({ url });
+      expect(unauthorized.statusCode).toBe(401);
+    }
+  );
+});
 
 describe("launch target adapter", () => {
   it("passes only the selected effort model into stored reads on either target", async () => {

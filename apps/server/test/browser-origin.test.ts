@@ -81,6 +81,29 @@ describe("browser origin protection", () => {
     }
   );
 
+  it.each([false, true])(
+    "rejects cross-origin browser writes with HTTPS=%s",
+    async (https) => {
+      const app = Fastify({ https: https ? {} : undefined });
+      apps.push(app);
+      registerBrowserOriginProtection(app);
+      app.post("/api/write", async () => ({ ok: true }));
+      for (const source of [
+        { origin: "https://evil.example" },
+        { referer: "https://evil.example/form" },
+        { "sec-fetch-site": "cross-site" },
+      ]) {
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/write",
+          headers: { host: "dispatch.example:6768", ...source },
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json().code).toBe("UNTRUSTED_ORIGIN");
+      }
+    }
+  );
+
   it("allows an explicitly configured proxy origin without trusting forwarded headers", async () => {
     const app = buildApp("https://dispatch.example.com");
     const res = await app.inject({
