@@ -116,14 +116,7 @@ export async function registerEngineManagementRoutes(
     if (!scope) {
       return reply.code(400).send({ error: "Invalid or missing scope." });
     }
-    const entries = await manager.inventory(scope);
-    return {
-      entries:
-        entries?.map((entry) => ({
-          ...entry,
-          install: ENGINE_INSTALL_COMMANDS[entry.id],
-        })) ?? null,
-    };
+    return readEngineInventory(manager, scope);
   });
 
   app.get("/api/v1/engine-management/operations", async (request, reply) => {
@@ -134,44 +127,77 @@ export async function registerEngineManagementRoutes(
   });
 
   app.post("/api/v1/engine-management/operations", async (request, reply) => {
-    const current = currentLoginSchema.safeParse(request.body);
-    if (current.success) {
-      return {
-        ack: await manager.currentLogin(
-          current.data.scope,
-          current.data.operation.engine
-        ),
-      };
+    try {
+      return await executeEngineOperation(
+        manager,
+        request.body,
+        options.enabledAgentTypes
+      );
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 400)
+        return reply.code(400).send({ error: (error as Error).message });
+      throw error;
     }
-    const candidate = (request.body ?? {}) as Record<string, unknown>;
-    const operation = candidate.operation;
-    if (
-      isEngineOperation(operation) &&
-      isEngineCapabilityOperation(operation)
-    ) {
-      const scope = scopeSchema.safeParse(candidate.scope);
-      if (!scope.success) {
-        return reply.code(400).send({ error: "Invalid scope or operation." });
-      }
-      if (
-        (operation.type === "plugin_status" ||
-          operation.type === "plugin_install" ||
-          operation.type === "plugin_update") &&
-        !(
-          await (options.enabledAgentTypes?.() ??
-            Promise.resolve(PLUGIN_AGENT_TYPES))
-        ).includes(operation.engine)
-      )
-        return reply
-          .code(400)
-          .send({ error: `${operation.engine} is not an enabled agent type.` });
-      return { ack: await manager.rpc(scope.data, operation) };
-    }
-    const body = operationBodySchema.safeParse(request.body);
-    if (!body.success) {
-      return reply.code(400).send({ error: "Invalid scope or operation." });
-    }
-    const ack = await manager.rpc(body.data.scope, body.data.operation);
-    return { ack };
   });
+}
+
+export async function readEngineInventory(
+  manager: EngineManager,
+  scope: EngineScope
+) {
+  const entries = await manager.inventory(scope);
+  return {
+    entries:
+      entries?.map((entry) => ({
+        ...entry,
+        install: ENGINE_INSTALL_COMMANDS[entry.id],
+      })) ?? null,
+  };
+}
+
+export async function executeEngineOperation(
+  manager: EngineManager,
+  input: unknown,
+  enabledAgentTypes?: () => Promise<readonly string[]>
+) {
+  const current = currentLoginSchema.safeParse(input);
+  if (current.success) {
+    return {
+      ack: await manager.currentLogin(
+        current.data.scope,
+        current.data.operation.engine
+      ),
+    };
+  }
+  const candidate = (input ?? {}) as Record<string, unknown>;
+  const operation = candidate.operation;
+  if (isEngineOperation(operation) && isEngineCapabilityOperation(operation)) {
+    const scope = scopeSchema.safeParse(candidate.scope);
+    if (!scope.success) {
+      throw Object.assign(new Error("Invalid scope or operation."), {
+        statusCode: 400,
+      });
+    }
+    if (
+      (operation.type === "plugin_status" ||
+        operation.type === "plugin_install" ||
+        operation.type === "plugin_update") &&
+      !(
+        await (enabledAgentTypes?.() ?? Promise.resolve(PLUGIN_AGENT_TYPES))
+      ).includes(operation.engine)
+    )
+      throw Object.assign(
+        new Error(`${operation.engine} is not an enabled agent type.`),
+        { statusCode: 400 }
+      );
+    return { ack: await manager.rpc(scope.data, operation) };
+  }
+  const body = operationBodySchema.safeParse(input);
+  if (!body.success) {
+    throw Object.assign(new Error("Invalid scope or operation."), {
+      statusCode: 400,
+    });
+  }
+  const ack = await manager.rpc(body.data.scope, body.data.operation);
+  return { ack };
 }

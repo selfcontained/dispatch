@@ -5,7 +5,10 @@ import { placementForRunner } from "./helpers/runner-host-public.js";
 import Fastify from "fastify";
 import { beforeAll, afterAll, beforeEach, expect, it } from "vitest";
 import { setupTestDb, teardownTestDb } from "./db/setup.js";
-import { registerActivityHistoryRoutes } from "../src/routes/activity/history-routes.js";
+import {
+  readHistoryProjects,
+  registerActivityHistoryRoutes,
+} from "../src/routes/activity/history-routes.js";
 
 let pool: Awaited<ReturnType<typeof setupTestDb>>;
 const app = Fastify();
@@ -30,6 +33,8 @@ beforeAll(async () => {
   }));
   app.get("/api/v1/projects", async () => []);
   await registerLaunchTargetRoutes(app, {
+    history: (query: Record<string, unknown>) =>
+      readHistoryProjects({ pool: pool } as never, query),
     agents: {
       getAgent: async (id: string) => {
         const result = await pool.query(

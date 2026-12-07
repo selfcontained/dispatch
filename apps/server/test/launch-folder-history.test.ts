@@ -1,7 +1,10 @@
 import { runnerDirectory } from "./helpers/runner-host-public.js";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
-import { registerActivityHistoryRoutes } from "../src/routes/activity/history-routes.js";
+import {
+  readHistoryProjects,
+  registerActivityHistoryRoutes,
+} from "../src/routes/activity/history-routes.js";
 import { registerLaunchTargetRoutes } from "../src/routes/launch-targets.js";
 import {
   controllerPlacement,
@@ -42,6 +45,8 @@ async function setup(remote = false) {
     runners: [{ id: "fixture", name: "Fixture", status: "offline" }],
   }));
   await registerLaunchTargetRoutes(app, {
+    history: (historyQuery: Record<string, unknown>) =>
+      readHistoryProjects({ pool: { query } } as never, historyQuery),
     agents: {
       getAgent: async (id: string) => ({
         placement:

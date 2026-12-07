@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import {
   SEEDED_RUNNER_IDENTITIES,
   type RunnerIdentityFixture as RunnerIdentitySnapshot,
@@ -62,6 +65,7 @@ async function setup(
   registerBrowserOriginProtection(app);
   apps.push(app);
   let catalogFailure = false;
+  let projectReadFailure: "get" | "repository" | undefined;
   let enabledAgentTypes = ["claude", "codex"];
   let inventory: Array<{
     id: string;
@@ -111,35 +115,13 @@ async function setup(
     launchFields: runner.id === "local" ? {} : { runner: runner.id },
   }));
   app.get("/api/runners", async () => ({ runners: runnerRows }));
-  app.get("/api/v1/app/settings/agent-types", async () => ({
-    enabledAgentTypes,
-  }));
   app.get("/api/v1/agent-models", async () => catalog);
-  app.get("/api/v1/history/projects", async (request) => {
-    historyReads(request.query);
-    return {
-      projects: ["/saved/folder"],
-      projectOptions: [{ path: "/saved/folder", iconUrl: "/folder-icon" }],
-    };
-  });
   app.get("/api/v1/system/engines", async (req) => ({
     canManage: req.ip === "192.0.2.4",
     engines: [
       { id: "claude", installed: false, install: "existing command" },
       { id: "codex", installed: true, install: "existing codex command" },
     ],
-  }));
-  app.get("/api/v1/projects", async (_request, reply) =>
-    projectFailure
-      ? reply.code(503).send({ error: "Fixture projects unavailable" })
-      : [{ id: "project", repoRoot: projectRoot }]
-  );
-  app.get("/api/v1/projects/:id", async () => ({
-    id: "project",
-    repoRoot: projectRoot,
-  }));
-  app.get("/api/v1/projects/:id/repository", async () => ({
-    url: "https://github.com/fixture/repo",
   }));
   app.get("/api/v1/git/branches", async (req) => ({
     branches: ["main", "develop"],
@@ -150,55 +132,89 @@ async function setup(
     personas: [{ slug: "review", name: "Review" }],
     query: req.query,
   }));
-  app.get("/api/v1/engine-management/inventory", async (request) => ({
-    entries:
-      (request.query as { runnerId: string }).runnerId === "local"
-        ? [
-            {
-              id: "claude",
-              installed: false,
-              install: "existing command",
-              path: "/claude",
-            },
-            { id: "codex", installed: true, install: "existing codex command" },
-          ]
-        : (inventory?.map((entry) => ({
-            ...entry,
-            install:
-              entry.id === "codex"
-                ? "existing codex command"
-                : "existing command",
-          })) ?? null),
-  }));
-  app.post("/api/v1/engine-management/operations", async (request) => {
-    operations(request.body);
-    return {
-      ack: catalogFailure
-        ? { ok: false, error: "Fixture unavailable" }
-        : {
-            ok: true,
-            capability: {
-              type: "model_catalog",
-              catalog:
-                (request.body as { scope: { runnerId: string } }).scope
-                  .runnerId === "local"
-                  ? { models: catalog.models.claude, defaultModel: "retained" }
-                  : {
-                      models: [
-                        { id: "runner-model", effort: [{ value: "medium" }] },
-                      ],
-                      defaultModel: "runner-model",
-                    },
-            },
-          },
-    };
-  });
   app.get("/api/v1/templates", async () => [template]);
   const branches = vi.fn(async (placement, op, input) => ({
     branches: ["develop", "main"],
     defaultBranch: "develop",
   }));
   await registerLaunchTargetRoutes(app, {
+    projects: {
+      list: async () => {
+        if (projectFailure)
+          throw Object.assign(new Error("Fixture projects unavailable"), {
+            statusCode: 503,
+          });
+        return [{ id: "project", repoRoot: projectRoot }];
+      },
+      get: async () => {
+        if (projectReadFailure === "get")
+          throw new Error("private database failure");
+        return { id: "project", repoRoot: projectRoot };
+      },
+      getRepository: async () => {
+        if (projectReadFailure === "repository")
+          throw new Error("private database failure");
+        return { url: "https://github.com/fixture/repo" };
+      },
+    },
+    enabledAgentTypes: async () => enabledAgentTypes,
+    history: async (query) => {
+      historyReads(query);
+      return {
+        projects: ["/saved/folder"],
+        projectOptions: [{ path: "/saved/folder", iconUrl: "/folder-icon" }],
+      };
+    },
+    inventory: async (scope) => ({
+      entries:
+        scope.runnerId === "local"
+          ? [
+              {
+                id: "claude",
+                installed: false,
+                install: "existing command",
+                path: "/claude",
+              },
+              {
+                id: "codex",
+                installed: true,
+                install: "existing codex command",
+              },
+            ]
+          : (inventory?.map((entry) => ({
+              ...entry,
+              install:
+                entry.id === "codex"
+                  ? "existing codex command"
+                  : "existing command",
+            })) ?? null),
+    }),
+    operate: async (input) => {
+      operations(input);
+      return {
+        ack: catalogFailure
+          ? { ok: false, error: "Fixture unavailable" }
+          : {
+              ok: true,
+              capability: {
+                type: "model_catalog",
+                catalog:
+                  (input as { scope: { runnerId: string } }).scope.runnerId ===
+                  "local"
+                    ? {
+                        models: catalog.models.claude,
+                        defaultModel: "retained",
+                      }
+                    : {
+                        models: [
+                          { id: "runner-model", effort: [{ value: "medium" }] },
+                        ],
+                        defaultModel: "runner-model",
+                      },
+              },
+            },
+      } as never;
+    },
     agents: {
       getAgent: async (id: string) => ({
         id,
@@ -271,6 +287,9 @@ async function setup(
     setInventory: (entries: typeof inventory) => {
       inventory = entries;
     },
+    failProjectRead: (method: "get" | "repository") => {
+      projectReadFailure = method;
+    },
     failCatalog: () => {
       catalogFailure = true;
     },
@@ -279,7 +298,7 @@ async function setup(
 
 describe("HTTPS launch reads", () => {
   it.each([{ authorization: "Bearer fixture" }, { cookie: "session=fixture" }])(
-    "authenticates the internal catalog read without replaying browser origin headers: %j",
+    "HTTPS browser GET returns models after outer authentication: %j",
     async (credentials) => {
       const { app, operations } = await setup(false, "/repo", true);
       const headers = {
@@ -292,6 +311,7 @@ describe("HTTPS launch reads", () => {
       const url = list.json().targets[0].dataUrl;
       const result = await app.inject({ url, headers });
       expect(result.statusCode).toBe(200);
+      expect(result.json().catalog.models.claude[0].id).toBe("retained");
       expect(operations).toHaveBeenCalledOnce();
       const unauthorized = await app.inject({ url });
       expect(unauthorized.statusCode).toBe(401);
@@ -353,10 +373,15 @@ describe("launch target adapter", () => {
     expect(response.statusCode).toBe(200);
     const data = response.json();
     expect(data.catalog).toEqual(catalog);
-    expect(data.engineOptions).toEqual(
-      (await get("/api/v1/engine-management/inventory?runnerId=local")).json()
-        .entries
-    );
+    expect(data.engineOptions).toEqual([
+      {
+        id: "claude",
+        installed: false,
+        install: "existing command",
+        path: "/claude",
+      },
+      { id: "codex", installed: true, install: "existing codex command" },
+    ]);
     expect(data.agentTypes).toEqual(["claude", "codex"]);
     expect(data.defaults.launchFields).toEqual({});
     expect(data.defaults.baseBranch).toBe("main");
@@ -757,3 +782,38 @@ it("revises opaque target metadata on reconnect and description changes for ever
   expect(changed[1].revision).not.toBe(reconnected[1].revision);
   expect(changed[0].revision).toBe(reconnected[0].revision);
 });
+
+const injectionPattern = /\b(?:app|fastify)\s*\.\s*inject\s*\(/;
+
+it.each([
+  "app.inject({ url: '/api/v1/projects' })",
+  "fastify.inject({ url: '/api/v1/projects' })",
+])("detects forbidden Fastify injection: %s", (source) => {
+  expect(source).toMatch(injectionPattern);
+});
+
+it("keeps production server source free of Fastify injection", () => {
+  function check(directory: string) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) check(path);
+      else if (
+        /\.[cm]?[jt]sx?$/.test(entry.name) &&
+        !/\.(test|spec)\./.test(entry.name)
+      )
+        expect(readFileSync(path, "utf8"), path).not.toMatch(injectionPattern);
+    }
+  }
+  check(fileURLToPath(new URL("../src", import.meta.url)));
+});
+
+it.each(["get", "repository"] as const)(
+  "keeps failed project %s reads as server errors in branch responses",
+  async (method) => {
+    const { get, targets, failProjectRead } = await setup();
+    failProjectRead(method);
+    const response = await get(`${targets[1].branchesUrl}?projectId=project`);
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ error: "Failed to load project data." });
+  }
+);

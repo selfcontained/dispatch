@@ -43,7 +43,7 @@ type Project = {
   repoRoot: string | null;
   [field: string]: unknown;
 };
-type EngineOption = {
+export type EngineOption = {
   id: string;
   installed?: boolean;
   install?: string;
@@ -65,7 +65,7 @@ const query = (values: Record<string, string | undefined>) => {
   return params.toString();
 };
 
-/** Additive read adapter. Existing routes own validation, auth and results.
+/** Authenticated launch reads compose shared domain operations.
  * Keys and generated read URLs are opaque to clients; runner IDs travel only
  * in the server-provided launch fields, which forms submit without inspecting.
  */
@@ -76,35 +76,40 @@ export async function registerLaunchTargetRoutes(
     agents: Pick<AgentManager, "getAgent">;
     templates: Pick<TemplateService, "getTemplate">;
     tasks: Pick<TaskService, "store">;
+    projects: {
+      list(): Promise<Project[]>;
+      get(id: string): Promise<Project | null>;
+      getRepository(id: string): Promise<{ url: string | null } | null>;
+    };
+    enabledAgentTypes(): Promise<string[]>;
+    inventory(
+      scope: Target["engineScope"]
+    ): Promise<{ entries: EngineOption[] | null }>;
+    operate(
+      input: unknown
+    ): ReturnType<
+      typeof import("./engine-management.js").executeEngineOperation
+    >;
+    history(query: Record<string, unknown>): Promise<{
+      projects: string[];
+      projectOptions: Array<{ path: string; iconUrl?: string }>;
+    }>;
   }
 ) {
-  async function read<T>(
-    request: FastifyRequest,
-    url: string,
-    payload?: object
-  ): Promise<T> {
-    // Replay only credentials: these server-selected reads still pass auth, but
-    // must not replay browser transport/origin metadata on an injected socket.
-    const headers = {
-      ...(request.headers.authorization && {
-        authorization: request.headers.authorization,
-      }),
-      ...(request.headers.cookie && { cookie: request.headers.cookie }),
-    };
-    const response = await app.inject({
-      method: payload ? "POST" : "GET",
-      url,
-      headers,
-      remoteAddress: request.ip,
-      ...(payload && { payload }),
-    });
-    if (response.statusCode >= 400) {
-      const body = response.json();
-      throw Object.assign(new Error(body.error ?? "Request failed."), {
-        statusCode: response.statusCode,
+  async function projectRead<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      if ((error as { statusCode?: number } | null)?.statusCode) throw error;
+      throw Object.assign(new Error("Failed to load project data."), {
+        statusCode: 500,
       });
     }
-    return response.json() as T;
+  }
+  function requireProject<T>(value: T | null | undefined): T {
+    if (value == null)
+      throw Object.assign(new Error("Project not found."), { statusCode: 404 });
+    return value;
   }
   async function targets(): Promise<Target[]> {
     const runners = await deps.runners.managementList();
@@ -174,7 +179,7 @@ export async function registerLaunchTargetRoutes(
   }
   async function project(request: FastifyRequest, id?: string) {
     return id
-      ? read<Project>(request, `/api/v1/projects/${encodeURIComponent(id)}`)
+      ? requireProject(await projectRead(() => deps.projects.get(id)))
       : undefined;
   }
   app.get(ROOT, async (request) => {
@@ -183,17 +188,14 @@ export async function registerLaunchTargetRoutes(
     let repositories: Array<Project & { repository: string | null }> = [];
     if (choices.length) {
       try {
-        const projects = await read<Project[]>(request, "/api/v1/projects");
+        const projects = await projectRead(() => deps.projects.list());
         repositories = await Promise.all(
           projects.map(async (p) => {
             try {
               return {
                 ...p,
-                repository: (
-                  await read<{ url: string | null }>(
-                    request,
-                    `/api/v1/projects/${encodeURIComponent(p.id)}/repository`
-                  )
+                repository: requireProject(
+                  await projectRead(() => deps.projects.getRepository(p.id))
                 ).url,
               };
             } catch (error) {
@@ -263,13 +265,11 @@ export async function registerLaunchTargetRoutes(
       limit?: string;
       candidates?: string;
     };
-    const history = await read<{
-      projects: string[];
-      projectOptions: Array<{ path: string; iconUrl?: string }>;
-    }>(
-      request,
-      `/api/v1/history/projects?${query({ search: q.search, limit: q.limit, runnerId: target.id })}`
-    );
+    const history = await deps.history({
+      ...(q.search !== undefined && { search: q.search }),
+      ...(q.limit !== undefined && { limit: q.limit }),
+      runnerId: target.id,
+    });
     const projectOptions = history.projectOptions;
     const candidates: unknown = q.candidates ? JSON.parse(q.candidates) : [];
     const folders = Array.isArray(candidates)
@@ -385,9 +385,8 @@ export async function registerLaunchTargetRoutes(
       } else {
         if (!q.projectId || !selectedTarget.location.repositories)
           throw new Error("Choose a runner and repository.");
-        const repository = await read<{ url: string | null }>(
-          request,
-          `/api/v1/projects/${encodeURIComponent(q.projectId)}/repository`
+        const repository = requireProject(
+          await projectRead(() => deps.projects.getRepository(q.projectId!))
         );
         if (!repository.url)
           throw new Error("Choose a valid HTTPS repository URL.");
@@ -434,15 +433,9 @@ export async function registerLaunchTargetRoutes(
     const p = await project(request, q.projectId);
     const requestedDirectory = p ? (p.repoRoot ?? "") : (q.directory ?? "");
     const directory = requestedDirectory;
-    const settings = await read<{ enabledAgentTypes: string[] }>(
-      request,
-      "/api/v1/app/settings/agent-types"
-    );
+    const settings = { enabledAgentTypes: await deps.enabledAgentTypes() };
     let engine = q.agentType ?? settings.enabledAgentTypes[0] ?? "claude";
-    const inventory = await read<{ entries: EngineOption[] | null }>(
-      request,
-      `/api/v1/engine-management/inventory?${query({ runnerId: target.engineScope.runnerId })}`
-    );
+    const inventory = await deps.inventory(target.engineScope);
     const engines = inventory;
     const engineOptions = inventory.entries;
     const agentTypes = inventory.entries
@@ -452,16 +445,7 @@ export async function registerLaunchTargetRoutes(
       : settings.enabledAgentTypes;
     if (agentTypes.length && !agentTypes.includes(engine))
       engine = agentTypes[0]!;
-    const { ack } = await read<{
-      ack: {
-        ok: boolean;
-        error?: string;
-        capability?: {
-          type: string;
-          catalog: { models: Model[]; defaultModel?: string };
-        };
-      };
-    }>(request, "/api/v1/engine-management/operations", {
+    const { ack } = await deps.operate({
       scope: target.engineScope,
       operation: {
         type: "model_catalog",
@@ -472,7 +456,8 @@ export async function registerLaunchTargetRoutes(
     if (!ack.ok || ack.capability?.type !== "model_catalog")
       throw Object.assign(
         new Error(
-          ack.error ?? "The runner did not return the requested engine data."
+          (!ack.ok ? ack.error : undefined) ??
+            "The runner did not return the requested engine data."
         ),
         { statusCode: 503 }
       );

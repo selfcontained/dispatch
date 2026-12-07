@@ -68,7 +68,7 @@ async function setup(
     runners,
     templates: {} as never,
     tasks: {} as never,
-  });
+  } as never);
   return app;
 }
 it.each([

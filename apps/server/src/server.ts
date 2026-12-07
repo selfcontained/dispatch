@@ -1,3 +1,8 @@
+import { readHistoryProjects } from "./routes/activity/history-routes.js";
+import {
+  readEngineInventory,
+  executeEngineOperation,
+} from "./routes/engine-management.js";
 import { dispatchMcpUrl } from "./agents/acp/mcp-url.js";
 import {
   sameRunner,
@@ -1768,6 +1773,14 @@ async function registerRoutes() {
     });
   }
   await registerLaunchTargetRoutes(app, {
+    projects: new ProjectStore(pool),
+    enabledAgentTypes: () => getEnabledAgentTypes(pool),
+    inventory: (scope) => readEngineInventory(engineManager, scope),
+    operate: (input) =>
+      executeEngineOperation(engineManager, input, () =>
+        getEnabledAgentTypes(pool)
+      ),
+    history: (query) => readHistoryProjects({ pool }, query),
     agents: agentManager,
     runners: appRunners,
     templates: templateService,

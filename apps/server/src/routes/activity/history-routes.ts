@@ -14,11 +14,10 @@ import type {
 } from "./history-wire.js";
 import type { ActivityRouteDeps } from "./shared.js";
 
-async function handleHistoryProjects(
-  deps: ActivityRouteDeps,
-  request: FastifyRequest
+export async function readHistoryProjects(
+  deps: Pick<ActivityRouteDeps, "pool">,
+  query: Record<string, unknown>
 ) {
-  const query = request.query as Record<string, unknown>;
   const search =
     typeof query.search === "string" ? query.search.trim().toLowerCase() : "";
   const limit = Math.min(
@@ -299,7 +298,7 @@ export async function registerActivityHistoryRoutes(
   deps: ActivityRouteDeps
 ): Promise<void> {
   app.get("/api/v1/history/projects", (req) =>
-    handleHistoryProjects(deps, req)
+    readHistoryProjects(deps, req.query as Record<string, unknown>)
   );
   app.get("/api/v1/history/agents", (req) => handleHistoryAgents(deps, req));
   app.get("/api/v1/history/agents/:id", (req, reply) =>

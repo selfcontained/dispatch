@@ -109,11 +109,16 @@ it("lists a folderless project's branches through Local and enrolled workload pa
   }));
   app.get("/api/v1/projects/:id/repository", async () => ({ url: repository }));
   await registerLaunchTargetRoutes(app, {
+    projects: {
+      list: async () => [{ id: "project", repoRoot: null }],
+      get: async () => ({ id: "project", repoRoot: null }),
+      getRepository: async () => ({ url: repository }),
+    },
     runners,
     agents: {} as never,
     templates: {} as never,
     tasks: {} as never,
-  });
+  } as never);
   const targets = (await app.inject("/api/v1/launch-targets")).json().targets;
   for (const target of targets) {
     const result = await app.inject(
