@@ -252,9 +252,18 @@ export async function linuxCrossingHistory(env: NodeJS.ProcessEnv) {
     process.platform !== "linux" ||
     !env.DISPATCH_STATE_DIR ||
     !env.DISPATCH_INSTANCE_ID ||
-    env.DISPATCH_RUNTIME_PATH !== process.execPath
+    !env.DISPATCH_RUNTIME_PATH
   )
     return [];
+  try {
+    if (
+      (await realpath(env.DISPATCH_RUNTIME_PATH)) !==
+      (await realpath(process.execPath))
+    )
+      return [];
+  } catch {
+    return [];
+  }
   const config = path.join(
     env.DISPATCH_STATE_DIR + ".recovery",
     "installation.json"
@@ -283,10 +292,19 @@ export async function startCrossingCopy(
   if (
     process.platform !== "linux" ||
     env.DISPATCH_RECOVERY_PROBATION !== "1" ||
-    !env.DISPATCH_STATE_DIR ||
-    env.DISPATCH_RUNTIME_PATH !== process.execPath
+    !env.DISPATCH_STATE_DIR
   )
     return true;
+  if (!env.DISPATCH_RUNTIME_PATH) return false;
+  try {
+    if (
+      (await realpath(env.DISPATCH_RUNTIME_PATH)) !==
+      (await realpath(process.execPath))
+    )
+      return true;
+  } catch {
+    return false;
+  }
   const root = env.DISPATCH_STATE_DIR + ".recovery";
   const config = path.join(root, "installation.json");
   return keepIfCrossing(root, id, async () => {

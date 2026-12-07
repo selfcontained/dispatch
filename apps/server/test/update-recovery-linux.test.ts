@@ -15,6 +15,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  linuxCrossingHistory,
+  startCrossingCopy,
   assertLinuxRecoveryBoundary,
   assertLinuxRunnerReadiness,
   prepareLinuxUpdate,
@@ -414,4 +416,33 @@ it("requires a Local answer from the ordinary Linux service runtime directory", 
     expect(() => assertLinuxRunnerReadiness(proof)).toThrow(
       "location mismatch"
     );
+});
+
+it("resolves directory symlinks before crossing checks and fails closed on missing paths", async () => {
+  const f = await fixture();
+  const link = path.join(f.root, "linked-bin");
+  await symlink(path.dirname(process.execPath), link);
+  const env = {
+    DISPATCH_STATE_DIR: f.installation.stateRoot,
+    DISPATCH_INSTANCE_ID: f.installation.instanceId,
+    DISPATCH_RUNTIME_PATH: path.join(link, path.basename(process.execPath)),
+    DISPATCH_RECOVERY_PROBATION: "1",
+  };
+  // Reaching the private installation load proves the symlink did not skip it.
+  await chmod(f.config, 0o644);
+  await expect(linuxCrossingHistory(env)).rejects.toThrow();
+  const tx = await f.store.begin({
+    instanceId: f.installation.instanceId,
+    wasRunning: true,
+    previous: { version: "1.8.0", sha256: "a".repeat(64) },
+    target: { version: "2.0.0", sha256: "b".repeat(64) },
+  });
+  const txPath = path.join(f.store.root, "transactions", tx.id);
+  await writeFile(txPath, JSON.stringify({ ...tx, phase: "probation" }), {
+    mode: 0o600,
+  });
+  await expect(startCrossingCopy(env, tx.id)).rejects.toThrow();
+  env.DISPATCH_RUNTIME_PATH = path.join(f.root, "missing");
+  await expect(linuxCrossingHistory(env)).resolves.toEqual([]);
+  await expect(startCrossingCopy(env, "crossing-fixture")).resolves.toBe(false);
 });
