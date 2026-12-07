@@ -57,7 +57,21 @@ export type RunnerView = {
   repositoryPicker?: boolean;
   health?: RunnerHealth;
   healthReceivedAt?: string;
-  update?: RunnerUpdateView;
+  update?: RunnerUpdateView & {
+    software?: {
+      version: string;
+      upToDate: boolean;
+      updateAvailable: boolean;
+      command: string | null;
+      blocked?:
+        | {
+            reason: "gh_missing" | "gh_too_old";
+            ghVersion: string | null;
+            minimum: string;
+          }
+        | { reason: "verification_failed" };
+    };
+  };
   automaticUpdates?: boolean;
   /** The runner's engines as last reported: live online, last known offline. */
   /** Null until an inventory has been reported; [] is a reported empty inventory. */

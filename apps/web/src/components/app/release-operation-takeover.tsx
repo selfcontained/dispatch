@@ -148,9 +148,7 @@ export function OperationTakeover({
         <div
           data-testid="release-operation-status"
           className={cn(
-            job.jobType === "update"
-              ? "h-28 shrink-0 overflow-y-auto"
-              : "contents"
+            job.jobType === "update" ? "min-h-28 shrink-0" : "contents"
           )}
         >
           {waiting && (

@@ -98,7 +98,19 @@ function show(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <RunnerSoftware
-          runner={{ ...runner(next, status), automaticUpdates }}
+          runner={{
+            ...runner(next, status),
+            automaticUpdates,
+            update: {
+              ...next,
+              software: {
+                version: health ? "1.8.0" : "1.7.0",
+                upToDate: !health,
+                updateAvailable: health,
+                command: "update-command",
+              },
+            },
+          }}
         />
       </MemoryRouter>
     </QueryClientProvider>
@@ -440,82 +452,21 @@ it("shows a refusal, its command, and drops it once an update runs", async () =>
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("says Dispatch can't verify the newer build instead of offering its command", () => {
-  installer.current = {
-    ...NEWER,
-    command: null,
-    blocked: {
-      reason: "gh_too_old",
-      ghVersion: "2.45.0",
-      minimum: "2.57.0",
-    },
-  };
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <RunnerSoftware runner={runner()} />
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-  expect(screen.getByTestId("downloads-blocked").textContent).toBe("2.45.0");
-  expect(screen.queryByTestId("command")).toBeNull();
-});
-
-it("shows no download problem while the runner is current", () => {
-  installer.current = {
-    ...SAME,
-    command: null,
-    blocked: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
-  };
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <RunnerSoftware runner={runner()} />
-      </MemoryRouter>
-    </QueryClientProvider>
-  );
-  expect(screen.queryByTestId("downloads-blocked")).toBeNull();
-});
-
-describe("beta builds", () => {
-  /** A runner reporting one build while the controller wants another. */
-  function showBuilds(reported: string, wanted: string) {
-    installer.current = {
-      version: wanted,
-      revision: "bbbbbbb",
-      command: "update-command",
-    };
-    const base = runner();
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <RunnerSoftware
-            runner={{ ...base, health: { ...base.health!, version: reported } }}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-  }
-
-  it.each([
-    ["the next beta", "2.0.0-beta.3", "2.0.0-beta.4"],
-    ["a two-digit beta after a one-digit one", "2.0.0-beta.9", "2.0.0-beta.10"],
-    ["the release after its betas", "2.0.0-beta.4", "2.0.0"],
-    ["a beta after the previous release", "1.8.2", "2.0.0-beta.1"],
-  ])("offers %s", (_case, reported, wanted) => {
-    showBuilds(reported, wanted);
-    expect(text()).toContain(`${wanted} available`);
-  });
-
-  it.each([
-    ["a beta of a release the runner already has", "2.0.0", "2.0.0-beta.4"],
-    ["an older beta", "2.0.0-beta.4", "2.0.0-beta.3"],
-    ["a one-digit beta after a two-digit one", "2.0.0-beta.10", "2.0.0-beta.9"],
-  ])("does not offer %s", (_case, reported, wanted) => {
-    showBuilds(reported, wanted);
+it.each(["with-dispatch", "self"] as const)(
+  "uses server update state for %s runners",
+  (mode) => {
+    installer.current = { ...NEWER, blocked: { reason: "gh_missing" } };
+    const view = show({ mode });
     expect(text()).not.toContain("available");
-  });
-});
+    expect(screen.queryByTestId("downloads-blocked")).toBeNull();
+    expect(screen.queryByTestId("command")).toBeNull();
+    if (mode === "with-dispatch")
+      expect(text()).toContain("Updates with Dispatch");
+    view.update({ mode, available });
+    if (mode === "self") expect(text()).toContain("1.8.0 available");
+    else expect(screen.queryByRole("button")).toBeNull();
+  }
+);
 
 describe("the manual command", () => {
   it.each([
@@ -554,3 +505,57 @@ describe("the manual command", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+it.each(["manual", "blocked", "current", "automatic"] as const)(
+  "preserves enrolled runner %s feedback from the server",
+  (state) => {
+    const software = {
+      version: "1.8.0",
+      upToDate: state === "current",
+      updateAvailable: state !== "current",
+      command: state === "blocked" ? null : "server-install-command",
+      ...(state === "blocked" && {
+        blocked: {
+          reason: "gh_too_old" as const,
+          ghVersion: "2.45.0",
+          minimum: "2.57.0",
+        },
+      }),
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <RunnerSoftware
+            runner={{
+              ...runner({
+                mode: "self",
+                ...(state === "automatic" && { available }),
+              }),
+              update: {
+                mode: "self",
+                software,
+                ...(state === "automatic" && { available }),
+              },
+            }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    if (state === "current") expect(text()).toContain("Up to date");
+    else expect(text()).toContain("1.8.0 available");
+    if (state === "manual") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Update it yourself" })
+      );
+      expect(screen.getByTestId("command").textContent).toBe(
+        "server-install-command"
+      );
+    }
+    if (state === "blocked")
+      expect(screen.getByTestId("downloads-blocked").textContent).toBe(
+        "2.45.0"
+      );
+    if (state === "automatic")
+      expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  }
+);

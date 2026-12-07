@@ -1,27 +1,25 @@
-import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { useEffect, useState } from "react";
 
 import {
   RunnerCommand,
   RunnerDownloadsBlocked,
-  useRunnerInstaller,
 } from "@/components/app/runner-onboarding";
 import {
   describeResult,
   maintenanceSteps,
   PHASES,
-  sameRevision,
   SKIPPED,
   UpdateCommand,
   updatesItself,
 } from "./update-text";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -31,41 +29,32 @@ import {
 } from "@/hooks/use-runners";
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import {
-  compareReleaseTags,
-  plainReleaseTag,
-  betaReleaseTag,
-} from "@dispatch/shared";
 import { Group, Row, RowList, StepBar, type Tone } from "./parts";
 import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 
 const LOG_COMMAND = "sudo cat /opt/dispatch-runner/last-maintenance.log";
 
-/** The wanted build, compared with what the runner reports. */
-function useBuildStatus(runner: Runner) {
-  const installer = useRunnerInstaller(true);
-  const health = runner.health;
-  const target = installer.data;
-  if (!health || !target) return { target, updateAvailable: false };
-  const reported = health.version.replace(/^v/, "");
-  const sameBuild =
-    target.version === reported &&
-    Boolean(target.revision && health.revision) &&
-    sameRevision(health.revision!, target.revision!);
-  const comparable = [target.version, reported].every(
-    (version) =>
-      plainReleaseTag.test(`v${version}`) || betaReleaseTag.test(`v${version}`)
-  );
-  const updateAvailable =
-    comparable &&
-    (compareReleaseTags(`v${target.version}`, `v${reported}`) > 0 ||
-      (target.version === reported &&
-        Boolean(target.revision && health.revision) &&
-        !sameBuild));
-  return { target, sameBuild, updateAvailable };
+export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
+  if (runner.update?.mode === "with-dispatch") {
+    return (
+      <Group
+        title="Runner software"
+        id="software"
+        data-testid="runner-software"
+      >
+        <RowList>
+          <Row
+            title={runner.health?.version ?? "Version not reported yet"}
+            meta="Updates with Dispatch"
+          />
+        </RowList>
+      </Group>
+    );
+  }
+  return <EnrolledRunnerSoftware runner={runner} />;
 }
 
-export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
+function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   const start = useStartRunnerUpdate(runner.id);
   const policy = useRunnerUpdatePolicy(runner.id);
   const [confirmNow, setConfirmNow] = useState(false);
@@ -74,9 +63,9 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   useEffect(() => {
     if (!draining) setConfirmNow(false);
   }, [draining]);
-  const build = useBuildStatus(runner);
   const { attempt, available, result, previousBuildAgents } =
     runner.update ?? {};
+  const software = runner.update?.software;
   const health = runner.health;
   const failure = health?.maintenanceFailure;
   const online = runner.status === "online";
@@ -92,7 +81,7 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       : start.error;
   const failed = result !== undefined && result.state !== "updated";
 
-  let meta: React.ReactNode = build.sameBuild ? "Up to date" : null;
+  let meta: React.ReactNode = software?.upToDate ? "Up to date" : null;
   let metaTone: Tone = "neutral";
   let trailing: React.ReactNode = null;
   const notes: string[] = [];
@@ -174,8 +163,8 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   } else if (result?.state === "updated") {
     meta = describeResult(result, runner.automaticUpdates).title;
     metaTone = "success";
-  } else if (build.updateAvailable && build.target) {
-    meta = `${build.target.version} available`;
+  } else if (software?.updateAvailable) {
+    meta = `${software.version} available`;
     metaTone = "info";
   }
   if (
@@ -200,13 +189,16 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       ["no_artifact", "same_version", "unsupported"].includes(
         error.code ?? ""
       ));
-  const manual =
-    build.updateAvailable && build.target?.command && !updatesItself(runner)
-      ? build.target.command
-      : null;
 
+  const manual =
+    software?.updateAvailable && !updatesItself(runner)
+      ? software.command
+      : null;
   return (
     <Group title="Runner software" id="software" data-testid="runner-software">
+      {!attempt && software?.updateAvailable && software.blocked && (
+        <RunnerDownloadsBlocked blocked={software.blocked} />
+      )}
       {outcome && (
         <Alert title={outcome.title} data-testid="runner-update-outcome">
           {outcome.detail && <p>{outcome.detail}</p>}
@@ -226,9 +218,6 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             <RunnerCommand value={LOG_COMMAND} label="Update log" />
           </div>
         </Alert>
-      )}
-      {!attempt && build.updateAvailable && build.target?.blocked && (
-        <RunnerDownloadsBlocked blocked={build.target.blocked} />
       )}
       <RowList data-testid="runner-update">
         <Row
