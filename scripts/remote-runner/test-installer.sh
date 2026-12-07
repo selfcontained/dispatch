@@ -123,7 +123,7 @@ systemctl() {
       ;;
     stop)
       [[ ! -e "$root/frozen" ]] || return 1
-      rm -f "$root/running"
+      rm -f "$root/running" "$root/restarting"
       printf 'populated 0\nfrozen 0\n' > "$cgroup_root/service/cgroup.events"
       ;;
     show)
@@ -135,8 +135,8 @@ systemctl() {
           fi
           ;;
         ExecStop|ExecStopPost) if [[ -e "$root/$property" ]]; then value='custom hook'; fi ;;
-        SubState) : ;;
-        ActiveState) value=inactive ;;
+        SubState) if [[ -e "$root/restarting" ]]; then value=auto-restart; fi ;;
+        ActiveState) if [[ -e "$root/restarting" ]]; then value=activating; else value=inactive; fi ;;
         MainPID) value=101 ;;
         ControlGroup) value=/service ;;
         *) return 1 ;;
@@ -963,4 +963,19 @@ p.stdin.close()
 assert p.wait(timeout=10) == 0
 DRIVER
 [[ ! -e "$fixture_root/frozen" ]] || fail
+unset fixture_root
+
+# An empty crash loop can stop even without a handoff helper or default hooks.
+fixture_root="$root/empty-crash-loop"
+mkdir -p "$fixture_root/cgroups/service"
+printf 'populated 0\nfrozen 0\n' > "$fixture_root/cgroups/service/cgroup.events"
+touch "$fixture_root/restarting" "$fixture_root/custom-kill" "$fixture_root/ExecStop"
+run freeze-test v1.0.0
+[[ ! -e "$fixture_root/restarting" ]] || fail
+grep -Fxq 'stop dispatch-runner.service' "$fixture_root/systemctl" || fail
+# A populated crash loop still refuses an unsafe stop.
+printf 'populated 1\nfrozen 0\n' > "$fixture_root/cgroups/service/cgroup.events"
+touch "$fixture_root/restarting"
+expect_status 75 freeze-test v1.0.0
+[[ -e "$fixture_root/restarting" ]] || fail
 unset fixture_root

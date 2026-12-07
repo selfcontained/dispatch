@@ -564,9 +564,15 @@ record_previous() {
 stop_runner_for_update() {
   local before_stop=${1:-:} cgroup main_pid process_file frozen_line
   if ! systemctl is-active --quiet "$unit"; then
-    if [[ -f "$runtime/previous" && -s "$runtime/previous-handoff.py" &&
-          "$(systemctl show -p SubState --value "$unit")" == auto-restart* ]] &&
-       preserves_session_processes; then
+    cgroup=$(systemctl show -p ControlGroup --value "$unit")
+    local empty_cgroup=0
+    if [[ -n "$cgroup" && -r "$cgroup_root$cgroup/cgroup.events" ]]; then
+      frozen_line=$(<"$cgroup_root$cgroup/cgroup.events")
+      [[ $'\n'"$frozen_line"$'\n' != *$'\npopulated 0\n'* ]] || empty_cgroup=1
+    fi
+    if [[ "$(systemctl show -p SubState --value "$unit")" == auto-restart* ]] &&
+       { [[ "$empty_cgroup" == 1 ]] ||
+         { [[ -f "$runtime/previous" && -s "$runtime/previous-handoff.py" ]] && preserves_session_processes; }; }; then
       systemctl stop "$unit"
     fi
     [[ "$(systemctl show -p ActiveState --value "$unit")" =~ ^(inactive|failed)$ ]] || defer
