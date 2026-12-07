@@ -1,3 +1,4 @@
+import { LaunchTargetError } from "./launch-target-error";
 import {
   useLaunchTargets,
   useLaunchTargetData,
@@ -212,7 +213,12 @@ function LaunchTemplateDialogContent({
   return (
     <DialogContent busy={launchTemplate.isPending}>
       <DialogHeader>
-        <DialogTitle>{template.name}</DialogTitle>
+        <div className="flex min-w-0 items-center gap-2">
+          <DialogTitle className="min-w-0 max-w-[50%] truncate">
+            {template.name}
+          </DialogTitle>
+          <LaunchTargetError compact queries={[target.list, data]} />
+        </div>
         {template.description ? (
           // A long description scrolls on its own so it cannot push the form
           // body and actions out of the capped dialog.

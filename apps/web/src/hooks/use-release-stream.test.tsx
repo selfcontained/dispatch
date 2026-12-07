@@ -261,46 +261,44 @@ describe("useReleaseStream", () => {
     expect(reloadApp).toHaveBeenCalledTimes(1);
   });
 
-  it("does not finish an update on HTTP liveness while Local is failed", async () => {
-    vi.useFakeTimers();
-    let runnerState = "failed";
-    fetchMock.mockImplementation(async (url) => ({
-      ok: true,
-      headers: { get: () => "9.9.9" },
-      json: async () =>
-        String(url).includes("/health")
-          ? {
-              status: "ok",
-              db: "ok",
-              localRunner: {
-                state: runnerState,
-                reason: "Runner state is in use",
-              },
-            }
-          : { tag: "v9.9.9" },
-    }));
-    const { result } = renderHook(() => useReleaseStream("update"));
-    act(() =>
-      lastSource().emit({
-        type: "snapshot",
-        job: updateJob({ phase: "deploying", tag: "v9.9.9" }),
-      })
-    );
-    act(() => lastSource().onerror?.());
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(result.current.job?.phase).toBe("restarting");
-    expect(result.current.job?.progress?.label).toBe(
-      "Local runner unavailable"
-    );
-    expect(reloadApp).not.toHaveBeenCalled();
-    runnerState = "ready";
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(result.current.job?.phase).toBe("done");
-  });
+  it.each(["failed", "starting", "ready"])(
+    "releases the takeover for %s without waiting forever",
+    async (state) => {
+      let poll: (() => Promise<void>) | undefined;
+      vi.spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+        poll = callback as () => Promise<void>;
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      });
+      fetchMock.mockImplementation(async (url) => ({
+        ok: true,
+        headers: { get: () => null },
+        json: async () =>
+          String(url).includes("/health")
+            ? { localRunner: { state, reason: "secret raw reason" } }
+            : { tag: "v9.9.9" },
+      }));
+      const { result } = renderHook(() => useReleaseStream("update"));
+      act(() =>
+        lastSource().emit({
+          type: "snapshot",
+          job: updateJob({ phase: "restarting", tag: "v9.9.9" }),
+        })
+      );
+      const count = state === "starting" ? 15 : 1;
+      for (let i = 0; i < count; i++) {
+        await act(async () => {
+          await poll?.();
+        });
+        if (i < count - 1) expect(result.current.job?.phase).toBe("restarting");
+      }
+      expect(result.current.job?.phase).toBe("done");
+      expect(result.current.postRestartPolling).toBe(false);
+      expect(JSON.stringify(result.current.job)).not.toContain(
+        "secret raw reason"
+      );
+      vi.restoreAllMocks();
+    }
+  );
 
   it("finishes and reloads even when SSE never reports a disconnect", async () => {
     vi.useFakeTimers();

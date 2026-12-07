@@ -29,7 +29,12 @@ import {
   type EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
 import { projectRepositoryUrl } from "../../agents/remote/repository.js";
-import { X509Certificate } from "node:crypto";
+import {
+  X509Certificate,
+  randomBytes,
+  createHmac,
+  timingSafeEqual,
+} from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { connect as connectTcp, isIP, type Socket } from "node:net";
@@ -160,13 +165,17 @@ const UNAUTHENTICATED_TIMEOUT = 10_000;
 /** A runner release download may outlast the handshake bound on a slow link. */
 const ARTIFACT_DOWNLOAD_TIMEOUT = 30 * 60_000;
 const ARTIFACT_IDLE_TIMEOUT = 60_000;
+const ARTIFACT_PREPARATION_TIMEOUT = 60_000;
+export const RUNNER_PREPARATION_RETRY_MESSAGE =
+  "Dispatch is still preparing the runner download. Try again in a minute.";
 const MAX_ARTIFACT_RELAYS = 8;
 /** Where the web origin serves the runner install script. */
 export const RUNNER_INSTALL_PATH = "/api/v1/runner-artifacts/install";
 /** The runner listener's short alias for that script. */
 export const RUNNER_LISTENER_INSTALL_PATH = "/install";
-/** Set only by the listener's relay: the origin its client connected to. */
+/** Origin signed by this process; an unsigned request header is never trusted. */
 export const RUNNER_LISTENER_ORIGIN_HEADER = "x-dispatch-runner-listener";
+const RUNNER_LISTENER_PROOF_HEADER = "x-dispatch-runner-listener-proof";
 const RUNNER_ARTIFACT_PATH =
   /^\/api\/v1\/runner-artifacts\/[a-f0-9]{7,40}\/(?:descriptor-linux-(?:x64|arm64)\.json|install-dispatch-runner-linux-(?:x64|arm64)\.sh(?:\.sigstore\.json)?|dispatch-runner-linux-(?:x64|arm64)\.tar\.gz(?:\.sigstore\.json)?)$/;
 const PROXY_KEEP_ALIVE_TIMEOUT = 75_000;
@@ -245,7 +254,11 @@ export function configuredRunner(input?: {
 
 type ProxyRelay = {
   releaseHandshake?: () => void;
-  reserveArtifact: (response: http.ServerResponse) => boolean;
+  reserveArtifact: (
+    request: http.IncomingMessage,
+    response: http.ServerResponse
+  ) => boolean;
+  prepared: () => void;
   startDownload: () => void;
   hasArtifact: () => boolean;
   requestsServed: number;
@@ -297,6 +310,32 @@ export class RemoteRunnerService {
     serverCert: string;
   };
   private port?: number;
+  private readonly listenerSigningKey = randomBytes(32);
+
+  private listenerOriginProof(origin: string) {
+    return createHmac("sha256", this.listenerSigningKey)
+      .update(origin)
+      .digest();
+  }
+
+  /** Temporary authentication for the internal hop, bound to its exact origin. */
+  trustedListenerOrigin(headers: http.IncomingHttpHeaders): string | undefined {
+    const origin = headers[RUNNER_LISTENER_ORIGIN_HEADER];
+    const proof = headers[RUNNER_LISTENER_PROOF_HEADER];
+    if (
+      typeof origin !== "string" ||
+      typeof proof !== "string" ||
+      !/^[a-f0-9]{64}$/.test(proof)
+    )
+      return undefined;
+    return timingSafeEqual(
+      this.listenerOriginProof(origin),
+      Buffer.from(proof, "hex")
+    )
+      ? origin
+      : undefined;
+  }
+
   private readonly proxy: http.Server;
   private proxyPort?: Promise<number>;
 
@@ -561,6 +600,8 @@ export class RemoteRunnerService {
     const started = performance.now();
     let servingArtifact = false;
     let reservedArtifact = false;
+    let preparation: ReturnType<typeof setTimeout> | undefined;
+    let clearPreparation = () => {};
     let downloadIdle: ReturnType<typeof setTimeout> | undefined;
     let downloadCap: ReturnType<typeof setTimeout> | undefined;
     const clearDownload = () => {
@@ -577,14 +618,50 @@ export class RemoteRunnerService {
     };
     const relay: ProxyRelay = {
       releaseHandshake: handshake.release,
-      reserveArtifact: (response) => {
+      reserveArtifact: (request, response) => {
         // An artifact request, including a refusal, no longer needs a
         // pairing or scoped MCP handshake slot.
         servingArtifact = true;
         handshake.releaseSlot();
-        if (!relay.releaseHandshake)
-          handshake.setDeadline(this.handshakeTimeout);
         if (this.activeArtifactRelays >= MAX_ARTIFACT_RELAYS) return false;
+        // Keep the accept/body bound until the complete request is received.
+        // Only server-side preparation earns the longer response deadline.
+        const beginPreparation = () => {
+          if (
+            response.headersSent ||
+            response.writableEnded ||
+            response.destroyed
+          )
+            return;
+          handshake.clearDeadline();
+          preparation = setTimeout(() => {
+            (this.enrollment?.log ?? console).warn(
+              "Runner artifact preparation deadline exceeded"
+            );
+            if (!response.headersSent) {
+              response.writeHead(503, {
+                "Content-Type": "application/json",
+                "Retry-After": "60",
+                Connection: "close",
+              });
+              response.end(
+                JSON.stringify({ error: RUNNER_PREPARATION_RETRY_MESSAGE })
+              );
+            }
+          }, ARTIFACT_PREPARATION_TIMEOUT);
+        };
+        clearPreparation = () => {
+          clearTimeout(preparation);
+          request.off("end", beginPreparation);
+        };
+        response.once("finish", clearPreparation);
+        response.once("close", clearPreparation);
+        if (request.complete) beginPreparation();
+        else {
+          if (!relay.releaseHandshake)
+            handshake.setDeadline(this.handshakeTimeout);
+          request.once("end", beginPreparation);
+        }
         reservedArtifact = true;
         this.activeArtifactRelays++;
         const proxySocket = response.socket;
@@ -597,7 +674,12 @@ export class RemoteRunnerService {
         return true;
       },
       hasArtifact: () => servingArtifact,
+      prepared: () => {
+        clearPreparation();
+        handshake.setDeadline(this.handshakeTimeout);
+      },
       startDownload: () => {
+        clearPreparation();
         handshake.clearDeadline();
         downloadCap = setTimeout(
           () => socket.destroy(),
@@ -614,6 +696,7 @@ export class RemoteRunnerService {
       this.activeHttpRelays--;
       if (reservedArtifact) this.activeArtifactRelays--;
       clearDownload();
+      clearPreparation();
       this.logger?.debug(
         {
           ageMs: Math.round(performance.now() - started),
@@ -954,7 +1037,7 @@ export class RemoteRunnerService {
       response.writeHead(allowed ? 503 : 404).end();
       return;
     }
-    if ((artifact || install) && !relay?.reserveArtifact(response)) {
+    if ((artifact || install) && !relay?.reserveArtifact(request, response)) {
       response.writeHead(503, { "Retry-After": "10" }).end();
       return;
     }
@@ -979,10 +1062,12 @@ export class RemoteRunnerService {
     ])
       if (request.headers[name] !== undefined)
         headers[name] = request.headers[name];
-    if (install)
-      headers[RUNNER_LISTENER_ORIGIN_HEADER] = this.listenerOrigin(
-        request.headers.host
-      );
+    if (install) {
+      const origin = this.listenerOrigin(request.headers.host);
+      headers[RUNNER_LISTENER_ORIGIN_HEADER] = origin;
+      headers[RUNNER_LISTENER_PROOF_HEADER] =
+        this.listenerOriginProof(origin).toString("hex");
+    }
     const upstream = (target.tls ? https : http).request(
       {
         host,
@@ -994,6 +1079,11 @@ export class RemoteRunnerService {
         rejectUnauthorized: false,
       },
       (reply) => {
+        if (response.writableEnded || response.destroyed) {
+          reply.destroy();
+          return;
+        }
+        if (artifact || install) relay?.prepared();
         if (
           artifact &&
           request.method === "GET" &&
@@ -1008,10 +1098,25 @@ export class RemoteRunnerService {
         reply.pipe(response);
       }
     );
-    upstream.on("error", () => {
-      if (!response.headersSent) response.writeHead(502);
-      response.end();
+    upstream.on("error", (error) => {
+      if (response.writableEnded || response.destroyed) return;
+      if (artifact || install) {
+        (this.enrollment?.log ?? console).warn(
+          "Runner listener upstream request failed",
+          error
+        );
+        if (!response.headersSent) {
+          response.writeHead(502, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({ error: RUNNER_PREPARATION_RETRY_MESSAGE })
+          );
+        } else response.destroy(error);
+      } else {
+        if (!response.headersSent) response.writeHead(502);
+        response.end();
+      }
     });
+    response.once("finish", () => upstream.destroy());
     response.on("close", () => upstream.destroy());
     request.pipe(upstream);
   }

@@ -276,7 +276,7 @@ it("replaces the empty fallback when the open dialog receives a learned catalog"
     models: { opencode: [] },
   });
   const model = await screen.findByRole("combobox", { name: "Model" });
-  await within(model).findByText("Default");
+  await within(model).findByText("Use engine setting");
   expect(model).toHaveProperty("disabled", true);
 
   setCatalog(catalog);

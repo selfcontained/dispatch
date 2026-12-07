@@ -24,7 +24,10 @@ import { HISTORY_IDENTITY_SQL } from "./runners/repository-identity.js";
 import { PROJECT_IDENTITY_SQL } from "./runners/repository-identity.js";
 import { RUNNER_INSTALL_PATH } from "./runners/management.js";
 import { RUNNER_LISTENER_INSTALL_PATH } from "./runners/management.js";
-import { RUNNER_LISTENER_ORIGIN_HEADER } from "./runners/management.js";
+import {
+  RUNNER_LISTENER_ORIGIN_HEADER,
+  RUNNER_PREPARATION_RETRY_MESSAGE,
+} from "./runners/management.js";
 import { RemoteEventInbox } from "./agents/remote/event-inbox.js";
 import { RunnerForceSessions } from "./agents/remote/force-sessions.js";
 import { RunnerHostRecycler } from "./agents/remote/host-recycler.js";
@@ -218,6 +221,7 @@ export function createRunnerDirectory(ports: RunnerHostPorts) {
     RUNNER_INSTALL_PATH,
     RUNNER_LISTENER_INSTALL_PATH,
     RUNNER_LISTENER_ORIGIN_HEADER,
+    RUNNER_PREPARATION_RETRY_MESSAGE,
     SESSION_REPOSITORY_SQL,
     checkoutRunners,
     defaultEngineScope,

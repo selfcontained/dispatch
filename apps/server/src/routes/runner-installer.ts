@@ -2,7 +2,6 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   RUNNER_INSTALL_PATH,
   RUNNER_LISTENER_INSTALL_PATH,
-  RUNNER_LISTENER_ORIGIN_HEADER,
   RunnerRequestError,
 } from "../runners/host.js";
 import {
@@ -160,16 +159,9 @@ export function runnerInstallScript(input: RunnerInstallScript) {
             .join(" ")} > "$dir/ca.pem"`,
         ]
       : []),
-    `  fetch() { http=$(curl -qfsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null); }`,
-    // 503: this release has the payload but the controller could not fetch
-    // or verify it; anything else keeps the old-release explanation.
-    // The controller's reason for a 503, from its JSON body.
-    ...(dev
-      ? []
-      : [
-          `  reason() { curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} "$base/$1" < /dev/null 2> /dev/null | sed -n 's/^{"error":"\\([^"\\\\]*\\)".*$/\\1/p'; }`,
-        ]),
-    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP}${dev ? "" : ` || { [ "$http" != 503 ] || { why=$(reason "install-dispatch-runner-linux-$arch.sh") || why=; echo "error: \${why:-The controller could not fetch or verify the Linux $arch runner payload for ${build}. Check the controller logs.}" >&2; exit 1; }; ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; }`}`,
+    `  fetch() { http=$(curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null) || return; case "$http" in 2??) return 0 ;; *) return 22 ;; esac; }`,
+    `  reason() { sed -n 's/^{"error":"\\([^"\\\\]*\\)".*$/\\1/p' "$dir/${BOOTSTRAP}" 2>/dev/null; }`,
+    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP} || { why=$(reason) || why=; if [ -n "$why" ]; then printf 'error: %s\\n' "$why" >&2; exit 1; fi; if [ "$http" = 404 ]; then ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; fi; ${fail(`error: Could not download the runner installer for ${build}. Check the controller logs and try again.`)}; }`,
     ...(dev
       ? [
           `  [ "$(sha256sum < "$dir/${BOOTSTRAP}" | cut -c1-64)" = '${dev.bootstrapSha256}' ] || ${fail(
@@ -229,6 +221,8 @@ function unavailableScript(message: string) {
 type InstallerRunners = {
   /** Prepare the listener for this host; its origin and public-key pin. */
   artifactEndpoint(hostHint?: string): Promise<{ origin: string; pin: string }>;
+  /** Verify this process's signature before using the relayed origin. */
+  trustedListenerOrigin(headers: FastifyRequest["headers"]): string | undefined;
   /** The live listener's CA and pin, without preparing anything. */
   listenerInstall(): { caPem: string; pin: string } | undefined;
 };
@@ -300,7 +294,7 @@ export function registerRunnerInstaller(
       const blocked = artifacts.blocked();
       if (blocked)
         return unavailableScript(describeRunnerDownloadProblem(blocked));
-      const relayed = request.headers[RUNNER_LISTENER_ORIGIN_HEADER];
+      const relayed = runners.trustedListenerOrigin(request.headers);
       let origin: string;
       let listener: { caPem: string; pin: string } | undefined;
       if (typeof relayed === "string") {

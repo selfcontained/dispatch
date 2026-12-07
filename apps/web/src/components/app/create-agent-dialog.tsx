@@ -150,6 +150,7 @@ function CreateAgentDialogContent({
 
   return (
     <DialogContent
+      className="max-sm:px-4"
       aria-describedby={
         form.step === "config" ? undefined : "create-agent-context-description"
       }
@@ -167,14 +168,16 @@ function CreateAgentDialogContent({
     >
       {form.step === "config" ? (
         <>
-          <DialogHeader
-            className={
-              (form.launch.list.data?.length ?? 0) > 1
-                ? "flex-row items-center justify-between gap-2 space-y-0"
-                : undefined
-            }
-          >
-            <DialogTitle>New agent</DialogTitle>
+          <DialogHeader className="h-8 flex-row items-center gap-0 space-y-0 pointer-coarse:pr-9 sm:gap-2">
+            <DialogTitle className="shrink-0">New agent</DialogTitle>
+            <LaunchTargetError
+              compact
+              queries={[
+                form.launch.list,
+                form.launch.projection,
+                form.targetData,
+              ]}
+            />
             <RunnerPicker
               live
               targets={form.launch.list.data ?? []}
@@ -188,13 +191,6 @@ function CreateAgentDialogContent({
             onSubmit={(event) => void form.handleSubmit(event)}
           >
             <DialogBody className="space-y-3">
-              <LaunchTargetError
-                queries={[
-                  form.launch.list,
-                  form.launch.projection,
-                  form.targetData,
-                ]}
-              />
               <AgentEngineFields
                 agentType={form.createType}
                 onAgentTypeChange={form.setCreateType}
