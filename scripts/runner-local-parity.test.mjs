@@ -3,6 +3,7 @@ import "./test-support/isolated-git.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -40,6 +41,8 @@ test("runtime installs have private executable inodes", (t) => {
   const head = join(root, "dispatch-head");
   writeFileSync(main, "main", { mode: 0o755 });
   writeFileSync(head, "head", { mode: 0o755 });
+  chmodSync(main, 0o755);
+  chmodSync(head, 0o755);
   const builds = { main: { binary: main }, head: { binary: head } };
   const worlds = ["m", "h"].map((name) => {
     const directory = join(root, name);
