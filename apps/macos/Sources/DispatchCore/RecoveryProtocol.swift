@@ -6,17 +6,18 @@ import CoreFoundation
 /// An authenticated server said active work prevents a safe boundary right now. Nothing
 /// was stopped or fenced; the update is postponed, never forced and never a recovery.
 public struct RecoveryDeferral: LocalizedError, Equatable {
-    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING"]
+    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING", "RUNNER_NOT_FROZEN"]
     public let code: String
     public let reasons: [String]
     public init(code: String, reasons: [String]) { self.code = code; self.reasons = reasons }
     public var errorDescription: String? {
         if code == "ACTIVITY_UNVERIFIED" {
-            return "Dispatch postponed the automatic update because it could not verify agent activity. It will retry automatically; no work was interrupted."
+            return "Dispatch could not verify agent activity. Choose Check for Updates to try again."
         }
         if code == "ATTEMPT_CHANGED" {
-            return "Dispatch postponed the update because its preparation state changed. It will retry automatically; no work was interrupted."
+            return "Update preparation changed. Choose Check for Updates to try again."
         }
+        if code == "UNPROTECTED_STAGE" { return "Dispatch could not verify update protection. Choose Check for Updates to try again." }
         return "Dispatch postponed the update because agents are still working\(reasons.isEmpty ? "" : " (\(reasons.joined(separator: ", ")))"). Wait for these agents to finish, then retry the update."
     }
 }

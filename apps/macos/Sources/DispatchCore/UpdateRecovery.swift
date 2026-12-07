@@ -27,4 +27,15 @@ public struct UpdateRecovery: Codable, Equatable {
         return installedBuild == targetBuild
     }
 
+    /// A failed preparation may outlive its first restart. A later ordinary start
+    /// completes that restoration without replaying a service request or retrying an update.
+    public func completeAbortedRestoration(root: URL, installedBuild: String, journal: NativeRecoveryJournal?, runtime: ServiceRuntime?, healthy: Bool) throws -> Bool {
+        guard wasRunning, healthy, let journal, journal.phase == .aborted,
+              journal.wasRunning, journal.oldBuild == installedBuild, journal.targetBuild == targetBuild,
+              runtime?.phase == "running", runtime?.configuration?.instanceID == journal.instanceID else { return false }
+        try writePrivateJSON(self, to: root.appendingPathComponent("app-update-history.json"))
+        try FileManager.default.removeItem(at: Self.path(root: root))
+        return true
+    }
+
 }

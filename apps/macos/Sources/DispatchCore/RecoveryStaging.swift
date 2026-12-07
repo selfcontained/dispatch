@@ -54,6 +54,9 @@ extension NativeRecoveryStore {
     /// Heavy; run off the main thread. Copies, verifies, and atomically publishes a
     /// snapshot of the running signed app. Never touches the live app or state.
     public func prepareSnapshot(app: URL, build: String) throws {
+        try prepareSnapshot(app: app, build: build, copyApp: copy)
+    }
+    func prepareSnapshot(app: URL, build: String, copyApp: (URL, URL) throws -> Void) throws {
         try initialize()
         if readySnapshot(app: app, build: build) != nil { return }
         // The pool copy plus a later failed-target copy must fit without crowding backups.
@@ -68,16 +71,16 @@ extension NativeRecoveryStore {
         let temp = directory.appendingPathComponent(".snapshot-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var published = false
-        defer { if !published { try? fm.removeItem(at: temp) } }
+        defer { if !published { try? Self.removeArtifact(temp) } }
         let copy = temp.appendingPathComponent(app.lastPathComponent)
-        try self.copy(app, copy)
+        try copyApp(app, copy)
         let digest = try Self.digest(app, app: true)
         guard try Self.digest(copy, app: true) == digest else { throw ConfigurationError("The update protection snapshot did not verify.") }
         try Self.durableJSON(AppSnapshotManifest(build: build, digest: digest, appPath: app.standardizedFileURL.path), to: temp.appendingPathComponent("manifest.json"))
         try Self.flushTree(temp)
         if fm.fileExists(atPath: snapshotSlot.path) {
             let old = directory.appendingPathComponent(".snapshot-old-\(UUID().uuidString)")
-            try fm.moveItem(at: snapshotSlot, to: old); try? fm.removeItem(at: old)
+            try fm.moveItem(at: snapshotSlot, to: old); try? Self.removeArtifact(old)
         }
         guard rename(temp.path, snapshotSlot.path) == 0 else { throw ConfigurationError("Cannot publish the update protection snapshot.") }
         published = true

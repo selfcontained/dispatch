@@ -139,7 +139,7 @@ async function reconcileAgentStatuses(
           (row) =>
             runtime.tracksProcesses() &&
             !deps.launchHeld?.(row.id) &&
-            !deps.updateResumePending?.(row.id, row.updateStamp) &&
+            !heldRows.has(row.id) &&
             (row.status === "running" || row.status === "creating") &&
             !(
               row.status === "creating" &&
