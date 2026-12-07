@@ -100,6 +100,24 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, crossing).deletingLastPathComponent().appendingPathComponent("retention.json").path),
                       "The small record stays so the expiry can still be reported")
     }
+    func testExpiredCrossingRemovesReadOnlyBackupDirectories() throws {
+        let (base, store) = try fixture(); defer { try? NativeRecoveryStore.removeArtifact(base) }
+        let crossing = try makeCrossing(store)
+        let transaction = store.transaction(crossing)
+        for name in ["state/postgres", "state", "previous.app/Contents", "previous.app"] {
+            try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: transaction.appendingPathComponent(name).path)
+        }
+        try store.markHandoffHandled(crossing)
+        let point = keptPoint(store, crossing)
+        let kept = point.deletingLastPathComponent()
+        let record = try NativeRecoveryStore.isoDecoder.decode(PreV2Retention.self, from: Data(contentsOf: kept.appendingPathComponent("retention.json")))
+        XCTAssertEqual(try store.pruneHistory(now: record.expiresAt.addingTimeInterval(-1)), 0)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: point.appendingPathComponent("state/postgres").path)[.posixPermissions] as? Int, 0o500)
+        XCTAssertEqual(try store.pruneHistory(now: record.expiresAt), 1)
+        XCTAssertFalse(fm.fileExists(atPath: point.path))
+        XCTAssertFalse(fm.fileExists(atPath: kept.appendingPathComponent("RESTORE.md").path))
+        XCTAssertTrue(fm.fileExists(atPath: kept.appendingPathComponent("retention.json").path))
+    }
     func testReinstalledLegacyMenuCannotPruneTheCrossing() throws {
         let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
         let crossing = try makeCrossing(store)

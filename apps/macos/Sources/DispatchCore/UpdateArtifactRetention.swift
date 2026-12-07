@@ -116,7 +116,7 @@ extension NativeRecoveryStore {
                       record.expiresAt <= now,
                       (try? fm.attributesOfItem(atPath: point.path)[.type] as? FileAttributeType) == .typeDirectory else { continue }
                 do {
-                    try fm.removeItem(at: point)
+                    try Self.removeArtifact(point)
                     try? fm.removeItem(at: kept.appendingPathComponent("RESTORE.md"))
                     removed += 1
                 } catch { deferred = true }
