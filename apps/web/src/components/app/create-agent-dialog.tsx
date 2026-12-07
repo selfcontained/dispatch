@@ -150,6 +150,7 @@ function CreateAgentDialogContent({
 
   return (
     <DialogContent
+      className="max-sm:px-4"
       aria-describedby={
         form.step === "config" ? undefined : "create-agent-context-description"
       }
@@ -167,7 +168,7 @@ function CreateAgentDialogContent({
     >
       {form.step === "config" ? (
         <>
-          <DialogHeader className="h-8 flex-row items-center gap-2 space-y-0">
+          <DialogHeader className="h-8 flex-row items-center gap-0 space-y-0 pointer-coarse:pr-9 sm:gap-2">
             <DialogTitle className="shrink-0">New agent</DialogTitle>
             <LaunchTargetError
               compact
