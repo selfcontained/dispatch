@@ -160,6 +160,7 @@ export function useReleaseStream(
     setPostRestartPolling(true);
     let cancelled = false;
     let checking = false;
+    let healthyResponses = 0;
     const started = Date.now();
     let lastStep = "";
     let lastMessageAt = started;
@@ -235,13 +236,13 @@ export function useReleaseStream(
         const health = (await healthResponse.json()) as {
           localRunner?: { state: string; reason?: string };
         };
-        if (health.localRunner && health.localRunner.state !== "ready") {
+        if (cancelled) return;
+        healthyResponses += 1;
+        if (health.localRunner?.state === "starting" && healthyResponses < 15) {
           report(
             "restart-local-runner",
-            health.localRunner.state === "starting"
-              ? "Local runner starting"
-              : "Local runner unavailable",
-            health.localRunner.reason ?? "Local agents are unavailable"
+            "Local runner starting",
+            "Dispatch is ready. Waiting for the runner."
           );
           return;
         }
@@ -269,7 +270,7 @@ export function useReleaseStream(
         checking = false;
       }
     };
-    healthPollRef.current = setInterval(() => void check(), 2000);
+    healthPollRef.current = setInterval(check, 2000);
     return () => {
       cancelled = true;
       controller?.abort();

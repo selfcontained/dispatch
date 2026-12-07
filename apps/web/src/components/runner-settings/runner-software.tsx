@@ -1,27 +1,15 @@
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
 
-import {
-  RunnerCommand,
-  RunnerDownloadsBlocked,
-  useRunnerInstaller,
-} from "@/components/app/runner-onboarding";
+import { RunnerCommand } from "@/components/app/runner-onboarding";
 import {
   describeResult,
   maintenanceSteps,
   PHASES,
-  sameRevision,
   SKIPPED,
   UpdateCommand,
-  updatesItself,
 } from "./update-text";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -31,41 +19,32 @@ import {
 } from "@/hooks/use-runners";
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import {
-  compareReleaseTags,
-  plainReleaseTag,
-  betaReleaseTag,
-} from "@dispatch/shared";
 import { Group, Row, RowList, StepBar, type Tone } from "./parts";
 import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
 
 const LOG_COMMAND = "sudo cat /opt/dispatch-runner/last-maintenance.log";
 
-/** The wanted build, compared with what the runner reports. */
-function useBuildStatus(runner: Runner) {
-  const installer = useRunnerInstaller(true);
-  const health = runner.health;
-  const target = installer.data;
-  if (!health || !target) return { target, updateAvailable: false };
-  const reported = health.version.replace(/^v/, "");
-  const sameBuild =
-    target.version === reported &&
-    Boolean(target.revision && health.revision) &&
-    sameRevision(health.revision!, target.revision!);
-  const comparable = [target.version, reported].every(
-    (version) =>
-      plainReleaseTag.test(`v${version}`) || betaReleaseTag.test(`v${version}`)
-  );
-  const updateAvailable =
-    comparable &&
-    (compareReleaseTags(`v${target.version}`, `v${reported}`) > 0 ||
-      (target.version === reported &&
-        Boolean(target.revision && health.revision) &&
-        !sameBuild));
-  return { target, sameBuild, updateAvailable };
+export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
+  if (runner.update?.mode === "with-dispatch") {
+    return (
+      <Group
+        title="Runner software"
+        id="software"
+        data-testid="runner-software"
+      >
+        <RowList>
+          <Row
+            title={runner.health?.version ?? "Version not reported yet"}
+            meta="Updates with Dispatch"
+          />
+        </RowList>
+      </Group>
+    );
+  }
+  return <EnrolledRunnerSoftware runner={runner} />;
 }
 
-export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
+function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   const start = useStartRunnerUpdate(runner.id);
   const policy = useRunnerUpdatePolicy(runner.id);
   const [confirmNow, setConfirmNow] = useState(false);
@@ -74,7 +53,6 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   useEffect(() => {
     if (!draining) setConfirmNow(false);
   }, [draining]);
-  const build = useBuildStatus(runner);
   const { attempt, available, result, previousBuildAgents } =
     runner.update ?? {};
   const health = runner.health;
@@ -92,7 +70,7 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       : start.error;
   const failed = result !== undefined && result.state !== "updated";
 
-  let meta: React.ReactNode = build.sameBuild ? "Up to date" : null;
+  let meta: React.ReactNode = null;
   let metaTone: Tone = "neutral";
   let trailing: React.ReactNode = null;
   const notes: string[] = [];
@@ -174,9 +152,6 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   } else if (result?.state === "updated") {
     meta = describeResult(result, runner.automaticUpdates).title;
     metaTone = "success";
-  } else if (build.updateAvailable && build.target) {
-    meta = `${build.target.version} available`;
-    metaTone = "info";
   }
   if (
     !attempt &&
@@ -200,10 +175,6 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       ["no_artifact", "same_version", "unsupported"].includes(
         error.code ?? ""
       ));
-  const manual =
-    build.updateAvailable && build.target?.command && !updatesItself(runner)
-      ? build.target.command
-      : null;
 
   return (
     <Group title="Runner software" id="software" data-testid="runner-software">
@@ -227,9 +198,6 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           </div>
         </Alert>
       )}
-      {!attempt && build.updateAvailable && build.target?.blocked && (
-        <RunnerDownloadsBlocked blocked={build.target.blocked} />
-      )}
       <RowList data-testid="runner-update">
         <Row
           title={
@@ -250,26 +218,12 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           metaTone={error ? "danger" : metaTone}
           trailing={trailing}
         >
-          {notes.length > 0 || manual || (needsCommand && !outcome) ? (
+          {notes.length > 0 || (needsCommand && !outcome) ? (
             <div className="space-y-2 text-body-sm text-muted-foreground">
               {notes.map((note) => (
                 <p key={note}>{note}</p>
               ))}
               {needsCommand && !outcome && <UpdateCommand />}
-              {manual && (
-                <Collapsible>
-                  <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm hover:text-foreground focus-ring">
-                    <ChevronRight
-                      className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
-                      aria-hidden="true"
-                    />
-                    Update it yourself
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="pt-2">
-                    <RunnerCommand value={manual} label="Update" />
-                  </CollapsibleContent>
-                </Collapsible>
-              )}
             </div>
           ) : null}
         </Row>
