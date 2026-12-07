@@ -1,4 +1,10 @@
-import type { RunnerView } from "@dispatch/shared";
+import {
+  compareReleaseTags,
+  plainReleaseTag,
+  betaReleaseTag,
+  type RunnerView,
+} from "@dispatch/shared";
+import { runnerInstallCommand } from "./runner-installer.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   RunnerUpdateIneligible,
@@ -16,6 +22,13 @@ type RunnerRouteDeps = {
   >;
   runners?: RunnerAdministration;
   updates?: RunnerUpdateCoordinator;
+  software?: {
+    build: { version: string; revision: string | null };
+    artifacts: Pick<
+      import("../server/runner-artifacts.js").RunnerArtifactSource,
+      "enabled" | "preparationFailed" | "blocked"
+    >;
+  };
   /** What each runner last reported: engines, plugins, GitHub. */
   snapshots?: Pick<
     import("../runners/host.js").RunnerSnapshots,
@@ -69,6 +82,41 @@ export async function registerRunnerRoutes(
       const runners =
         (await (deps.directory?.managementList(includeCleared === "true") ??
           deps.runners?.list(includeCleared === "true"))) ?? [];
+      // Read cached artifact readiness once for the whole management response.
+      const software = deps.software;
+      let command: string | null = null;
+      const blocked = software?.artifacts.blocked();
+      if (
+        runners.some(
+          (entry) =>
+            (entry as { updateMode?: string }).updateMode !== "with-dispatch" &&
+            entry.status !== "revoked"
+        ) &&
+        software?.build.revision &&
+        software.artifacts.enabled &&
+        !blocked &&
+        !software.artifacts.preparationFailed() &&
+        deps.runners
+      ) {
+        try {
+          let endpoint;
+          try {
+            endpoint = await deps.runners.artifactEndpoint(
+              hostHint(request.headers.host)
+            );
+          } catch (error) {
+            if (!(error instanceof RunnerRequestError) || error.status !== 409)
+              throw error;
+            endpoint = {
+              origin: `${request.protocol}://${request.headers.host ?? ""}`,
+            };
+          }
+          command = runnerInstallCommand(endpoint);
+        } catch {
+          // The optional install hint must never hide the management list.
+          command = null;
+        }
+      }
       return {
         runners: runners.map((entry): RunnerView => {
           const runner = withSnapshot(entry);
@@ -94,6 +142,16 @@ export async function registerRunnerRoutes(
                       runner.status === "offline" ? runner.health : undefined
                     )),
                   mode,
+                  ...(software &&
+                    runner.health &&
+                    runner.status !== "revoked" && {
+                      software: softwareView(
+                        runner.health,
+                        software.build,
+                        command,
+                        blocked
+                      ),
+                    }),
                 };
           return {
             id: runner.id,
@@ -391,4 +449,41 @@ export async function registerRunnerRoutes(
       }
     });
   }
+}
+
+/** Controller build status, including runners without self-update support. */
+export function softwareView(
+  health: { version: string; revision?: string },
+  build: { version: string; revision: string | null },
+  command: string | null,
+  blocked?: NonNullable<
+    NonNullable<RunnerView["update"]>["software"]
+  >["blocked"]
+): NonNullable<NonNullable<RunnerView["update"]>["software"]> {
+  const reported = health.version.replace(/^v/, "");
+  const revisions = [
+    health.revision?.toLowerCase() ?? "",
+    build.revision?.toLowerCase() ?? "",
+  ].sort((a, b) => a.length - b.length);
+  const sameBuild =
+    build.version === reported &&
+    revisions[0]!.length >= 7 &&
+    revisions[1]!.startsWith(revisions[0]!);
+  const comparable = [build.version, reported].every(
+    (version) =>
+      plainReleaseTag.test(`v${version}`) || betaReleaseTag.test(`v${version}`)
+  );
+  const updateAvailable =
+    comparable &&
+    (compareReleaseTags(`v${build.version}`, `v${reported}`) > 0 ||
+      (build.version === reported &&
+        Boolean(build.revision && health.revision) &&
+        !sameBuild));
+  return {
+    version: build.version,
+    upToDate: sameBuild,
+    updateAvailable,
+    command,
+    ...(blocked && { blocked }),
+  };
 }

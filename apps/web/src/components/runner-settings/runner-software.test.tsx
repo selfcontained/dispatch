@@ -98,7 +98,19 @@ function show(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <RunnerSoftware
-          runner={{ ...runner(next, status), automaticUpdates }}
+          runner={{
+            ...runner(next, status),
+            automaticUpdates,
+            update: {
+              ...next,
+              software: {
+                version: health ? "1.8.0" : "1.7.0",
+                upToDate: !health,
+                updateAvailable: health,
+                command: "update-command",
+              },
+            },
+          }}
         />
       </MemoryRouter>
     </QueryClientProvider>
@@ -458,13 +470,13 @@ it.each(["with-dispatch", "self"] as const)(
 
 describe("the manual command", () => {
   it.each([
-    ["without the capability", undefined, 0],
-    ["after a refusal it cannot retry", { result: { state: "deferred" } }, 0],
+    ["without the capability", undefined, 1],
+    ["after a refusal it cannot retry", { result: { state: "deferred" } }, 1],
     ["while it can update itself", { available }, 0],
     [
       "after the runner's floor refused this build",
       { available, result: { state: "deferred", reason: "downgrade" } },
-      0,
+      1,
     ],
     ["while updating", { attempt: { id: "a", phase: "staging" } }, 0],
     ["when all agents must be idle", { result: { state: "needs_idle" } }, 1],
@@ -489,7 +501,61 @@ describe("the manual command", () => {
 
   it("says an unchanged runner is up to date, with nothing to do", () => {
     show(undefined);
-    expect(text()).not.toContain("available");
+    expect(text()).toContain("Up to date");
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+it.each(["manual", "blocked", "current", "automatic"] as const)(
+  "preserves enrolled runner %s feedback from the server",
+  (state) => {
+    const software = {
+      version: "1.8.0",
+      upToDate: state === "current",
+      updateAvailable: state !== "current",
+      command: state === "blocked" ? null : "server-install-command",
+      ...(state === "blocked" && {
+        blocked: {
+          reason: "gh_too_old" as const,
+          ghVersion: "2.45.0",
+          minimum: "2.57.0",
+        },
+      }),
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <RunnerSoftware
+            runner={{
+              ...runner({
+                mode: "self",
+                ...(state === "automatic" && { available }),
+              }),
+              update: {
+                mode: "self",
+                software,
+                ...(state === "automatic" && { available }),
+              },
+            }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    if (state === "current") expect(text()).toContain("Up to date");
+    else expect(text()).toContain("1.8.0 available");
+    if (state === "manual") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Update it yourself" })
+      );
+      expect(screen.getByTestId("command").textContent).toBe(
+        "server-install-command"
+      );
+    }
+    if (state === "blocked")
+      expect(screen.getByTestId("downloads-blocked").textContent).toBe(
+        "2.45.0"
+      );
+    if (state === "automatic")
+      expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  }
+);

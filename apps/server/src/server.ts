@@ -1777,6 +1777,10 @@ async function registerRoutes() {
     directory: appRunners,
     runners: runnerManagement,
     updates: runnerUpdates,
+    software: {
+      build: { revision: gitSha, version: packageVersion },
+      artifacts: runnerArtifacts,
+    },
     snapshots: runnerSnapshots,
   });
 }

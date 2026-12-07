@@ -1,12 +1,22 @@
+import { ChevronRight } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { useEffect, useState } from "react";
 
-import { RunnerCommand } from "@/components/app/runner-onboarding";
+import {
+  RunnerCommand,
+  RunnerDownloadsBlocked,
+} from "@/components/app/runner-onboarding";
 import {
   describeResult,
   maintenanceSteps,
   PHASES,
   SKIPPED,
   UpdateCommand,
+  updatesItself,
 } from "./update-text";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -55,6 +65,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   }, [draining]);
   const { attempt, available, result, previousBuildAgents } =
     runner.update ?? {};
+  const software = runner.update?.software;
   const health = runner.health;
   const failure = health?.maintenanceFailure;
   const online = runner.status === "online";
@@ -70,7 +81,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       : start.error;
   const failed = result !== undefined && result.state !== "updated";
 
-  let meta: React.ReactNode = null;
+  let meta: React.ReactNode = software?.upToDate ? "Up to date" : null;
   let metaTone: Tone = "neutral";
   let trailing: React.ReactNode = null;
   const notes: string[] = [];
@@ -152,6 +163,9 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   } else if (result?.state === "updated") {
     meta = describeResult(result, runner.automaticUpdates).title;
     metaTone = "success";
+  } else if (software?.updateAvailable) {
+    meta = `${software.version} available`;
+    metaTone = "info";
   }
   if (
     !attempt &&
@@ -176,8 +190,15 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         error.code ?? ""
       ));
 
+  const manual =
+    software?.updateAvailable && !updatesItself(runner)
+      ? software.command
+      : null;
   return (
     <Group title="Runner software" id="software" data-testid="runner-software">
+      {!attempt && software?.updateAvailable && software.blocked && (
+        <RunnerDownloadsBlocked blocked={software.blocked} />
+      )}
       {outcome && (
         <Alert title={outcome.title} data-testid="runner-update-outcome">
           {outcome.detail && <p>{outcome.detail}</p>}
@@ -218,12 +239,26 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           metaTone={error ? "danger" : metaTone}
           trailing={trailing}
         >
-          {notes.length > 0 || (needsCommand && !outcome) ? (
+          {notes.length > 0 || manual || (needsCommand && !outcome) ? (
             <div className="space-y-2 text-body-sm text-muted-foreground">
               {notes.map((note) => (
                 <p key={note}>{note}</p>
               ))}
               {needsCommand && !outcome && <UpdateCommand />}
+              {manual && (
+                <Collapsible>
+                  <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm hover:text-foreground focus-ring">
+                    <ChevronRight
+                      className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
+                      aria-hidden="true"
+                    />
+                    Update it yourself
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="pt-2">
+                    <RunnerCommand value={manual} label="Update" />
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
             </div>
           ) : null}
         </Row>
