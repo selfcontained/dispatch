@@ -26,6 +26,7 @@ import {
 import { RecoveryStore } from "../src/update-recovery/store.js";
 const roots: string[] = [];
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
   );
@@ -421,11 +422,19 @@ it("requires a Local answer from the ordinary Linux service runtime directory", 
 it("resolves directory symlinks before crossing checks and fails closed on missing paths", async () => {
   const f = await fixture();
   const link = path.join(f.root, "linked-bin");
-  await symlink(path.dirname(process.execPath), link);
+  await symlink(path.dirname(f.runtime), link);
+  // Exercise Linux recovery on every CI host with an executable in this fixture.
+  vi.stubGlobal(
+    "process",
+    Object.create(process, {
+      platform: { value: "linux" },
+      execPath: { value: f.runtime },
+    })
+  );
   const env = {
     DISPATCH_STATE_DIR: f.installation.stateRoot,
     DISPATCH_INSTANCE_ID: f.installation.instanceId,
-    DISPATCH_RUNTIME_PATH: path.join(link, path.basename(process.execPath)),
+    DISPATCH_RUNTIME_PATH: path.join(link, path.basename(f.runtime)),
     DISPATCH_RECOVERY_PROBATION: "1",
   };
   // Reaching the private installation load proves the symlink did not skip it.
