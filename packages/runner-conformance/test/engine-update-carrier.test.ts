@@ -27,8 +27,7 @@ afterEach(() => {
 });
 const request = (requestId: string, timeoutMs = 1000) => ({
   requestId,
-  command: { executable: "/usr/bin/true", args: [] },
-  timeoutMs,
+  engine: "claude",
 });
 import { localEngineCalls } from "../../runner-host/src/runners/local.js";
 import { scriptedCarrier } from "./helpers/scripted-carrier.js";
@@ -39,15 +38,14 @@ const fencedMutations = [
     { engine: "codex", account: "", requestId: "fixture" },
   ],
   [
-    "engine.update.spawn",
-    "updateSpawn",
+    "engine.update",
+    "update",
     {
       requestId: "fixture",
-      command: { executable: "/fixture/never-run", args: [] },
-      timeoutMs: 1000,
+      engine: "claude",
     },
   ],
-  ["engine.update.release", "updateRelease", { operationId: "fixture" }],
+  ["engine.install", "install", { engine: "claude", requestId: "fixture" }],
   [
     "engine.plugin.apply",
     "pluginApply",
@@ -60,7 +58,7 @@ const fencedMutations = [
   ],
 ] as const;
 it.each([
-  ["engine.update.spawn", request("lost-ack", 20)],
+  ["engine.update", request("lost-ack", 20)],
   [
     "engine.quota.reset",
     {

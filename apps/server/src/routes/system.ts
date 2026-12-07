@@ -212,6 +212,9 @@ export async function registerSystemRoutes(
 
   const engines = deps.engineCalls ?? unavailableEngineCalls;
   let fallbackUpdates = deps.engineUpdates;
+  app.addHook("onClose", async () => {
+    (fallbackUpdates as EngineUpdateOperations | undefined)?.close?.();
+  });
   const defaultUpdates = () =>
     (fallbackUpdates ??= new EngineUpdateOperations(
       engineOperationStore(deps.pool),

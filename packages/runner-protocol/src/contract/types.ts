@@ -233,12 +233,6 @@ export const engineComplete = object({
   success: boolean,
   message: string,
 });
-/** Host execution beneath the controller's durable update coordinator. */
-export const engineUpdateCommand = object({
-  executable: string,
-  args: array(string),
-  env: optional(record(string)),
-});
 export const engineStatusView = object({
   compatibilityError: optional(string),
   id: literal("claude", "codex", "opencode", "antigravity"),
@@ -267,42 +261,19 @@ export const engineStatusView = object({
     available: boolean,
   }),
 });
-export const engineInstallation = object({
-  status: optional(engineStatusView),
-  realPath: nullable(string),
-  probePath: optional(string),
-  source: literal(
-    "native",
-    "npm",
-    "homebrew-formula",
-    "homebrew-cask",
-    "unknown"
-  ),
-  packageChannel: optional(string),
-  migrationWarning: optional(string),
-  canUpdate: boolean,
-  reason: string,
-  command: string,
-  latestKey: string,
-  target: string,
-  run: optional(
-    object({
-      executable: string,
-      args: array(string),
-      env: optional(record(string)),
-      refresh: optional(engineUpdateCommand),
-    })
-  ),
-});
+/** Timeout enforcement resumes on runner startup after a runner outage. */
 export const engineOperationState = object({
-  type: literal("operation_state"),
   operationId: string,
-  pid: optional(integer),
-  running: boolean,
+  engineId: literal("claude", "codex", "opencode", "antigravity"),
+  action: literal("install", "update"),
+  status: literal("running", "succeeded", "failed", "interrupted"),
+  phase: literal("starting", "refreshing", "updating", "complete"),
+  message: string,
   output: string,
-  outputOffset: integer,
-  error: optional(string),
-  result: optional(commandResult),
+  startedAt: string,
+  updatedAt: string,
+  finishedAt: nullable(string),
+  retryBlocked: boolean,
 });
 export const engineChoice = object({
   value: string,

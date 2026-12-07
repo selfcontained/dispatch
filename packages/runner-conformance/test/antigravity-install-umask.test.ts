@@ -89,25 +89,21 @@ it.each(["local", "enrolled"] as const)(
       call: async (op: string, input: unknown): Promise<any> =>
         handlers[op as keyof typeof handlers]!(input as never, {} as never),
     };
+    const { fileUpdateRuntime } =
+      await import("../../runner/src/workload/agents/engine-update-operations.js");
+    const runtime = fileUpdateRuntime(path.join(home, "updates"));
+    runtime.identity = async () => "fixture-identity";
+    await local.initializeUpdates(path.join(home, "updates"), runtime);
     const update = async (action: "install" | "update") => {
-      const plan = (await calls.call("engine.update.inspect", {
-        engine: "antigravity",
-        action,
-      })) as any;
-      expect(plan.canUpdate).toBe(true);
-      const operation = (await calls.call("engine.update.spawn", {
-        requestId: randomUUID(),
-        command: plan.run,
-        timeoutMs: 10000,
-      })) as any;
-      await calls.call("engine.update.release", {
-        operationId: operation.operationId,
-      });
+      const operation = await calls.call(
+        action === "install" ? "engine.install" : "engine.update",
+        { engine: "antigravity", requestId: randomUUID() }
+      );
       await vi.waitFor(
         async () =>
-          expect(
-            ((await calls.call("engine.operation", operation)) as any).result
-          ).toMatchObject({ exitCode: 0 }),
+          expect((await calls.call("engine.operation", operation)).status).toBe(
+            "succeeded"
+          ),
         { timeout: 10000 }
       );
     };
@@ -132,15 +128,17 @@ it.each(["local", "enrolled"] as const)(
       expect(installed.unsupported?.update).toBeUndefined();
       await update("update");
       expect(
-        ((await calls.call("engine.update.probe", { pids: [], bin })) as any)
-          .version
+        (await calls.call("engine.status", {})).engines.find(
+          (row: any) => row.id === "antigravity"
+        ).version
       ).toBe("1.5.23");
       // Neither an unsafe world-writable directory nor a package-manager symlink
       // becomes manageable merely because an earlier install succeeded.
       await chmod(path.join(home, ".local/bin"), 0o777);
       expect(
-        (await calls.call("engine.update.inspect", { engine: "antigravity" }))
-          .canUpdate
+        (await calls.call("engine.status", {})).engines.find(
+          (row: any) => row.id === "antigravity"
+        ).update.canUpdate
       ).toBe(false);
     } finally {
       remote.close();

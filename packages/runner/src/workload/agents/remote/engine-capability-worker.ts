@@ -144,6 +144,8 @@ export async function runEngineHostWorker(): Promise<void> {
       const call: unknown = message.call;
       if (!Number.isSafeInteger(message.id) || !isEngineHostCall(call))
         throw new Error("Invalid engine host call.");
+      if (message.updateStateRoot)
+        await port.initializeUpdates(message.updateStateRoot);
       Object.assign(bins, message.bins);
       bins.adapter = message.adapter;
       for (const engine of [
@@ -187,17 +189,14 @@ export async function runEngineHostWorker(): Promise<void> {
           case "engine.login.cancel":
             data = await port.loginCancel(request as { loginId: string });
             break;
-          case "engine.update.inspect":
-            data = await port.updateInspect(request);
+          case "engine.status":
+            data = await port.status(request);
             break;
-          case "engine.update.spawn":
-            data = await port.updateSpawn(request);
+          case "engine.update":
+            data = await port.update(request);
             break;
-          case "engine.update.release":
-            data = await port.updateRelease(request);
-            break;
-          case "engine.update.probe":
-            data = await port.updateProbe(request);
+          case "engine.install":
+            data = await port.install(request);
             break;
           case "engine.operation":
             data = await port.operation(request);

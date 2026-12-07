@@ -72,9 +72,9 @@ if (process.env.RUNNER_FIXTURE_RESET_LOG) {
     return { code: "ok", windowsReset: 1, credit: null };
   };
 }
-const updateSpawn = engines.updateSpawn.bind(engines);
-engines.updateSpawn = async (request) => {
-  const result = await updateSpawn(request);
+const updateStart = engines.update.bind(engines);
+engines.update = async (request) => {
+  const result = await updateStart(request);
   dieOnce(process.env.RUNNER_DIE_AFTER_ENGINE_SPAWN);
   return result;
 };

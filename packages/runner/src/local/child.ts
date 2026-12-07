@@ -297,6 +297,9 @@ export async function runLocalRunner(
   const github = options.platform
     ? githubHandlers(options.platform, githubLifetime.signal)
     : {};
+  await options.platform?.engines?.initializeUpdates?.(
+    join(root, "engine-updates")
+  );
   const engines = options.platform ? engineHandlers(options.platform) : {};
   const socket = await serveSocket(
     socketPath,

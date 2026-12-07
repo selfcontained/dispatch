@@ -7,18 +7,10 @@ export type InProcessEngines = {
   quotaReset(
     request: Req<"engine.quota.reset">
   ): Promise<Res<"engine.quota.reset">>;
-  updateInspect(
-    request: Req<"engine.update.inspect">
-  ): Promise<Res<"engine.update.inspect">>;
-  updateSpawn(
-    request: Req<"engine.update.spawn">
-  ): Promise<Res<"engine.update.spawn">>;
-  updateRelease(
-    request: Req<"engine.update.release">
-  ): Promise<Res<"engine.update.release">>;
-  updateProbe(
-    request: Req<"engine.update.probe">
-  ): Promise<Res<"engine.update.probe">>;
+  initializeUpdates?(root: string): Promise<void>;
+  status(request: Req<"engine.status">): Promise<Res<"engine.status">>;
+  update(request: Req<"engine.update">): Promise<Res<"engine.update">>;
+  install(request: Req<"engine.install">): Promise<Res<"engine.install">>;
   operation(request: Req<"engine.operation">): Promise<Res<"engine.operation">>;
 
   pluginStatus(

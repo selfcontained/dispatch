@@ -43,23 +43,21 @@ class EngineRunnerExecutor extends ActualEngineRunnerExecutor {
       hostCall:
         config.hostCall ??
         (async (op, request) => {
-          if (op !== "engine.update.inspect")
+          if (op !== "engine.status")
             throw new Error(`Unexpected fixture host call ${op}`);
-          const engine = (
-            request as { engine: "claude" | "codex" | "opencode" }
-          ).engine;
-          const bin = await executor.resolveBin(engine);
-          const cfg = config.engines[engine];
           return {
-            realPath: bin,
-            probePath: bin ?? undefined,
-            source: "unknown",
-            canUpdate: Boolean(cfg?.update && bin === cfg.bin),
-            reason: "Fixture manual update",
-            command: "fixture",
-            latestKey: "unknown:fixture",
-            target: bin ?? engine,
-            ...(cfg?.update && { run: cfg.update }),
+            engines: await Promise.all(
+              Object.entries(config.engines).map(async ([engine, cfg]) => {
+                const bin = await executor.resolveBin(engine as any);
+                return {
+                  id: engine,
+                  update: {
+                    canUpdate: Boolean(cfg?.update && bin === cfg.bin),
+                    reason: "Fixture manual update",
+                  },
+                };
+              })
+            ),
           } as never;
         }),
     });

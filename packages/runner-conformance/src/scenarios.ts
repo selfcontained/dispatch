@@ -1774,112 +1774,49 @@ const fakeGitHub: Scenario[] = [
 
 const engineUpdates: Scenario[] = [
   {
-    op: "engine.update.inspect",
-    id: "engine.update.inspect/fixture",
+    op: "engine.status",
+    id: "engine.status/fixture",
     async run({ runner }) {
-      const inspected = await runner.call("engine.update.inspect", {
-        engine: "claude",
-        presentation: false,
-      });
+      const status = await runner.call("engine.status", {});
       expect(
-        inspected.realPath !== null && inspected.target.length > 0,
-        "The fake engine was not inspected."
+        status.engines.some((row) => row.id === "claude"),
+        "Missing fake engine status"
       );
     },
   },
-  {
-    op: "engine.update.spawn",
-    id: "engine.update.spawn/repeat-gate",
-    async run({ runner }) {
-      const request = {
-        requestId: "conformance-update-spawn",
-        command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
-        timeoutMs: 5000,
-      };
-      const first = applied(await runner.call("engine.update.spawn", request));
+  ...(["engine.install", "engine.update"] as const).map((op) => ({
+    op,
+    id: `${op}/unsupported-engine`,
+    async run({ runner }: LaneFixture) {
       try {
-        const repeat = applied(
-          await runner.call("engine.update.spawn", request)
-        );
-        expect(
-          first.pid > 0 &&
-            repeat.pid === first.pid &&
-            repeat.operationId === first.operationId,
-          "A repeated spawn created another update process."
-        );
-      } finally {
         applied(
-          await runner.call("engine.update.release", {
-            operationId: first.operationId,
-            abort: true,
+          await runner.call(op, {
+            engine: "conformance-unsupported",
+            requestId: `${op}-unsupported`,
           })
+        );
+        throw new Error("Unknown engine update was accepted");
+      } catch (error) {
+        expect(
+          error instanceof RunnerCallError && error.code === "unsupported",
+          "Unknown engine must be refused before starting a command"
         );
       }
     },
-  },
+  })),
   {
-    op: "engine.update.release",
-    id: "engine.update.release/completion",
+    op: "engine.operation",
+    id: "engine.operation/not-found",
     async run({ runner }) {
-      const started = applied(
-        await runner.call("engine.update.spawn", {
-          requestId: "conformance-update-release",
-          command: {
-            executable: "/bin/sh",
-            args: ["-c", "printf conformance-update"],
-          },
-          timeoutMs: 5000,
-        })
-      );
-      applied(
-        await runner.call("engine.update.release", {
-          operationId: started.operationId,
-        })
-      );
-      applied(
-        await runner.call("engine.update.release", {
-          operationId: started.operationId,
-        })
-      );
-      const result = await runner.call("engine.operation", {
-        operationId: started.operationId,
-      });
-      expect(
-        result.type === "operation_state" &&
-          !result.running &&
-          result.result?.exitCode === 0 &&
-          result.output.includes("conformance-update"),
-        "Released update did not finish exactly once."
-      );
-    },
-  },
-  {
-    op: "engine.update.probe",
-    id: "engine.update.probe/live-gate",
-    async run({ runner }) {
-      const started = applied(
-        await runner.call("engine.update.spawn", {
-          requestId: "conformance-update-probe",
-          command: { executable: "/bin/sh", args: ["-c", "exit 0"] },
-          timeoutMs: 5000,
-        })
-      );
       try {
-        const probe = await runner.call("engine.update.probe", {
-          pids: [started.pid],
+        await runner.call("engine.operation", {
+          operationId: "conformance-missing",
         });
+        throw new Error("Unknown operation accepted");
+      } catch (error) {
         expect(
-          probe.alive.length === 1 &&
-            probe.alive[0] === true &&
-            probe.version === null,
-          "Probe did not find its gated process."
-        );
-      } finally {
-        applied(
-          await runner.call("engine.update.release", {
-            operationId: started.operationId,
-            abort: true,
-          })
+          error instanceof RunnerCallError && error.code === "not_found",
+          "Unknown operation must be not_found"
         );
       }
     },

@@ -165,6 +165,10 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     checkout.fixture.on("session.stop", async () => ({}));
     checkout.fixture.on("session.discard", async () => ({}));
     checkout.fixture.on("engine.list", async () => ({ entries: [] }));
+    checkout.fixture.on("engine.status", async () => ({
+      engines: [],
+      updateBlocked: false,
+    }));
     checkout.fixture.on("runner.health", async () => ({
       version: "fixture",
       sessions: 0,

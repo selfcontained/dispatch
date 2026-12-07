@@ -629,7 +629,12 @@ export async function runRemoteRunner(
   const bins: HostLaunch["bins"] = adapterBin
     ? { ...config.bins, adapter: { bin: adapterBin, args: adapterArgs } }
     : config.bins;
+  const engineUpdateStateRoot = path.join(
+    env.HOME!,
+    ".local/state/runner/engine-updates"
+  );
   const engineExecutor = new EngineRunnerExecutor({
+    updateStateRoot: engineUpdateStateRoot,
     adapter: bins.adapter,
     hostCommand: () => self("runner-engine-host"),
     bundledRuntime: process.versions.bun ? process.execPath : undefined,
@@ -661,6 +666,14 @@ export async function runRemoteRunner(
     engineExecutor.close()
   );
   process.once("exit", closeEngines);
+  // Reconcile detached updates even while the controller is disconnected.
+  if (existsSync(path.join(engineUpdateStateRoot, "operations.json")))
+    void engineExecutor
+      .callHost("engine.operation", { operationId: "startup-reconciliation" })
+      .catch((error) => {
+        if (!(error instanceof RunnerCallError && error.code === "not_found"))
+          console.error("Engine update journal reconciliation failed.");
+      });
   async function resolveBins(
     engine?: RunnerEngine
   ): Promise<HostLaunch["bins"]> {

@@ -37,7 +37,7 @@ describe.each(scopes)("scoped engine API: $kind", (scope) => {
     };
     const call = vi.fn(async (op: string, request: unknown) => {
       if (op === "engine.list") return { entries: list };
-      if (op === "engine.update.inspect") return { status };
+      if (op === "engine.status") return { engines: [status] };
       if (op === "engine.plugin.status") return plugin;
       if (op === "engine.plugin.apply")
         return {

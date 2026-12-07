@@ -57,10 +57,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     try {
       for (let i = 0; i < 2; i++) {
         await expect(
-          executor.callHost("engine.update.spawn", {
+          executor.callHost("engine.update", {
             requestId: String(i),
-            command: { executable: "fixture", args: [] },
-            timeoutMs: 1000,
+            engine: "codex",
           })
         ).rejects.toMatchObject({ code: "busy" });
       }
@@ -152,7 +151,7 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       await rm(home, { recursive: true, force: true });
     }
   });
-  it("plans bundled Node preparation without installing anything during inspection", async () => {
+  it("presents installation status without exposing executable commands or installing anything", async () => {
     const home = await realpath(
       await mkdtemp(path.join(os.tmpdir(), "dispatch-engine-runtime-"))
     );
@@ -196,28 +195,10 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       },
     });
     try {
-      const plan = await executor.callHost("engine.update.inspect", {
-        engine: "codex",
-        action: "install",
-      });
-      expect(plan.run).toMatchObject({
-        executable: "/fixture/runtime",
-        env: { BUN_BE_BUN: "1", BUN_INSTALL: prefix },
-        refresh: {
-          executable: "/fixture/runtime",
-          args: ["add", "--global", `node-linux-${process.arch}@22`],
-        },
-      });
+      const status = await executor.callHost("engine.status", {});
+      expect(status.engines.find((row) => row.id === "codex")).toBeDefined();
+      expect(status).not.toHaveProperty("run");
       expect(commands).not.toContain("/fixture/runtime");
-      const custom = await executor.callHost("engine.update.inspect", {
-        engine: "claude",
-        action: "install",
-      });
-      expect(custom.run).toMatchObject({
-        executable: "/fixture/runtime",
-        args: ["custom-update"],
-      });
-      expect(custom.run?.refresh).toBeUndefined();
     } finally {
       executor.close();
       await rm(home, { recursive: true, force: true });

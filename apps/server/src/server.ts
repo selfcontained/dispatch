@@ -1383,6 +1383,9 @@ async function registerRoutes() {
       ),
   };
   const updateCoordinators = new Map<string, EngineUpdateOperations>();
+  app.addHook("onClose", async () => {
+    for (const coordinator of updateCoordinators.values()) coordinator.close();
+  });
   const updatesFor = (scope: EngineScope) => {
     const key = engineScopeKey(scope);
     let coordinator = updateCoordinators.get(key);

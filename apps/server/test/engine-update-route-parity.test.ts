@@ -38,10 +38,12 @@ describe("main engine update HTTP parity", () => {
           call: async (op: string) => {
             if (op === "engine.list") return { entries: [{ id: "codex" }] };
             return {
-              status: {
-                id: "codex",
-                update: { canUpdate: true, reason: "target fixture" },
-              },
+              engines: [
+                {
+                  id: "codex",
+                  update: { canUpdate: true, reason: "target fixture" },
+                },
+              ],
             };
           },
         },
@@ -57,9 +59,7 @@ describe("main engine update HTTP parity", () => {
                 })),
               }
             : {
-                status: statuses.find(
-                  (status: { id: string }) => status.id === input.engine
-                ),
+                engines: statuses,
               };
         },
       },

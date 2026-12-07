@@ -80,13 +80,11 @@ console.log('codex-cli '+require('node:fs').readFileSync(${JSON.stringify(versio
       ),
     });
     try {
-      const plan = await runner.engines.call("engine.update.inspect", {
-        engine: "codex",
-      });
+      const plan = (
+        await runner.engines.call("engine.status", {})
+      ).engines.find((row) => row.id === "codex")!.update;
       expect(plan).toMatchObject({
         source: "npm",
-        canUpdate: true,
-        probePath: bin,
         packageChannel: "@openai/codex",
       });
       expect(
@@ -97,15 +95,11 @@ console.log('codex-cli '+require('node:fs').readFileSync(${JSON.stringify(versio
           })
         ).entries.find((entry) => entry.id === "codex")?.actions
       ).toContain("update");
-      const manual = await runner.engines.call("engine.update.inspect", {
-        engine: "codex",
-        action: "install",
-      });
-      expect(manual.canUpdate).toBe(true);
-      expect(manual.run).toMatchObject({
-        executable: "npm",
-        args: ["install", "--global", "@openai/codex@latest"],
-      });
+      expect(
+        (await runner.engines.call("engine.status", {})).engines.find(
+          (row) => row.id === "codex"
+        )?.update.canUpdate
+      ).toBe(true);
       let records = {};
       let queue = Promise.resolve();
       const store: EngineOperationStore = {
@@ -128,14 +122,13 @@ console.log('codex-cli '+require('node:fs').readFileSync(${JSON.stringify(versio
         store,
         engineUpdatePort(calls)
       );
-      const executions = vi.spyOn(
-        manager as unknown as { execute(...args: unknown[]): Promise<void> },
-        "execute"
-      );
       const deadline = nativeDeadline();
       try {
         await manager.start("codex", {});
-        await deadline.wait(executions.mock.results[0].value);
+        while ((await manager.read()).codex?.status === "running")
+          await deadline.wait(
+            new Promise((resolve) => setTimeout(resolve, 10))
+          );
         expect((await manager.read()).codex).toMatchObject({
           status: "succeeded",
           retryBlocked: false,

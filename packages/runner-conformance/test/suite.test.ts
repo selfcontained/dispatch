@@ -75,7 +75,6 @@ describe("local coverage", () => {
     for (const op of [
       "github.login.start",
       "engine.login.start",
-      "engine.update",
       "port.connect",
       "update.offer",
     ])

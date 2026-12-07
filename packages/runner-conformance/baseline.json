@@ -31,24 +31,6 @@
   },
   {
     "lane": "local",
-    "scenario": "engine.install/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.install; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
-    "scenario": "engine.update/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
-    "scenario": "engine.operation/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.operation; /pending fails before calling the runner."
-  },
-  {
-    "lane": "local",
     "scenario": "engine.login.start/pending",
     "task": "T28",
     "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.login.start; /pending fails before calling the runner."
@@ -166,24 +148,6 @@
     "scenario": "github.pr.diff/pending",
     "task": "T33",
     "reason": "Unwritten scenario: No executable scenario exists on either lane for github.pr.diff; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "engine.install/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.install; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "engine.update/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.update; /pending fails before calling the runner."
-  },
-  {
-    "lane": "remote",
-    "scenario": "engine.operation/pending",
-    "task": "T29",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for engine.operation; /pending fails before calling the runner."
   },
   {
     "lane": "remote",

@@ -98,10 +98,7 @@ function world() {
               else
                 answer({
                   ok: true,
-                  value:
-                    reply === undefined
-                      ? { alive: [false], version: "1.2.3" }
-                      : reply,
+                  value: reply === undefined ? { engines: [] } : reply,
                 });
             }
           }
@@ -199,13 +196,11 @@ describe("a runner's engines across its update", () => {
       expect(service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
     );
     expect(
-      await service.callEngine(scope.runnerId, "engine.update.probe", {
-        pids: [123],
-      })
-    ).toEqual({ alive: [false], version: "1.2.3" });
+      await service.callEngine(scope.runnerId, "engine.status", {})
+    ).toEqual({ engines: [] });
     expect(requests.at(-1)).toMatchObject({
-      op: "engine.update.probe",
-      input: { pids: [123] },
+      op: "engine.status",
+      input: {},
     });
   });
   it("preserves typed failures and rejects malformed probe results", async () => {
@@ -225,9 +220,7 @@ describe("a runner's engines across its update", () => {
       expect(failed.service.connectionEpoch(scope.runnerId)).not.toBeUndefined()
     );
     await expect(
-      failed.service.callEngine(scope.runnerId, "engine.update.probe", {
-        pids: [],
-      })
+      failed.service.callEngine(scope.runnerId, "engine.status", {})
     ).rejects.toMatchObject({ code: "busy", details: { phase: "updating" } });
     const corrupt = world();
     corrupt.connect({ reply: null });
@@ -237,9 +230,7 @@ describe("a runner's engines across its update", () => {
       ).not.toBeUndefined()
     );
     await expect(
-      corrupt.service.callEngine(scope.runnerId, "engine.update.probe", {
-        pids: [],
-      })
+      corrupt.service.callEngine(scope.runnerId, "engine.status", {})
     ).rejects.toMatchObject({ code: "failed" });
   });
   it("distinguishes a lost acknowledgement from a request never sent", async () => {
@@ -250,23 +241,25 @@ describe("a runner's engines across its update", () => {
     );
     await expect(
       lost.service
-        .call(scope.runnerId, "engine.update.release", {
-          operationId: "fixture",
+        .call(scope.runnerId, "engine.install", {
+          engine: "claude",
+          requestId: "fixture",
         })
         .then(applied)
     ).rejects.toMatchObject({ code: "unknown_outcome" });
     const absent = world();
     await expect(
       absent.service
-        .call(scope.runnerId, "engine.update.release", {
-          operationId: "fixture",
+        .call(scope.runnerId, "engine.install", {
+          engine: "claude",
+          requestId: "fixture",
         })
         .then(applied)
     ).rejects.toMatchObject({ code: "unavailable" });
   });
 });
 
-it.each(["engine.update.spawn", "engine.login.start"] as const)(
+it.each(["engine.update", "engine.login.start"] as const)(
   "bounds an enrolled %s readback with the reconciliation signal",
   async (op) => {
     const target = world();
@@ -276,11 +269,10 @@ it.each(["engine.update.spawn", "engine.login.start"] as const)(
     );
     const calls = scopedEngineCalls(undefined, target.service, scope);
     const request: Req<typeof op> =
-      op === "engine.update.spawn"
+      op === "engine.update"
         ? {
             requestId: "retained",
-            command: { executable: "fixture", args: [] },
-            timeoutMs: 1000,
+            engine: "claude",
           }
         : { requestId: "retained", engine: "codex", restart: false };
     const initial = await calls.call(op, request);

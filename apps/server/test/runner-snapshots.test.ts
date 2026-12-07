@@ -54,23 +54,25 @@ function countingRunner() {
         needsCode: false,
         finishedAt: new Date().toISOString(),
       };
-    if (op === "engine.update.inspect")
+    if (op === "engine.status")
       return {
-        status: {
-          ...entry(),
-          path: "/usr/local/bin/claude",
-          install: "",
-          update: {
-            realPath: null,
-            source: "npm",
-            canUpdate: true,
-            reason: "",
-            command: "npm i -g @anthropic-ai/claude-code",
-            latestVersion: now.latestPending ? null : "2.2.0",
-            latestPending: now.latestPending,
-            available: !now.latestPending,
+        engines: [
+          {
+            ...entry(),
+            path: "/usr/local/bin/claude",
+            install: "",
+            update: {
+              realPath: null,
+              source: "npm",
+              canUpdate: true,
+              reason: "",
+              command: "npm i -g @anthropic-ai/claude-code",
+              latestVersion: now.latestPending ? null : "2.2.0",
+              latestPending: now.latestPending,
+              available: !now.latestPending,
+            },
           },
-        },
+        ],
       };
     if (op === "engine.plugin.status")
       return {

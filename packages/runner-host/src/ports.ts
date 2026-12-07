@@ -137,10 +137,10 @@ export interface EnginePorts {
   ): Promise<
     Array<
       NonNullable<
-        import("@dispatch/runner-protocol/contract").Res<"engine.update.inspect">["status"]
+        import("@dispatch/runner-protocol/contract").Res<"engine.status">["engines"][number]
       > & {
         update: NonNullable<
-          import("@dispatch/runner-protocol/contract").Res<"engine.update.inspect">["status"]
+          import("@dispatch/runner-protocol/contract").Res<"engine.status">["engines"][number]
         >["update"] & {
           operation:
             | import("@dispatch/runner-protocol/engine-management").EngineUpdateOperation

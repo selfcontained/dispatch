@@ -31,6 +31,8 @@ export function inProcessEngineHost(env: NodeJS.ProcessEnv) {
   lines.on("line", (line) => {
     void (async () => {
       const message = JSON.parse(line);
+      if (message.updateStateRoot)
+        await port.initializeUpdates(message.updateStateRoot);
       Object.assign(bins, message.bins);
       for (const key of Object.keys(updates))
         delete updates[key as AcpEngineId];

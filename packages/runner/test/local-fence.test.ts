@@ -17,16 +17,16 @@ it("refuses writes before a handler runs while preserving frozen reads, then adm
   for (const op of [
     "session.launch",
     "checkout.exec",
-    "engine.update.spawn",
-    "engine.update.release",
+    "engine.update",
+    "engine.install",
     "engine.models",
   ])
     expect(fence.enter(op), op).toBeNull();
   for (const op of [
     "runner.health",
     "runner.describe",
-    "engine.update.inspect",
-    "engine.update.probe",
+    "engine.status",
+    "engine.status",
     "engine.operation",
   ]) {
     const release = fence.enter(op);

@@ -158,11 +158,11 @@ describe("plugin operations through the engine port", () => {
     expect(models).not.toHaveBeenCalled();
   });
 
-  it.each(["engine.update.release", "engine.plugin.apply"] as const)(
+  it.each(["engine.install", "engine.plugin.apply"] as const)(
     "%s never retries or falls back after an uncertain reply",
     async (op) => {
       const { port, plugins } = fixture();
-      const release = vi.spyOn(port, "updateRelease");
+      const release = vi.spyOn(port, "install");
       const error = new RunnerCallError({
         code: "unknown_outcome",
         message: "Fixture lost acknowledgement",
@@ -174,8 +174,8 @@ describe("plugin operations through the engine port", () => {
       } as unknown as Runner;
       const calls = localEngineCalls(() => child);
       const input =
-        op === "engine.update.release"
-          ? { operationId: "fixture" }
+        op === "engine.install"
+          ? { engine: "claude", requestId: "fixture" }
           : {
               engine: "codex" as const,
               plugin: "dispatch@dispatch",

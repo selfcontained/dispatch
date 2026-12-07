@@ -45,29 +45,24 @@ await runLocalRunner(build, {
             defaultModel: "m",
             models: [{ id: "m", label: "M" }],
           }),
-        "engine.update.inspect": () => ({
-          realPath: null,
-          source: "unknown" as const,
-          canUpdate: false,
-          reason: "Fixture manual installation.",
-          command: "fixture",
-          latestKey: "unknown:",
-          target: "fixture",
-        }),
-        "engine.update.probe": ({ pids }) => ({
-          alive: pids.map(() => false),
-          version: "1.0.0",
-        }),
+        "engine.status": () => ({ engines: [] }),
         "engine.operation": ({ operationId }) => ({
-          type: "operation_state" as const,
           operationId,
-          running: false,
+          engineId: "claude" as const,
+          action: "update" as const,
+          status: "succeeded" as const,
+          phase: "complete" as const,
+          message: "Verified",
           output: "fixture recovery output",
-          outputOffset: 23,
+          startedAt: "",
+          updatedAt: "",
+          finishedAt: "",
+          retryBlocked: false,
         }),
-        "engine.update.spawn": () =>
-          record("engine-spawn", { operationId: "fixture", pid: 1 }),
-        "engine.update.release": () => record("engine-release", {}),
+        "engine.update": () =>
+          record("engine-spawn", { operationId: "fixture" }),
+        "engine.install": () =>
+          record("engine-release", { operationId: "fixture" }),
         "session.launch": (input) => record(input.launchId, {}),
         "checkout.exec": (input) =>
           record(input.argv[0] ?? "", { exitCode: 0, stdout: "", stderr: "" }),

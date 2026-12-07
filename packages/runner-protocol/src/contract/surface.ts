@@ -5,7 +5,7 @@ import type { OperationSpec } from "./operation.js";
 import { operations } from "./operations.js";
 
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
-export const CONTRACT_VERSION = 5;
+export const CONTRACT_VERSION = 6;
 
 function describeOperation(spec: OperationSpec) {
   const channel = spec.channel && {

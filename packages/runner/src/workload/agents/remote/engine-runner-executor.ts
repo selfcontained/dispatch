@@ -16,7 +16,12 @@ import {
   type EngineHostCall,
   type EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
-import { EngineUpdateHost, installationOnWire } from "../engine-updates.js";
+import { type Installation } from "../engine-updates.js";
+import {
+  RunnerEngineUpdates,
+  fileUpdateJournal,
+  fileUpdateRuntime,
+} from "../engine-update-operations.js";
 import {
   createPluginStatusChecker,
   isPluginAgentType,
@@ -104,7 +109,9 @@ export type EngineWorkloadPlatform = {
     engine: string,
     action?: "install" | "update",
     presentation?: boolean
-  ) => Promise<Res<"engine.update.inspect">>;
+  ) => Promise<
+    Installation & { status?: Res<"engine.status">["engines"][number] }
+  >;
   /** Every engine's installation, with only the parts asked for. */
   installations(parts: EngineListParts): Promise<EngineInstallation[]>;
   /** How this platform finds and runs an engine's CLI for a sign-in. */
@@ -121,7 +128,56 @@ const notFound = () =>
  * offer it, are the same everywhere.
  */
 export class EngineWorkload {
-  private readonly updateHost = new EngineUpdateHost();
+  private updateHost?: RunnerEngineUpdates;
+  private updateInitialization?: Promise<void>;
+  private updateRoot?: string;
+  private updateRuntime?: ReturnType<typeof fileUpdateRuntime>;
+  async initializeUpdates(
+    root: string,
+    runtime = fileUpdateRuntime(root)
+  ): Promise<void> {
+    this.updateRoot = root;
+    this.updateRuntime = runtime;
+    if (this.updateHost) return;
+    if (this.updateInitialization) return this.updateInitialization;
+    const host = new RunnerEngineUpdates(
+      fileUpdateJournal(root),
+      runtime,
+      async (engine, action) => {
+        if (!this.platform.inspectUpdate)
+          throw new RunnerCallError({
+            code: "unsupported",
+            message: "Engine updates unavailable.",
+          });
+        return this.platform.inspectUpdate(engine, action);
+      }
+    );
+    this.updateInitialization = host
+      .initialize()
+      .then(() => {
+        this.updateHost = host;
+      })
+      .catch(() => {
+        host.close();
+        console.error(
+          "Engine update journal is unavailable; other runner capabilities remain available."
+        );
+      })
+      .finally(() => {
+        this.updateInitialization = undefined;
+      });
+    return this.updateInitialization;
+  }
+  private async updates() {
+    if (!this.updateHost && this.updateRoot)
+      await this.initializeUpdates(this.updateRoot, this.updateRuntime);
+    if (!this.updateHost)
+      throw new RunnerCallError({
+        code: "unavailable",
+        message: "Engine update state is unavailable. Check runner storage.",
+      });
+    return this.updateHost;
+  }
   private readonly logins: EngineLogins;
   private readonly providerPlans: ReturnType<
     typeof createProviderPlansReporter
@@ -179,31 +235,42 @@ export class EngineWorkload {
     }
   }
 
-  async updateInspect(
-    request: Req<"engine.update.inspect">
-  ): Promise<Res<"engine.update.inspect">> {
+  async status(_request: Req<"engine.status">): Promise<Res<"engine.status">> {
     if (!this.platform.inspectUpdate)
       throw new RunnerCallError({
         code: "unsupported",
-        message: "Engine inspection unavailable.",
+        message: "Engine status unavailable.",
       });
-    return this.platform.inspectUpdate(
-      request.engine,
-      request.action,
-      request.presentation
-    );
+    const entries = await this.platform.installations({
+      version: false,
+      actions: false,
+      signIn: false,
+    });
+    return {
+      updateBlocked: this.updateHost
+        ? await this.updateHost.blocked().catch(() => true)
+        : true,
+      engines: await Promise.all(
+        entries.map(async (entry) => {
+          const plan = await this.platform.inspectUpdate!(
+            entry.id,
+            undefined,
+            true
+          );
+          if (!plan.status) throw new Error("Incomplete engine status result.");
+          return plan.status;
+        })
+      ),
+    };
   }
-  updateSpawn(request: Req<"engine.update.spawn">) {
-    return this.updateHost.spawn(request);
+  async update(request: Req<"engine.update">) {
+    return (await this.updates()).start(request, "update");
   }
-  updateRelease(request: Req<"engine.update.release">) {
-    return this.updateHost.release(request);
+  async install(request: Req<"engine.install">) {
+    return (await this.updates()).start(request, "install");
   }
-  updateProbe(request: Req<"engine.update.probe">) {
-    return this.updateHost.probe(request);
-  }
-  operation(request: Req<"engine.operation">) {
-    return this.updateHost.operation(request);
+  async operation(request: Req<"engine.operation">) {
+    return (await this.updates()).operation(request);
   }
 
   private pluginEngine(request: { engine: string; plugin: string }) {
@@ -354,7 +421,7 @@ export class EngineWorkload {
 
   /** Stop every sign-in under way; for shutdown. */
   close(): void {
-    this.updateHost.close();
+    this.updateHost?.close();
     this.logins.close();
   }
 }
@@ -416,14 +483,14 @@ export function localEngineWorkload(
             reason: "",
             command: [configured.executable, ...configured.args].join(" "),
           };
-        return { ...installationOnWire(installation), status: view };
+        return { ...installation, status: view };
       }
       const override =
         action === "install"
           ? (seams.installs?.[status.id] ?? defaultEngineInstall(status.id))
           : seams.updates?.[status.id];
       if (override)
-        return installationOnWire({
+        return {
           ...installation,
           canUpdate: true,
           probePath:
@@ -435,8 +502,8 @@ export function localEngineWorkload(
           reason: "",
           command: [override.executable, ...override.args].join(" "),
           run: override,
-        });
-      return installationOnWire(installation);
+        };
+      return installation;
     },
     plugins: new Map(
       runnerEmbedding().plugins.map((plugin) => [
@@ -544,6 +611,7 @@ export type EngineRunnerExecutorConfig = {
   bundledRuntime?: string;
   /** Merged into every spawned process's environment (HOME, PATH, CA, …). */
   env: NodeJS.ProcessEnv;
+  updateStateRoot?: string;
   hostCommand?: string[] | (() => string[]);
   hostCall?: <K extends EngineHostCallName>(
     op: K,
@@ -589,6 +657,10 @@ export class EngineRunnerExecutor {
   private readonly wrap: NonNullable<EngineRunnerExecutorConfig["wrap"]>;
 
   constructor(private readonly config: EngineRunnerExecutorConfig) {
+    this.config.updateStateRoot ??= path.join(
+      config.env.HOME ?? os.homedir(),
+      ".local/state/runner/engine-updates"
+    );
     // Older enrolled configurations predate Antigravity's managed installer.
     const agy = config.engines.antigravity;
     if (agy?.bin && !agy.install)
@@ -764,7 +836,7 @@ export class EngineRunnerExecutor {
       if (cfg?.update && bins[engine] === cfg.bin)
         updates[engine] = this.bundledCommand(engine, cfg.update) ?? cfg.update;
       if (
-        op === "engine.update.inspect" &&
+        (op === "engine.update" || op === "engine.install") &&
         "engine" in request &&
         request.engine === engine
       ) {
@@ -805,6 +877,7 @@ export class EngineRunnerExecutor {
     worker.stdin.write(
       JSON.stringify({
         id,
+        updateStateRoot: this.config.updateStateRoot,
         call: { op, request },
         bins,
         updates,
@@ -966,7 +1039,9 @@ export class EngineRunnerExecutor {
       else actions.push("install");
     }
     if (installed) {
-      const plan = await this.callHost("engine.update.inspect", { engine });
+      const plan = (await this.callHost("engine.status", {})).engines.find(
+        (row) => row.id === engine
+      )!.update;
       if (plan.canUpdate) actions.push("update");
       else detail = plan.reason;
     }

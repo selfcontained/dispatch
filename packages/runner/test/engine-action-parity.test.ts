@@ -236,15 +236,8 @@ it("accounts for every protocol engine/action through both production handler as
             .length,
           id
         ).toBeGreaterThan(0);
-        expect(
-          (
-            await handlers["engine.update.inspect"]!(
-              { engine: id, action: "install" },
-              {} as never
-            )
-          ).run,
-          id
-        ).toBeTruthy();
+        const statuses = await handlers["engine.status"]!({}, {} as never);
+        expect(statuses.engines.some((row) => row.id === id)).toBe(true);
       }
     }
     expect(defaultEngineInstall("antigravity")).toEqual({

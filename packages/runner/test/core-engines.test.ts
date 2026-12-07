@@ -19,10 +19,9 @@ function port(overrides: Partial<EnginePort> = {}): EnginePort {
     models: vi.fn(async () => ({ defaultModel: null, models: [] })),
     usage: vi.fn(),
     quotaReset: vi.fn(),
-    updateInspect: vi.fn(),
-    updateSpawn: vi.fn(),
-    updateRelease: vi.fn(),
-    updateProbe: vi.fn(),
+    status: vi.fn(),
+    update: vi.fn(),
+    install: vi.fn(),
     operation: vi.fn(),
     pluginStatus: vi.fn(),
     pluginApply: vi.fn(),
@@ -200,14 +199,10 @@ describe("the core's engine inventory and sign-in", () => {
     expect(engineHandlers({ workload })).toEqual({});
     expect(SERVED_WHILE_FROZEN.has("engine.list")).toBe(true);
     expect(SERVED_WHILE_FROZEN.has("engine.login.status")).toBe(true);
-    for (const op of [
-      "engine.operation",
-      "engine.update.inspect",
-      "engine.update.probe",
-    ])
+    for (const op of ["engine.operation", "engine.status", "engine.status"])
       expect(SERVED_WHILE_FROZEN.has(op)).toBe(true);
-    expect(SERVED_WHILE_FROZEN.has("engine.update.spawn")).toBe(false);
-    expect(SERVED_WHILE_FROZEN.has("engine.update.release")).toBe(false);
+    expect(SERVED_WHILE_FROZEN.has("engine.update")).toBe(false);
+    expect(SERVED_WHILE_FROZEN.has("engine.install")).toBe(false);
     expect(SERVED_WHILE_FROZEN.has("engine.login.start")).toBe(false);
   });
 });

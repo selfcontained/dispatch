@@ -203,7 +203,7 @@ it("keeps native uploads usable while a request-ID effect is still running", asy
       { kind: "enrolled" },
       {
         calls: {
-          "engine.update.spawn": async () => {
+          "engine.update": async () => {
             await pending;
             return { operationId: "effect", pid: 1 };
           },
@@ -240,10 +240,9 @@ it("keeps native uploads usable while a request-ID effect is still running", asy
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
   const spawn = client
-    .call("engine.update.spawn", {
+    .call("engine.update", {
       requestId: "slow",
-      command: { executable: "fake", args: [] },
-      timeoutMs: 1000,
+      engine: "claude",
     })
     .then(applied);
   void spawn.catch(() => {});

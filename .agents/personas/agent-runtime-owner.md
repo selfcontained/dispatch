@@ -32,6 +32,8 @@ Read `apps/server/src/agents/manager.ts`, `agents/acp/`, `shared/git/`, and the 
 
 - The server may reach runner behavior only through `@dispatch/runner-host` public exports. Reject deep imports into runner package `src` trees, including test helpers and fixtures. Built-in and remote runners must use the same public contract and execution paths; moved tests retain the assertions of the subsystem they exercise.
 
+- Engine install/update is a semantic runner operation. Commands, process identities, deadlines, inspection and version verification stay in runner code. The controller stores only request intent, runner-issued operation IDs and public snapshots. A private runner journal claims before launch, fences uncertain identities, deduplicates request IDs and reattaches after runner replacement. Detached updater output uses private files with bounded reads; deadlines resume on runner startup after downtime. Verify restart within the deadline, after the deadline and after process exit on both local and remote in-process conformance lanes. Missing pre-v6 engine operations must explain updating the runner through Software, and legacy PID records are verified once, held until their start time plus fifteen minutes, then removed without restoring server process probing.
+
 ## Findings
 
 Report only concrete defects introduced or worsened by the reviewed changes. Each finding must identify a realistic failure scenario, its impact, a changed location or contract responsible, and the smallest useful fix. Surrounding code is context, not an invitation to audit pre-existing debt. Submit a clean approval when there are no actionable findings.
