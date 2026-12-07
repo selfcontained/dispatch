@@ -6,7 +6,7 @@ import CoreFoundation
 /// An authenticated server said active work prevents a safe boundary right now. Nothing
 /// was stopped or fenced; the update is postponed, never forced and never a recovery.
 public struct RecoveryDeferral: LocalizedError, Equatable {
-    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING"]
+    public static let codes: Set<String> = ["BUSY", "DRAIN_TIMEOUT", "BUSY_AFTER_FENCE", "HOSTS_NOT_QUIESCED", "HOSTS_RUNNING", "RUNNER_NOT_FROZEN"]
     public let code: String
     public let reasons: [String]
     public init(code: String, reasons: [String]) { self.code = code; self.reasons = reasons }
