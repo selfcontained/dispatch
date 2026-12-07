@@ -177,7 +177,7 @@ export async function registerLaunchTargetRoutes(
       throw Object.assign(new Error("Runner not found."), { statusCode: 404 });
     return target;
   }
-  async function project(request: FastifyRequest, id?: string) {
+  async function project(id?: string) {
     return id
       ? requireProject(await projectRead(() => deps.projects.get(id)))
       : undefined;
@@ -337,7 +337,7 @@ export async function registerLaunchTargetRoutes(
         column.trigger &&
         (await deps.templates.getTemplate(column.trigger.templateId));
       projectId = column.projectId;
-      const p = await project(request, column.projectId);
+      const p = await project(column.projectId);
       saved = column.trigger?.location
         ? resolveSavedTarget(template?.directory ?? p?.repoRoot ?? "", {
             ...column.trigger.location,
@@ -360,8 +360,7 @@ export async function registerLaunchTargetRoutes(
       directory: target?.location.folders ? saved.directory : "",
       locationLabel: target?.location.folders
         ? saved.directory
-        : ((await project(request, projectId ?? saved.projectId ?? undefined))
-            ?.name ??
+        : ((await project(projectId ?? saved.projectId ?? undefined))?.name ??
           target?.name ??
           ""),
       launchFields: inherited
@@ -377,7 +376,7 @@ export async function registerLaunchTargetRoutes(
     const q = request.query as { directory?: string; projectId?: string };
     let target: Req<"git.branches">["target"];
     try {
-      const p = await project(request, q.projectId);
+      const p = await project(q.projectId);
       if (selectedTarget.location.folders && (!p || p.repoRoot)) {
         const directory = q.directory?.trim() || p?.repoRoot;
         if (!directory) throw new Error("cwd query parameter is required.");
@@ -430,7 +429,7 @@ export async function registerLaunchTargetRoutes(
       agentType?: string;
       model?: string;
     };
-    const p = await project(request, q.projectId);
+    const p = await project(q.projectId);
     const requestedDirectory = p ? (p.repoRoot ?? "") : (q.directory ?? "");
     const directory = requestedDirectory;
     const settings = { enabledAgentTypes: await deps.enabledAgentTypes() };
