@@ -167,6 +167,26 @@ afterEach(async () => {
 });
 
 describe("runner artifact routes", () => {
+  it("logs a genuine preparation failure and returns a printable retry message", async () => {
+    const artifacts = start(true);
+    const failure = new Error("fixture cold fetch failed");
+    vi.spyOn(artifacts, "get").mockRejectedValue(failure);
+    const error = vi.fn();
+    app.addHook("onRequest", async (request) => {
+      request.log.error = error;
+    });
+    const response = await app.inject(descriptor);
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      error:
+        "Dispatch is still preparing the runner download. Try again in a minute.",
+    });
+    expect(error).toHaveBeenCalledWith(
+      { err: failure },
+      "Could not prepare runner artifacts"
+    );
+  });
+
   it("keeps source builds disabled until the dev directory is explicitly set", async () => {
     start();
     const response = await app.inject(descriptor);
@@ -529,6 +549,7 @@ describe("runner artifact routes", () => {
           origin: "https://runner.test",
           pin: "A".repeat(43) + "=",
         }),
+        trustedListenerOrigin: () => undefined,
         listenerInstall: () => undefined,
       },
     });
