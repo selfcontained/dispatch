@@ -119,7 +119,7 @@ export function useAgentModelCatalog(
     savedOption,
     defaultModel,
     autoEnable: availability?.autoEnable ?? true,
-    loading: isLoading,
+    loading: isLoading && !data,
     loaded,
     normalizeModel,
   };

@@ -205,3 +205,49 @@ it.each(["runnerId=fixture-default", "runnerId=r1"])(
     );
   }
 );
+
+it("keeps cached runner models usable when refresh fails", async () => {
+  request.mockRejectedValue(new Error("Forbidden"));
+  const { Wrapper, client } = wrapper();
+  client.setQueryData(
+    ["agent-models", "launch-target-info", targets[0].key, "codex", ""],
+    {
+      catalog: {
+        models: { codex: [{ id: "cached", label: "Cached" }] },
+        defaults: { codex: "cached" },
+      },
+      agentTypes: ["codex"],
+      engineOptions: [],
+    }
+  );
+  const { result } = renderHook(
+    () =>
+      useLaunchTargetData(targets[0], {
+        directory: "/repo",
+        agentType: "codex",
+      }),
+    { wrapper: Wrapper }
+  );
+  expect(result.current.catalogLoading).toBe(false);
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(result.current.info?.catalog.defaults?.codex).toBe("cached");
+  expect(result.current.catalogLoading).toBe(false);
+});
+
+it("ends model loading after a cold directory failure", async () => {
+  request.mockRejectedValue(new Error("Forbidden"));
+  const { Wrapper } = wrapper();
+  const { result } = renderHook(
+    () => {
+      const launch = useLaunchTargets();
+      const data = useLaunchTargetData(launch.target, {
+        directory: "/repo",
+        agentType: "codex",
+      });
+      return { launch, data };
+    },
+    { wrapper: Wrapper }
+  );
+  await waitFor(() => expect(result.current.launch.list.isError).toBe(true));
+  expect(result.current.data.catalogLoading).toBe(false);
+});

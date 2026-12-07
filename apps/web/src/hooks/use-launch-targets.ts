@@ -194,7 +194,17 @@ export function useLaunchTargetData(
   ] as const;
   const cachedInfo = useQuery<
     Pick<TargetData, "catalog" | "agentTypes" | "engineOptions">
-  >({ queryKey: infoKey, queryFn: skipToken });
+  >({
+    queryKey: infoKey,
+    queryFn: skipToken,
+    initialData: () =>
+      client
+        .getQueriesData<TargetData>({
+          queryKey: ["agent-models", "launch-target-info", target?.key],
+        })
+        .find(([, data]) => data?.catalog.models[agentType] !== undefined)?.[1],
+    initialDataUpdatedAt: 1,
+  });
   const base = useQuery({
     queryKey: [
       "agent-models",
@@ -266,7 +276,7 @@ export function useLaunchTargetData(
       base.data?.defaults?.baseBranch ?? target?.defaultBaseBranch ?? "",
     info,
     effort,
-    catalogLoading: base.isLoading && !info,
+    catalogLoading: Boolean(target) && base.isLoading && !info,
     data: base.data ? { ...base.data, effort } : undefined,
   };
 }

@@ -410,13 +410,21 @@ export function PathInput({
               }}
               onMouseDown={(event) => event.preventDefault()}
             >
-              <ChevronDown
-                className={cn(
-                  "transition-transform",
-                  dropdownOpen && "rotate-180"
-                )}
-              />
+              {validating ? (
+                <Spinner label="Checking the folder" />
+              ) : (
+                <ChevronDown
+                  className={cn(
+                    "transition-transform",
+                    dropdownOpen && "rotate-180"
+                  )}
+                />
+              )}
             </IconButton>
+          ) : validating ? (
+            <span className="absolute right-3 top-1/2 -translate-y-1/2">
+              <Spinner label="Checking the folder" />
+            </span>
           ) : null}
         </div>
         {dropdownOpen && options.length > 0 ? (
@@ -492,9 +500,7 @@ export function PathInput({
 
       {showValidation ? (
         <div className="flex h-5 items-center justify-end gap-1.5 text-body-sm">
-          {validating ? (
-            <Spinner label="Checking the folder" />
-          ) : pathValidation ? (
+          {!validating && pathValidation ? (
             pathValidation.isDirectory ? (
               <>
                 <CheckCircle2 className="h-3 w-3 text-success" />
