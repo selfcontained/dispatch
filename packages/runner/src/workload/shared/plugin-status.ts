@@ -153,6 +153,8 @@ type StepResult =
       error: string;
       /** The binary itself was not found (spawn ENOENT, under Node or Bun). */
       missing: boolean;
+      /** The command was killed for exceeding its timeout. */
+      timedOut: boolean;
     };
 
 function stepFailed(
@@ -188,6 +190,7 @@ async function runStep(
     return {
       error: errorMessage(err),
       missing: (err as { code?: unknown } | null)?.code === "ENOENT",
+      timedOut: (err as { timedOut?: unknown } | null)?.timedOut === true,
     };
   }
 }
@@ -438,28 +441,13 @@ async function checkCodex(
   refreshMarketplace: boolean,
   logger: PluginStatusLogger
 ): Promise<CheckOutcome> {
-  const listResult = await runStep(
-    run,
-    bin,
-    ["plugin", "list", "--json"],
-    FIRST_CALL_TIMEOUT_MS
-  );
-  if (stepFailed(listResult)) {
-    logger.warn(
-      { err: listResult.error },
-      "codex plugin list failed; reporting status unavailable"
-    );
-    return {
-      status: unknownStatus("codex", listResult.missing),
-      probeFailed: true,
-    };
-  }
-
-  let entry:
-    | { pluginId?: unknown; version?: unknown; enabled?: unknown }
-    | undefined;
-  try {
-    const parsed = JSON.parse(listResult.stdout) as {
+  // Codex 0.174 also queries the remote marketplace on `plugin list`, a call
+  // that can hang with no timeout of its own. Only the installed list is
+  // needed, so skip that step. A Codex that rejects the flag, or ignores it
+  // and answers with something unusable, gets the plain command instead; a
+  // timeout or a missing CLI is not retried.
+  const parseList = (stdout: string) => {
+    const parsed = JSON.parse(stdout) as {
       installed?: Array<{
         pluginId?: unknown;
         version?: unknown;
@@ -468,10 +456,50 @@ async function checkCodex(
     };
     if (!Array.isArray(parsed.installed))
       throw new Error("Invalid plugin list");
-    entry = parsed.installed.find((p) => p.pluginId === plugin.id);
-  } catch (err) {
+    return parsed.installed.find((p) => p.pluginId === plugin.id);
+  };
+  let listArgs = ["plugin", "list", "--json", "--disable", "remote_plugin"];
+  let listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
+  let entry:
+    | { pluginId?: unknown; version?: unknown; enabled?: unknown }
+    | undefined;
+  let parseError: unknown;
+  const attempt = () => {
+    parseError = undefined;
+    if (stepFailed(listResult)) return;
+    try {
+      entry = parseList(listResult.stdout);
+    } catch (err) {
+      parseError = err;
+    }
+  };
+  attempt();
+  if (
+    (stepFailed(listResult) && !listResult.missing && !listResult.timedOut) ||
+    parseError !== undefined
+  ) {
+    listArgs = ["plugin", "list", "--json"];
+    listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
+    attempt();
+  }
+  if (stepFailed(listResult)) {
     logger.warn(
-      { err },
+      {
+        err: listResult.error,
+        command: [bin, ...listArgs].join(" "),
+        timedOut: listResult.timedOut,
+        timeoutMs: FIRST_CALL_TIMEOUT_MS,
+      },
+      "codex plugin list failed; reporting status unavailable"
+    );
+    return {
+      status: unknownStatus("codex", listResult.missing),
+      probeFailed: true,
+    };
+  }
+  if (parseError !== undefined) {
+    logger.warn(
+      { err: parseError, command: [bin, ...listArgs].join(" ") },
       "codex plugin list output didn't parse; reporting status unavailable"
     );
     return { status: unknownStatus("codex"), probeFailed: true };
