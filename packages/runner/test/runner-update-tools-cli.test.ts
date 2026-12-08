@@ -78,7 +78,7 @@ it("logs the exact finishing command once for a first-hop runner without any hea
   await report();
   expect(log).toHaveBeenCalledTimes(1);
   expect(log).toHaveBeenCalledWith(
-    `Finish runner update: sudo ${context.layout.installed} runner repair`
+    `Run "sudo ${context.layout.installed} runner repair" once to finish updating this runner's tools.`
   );
 });
 
@@ -93,7 +93,7 @@ it("prints the same one-line command before status, then repairs solely from con
     output.push(text);
   });
   expect(output[0]).toBe(
-    `Finish runner update: ${finishToolsCommand(context)}\n`
+    `Run "${finishToolsCommand(context)}" once to finish updating this runner's tools.\n`
   );
   expect(run).toHaveBeenCalledWith("/usr/bin/systemctl", [
     "status",

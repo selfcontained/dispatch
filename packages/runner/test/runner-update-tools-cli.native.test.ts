@@ -56,7 +56,7 @@ it.skipIf(process.platform !== "linux")(
           env: { ...process.env, HOME: root, TOOL_FIXTURE_ROOT: root },
           timeout: 20_000,
         });
-      const notice = `Finish runner update: sudo ${executable} runner repair`;
+      const notice = `Run "sudo ${executable} runner repair" once to finish updating this runner's tools.`;
       expect((await run(old, [])).stdout.trim()).toBe(notice);
       expect((await run(old, ["status"])).stdout.split("\n")[0]).toBe(notice);
       expect((await run(old, ["runner", "status"])).stdout.split("\n")[0]).toBe(

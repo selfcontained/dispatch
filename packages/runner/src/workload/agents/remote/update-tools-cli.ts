@@ -78,7 +78,7 @@ export async function toolsMigrationNotice(
       throw new Error("Old command");
     return;
   } catch {
-    return `Finish runner update: ${finishToolsCommand(context)}`;
+    return `Run "${finishToolsCommand(context)}" once to finish updating this runner's tools.`;
   }
 }
 
