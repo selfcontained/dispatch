@@ -87,7 +87,7 @@ function launchFor(agentId: string, cwd: string): RuntimeLaunch {
     systemPrompt: "Be brief.",
     mcp: {
       name: "dispatch",
-      url: "http://127.0.0.1:1/mcp/agt_1",
+      local: { path: `/mcp/${agentId}` },
       token: "tok",
     },
     env: {},
