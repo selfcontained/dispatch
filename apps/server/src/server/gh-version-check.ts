@@ -47,9 +47,9 @@ dispatch_select_release_gh() {
   dispatch_gh_selection_error="Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager."
   if [ -n "$dispatch_gh_newest" ]; then
     dispatch_gh_selection_error="Newest trusted GitHub CLI at $dispatch_gh_newest is \${dispatch_gh_newest_version:-unknown}; requires $dispatch_gh_min_version or newer."
-    if [ -n "$dispatch_gh_rejected" ] || [ -f "\${HOME:-/root}/.local/bin/gh" ]; then
+  fi
+  if [ -n "$dispatch_gh_rejected" ] || [ -f "\${HOME:-/root}/.local/bin/gh" ]; then
     printf '%s\\n' 'A newer user-writable gh must be copied to a root-controlled system location; user-writable copies are not used for release verification.' >&2
-    fi
   fi
   return 1
 }
