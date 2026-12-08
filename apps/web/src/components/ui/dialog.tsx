@@ -53,8 +53,6 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<
   /** On a phone: centred, or the whole screen for a long form. A short pick is a Sheet. */
   phone?: keyof typeof PHONE;
   busy?: boolean;
-  /** Keep multi-step workflows steady as their contents change. */
-  steady?: boolean;
   /** A full-screen viewer or editor that draws its own frame and close. */
   bare?: boolean;
 }
@@ -87,7 +85,6 @@ const DialogContent = React.forwardRef<
       size = "md",
       phone = "center",
       busy = false,
-      steady = false,
       bare = false,
       children,
       onEscapeKeyDown,
@@ -108,7 +105,6 @@ const DialogContent = React.forwardRef<
           className={cn(
             dialogFrame,
             !bare && [dialogWidth[size], PHONE[phone]],
-            steady && "h-[min(640px,85dvh)]",
             className
           )}
           onEscapeKeyDown={(event) => {

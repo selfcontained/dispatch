@@ -15,6 +15,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
@@ -47,11 +49,17 @@ export function RunnerApprovalForm({
   request,
   onApproved,
   onDenied,
+  focusName = false,
 }: {
   request: PairRequest;
+  focusName?: boolean;
   onApproved?: (runner: { id: string; name: string }) => void;
   onDenied?: () => void;
 }) {
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusName) nameInput.current?.focus();
+  }, [focusName]);
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -109,6 +117,7 @@ export function RunnerApprovalForm({
         <label className="space-y-1 text-body-md">
           Runner name
           <Input
+            ref={nameInput}
             value={name}
             placeholder="e.g. Build machine"
             maxLength={64}
@@ -326,6 +335,10 @@ export function RunnerOnboarding() {
   const [approved, setApproved] = useState<{ id: string; name: string } | null>(
     null
   );
+  const status = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (approved) status.current?.focus();
+  }, [approved]);
   const [notice, setNotice] = useState("");
   const previousRequests = useRef<PairRequest[]>([]);
   const requests = pending.data?.requests ?? [];
@@ -370,116 +383,148 @@ export function RunnerOnboarding() {
           Add runner
         </Button>
       </DialogTrigger>
-      <DialogContent steady>
+      <DialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          document
+            .querySelector<HTMLButtonElement>(
+              '[aria-hidden="false"] input, [data-testid="runner-connect-command-copy"]'
+            )
+            ?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Add runner</DialogTitle>
-          <DialogDescription>
-            Install and connect a Linux runner.
-          </DialogDescription>
+          <DialogDescription>Set up a Linux runner.</DialogDescription>
         </DialogHeader>
-        <DialogBody className="p-0.5">
-          {approved ? (
-            <div className="space-y-3" role="status">
-              <h4 className="text-body-md font-medium">
-                {online ? "Runner online" : "Waiting for runner…"}
-              </h4>
-              <p className="text-body-md">{approved.name}</p>
+        <DialogBody className="relative grid grid-cols-1 p-0.5">
+          {approved && (
+            <div
+              className="col-start-1 row-start-1 min-w-0 space-y-3 outline-none"
+              role="status"
+              ref={status}
+              tabIndex={-1}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-body-md font-medium">
+                  {approved.name}
+                </span>
+                <Badge tone={online ? "success" : "neutral"} dot={online}>
+                  {!online && <Spinner />}
+                  {online ? "Online" : "Connecting"}
+                </Badge>
+              </div>
+              <p className="text-body-sm text-muted-foreground">
+                {online
+                  ? "Runner ready."
+                  : "Approved. Finishing setup on the runner."}
+              </p>
             </div>
-          ) : requests.length ? (
-            <section className="space-y-3">
+          )}
+          <section
+            className={`col-start-1 row-start-1 min-w-0 space-y-3 ${approved || !requests.length ? "invisible pointer-events-none" : ""} ${requests.length > 1 ? "absolute inset-0 overflow-y-auto" : ""}`}
+            aria-hidden={!!approved || !requests.length}
+          >
+            <h4 className="text-body-md font-medium">
+              A runner is waiting to connect
+            </h4>
+            {(requests.length
+              ? requests
+              : [{ id: "sizing", createdAt: "", expiresAt: "" }]
+            ).map((request, index) => (
+              <div key={request.id} className="space-y-2">
+                {requests.length > 1 && (
+                  <p className="text-body-sm text-muted-foreground">
+                    Request {index + 1} ·{" "}
+                    {new Date(request.createdAt).toLocaleTimeString()}
+                  </p>
+                )}
+                <RunnerApprovalForm
+                  request={request}
+                  focusName={!approved && !!requests.length && index === 0}
+                  onApproved={setApproved}
+                  onDenied={() => setNotice("Request denied.")}
+                />
+              </div>
+            ))}
+          </section>
+          {requests.length > 1 && (
+            <div
+              aria-hidden="true"
+              className="invisible pointer-events-none col-start-1 row-start-1 min-w-0 space-y-3"
+            >
               <h4 className="text-body-md font-medium">
                 A runner is waiting to connect
               </h4>
-              {requests.map((request, index) => (
-                <div key={request.id} className="space-y-2">
-                  {requests.length > 1 && (
-                    <p className="text-body-sm text-muted-foreground">
-                      Request {index + 1} ·{" "}
-                      {new Date(request.createdAt).toLocaleTimeString()}
-                    </p>
-                  )}
-                  <RunnerApprovalForm
-                    request={request}
-                    onApproved={setApproved}
-                    onDenied={() => setNotice("Request denied.")}
-                  />
-                </div>
-              ))}
-            </section>
-          ) : (
-            <>
-              {notice && (
-                <p role="status" className="mb-3 text-body-md">
-                  {notice}
+              <RunnerApprovalForm
+                request={{ id: "sizing", createdAt: "", expiresAt: "" }}
+              />
+            </div>
+          )}
+          <div
+            className={`col-start-1 row-start-1 min-w-0 ${approved || requests.length ? "invisible pointer-events-none" : ""}`}
+            aria-hidden={!!approved || !!requests.length}
+          >
+            {notice && (
+              <p role="status" className="mb-3 text-body-md">
+                {notice}
+              </p>
+            )}
+            <section className="space-y-2 pb-4">
+              <h4 className="text-body-md font-medium">1. Install on Linux</h4>
+              <p className="text-body-sm text-muted-foreground">
+                Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub
+                CLI 2.57.0+.
+              </p>
+              {installer.isError ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void installer.refetch()}
+                >
+                  Retry installer check
+                </Button>
+              ) : installer.isPending ? (
+                <p role="status" className="text-body-md text-muted-foreground">
+                  Preparing command…
+                </p>
+              ) : installer.data?.blocked ? (
+                <RunnerDownloadsBlocked blocked={installer.data.blocked} />
+              ) : installer.data?.command ? (
+                <RunnerCommand value={installer.data.command} label="Install" />
+              ) : (
+                <p className="text-body-sm text-muted-foreground">
+                  Installer unavailable. Connect an installed runner below.
                 </p>
               )}
-              <section className="space-y-2 pb-4">
-                <h4 className="text-body-md font-medium">
-                  1. Install on Linux
-                </h4>
-                <p className="text-body-sm text-muted-foreground">
-                  Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub
-                  CLI 2.57.0+.
+            </section>
+            <section className="space-y-2 pt-4">
+              <h4 className="text-body-md font-medium">
+                2. Connect to Dispatch
+              </h4>
+              <p className="text-body-sm text-muted-foreground">
+                Run this on the runner. Enter its code here next.
+              </p>
+              {instructions.data ? (
+                <RunnerCommand
+                  value={instructions.data.command}
+                  label="Connect"
+                />
+              ) : instructions.isError ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => void instructions.refetch()}
+                >
+                  Retry connection instructions
+                </Button>
+              ) : (
+                <p role="status" className="text-body-md text-muted-foreground">
+                  Preparing command…
                 </p>
-                {installer.isError ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void installer.refetch()}
-                  >
-                    Retry installer check
-                  </Button>
-                ) : installer.isPending ? (
-                  <p
-                    role="status"
-                    className="text-body-md text-muted-foreground"
-                  >
-                    Preparing command…
-                  </p>
-                ) : installer.data?.blocked ? (
-                  <RunnerDownloadsBlocked blocked={installer.data.blocked} />
-                ) : installer.data?.command ? (
-                  <RunnerCommand
-                    value={installer.data.command}
-                    label="Install"
-                  />
-                ) : (
-                  <p className="text-body-sm text-muted-foreground">
-                    Installer unavailable. Connect an installed runner below.
-                  </p>
-                )}
-              </section>
-              <section className="space-y-2 pt-4">
-                <h4 className="text-body-md font-medium">
-                  2. Connect to Dispatch
-                </h4>
-                <p className="text-body-sm text-muted-foreground">
-                  Run this on the runner. Enter its code here next.
-                </p>
-                {instructions.data ? (
-                  <RunnerCommand
-                    value={instructions.data.command}
-                    label="Connect"
-                  />
-                ) : instructions.isError ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => void instructions.refetch()}
-                  >
-                    Retry connection instructions
-                  </Button>
-                ) : (
-                  <p
-                    role="status"
-                    className="text-body-md text-muted-foreground"
-                  >
-                    Preparing command…
-                  </p>
-                )}
-              </section>
-            </>
-          )}
+              )}
+            </section>
+          </div>
         </DialogBody>
         <DialogFooter>
           <DialogClose asChild>

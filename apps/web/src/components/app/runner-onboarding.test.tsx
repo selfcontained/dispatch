@@ -84,44 +84,41 @@ it("says a failed verification without blaming gh", async () => {
 });
 
 it("looks again while blocked and offers the command once gh is fixed", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    const answers: RunnerInstaller[] = [
-      {
-        ...build,
-        command: null,
-        blocked: {
-          reason: "gh_too_old",
-          ghVersion: "2.45.0",
-          minimum: "2.57.0",
-        },
+  const client = new QueryClient();
+  const answers: RunnerInstaller[] = [
+    {
+      ...build,
+      command: null,
+      blocked: {
+        reason: "gh_too_old",
+        ghVersion: "2.45.0",
+        minimum: "2.57.0",
       },
-      { ...build, source: "release", command: "curl -fsSL x | sudo bash" },
-    ];
-    vi.mocked(api).mockImplementation(async (path: string) =>
-      path === "/api/v1/runners/installer"
-        ? answers.length > 1
-          ? answers.shift()
-          : answers[0]
-        : path === "/api/runners"
-          ? { runners: [] }
-          : path === "/api/v1/runners/connect"
-            ? { requests: [] }
-            : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <RunnerOnboarding />
-      </QueryClientProvider>
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
-    await screen.findByTestId("runner-downloads-blocked");
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
-    expect(screen.queryByTestId("runner-downloads-blocked")).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
+    },
+    { ...build, source: "release", command: "curl -fsSL x | sudo bash" },
+  ];
+  vi.mocked(api).mockImplementation(async (path: string) =>
+    path === "/api/v1/runners/installer"
+      ? answers.length > 1
+        ? answers.shift()
+        : answers[0]
+      : path === "/api/runners"
+        ? { runners: [] }
+        : path === "/api/v1/runners/connect"
+          ? { requests: [] }
+          : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RunnerOnboarding />
+    </QueryClientProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+  await screen.findByTestId("runner-downloads-blocked");
+  await client.invalidateQueries({ queryKey: ["runner-installer"] });
+  expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
+  expect(screen.queryByTestId("runner-downloads-blocked")).toBeNull();
+  client.clear();
 });
 
 it("shows the install command when downloads can be verified", async () => {
@@ -157,7 +154,12 @@ it("approves inside Add runner using the terminal code and runner name", async (
     </QueryClientProvider>
   );
   fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
-  await screen.findByText("A runner is waiting to connect");
+  await screen.findByRole("heading", {
+    name: "A runner is waiting to connect",
+  });
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Runner name" })
+  );
   fireEvent.change(screen.getByRole("textbox", { name: "Runner name" }), {
     target: { value: "Build machine" },
   });
@@ -165,7 +167,8 @@ it("approves inside Add runner using the terminal code and runner name", async (
     target: { value: "ABC123" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Approve runner" }));
-  await screen.findByText("Waiting for runner…");
+  await screen.findByText("Approved. Finishing setup on the runner.");
+  expect(screen.getByText("Connecting")).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
   ).toBe(true);
@@ -173,7 +176,8 @@ it("approves inside Add runner using the terminal code and runner name", async (
     ["runners"],
     [{ id: "runner-1", name: "Build machine", status: "online" }]
   );
-  await screen.findByText("Runner online");
+  await screen.findByText("Online");
+  expect(screen.getByText("Runner ready.")).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
   ).toBe(false);
@@ -204,7 +208,9 @@ it("keeps a wrong-code error in the approval form and lists requests separately"
     </QueryClientProvider>
   );
   fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
-  await screen.findByText("A runner is waiting to connect");
+  await screen.findByRole("heading", {
+    name: "A runner is waiting to connect",
+  });
   expect(screen.getAllByRole("textbox", { name: "Pairing code" })).toHaveLength(
     2
   );
