@@ -19,6 +19,11 @@ import {
   commandWrapper,
 } from "../src/generated/runtime-assets.js";
 
+async function fixtureFile(file: string, data: string, mode = 0o600) {
+  await writeFile(file, data, { mode });
+  await chmod(file, mode);
+}
+
 let root: string;
 let staging: string;
 let commands: string;
@@ -29,23 +34,26 @@ const target = {
 };
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "runner-tools-"));
+  await chmod(root, 0o700);
   staging = path.join(root, "update");
   commands = path.join(root, "bin");
-  for (const directory of [staging, commands])
+  for (const directory of [staging, commands]) {
     await mkdir(directory, { mode: 0o700 });
-  await writeFile(path.join(root, "dispatch"), "old runner");
-  await writeFile(path.join(root, "runner-cli"), "old wrapper");
-  await chmod(path.join(root, "runner-cli"), 0o750);
-  await writeFile(
+    await chmod(directory, 0o700);
+  }
+  await fixtureFile(path.join(root, "dispatch"), "old runner", 0o755);
+  await fixtureFile(path.join(root, "runner-cli"), "old wrapper", 0o750);
+  await fixtureFile(
     path.join(root, "install-dispatch-runner.sh"),
-    "old installer"
+    "old installer",
+    0o755
   );
   await symlink(
     path.join(root, "runner-cli"),
     path.join(commands, "dispatch-runner")
   );
   candidate = path.join(staging, "candidate");
-  await writeFile(candidate, "verified candidate");
+  await fixtureFile(candidate, "verified candidate", 0o700);
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -99,7 +107,7 @@ it("restores previous bytes, executable permissions and both pre-existing owned 
 it("refuses a candidate that changes while its assets are read", async () => {
   const sha = await sha256File(candidate);
   const tx = transaction(async () => {
-    await writeFile(candidate, "changed");
+    await fixtureFile(candidate, "changed", 0o700);
     return target;
   });
   await expect(tx.prepare(candidate, sha)).rejects.toThrow("candidate changed");
@@ -114,7 +122,7 @@ it("refuses a candidate that changes while its assets are read", async () => {
 it("refuses untrusted script paths before changing any files", async () => {
   await rm(path.join(root, "runner-cli"));
   const unrelated = path.join(root, "unrelated");
-  await writeFile(unrelated, "keep");
+  await fixtureFile(unrelated, "keep");
   await symlink(unrelated, path.join(root, "runner-cli"));
   await expect(
     transaction().prepare(candidate, await sha256File(candidate))
@@ -126,7 +134,7 @@ it("refuses a foreign command introduced between prepare and activate", async ()
   const tx = transaction();
   const sha = await sha256File(candidate);
   await tx.prepare(candidate, sha);
-  await writeFile(path.join(commands, "dispatch"), "keep this command");
+  await fixtureFile(path.join(commands, "dispatch"), "keep this command");
   await expect(tx.activate(sha)).rejects.toThrow("Another command occupies");
   expect(await readFile(path.join(commands, "dispatch"), "utf8")).toBe(
     "keep this command"

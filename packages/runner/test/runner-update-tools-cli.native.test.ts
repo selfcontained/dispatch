@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -14,13 +15,24 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
+async function fixtureFile(file: string, data: string, mode = 0o600) {
+  await writeFile(file, data, { mode });
+  await chmod(file, mode);
+}
+
 it.skipIf(process.platform !== "linux")(
   "an unchanged old wrapper prints and runs the one-time repair, then the new status command is clean",
   async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "old-runner-wrapper-"));
     try {
-      for (const name of ["bin", "update", "state"])
-        await mkdir(path.join(root, name), { mode: 0o700 });
+      await chmod(root, 0o700);
+      for (const name of ["bin", "update", "state"]) {
+        const mode = name === "bin" ? 0o755 : 0o700;
+        await mkdir(path.join(root, name), { mode });
+        await chmod(path.join(root, name), mode);
+      }
+      await fixtureFile(path.join(root, "install.lock"), "");
+      await fixtureFile(path.join(root, "state", "stage.lock"), "");
       const bun =
         process.env.BUN_BINARY ??
         execFileSync("which", ["bun"], { encoding: "utf8" }).trim();
@@ -30,20 +42,21 @@ it.skipIf(process.platform !== "linux")(
       const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
       const executable = path.join(root, "dispatch");
       const shim = `#!/bin/sh\nexec ${quote(bun)} ${quote(fixture)} "$@"\n`;
-      await writeFile(executable, shim, { mode: 0o700 });
+      await fixtureFile(executable, shim, 0o755);
       // The old wrapper passes every non-connect invocation to the installed binary.
-      await writeFile(
+      await fixtureFile(
         path.join(root, "runner-cli"),
         '#!/usr/bin/env bash\nset -euo pipefail\nruntime=$(dirname "$(readlink -f "$0")")\nexec "$runtime/dispatch" "$@"\n',
-        { mode: 0o700 }
+        0o755
       );
-      await writeFile(
+      await fixtureFile(
         path.join(root, "install-dispatch-runner.sh"),
-        "old installer\n"
+        "old installer\n",
+        0o755
       );
       const old = path.join(root, "bin", "dispatch-runner");
       await symlink(path.join(root, "runner-cli"), old);
-      await writeFile(
+      await fixtureFile(
         path.join(root, "state", "confirmed.json"),
         JSON.stringify({
           version: "2.0.0-beta.10",

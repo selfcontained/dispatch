@@ -27,11 +27,17 @@ import {
 } from "../src/generated/runtime-assets.js";
 import { sha256File } from "../src/workload/agents/remote/update-verify.js";
 
+async function fixtureFile(file: string, data: string, mode = 0o600) {
+  await writeFile(file, data, { mode });
+  await chmod(file, mode);
+}
+
 let root: string;
 let context: ToolContext;
 const build = { version: "2.0.0-beta.10", revision: "a".repeat(40) };
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "runner-first-hop-"));
+  await chmod(root, 0o700);
   context = {
     uid: process.getuid!(),
     commandDirectory: path.join(root, "bin"),
@@ -47,19 +53,23 @@ beforeEach(async () => {
     context.commandDirectory,
     context.layout.staging,
     context.layout.state,
-  ])
-    await mkdir(dir, { mode: 0o700 });
-  await writeFile(context.layout.installed, "new confirmed binary");
-  await writeFile(
+  ]) {
+    const mode = dir === context.commandDirectory ? 0o755 : 0o700;
+    await mkdir(dir, { mode });
+    await chmod(dir, mode);
+  }
+  await fixtureFile(context.layout.installed, "new confirmed binary", 0o755);
+  await fixtureFile(
     path.join(root, "install-dispatch-runner.sh"),
-    "old installer"
+    "old installer",
+    0o755
   );
-  await writeFile(path.join(root, "runner-cli"), "old wrapper");
+  await fixtureFile(path.join(root, "runner-cli"), "old wrapper", 0o755);
   await symlink(
     path.join(root, "runner-cli"),
     path.join(context.commandDirectory, "dispatch-runner")
   );
-  await writeFile(
+  await fixtureFile(
     path.join(context.layout.state, "confirmed.json"),
     JSON.stringify({
       ...build,
@@ -148,9 +158,9 @@ it.each(["hash", "version", "trial", "fence"])(
   "refuses repair while the %s does not prove a completed update",
   async (condition) => {
     if (condition === "hash")
-      await writeFile(context.layout.installed, "different binary");
+      await fixtureFile(context.layout.installed, "different binary", 0o755);
     if (condition === "version")
-      await writeFile(
+      await fixtureFile(
         path.join(context.layout.state, "confirmed.json"),
         JSON.stringify({
           ...build,
@@ -159,13 +169,19 @@ it.each(["hash", "version", "trial", "fence"])(
         })
       );
     if (condition === "trial")
-      await writeFile(
+      await fixtureFile(
         path.join(context.layout.state, "trial.json"),
         JSON.stringify({ phase: "committing" })
       );
     if (condition === "fence")
-      await writeFile(path.join(context.layout.state, "fence.json"), "{");
-    await expect(repairCurrentTools(context, build)).rejects.toThrow();
+      await fixtureFile(path.join(context.layout.state, "fence.json"), "{}");
+    const reason =
+      condition === "trial"
+        ? "Recover the interrupted update before repairing tools"
+        : condition === "fence"
+          ? "Runner update fence is malformed"
+          : "This binary has no matching confirmed update";
+    await expect(repairCurrentTools(context, build)).rejects.toThrow(reason);
     expect(await readFile(path.join(root, "runner-cli"), "utf8")).toBe(
       "old wrapper"
     );
@@ -173,7 +189,10 @@ it.each(["hash", "version", "trial", "fence"])(
 );
 
 it("preserves an unrelated current command instead of overwriting it", async () => {
-  await writeFile(path.join(context.commandDirectory, "dispatch"), "unrelated");
+  await fixtureFile(
+    path.join(context.commandDirectory, "dispatch"),
+    "unrelated"
+  );
   await expect(repairCurrentTools(context, build)).rejects.toThrow(
     "Another command occupies"
   );
@@ -186,13 +205,12 @@ it("preserves an unrelated current command instead of overwriting it", async () 
 });
 
 it("reports a new wrapper paired with an old installer and ignores unrelated legacy commands after repair", async () => {
-  await writeFile(path.join(root, "runner-cli"), commandWrapper);
-  await chmod(path.join(root, "runner-cli"), 0o755);
+  await fixtureFile(path.join(root, "runner-cli"), commandWrapper, 0o755);
   await expect(toolsMigrationNotice(context)).resolves.toContain(
     "runner repair"
   );
   await repairCurrentTools(context, build);
-  await writeFile(
+  await fixtureFile(
     path.join(context.commandDirectory, "dispatch-runner"),
     "unrelated legacy command"
   );

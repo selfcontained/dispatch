@@ -33,8 +33,14 @@ import {
   identity,
 } from "./relocated-fixtures/runner-update-fixtures.js";
 
+async function privateFixtureFile(file: string, data: string) {
+  await writeFile(file, data, { mode: 0o600 });
+  await chmod(file, 0o600);
+}
+
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "runner-trial-"));
+  await chmod(root, 0o700);
   const uid = process.getuid!();
   const layout = {
     config: path.join(root, "config"),
@@ -42,17 +48,22 @@ async function fixture() {
     staging: path.join(root, "update"),
     state: path.join(root, "state"),
   };
-  for (const dir of [layout.staging, layout.state])
+  for (const dir of [layout.staging, layout.state]) {
     await mkdir(dir, { mode: 0o700 });
+    await chmod(dir, 0o700);
+  }
   await writeFile(layout.installed, "old verified bytes", { mode: 0o755 });
+  await chmod(layout.installed, 0o755);
   const oldInode = (await lstat(layout.installed)).ino;
   const oldSha = await sha256File(layout.installed);
   const helper = path.join(root, TRIAL_HELPER);
   await link(layout.installed, helper);
   const previous = path.join(root, "previous-verified");
   await writeFile(previous, "formerly confirmed predecessor", { mode: 0o755 });
+  await chmod(previous, 0o755);
   const candidate = path.join(layout.staging, "candidate");
   await writeFile(candidate, "signed candidate", { mode: 0o700 });
+  await chmod(candidate, 0o700);
   const target = { ...fenceRecord.target, sha256: await sha256File(candidate) };
   const fence = { ...fenceRecord, phase: "activating", target } as const;
   const store = fileFenceStore(layout.state, uid);
@@ -142,6 +153,7 @@ describe("durable runner trial", () => {
   async function enableTools() {
     const commands = path.join(s.root, "bin");
     await mkdir(commands, { mode: 0o755 });
+    await chmod(commands, 0o755);
     await writeFile(
       path.join(s.root, "install-dispatch-runner.sh"),
       oldTools.installer,
@@ -302,7 +314,7 @@ describe("durable runner trial", () => {
       };
       await expect(s.live()).rejects.toThrow("power cut");
       s.options.checkpoint = undefined;
-      await writeFile(path.join(s.layout.state, "trial.json"), "{");
+      await privateFixtureFile(path.join(s.layout.state, "trial.json"), "{");
       await s.boot();
       await expectTools(commands, boundary === "helper-refreshed");
     }
@@ -315,14 +327,17 @@ describe("durable runner trial", () => {
     };
     await expect(s.live()).rejects.toThrow("power cut");
     s.options.checkpoint = undefined;
-    await writeFile(path.join(s.layout.state, "trial.json"), "{");
+    await privateFixtureFile(path.join(s.layout.state, "trial.json"), "{");
     await expect(s.boot()).rejects.toThrow();
     expect(s.system.start).not.toHaveBeenCalled();
   });
 
   it("refuses a conflicting command before stopping the old runner", async () => {
     const commands = await enableTools();
-    await writeFile(path.join(commands, "dispatch"), "unrelated command");
+    await writeFile(path.join(commands, "dispatch"), "unrelated command", {
+      mode: 0o755,
+    });
+    await chmod(path.join(commands, "dispatch"), 0o755);
     await s.live();
     expect(await s.journal()).toMatchObject({
       phase: "deferred",
@@ -385,9 +400,12 @@ describe("durable runner trial", () => {
       const legacy = path.join(commands, "dispatch-runner");
       await rm(legacy);
       const unrelated = path.join(s.root, "unrelated-command");
-      await writeFile(unrelated, "keep this command");
-      if (kind === "file") await writeFile(legacy, "keep this command");
-      else await symlink(unrelated, legacy);
+      await writeFile(unrelated, "keep this command", { mode: 0o755 });
+      await chmod(unrelated, 0o755);
+      if (kind === "file") {
+        await writeFile(legacy, "keep this command", { mode: 0o755 });
+        await chmod(legacy, 0o755);
+      } else await symlink(unrelated, legacy);
       s.options.checkpoint = async (name) => {
         if (name === "trial") await s.confirm();
       };
