@@ -22,6 +22,17 @@ public final class LocalServerTrust: NSObject, URLSessionDelegate {
     public static func isHealthy(configuration: Configuration, root: URL) async -> Bool {
         await health(configuration: configuration, root: root) != nil
     }
+    /// Wait only for a starting runner; failed and legacy health keep their existing behavior.
+    public static func settledHealth(maxResponses: Int, allowStartingAfterBudget: Bool = false, health: () async -> [String: Any]?, pause: () async throws -> Void) async throws -> [String: Any]? {
+        var last: [String: Any]?
+        for index in 0..<maxResponses {
+            let body = await health()
+            last = body
+            if let body, (body["localRunner"] as? [String: Any])?["state"] as? String != "starting" { return body }
+            if index + 1 < maxResponses { try await pause() }
+        }
+        return allowStartingAfterBudget ? last : nil
+    }
     private let certificate: SecCertificate?
     public init(root: URL) {
         certificate = (try? Data(contentsOf: root.appendingPathComponent("tls/ca/cert.cer"))).flatMap {

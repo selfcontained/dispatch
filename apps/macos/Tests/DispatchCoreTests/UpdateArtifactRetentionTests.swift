@@ -7,6 +7,7 @@ final class UpdateArtifactRetentionTests: XCTestCase {
     private func fixture() throws -> (URL, NativeRecoveryStore) {
         let base = fm.temporaryDirectory.appendingPathComponent("dispatch-retention-\(UUID().uuidString)").resolvingSymlinksInPath()
         let store = NativeRecoveryStore(root: base.appendingPathComponent("state"))
+        try fm.createDirectory(at: store.root, withIntermediateDirectories: true)
         try store.initialize()
         return (base, store)
     }
@@ -16,7 +17,10 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         journal.phase = phase; journal.restoreStarted = restoreStarted
         let directory = store.transaction(journal)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data("snapshot".utf8).write(to: directory.appendingPathComponent("previous.app"))
+        for app in [directory.appendingPathComponent("previous.app"), URL(fileURLWithPath: journal.appPath)] {
+            try fm.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "2.0.0", "CFBundleVersion": targetBuild], format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        }
         try store.save(journal)
         return journal
     }
@@ -66,6 +70,64 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         XCTAssertFalse(store.menuBlocked(build: crossing.oldBuild))
         XCTAssertEqual(try store.pruneHistory(), 0)
         XCTAssertTrue(fm.fileExists(atPath: point.path))
+    }
+    func testUnreadableVersionFailsClosedAndRetriesHandoff() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let journal = try makeCrossing(store)
+        let plist = store.transaction(journal).appendingPathComponent("previous.app/Contents/Info.plist")
+        let data = try Data(contentsOf: plist)
+        try Data("invalid".utf8).write(to: plist)
+        XCTAssertThrowsError(try store.preserveCrossing(journal))
+        XCTAssertThrowsError(try store.markHandoffHandled(journal))
+        XCTAssertNotEqual(store.handoff(for: journal)?.handled, true)
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        XCTAssertTrue(exists(store, journal))
+        XCTAssertTrue(try String(contentsOf: store.root.appendingPathComponent("app-update.log")).contains("preservation failed"))
+        try data.write(to: plist)
+        try store.markHandoffHandled(journal)
+        XCTAssertEqual(store.handoff(for: journal)?.handled, true)
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, journal).path))
+    }
+    func testInterruptedOrdinaryPruneWithOnlyManifestCanFinish() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let journal = try transaction(store, phase: .committed)
+        try store.markHandoffHandled(journal)
+        try fm.removeItem(at: store.transaction(journal).appendingPathComponent("previous.app"))
+        XCTAssertEqual(try store.pruneHistory(), 1)
+        XCTAssertFalse(exists(store, journal))
+    }
+    func testUnreadablePlistSurvivesPruneAfterLaterHandoff() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let journal = try makeCrossing(store)
+        let plist = store.transaction(journal).appendingPathComponent("previous.app/Contents/Info.plist")
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: plist.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plist.path) }
+        XCTAssertThrowsError(try store.markHandoffHandled(journal))
+        let later = try transaction(store, phase: .aborted)
+        try store.markHandoffHandled(later)
+        XCTAssertThrowsError(try store.pruneHistory())
+        XCTAssertTrue(exists(store, journal))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plist.path)
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        XCTAssertTrue(fm.fileExists(atPath: keptPoint(store, journal).path))
+    }
+    func testThrowingPreserveDoesNotHandleOrPrune() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let journal = try makeCrossing(store)
+        XCTAssertThrowsError(try store.markHandoffHandled(journal, preserve: { _ in throw ConfigurationError("injected preservation failure") }))
+        XCTAssertNotEqual(store.handoff(for: journal)?.handled, true)
+        XCTAssertEqual(try store.pruneHistory(), 0)
+        XCTAssertTrue(exists(store, journal))
+    }
+    func testGuideStopsLaunchAgentBeforeMovingData() throws {
+        let (base, store) = try fixture(); defer { try? fm.removeItem(at: base) }
+        let journal = try makeCrossing(store)
+        try store.markHandoffHandled(journal)
+        let guide = try String(contentsOf: keptPoint(store, journal).deletingLastPathComponent().appendingPathComponent("RESTORE.md"))
+        let move = try XCTUnwrap(guide.range(of: "mv \"$DATA\""))
+        for text in ["launchctl bootout", "launchctl print", "Dispatch Service|Dispatch Worker", "$APP/Contents/Helpers/dispatch", "service was not found"] {
+            XCTAssertLessThan(try XCTUnwrap(guide.range(of: text)).lowerBound, move.lowerBound)
+        }
     }
     private func keptPoint(_ store: NativeRecoveryStore, _ journal: NativeRecoveryJournal) -> URL {
         store.preV2Directory.appendingPathComponent(journal.id).appendingPathComponent("point")
