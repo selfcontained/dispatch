@@ -34,6 +34,18 @@ final class UpdateNotifierTests: XCTestCase {
         XCTAssertFalse(delivered?.body.contains("is running") ?? true)
     }
 
+    func testRollbackNotificationUsesJournalVersions() {
+        let notifier = UpdateNotifier()
+        var delivered: UpdateNotifier.Message?
+        notifier.deliver = { message, completion in delivered = message; completion(true) }
+        notifier.notifyRolledBack(attemptedVersion: "2.0.1", previousVersion: "2.0.0")
+        XCTAssertEqual(delivered?.title, "Update rolled back")
+        XCTAssertEqual(delivered?.kind, .rolledBack)
+        XCTAssertEqual(delivered?.body, "Update to 2.0.1 didn't finish. Dispatch rolled back to 2.0.0. Your data is unchanged.")
+        notifier.notifyRolledBack(attemptedVersion: nil, previousVersion: "2.0.0")
+        XCTAssertEqual(delivered?.body, "Dispatch rolled back to 2.0.0. Your data is unchanged.")
+    }
+
     func testPermissionDeniedOrUnavailableUsesFallback() {
         let notifier = UpdateNotifier()
         let fallback = expectation(description: "nonactivating fallback")

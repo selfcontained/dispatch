@@ -125,7 +125,7 @@ final class UpdateArtifactRetentionTests: XCTestCase {
         try store.markHandoffHandled(journal)
         let guide = try String(contentsOf: keptPoint(store, journal).deletingLastPathComponent().appendingPathComponent("RESTORE.md"))
         let move = try XCTUnwrap(guide.range(of: "mv \"$DATA\""))
-        for text in ["launchctl bootout", "launchctl print", "Dispatch Service|Dispatch Worker", "$APP/Contents/Helpers/dispatch", "service was not found"] {
+        for text in ["launchctl bootout", "while launchctl print", "sleep 2", "waited=$((waited + 2))", "[ \"$waited\" -ge 60 ]", "exit 1", "Dispatch Service|Dispatch Worker", "$APP/Contents/Helpers/dispatch", "service was not found"] {
             XCTAssertLessThan(try XCTUnwrap(guide.range(of: text)).lowerBound, move.lowerBound)
         }
     }
