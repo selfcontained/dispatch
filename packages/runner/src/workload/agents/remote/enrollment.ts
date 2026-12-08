@@ -645,9 +645,7 @@ async function connectRunner(argv: string[]) {
         cert: polled.cert,
         ca: polled.ca,
       });
-      process.stdout.write(
-        `Connected. This runner is online in ${RUNNER_PRODUCT}.\n`
-      );
+      process.stdout.write("Approved.\n");
       if (!configFile)
         process.stdout.write(
           "Next: add the saved credentials to runner.json.\n"

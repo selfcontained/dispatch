@@ -269,6 +269,37 @@ sudo cat /var/lib/dispatch-runner/update/last-stage.json
 
 ## Runner update trial
 
+The native runner embeds its installer script and command wrapper at build time.
+They are covered by the executable's existing signature and digest; the signed
+manifest and update messages have the same format. The verified candidate exports
+those embedded bytes locally to the activation helper.
+
+An activation helper with bundled-tool support saves the previous installer,
+wrapper, permissions and command links in a private maintenance snapshot before
+stopping the supervisor. It switches the executable and both scripts under the
+installer and staging locks, installs the `dispatch` command and removes the old
+`dispatch-runner` link. The new supervisor starts only after all three are ready.
+A rollback restores all three and their previous command links. Boot recovery
+replays a confirmed commit or restores an interrupted trial before startup.
+A damaged journal permits recovery only for a verified executable inode, using
+its matching script snapshot; unrelated commands are never replaced.
+
+An older activation helper, including beta.9's helper, can leave the installer
+and wrapper stale on its first hop. The new runner logs this once at startup.
+The old `dispatch-runner` wrapper and `dispatch runner status` print the exact
+one-time command:
+
+```sh
+sudo /opt/dispatch-runner/dispatch runner repair
+```
+
+This uses the scripts already embedded in the confirmed installed binary; it
+makes no downloads and leaves the running service and its agents alone. It takes
+both maintenance locks, refuses an active/interrupted update or a mismatched
+confirmed build, installs the current tools and migrates the public command.
+Afterward use `dispatch runner status`. Startup logs and status show the finishing
+command until the tools are current.
+
 After the controller requests activation, systemd starts
 `dispatch-runner-trial.service` independently of the supervisor. The helper
 holds the installer lock, validates the staged build again, pins the old
@@ -325,16 +356,19 @@ fence; let that update finish or recover it first.
 
 Install, update and uninstall print a short line as each step starts, followed
 by the result and next action. Connect shows the machine name, confirmation code,
-approval destination and waiting status, then
-`Connected. This runner is online in Dispatch.` Output is plain text,
+approval destination and waiting status. After approval it prints `Approved.`,
+starts the service, and finishes with `Connected. This runner is online in Dispatch.`
+only after systemd reports that service active with a stable process. A startup failure shows the error
+and `sudo dispatch runner status` instead. Custom config/credential destinations
+print approval without starting the managed service. Output is plain text,
 including when piped. A verified release reports **Verified: official Dispatch release**.
 Add `--verbose` to install, update or uninstall for command
 diagnostics; failed steps always show their diagnostic output.
 
 A manual install or update replaces the old `/usr/local/bin/dispatch-runner` command with
-`/usr/local/bin/dispatch`. Service and data directory names stay the same. A binary-only self-update from an
-older release does not refresh the installed script and wrapper; run one manual
-update before using the new command.
+`/usr/local/bin/dispatch`. Service and data directory names stay the same. A first self-update from an older activation helper can leave the installed tools
+stale. Run the one-time repair command described above before using the new CLI.
+Later self-updates use the complete transaction below.
 Use `dispatch runner status`, `update`, `recover`, `uninstall` or `connect` for
 machine operations. The binary's internal service subcommands remain available.
 

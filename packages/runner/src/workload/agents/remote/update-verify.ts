@@ -248,12 +248,14 @@ function alive(pid: number) {
 export async function writeAtomic(
   directory: string,
   name: string,
-  data: string
+  data: string,
+  mode = 0o600
 ) {
   const temporary = temporaryPath(directory);
   const handle = await open(temporary, "wx", 0o600);
   try {
     await handle.writeFile(data);
+    await handle.chmod(mode);
     await handle.sync();
   } catch (error) {
     await handle.close();

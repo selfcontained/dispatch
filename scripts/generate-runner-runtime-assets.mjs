@@ -45,6 +45,14 @@ export const runnerAssets = {
   packageVersion,
   gitSha,
   buildRevision,
+  installerScript: readFileSync(
+    path.join(repoRoot, "bin/install-dispatch-runner.sh"),
+    "utf8"
+  ),
+  commandWrapper: readFileSync(
+    path.join(repoRoot, "bin/dispatch-runner"),
+    "utf8"
+  ),
 };
 const dir = path.join(repoRoot, "packages/runner/src/generated");
 mkdirSync(dir, { recursive: true });

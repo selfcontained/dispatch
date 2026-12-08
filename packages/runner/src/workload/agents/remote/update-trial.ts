@@ -1,4 +1,8 @@
-import { LINUX } from "@dispatch/runner-protocol/distribution";
+import {
+  maintenanceTransaction,
+  type ToolTransaction,
+} from "./update-tools.js";
+import { LINUX, RUNNER_PRODUCT } from "@dispatch/runner-protocol/distribution";
 import { execFile } from "node:child_process";
 import {
   copyFile,
@@ -62,6 +66,8 @@ type Failure = Extract<
 type Pending = {
   fence: FenceRecord;
   previous: RunnerInstalledBuild;
+  /** Local journal extension; absent for an older helper's first hop. */
+  tools?: true;
   deadline: number;
   phase: "prepared" | "starting" | "trial" | "committing" | "restoring";
   reason?: Failure;
@@ -115,6 +121,7 @@ export async function readTrial(layout: RunnerUpdateLayout, uid = 0) {
     (!["prepared", "starting", "trial", "committing", "restoring"].includes(
       record.phase
     ) ||
+      (record.tools !== undefined && record.tools !== true) ||
       !Number.isFinite(record.deadline) ||
       !isBuildIdentity(record.previous) ||
       !record.previous.revision ||
@@ -343,6 +350,7 @@ export async function runTrial(options: {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   checkpoint?: (name: string) => Promise<void>;
+  tools?: ToolTransaction;
 }) {
   const { layout, uid, boot, system } = options;
   const now = options.now ?? (() => performance.timeOrigin + performance.now());
@@ -397,6 +405,7 @@ export async function runTrial(options: {
     }
     await rm(backup, { force: true });
     await rm(next, { force: true });
+    await options.tools?.cleanup();
     for (const type of ["ready", "decision", "disconnect"] as const)
       await rm(path.join(layout.state, mailName(result.fence, type)), {
         force: true,
@@ -404,10 +413,17 @@ export async function runTrial(options: {
     await syncDirectory(layout.staging);
     await syncDirectory(layout.state);
   };
+  const toolTransaction = (record: Pending) => {
+    if (!record.tools) return undefined;
+    if (!options.tools)
+      throw new Error("Maintenance transaction required for this trial");
+    return options.tools;
+  };
   const commit = async (record: Pending) => {
     const target = identity(record.fence.target);
     if ((await sha256File(layout.installed)) !== target.sha256)
       throw new Error("Confirmed runner binary changed before commit");
+    await toolTransaction(record)?.activate(target.sha256);
     await replaceLink(backup, path.join(runtime, "previous-verified"));
     await checkpoint("previous-published");
     await writeAtomic(
@@ -450,6 +466,7 @@ export async function runTrial(options: {
       await replaceLink(backup, layout.installed);
       await checkpoint("restored");
     }
+    await toolTransaction(record)?.restore(record.fence.target.sha256);
     // Record suppression before releasing the fence, including across a crash
     // after the restore rename.
     await writeAtomic(
@@ -485,6 +502,7 @@ export async function runTrial(options: {
       )
     )
       throw error;
+    await options.tools?.recoverVerified(layout.installed);
     console.error(
       `Starting verified runner with unreadable trial journal: ${(error as Error).message}`
     );
@@ -542,9 +560,22 @@ export async function runTrial(options: {
   await replaceLink(layout.installed, backup);
   await fileSync(backup);
   await checkpoint("backup-pinned");
+  try {
+    await options.tools?.prepare(next, target.sha256);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(
+      `Runner maintenance preparation failed: ${reason.replace(/[\r\n]+/g, " ")}`
+    );
+    console.error(
+      `Next: run the manual update command from ${RUNNER_PRODUCT} → Settings → Runners.`
+    );
+    return finish({ fence, phase: "deferred", reason: "verify_failed" });
+  }
   const record: Pending = {
     fence,
     previous,
+    ...(options.tools && { tools: true as const }),
     deadline: now() + RUNNER_TRIAL_MS,
     phase: "prepared",
   };
@@ -579,6 +610,7 @@ export async function runTrial(options: {
   await syncDirectory(runtime);
   await syncDirectory(layout.staging);
   await checkpoint("swapped");
+  await toolTransaction(record)?.activate(target.sha256);
   record.phase = "starting";
   await save(record);
   try {
@@ -651,6 +683,11 @@ export async function runRunnerUpdateTrial(
     boot: argv[0] === "boot",
     build: inputs.build,
     system: systemdSupervisor(),
+    tools: maintenanceTransaction({
+      runtime: path.dirname(RUNNER_UPDATE_LAYOUT.installed),
+      staging: RUNNER_UPDATE_LAYOUT.staging,
+      uid: 0,
+    }),
     verify: (fence) =>
       fence.target.arch === process.arch
         ? verifiedCandidate(

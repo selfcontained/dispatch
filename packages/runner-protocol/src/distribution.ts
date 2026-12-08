@@ -55,6 +55,10 @@ export const LINUX = {
   stateDir: "/var/lib/dispatch-runner",
   /** The installed executable; its update modes run as `<name> <mode>`. */
   executable: "dispatch",
+  installerScript: "install-dispatch-runner.sh",
+  commandWrapper: "runner-cli",
+  commandDirectory: "/usr/local/bin",
+  legacyCommand: "dispatch-runner",
   service: "dispatch-runner.service",
   trialService: "dispatch-runner-trial.service",
   trialDropIn: "50-dispatch-trial.conf",

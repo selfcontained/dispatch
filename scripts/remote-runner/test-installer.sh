@@ -109,10 +109,11 @@ systemctl() {
       : > "$root/running"
       ;;
     enable)
+      if [[ -e "$root/reject-enable" ]]; then printf 'fixture service start failed\n' >&2; return 1; fi
       [[ "$*" == 'enable --now dispatch-runner.service' ]] || return 1
       [[ -s "$settings/key.pem" && -s "$settings/cert.pem" && -s "$settings/ca.pem" ]] || return 1
       : > "$root/enabled"
-      : > "$root/running"
+      if [[ ! -e "$root/inactive-after-enable" ]]; then : > "$root/running"; fi
       ;;
     disable) rm -f "$root/enabled" ;;
     list-units|reset-failed) : ;;
@@ -141,7 +142,13 @@ systemctl() {
         ExecStop|ExecStopPost) if [[ -e "$root/$property" ]]; then value='custom hook'; fi ;;
         SubState) if [[ -e "$root/restarting" ]]; then value=auto-restart; fi ;;
         ActiveState) if [[ -e "$root/restarting" ]]; then value=activating; else value=inactive; fi ;;
-        MainPID) value=101 ;;
+        MainPID)
+          value=101
+          if [[ -e "$root/restart-after-enable" ]]; then
+            if [[ -e "$root/first-pid-read" ]]; then value=102
+            else : > "$root/first-pid-read"; fi
+          fi
+          ;;
         ControlGroup) value=/service ;;
         *) return 1 ;;
       esac
@@ -269,8 +276,10 @@ case "$action" in
     )
     ;;
   connect)
+    # The public wrapper reports its own errors; do not append installer errors.
+    failure_reported=1
     export root settings
-    export -f systemctl flock
+    export -f systemctl flock sleep
     "$command_path" runner connect --service "$tag"
     ;;
   uninstall) keep_sessions=0; for option in "${@:5}"; do case "$option" in --keep-sessions) keep_sessions=1 ;; --verbose) verbose=1 ;; esac; done; run_action ;;
@@ -310,6 +319,7 @@ fi
 printf 'fixture-key\n' > "$settings/key.pem"
 printf 'fixture-cert\n' > "$settings/cert.pem"
 printf 'fixture-ca\n' > "$settings/ca.pem"
+printf 'Approved.\n'
 RUNNER
     if [[ "$version" == 1.0.1 ]]; then
       printf '# release-new %s\n' "$arch" >> "$root/archive/dist/runner/dist/bun/dispatch-$version-bun-linux-$arch"
@@ -992,6 +1002,27 @@ expect_status 1 uninstall unused > "$fixture_root/out" 2> "$fixture_root/err"
 rm "$fixture_root/reject-reload"
 run uninstall unused > /dev/null
 [[ ! -e "$fixture_root/settings" && ! -e "$fixture_root/runtime" ]] || fail
+unset fixture_root
+
+# Approval precedes service startup; success is the final line only after
+# systemd confirms the service is active. Start failures never print Connected.
+fixture_root="$root/connect-output"
+mkdir -p "$fixture_root"
+ln -s "$root/releases" "$fixture_root/releases"
+ln -s "$root/public.pem" "$fixture_root/public.pem"
+run install v1.0.0 x64 --dedicated-user > /dev/null
+for failure in reject-enable inactive-after-enable restart-after-enable; do
+  touch "$fixture_root/$failure"
+  expect_status 1 connect https://dispatch.example > "$fixture_root/out" 2> "$fixture_root/err"
+  [[ "$(<"$fixture_root/out")" == $'Approved.\nStarting runner…' ]] || fail
+  ! grep -Fq 'Connected.' "$fixture_root/out" "$fixture_root/err" || fail
+  grep -Fxq 'Starting runner failed: The runner service did not start.' "$fixture_root/err" || fail
+  [[ "$(tail -n 1 "$fixture_root/err")" == 'Next: sudo dispatch runner status' ]] || fail
+  rm "$fixture_root/$failure"
+  rm -f "$fixture_root/running" "$fixture_root/first-pid-read"
+done
+run connect https://dispatch.example > "$fixture_root/out"
+[[ "$(<"$fixture_root/out")" == $'Approved.\nStarting runner…\nConnected. This runner is online in Dispatch.' ]] || fail
 unset fixture_root
 
 printf 'Runner installer fixtures passed.\n'
