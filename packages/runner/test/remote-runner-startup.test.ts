@@ -90,6 +90,18 @@ vi.mock("../src/workload/agents/remote/tunnel.js", () => ({
   },
 }));
 
+// These tests abort at the mocked dial and do not exercise agent tools.
+// Keep endpoint persistence out of their temporary-directory teardown; its
+// startup/failure/port behavior has dedicated endpoint and fence coverage.
+vi.mock("../src/local/mcp-endpoint.js", () => ({
+  createMcpEndpoint: async () => ({
+    origin: "http://127.0.0.1:1",
+    port: 1,
+    relay: { connect: () => () => {} },
+    close: async () => {},
+  }),
+}));
+
 vi.mock(
   "../src/workload/agents/remote/session-processes.js",
   async (original) => ({
