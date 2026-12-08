@@ -1169,6 +1169,17 @@ export class RemoteRunnerService {
       : undefined;
   }
 
+  /** Fresh turn state on the fenced connection; retained idle hosts are safe. */
+  async updateIdle(runnerId: string, epoch: number): Promise<boolean> {
+    if (this.connectionEpoch(runnerId) !== epoch) return false;
+    try {
+      const health = await this.call(runnerId, "runner.health", {});
+      return this.connectionEpoch(runnerId) === epoch && health.working === 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Send one validated update frame on the runner's current connection.
    * With `epoch`, refuse if the connection changed since it was read.

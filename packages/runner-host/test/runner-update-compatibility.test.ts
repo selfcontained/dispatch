@@ -20,6 +20,7 @@ for (const contract of [7, 8]) {
     const decode = (index: number, frame: unknown) => {
       expect(decoder.parseUpdateServiceFrame(frame)).toEqual({
         ...tape.service[index],
+        ...(index === 1 && { retainSessions: true }),
         attemptId: attempt,
       });
     };
@@ -55,6 +56,7 @@ for (const contract of [7, 8]) {
         connectedRunnerIds: () => ["old"],
         isRegistered: () => true,
         automaticUpdates: () => false,
+        updateIdle: async () => true,
         connectionEpoch: () => epoch,
         selfUpdate: () => ({ advert, epoch, updateRequired }),
         onConnectionChange: (fn: () => void) => {
@@ -86,7 +88,7 @@ for (const contract of [7, 8]) {
           _attempt: string,
           retainSessions: boolean
         ) => {
-          expect(retainSessions).toBe(contract === 8);
+          expect(retainSessions).toBe(true);
           decode(1, {
             type: "update_fence",
             attemptId: attempt,
@@ -164,3 +166,21 @@ for (const contract of [7, 8]) {
     }
   });
 }
+
+it("requires a fresh idle sample from the same connection before recovery activation", async () => {
+  const { RemoteRunnerService } =
+    await import("../src/runners/enrolled/service.js");
+  const service = new RemoteRunnerService();
+  const epoch = vi.spyOn(service, "connectionEpoch").mockReturnValue(1);
+  const health = vi
+    .spyOn(service, "call")
+    .mockResolvedValue({ working: 1 } as never);
+  expect(await service.updateIdle("old", 1)).toBe(false);
+  health.mockResolvedValue({ working: 0 } as never);
+  expect(await service.updateIdle("old", 1)).toBe(true);
+  epoch.mockReturnValueOnce(1).mockReturnValueOnce(2);
+  expect(await service.updateIdle("old", 1)).toBe(false);
+  health.mockRejectedValue(new Error("connection lost"));
+  expect(await service.updateIdle("old", 1)).toBe(false);
+  service.close();
+});

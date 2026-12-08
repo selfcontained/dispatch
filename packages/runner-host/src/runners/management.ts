@@ -39,6 +39,7 @@ export type RunnerAdministration = Pick<
   | "connectionEpoch"
   | "connectedRunnerIds"
   | "isRegistered"
+  | "updateIdle"
   | "selfUpdate"
   | "offerUpdate"
   | "fenceUpdate"
@@ -84,6 +85,7 @@ export function createManagedRunnerDirectory(
           "connectionEpoch",
           "connectedRunnerIds",
           "isRegistered",
+          "updateIdle",
           "selfUpdate",
           "offerUpdate",
           "fenceUpdate",

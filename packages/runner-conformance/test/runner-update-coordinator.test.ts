@@ -2146,7 +2146,7 @@ describe("skewed-contract recovery", () => {
       await online({ contract: 7, automaticUpdates, agents: 0 });
       await world.until(() => world.runner.trial?.phase === "prepared");
       expect(world.sent("update_fence")[0]).toMatchObject({
-        retainSessions: false,
+        retainSessions: true,
       });
       await world.swap();
       await world.until(() => world.result()?.state === "updated");
@@ -2160,11 +2160,42 @@ describe("skewed-contract recovery", () => {
     }
   );
 
-  it("does not activate recovery with a live session", async () => {
-    await online({ contract: 7, automaticUpdates: false, agents: 1 });
-    await world.until(() => world.result()?.reason === "operations_pending");
+  it("waits for a running turn then preserves its parked session through recovery", async () => {
+    world = await updateWorld({
+      contract: 7,
+      automaticUpdates: false,
+      agents: 1,
+    });
+    world.hosts.working = 1;
+    await world.start();
+    await world.connect();
+    await world.until(() => world.attempt()?.retained?.length === 1);
+    await world.coordinator.tick();
     expect(world.runner.trial).toBeNull();
+    world.hosts.working = 0;
+    await world.until(() => world.runner.trial?.phase === "prepared");
+    expect(world.runner.trial?.fence.retained).toMatchObject([
+      { sessionId: AGENT, instanceId: INSTANCE },
+    ]);
+    await world.swap();
+    await world.until(() => world.result()?.state === "updated");
+    expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);
     expect(world.hosts.work).toEqual([]);
+    const { channel } = await world.service.openStream(
+      RUNNER,
+      "session.attach",
+      { session: sessionFromWire(AGENT) }
+    );
+    channel.on("error", () => {});
+    channel.write(
+      JSON.stringify({
+        type: "prompt",
+        id: "after-parked-recovery",
+        text: "survived",
+      }) + "\n"
+    );
+    await vi.waitFor(() => expect(world.hosts.work).toContain("prompt"));
+    channel.destroy();
   });
 
   it("keeps a newer runner connected and explains why it cannot downgrade", async () => {

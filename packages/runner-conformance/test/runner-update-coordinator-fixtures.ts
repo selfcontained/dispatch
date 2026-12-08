@@ -134,6 +134,7 @@ export async function updateWorld(
     attaches: 0,
     work: [] as string[],
     observed: 0,
+    working: 0,
   };
 
   // --- The runner, surviving restarts of either side ---
@@ -548,8 +549,8 @@ export async function updateWorld(
             "engine.list": () => ({ entries: [] }),
             "runner.health": () => ({
               version: runner.identity.version,
-              sessions: 0,
-              working: 0,
+              sessions: options.agents ?? 1,
+              working: hosts.working,
               cpuPercent: null,
               memoryUsed: 0,
               memoryTotal: 0,

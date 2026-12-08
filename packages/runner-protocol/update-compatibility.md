@@ -40,8 +40,10 @@ a compatible bridge that keeps the old generations passing, not fixture edits.
 
 Ordinary automatic updates honor the saved preference (new registrations default
 to enabled). An update-only runner cannot serve new work, so recovery overrides
-the preference. The automatic recovery fence does not retain sessions: the runner
-refuses activation while any session is live. It retries with existing backoff,
+the preference. The recovery fence retains compatible sessions. With the hold and restricted
+admission blocking new prompts, the coordinator reads fresh runner health and
+waits for existing turns to finish before activation. Parked sessions survive
+through retained attach/replay proof. It retries with existing backoff,
 trial, suppression and rollback safeguards, and never interrupts a live session.
 
 `floor.json` is an anti-downgrade floor on the target, not a minimum source

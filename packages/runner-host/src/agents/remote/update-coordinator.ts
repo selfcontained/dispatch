@@ -346,6 +346,7 @@ type CoordinatorService = Pick<
   | "offerUpdate"
   | "onConnectionChange"
   | "onUpdateStatus"
+  | "updateIdle"
   | "selfUpdate"
 >;
 
@@ -1166,16 +1167,7 @@ export class RunnerUpdateCoordinator {
         // Staged: work waits from here, before anything can be refused.
         if (!(await this.holdOrCancel(runnerId, attempt))) return;
         this.send(runnerId, () =>
-          service.fenceUpdate(
-            runnerId,
-            attempt.id,
-            !attempt.drain &&
-              !(
-                attempt.automatic &&
-                service.selfUpdate(runnerId)?.updateRequired
-              ),
-            epoch
-          )
+          service.fenceUpdate(runnerId, attempt.id, !attempt.drain, epoch)
         );
         return;
       }
@@ -1266,6 +1258,14 @@ export class RunnerUpdateCoordinator {
 
     if (phase === "settling" && attempt.retained) {
       if (!this.allAttached(runnerId, attempt.retained, epoch)) return;
+      // The hold and update-only admission already prevent new prompts. Wait
+      // for existing turns, preserving parked sessions and their replay proof.
+      if (
+        attempt.automatic &&
+        live.updateRequired &&
+        !(await service.updateIdle(runnerId, epoch))
+      )
+        return;
       const switching: Attempt = {
         ...attempt,
         phase: "switching",
