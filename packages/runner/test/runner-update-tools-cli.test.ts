@@ -1,0 +1,200 @@
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  finishToolsCommand,
+  migrationReporter,
+  repairCurrentTools,
+  repairLockArgs,
+  runToolsStatus,
+  toolsMigrationNotice,
+  type ToolContext,
+} from "../src/workload/agents/remote/update-tools-cli.js";
+import {
+  commandWrapper,
+  installerScript,
+} from "../src/generated/runtime-assets.js";
+import { sha256File } from "../src/workload/agents/remote/update-verify.js";
+
+let root: string;
+let context: ToolContext;
+const build = { version: "2.0.0-beta.10", revision: "a".repeat(40) };
+beforeEach(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "runner-first-hop-"));
+  context = {
+    uid: process.getuid!(),
+    commandDirectory: path.join(root, "bin"),
+    layout: {
+      installed: path.join(root, "dispatch"),
+      staging: path.join(root, "update"),
+      state: path.join(root, "state"),
+      config: path.join(root, "config"),
+    },
+    assets: { installer: installerScript, wrapper: commandWrapper },
+  };
+  for (const dir of [
+    context.commandDirectory,
+    context.layout.staging,
+    context.layout.state,
+  ])
+    await mkdir(dir, { mode: 0o700 });
+  await writeFile(context.layout.installed, "new confirmed binary");
+  await writeFile(
+    path.join(root, "install-dispatch-runner.sh"),
+    "old installer"
+  );
+  await writeFile(path.join(root, "runner-cli"), "old wrapper");
+  await symlink(
+    path.join(root, "runner-cli"),
+    path.join(context.commandDirectory, "dispatch-runner")
+  );
+  await writeFile(
+    path.join(context.layout.state, "confirmed.json"),
+    JSON.stringify({
+      ...build,
+      sha256: await sha256File(context.layout.installed),
+    })
+  );
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+it("logs the exact finishing command once for a first-hop runner without any health changes", async () => {
+  const log = vi.fn();
+  const report = migrationReporter(context, log);
+  await report();
+  await report();
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith(
+    `Finish runner update: sudo ${context.layout.installed} runner repair`
+  );
+});
+
+it("prints the same one-line command before status, then repairs solely from confirmed embedded bytes", async () => {
+  const output: string[] = [];
+  const run = vi.fn(async () => ({
+    code: 0,
+    stdout: "service active\n",
+    stderr: "",
+  }));
+  await runToolsStatus(context, run, (text) => {
+    output.push(text);
+  });
+  expect(output[0]).toBe(
+    `Finish runner update: ${finishToolsCommand(context)}\n`
+  );
+  expect(run).toHaveBeenCalledWith("/usr/bin/systemctl", [
+    "status",
+    "--no-pager",
+    "dispatch-runner.service",
+  ]);
+  await repairCurrentTools(context, build);
+  expect(await toolsMigrationNotice(context)).toBeUndefined();
+  expect(
+    await readFile(path.join(root, "install-dispatch-runner.sh"), "utf8")
+  ).toBe(installerScript);
+  expect(await readFile(path.join(root, "runner-cli"), "utf8")).toBe(
+    commandWrapper
+  );
+  expect((await lstat(path.join(root, "runner-cli"))).mode & 0o777).toBe(0o755);
+  expect(await readlink(path.join(context.commandDirectory, "dispatch"))).toBe(
+    path.join(root, "runner-cli")
+  );
+  await expect(
+    lstat(path.join(context.commandDirectory, "dispatch-runner"))
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(context.layout.installed, "utf8")).toBe(
+    "new confirmed binary"
+  );
+  await repairCurrentTools(context, build);
+  output.length = 0;
+  await runToolsStatus(context, run, (text) => {
+    output.push(text);
+  });
+  expect(output.join("")).toBe("service active\n");
+});
+
+it("takes both existing maintenance locks around the installed binary command", () => {
+  expect(repairLockArgs(context.layout)).toEqual([
+    "--nonblock",
+    "--conflict-exit-code",
+    "75",
+    "--close",
+    path.join(root, "install.lock"),
+    "/usr/bin/flock",
+    "--nonblock",
+    "--conflict-exit-code",
+    "75",
+    "--close",
+    path.join(context.layout.state, "stage.lock"),
+    context.layout.installed,
+    "runner-maintenance-repair",
+  ]);
+});
+
+it.each(["hash", "version", "trial", "fence"])(
+  "refuses repair while the %s does not prove a completed update",
+  async (condition) => {
+    if (condition === "hash")
+      await writeFile(context.layout.installed, "different binary");
+    if (condition === "version")
+      await writeFile(
+        path.join(context.layout.state, "confirmed.json"),
+        JSON.stringify({
+          ...build,
+          version: "old",
+          sha256: await sha256File(context.layout.installed),
+        })
+      );
+    if (condition === "trial")
+      await writeFile(
+        path.join(context.layout.state, "trial.json"),
+        JSON.stringify({ phase: "committing" })
+      );
+    if (condition === "fence")
+      await writeFile(path.join(context.layout.state, "fence.json"), "{");
+    await expect(repairCurrentTools(context, build)).rejects.toThrow();
+    expect(await readFile(path.join(root, "runner-cli"), "utf8")).toBe(
+      "old wrapper"
+    );
+  }
+);
+
+it("preserves an unrelated current command instead of overwriting it", async () => {
+  await writeFile(path.join(context.commandDirectory, "dispatch"), "unrelated");
+  await expect(repairCurrentTools(context, build)).rejects.toThrow(
+    "Another command occupies"
+  );
+  expect(
+    await readFile(path.join(context.commandDirectory, "dispatch"), "utf8")
+  ).toBe("unrelated");
+  expect(await readFile(path.join(root, "runner-cli"), "utf8")).toBe(
+    "old wrapper"
+  );
+});
+
+it("reports a new wrapper paired with an old installer and ignores unrelated legacy commands after repair", async () => {
+  await writeFile(path.join(root, "runner-cli"), commandWrapper);
+  await chmod(path.join(root, "runner-cli"), 0o755);
+  await expect(toolsMigrationNotice(context)).resolves.toContain(
+    "runner repair"
+  );
+  await repairCurrentTools(context, build);
+  await writeFile(
+    path.join(context.commandDirectory, "dispatch-runner"),
+    "unrelated legacy command"
+  );
+  expect(await toolsMigrationNotice(context)).toBeUndefined();
+});

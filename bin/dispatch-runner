@@ -4,16 +4,16 @@ set -euo pipefail
 
 runtime=$(dirname "$(readlink -f "$0")")
 case "${1:-}" in
-  ''|-h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall\n'; exit 0 ;;
+  ''|-h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 0 ;;
 esac
 if [[ "${1:-}" == runner ]]; then
   shift
   case "${1:-}" in
     update|recover|uninstall) exec "$runtime/install-dispatch-runner.sh" "$@" ;;
-    status) exec systemctl status dispatch-runner.service ;;
+    status|repair) exec "$runtime/dispatch" runner "$@" ;;
     connect) ;;
-    -h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall\n'; exit 0 ;;
-    *) printf 'Usage: dispatch runner connect|status|update|recover|uninstall\n'; exit 2 ;;
+    -h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 0 ;;
+    *) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 2 ;;
   esac
 fi
 if [[ "${1:-}" != connect ]]; then

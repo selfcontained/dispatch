@@ -284,10 +284,21 @@ replays a confirmed commit or restores an interrupted trial before startup.
 A damaged journal permits recovery only for a verified executable inode, using
 its matching script snapshot; unrelated commands are never replaced.
 
-An older activation helper, including beta.9's helper, cannot apply this new
-transaction on its first hop. Its new runner binary still needs one manual
-update from the command in Settings to refresh the installer, wrapper and helper.
-Subsequent updates can refresh the complete set themselves.
+An older activation helper, including beta.9's helper, can leave the installer
+and wrapper stale on its first hop. The new runner logs this once at startup.
+The old `dispatch-runner` wrapper and `dispatch runner status` print the exact
+one-time command:
+
+```sh
+sudo /opt/dispatch-runner/dispatch runner repair
+```
+
+This uses the scripts already embedded in the confirmed installed binary; it
+makes no downloads and leaves the running service and its agents alone. It takes
+both maintenance locks, refuses an active/interrupted update or a mismatched
+confirmed build, installs the current tools and migrates the public command.
+Afterward use `dispatch runner status`. Startup logs and status show the finishing
+command until the tools are current.
 
 After the controller requests activation, systemd starts
 `dispatch-runner-trial.service` independently of the supervisor. The helper
@@ -355,9 +366,9 @@ Add `--verbose` to install, update or uninstall for command
 diagnostics; failed steps always show their diagnostic output.
 
 A manual install or update replaces the old `/usr/local/bin/dispatch-runner` command with
-`/usr/local/bin/dispatch`. Service and data directory names stay the same. A first self-update from an older activation helper does not refresh the installed
-script and wrapper. Run one manual update before using the new command. Later
-self-updates use the transaction below.
+`/usr/local/bin/dispatch`. Service and data directory names stay the same. A first self-update from an older activation helper can leave the installed tools
+stale. Run the one-time repair command described above before using the new CLI.
+Later self-updates use the complete transaction below.
 Use `dispatch runner status`, `update`, `recover`, `uninstall` or `connect` for
 machine operations. The binary's internal service subcommands remain available.
 
