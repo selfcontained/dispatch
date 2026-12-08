@@ -751,9 +751,8 @@ describe("runner-initiated connect enrollment", () => {
     expect(printed.join("")).toContain("Waiting for approval…");
     await service.approveConnectRequest(id!, code!, "zeta", HOST);
     await connectPromise;
-    expect(printed.join("")).toContain(
-      "Connected. This runner is online in Dispatch.\n"
-    );
+    expect(printed.join("")).toContain("Approved.\n");
+    expect(printed.join("")).not.toContain("Connected.");
 
     const cert = await readFile(path.join(dir, "cert.pem"), "utf8");
     const key = await readFile(path.join(dir, "key.pem"), "utf8");

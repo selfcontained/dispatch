@@ -30,8 +30,19 @@ exec 9>"$runtime/install.lock"
 flock -n 9 || { printf 'Another runner install, update, or connection is running.\n' >&2; exit 1; }
 "$runtime/dispatch" "$@"
 printf 'Starting runner…\n'
-if ! output=$(systemctl enable --now dispatch-runner.service 2>&1); then
-  printf '%s\nCould not start runner. Run dispatch runner status, then retry.\n' "$output" >&2
+start_failed() {
+  printf 'Starting runner failed: The runner service did not start.\n' >&2
+  if [[ -n "$output" ]]; then printf '%s\n' "$output" >&2; fi
+  printf 'Next: sudo dispatch runner status\n' >&2
   exit 1
+}
+if ! output=$(systemctl enable --now dispatch-runner.service 2>&1); then
+  start_failed
 fi
-printf 'Runner service started.\n'
+for argument in "${@:2}"; do
+  if [[ "$argument" == --verbose && -n "$output" ]]; then printf '%s\n' "$output" >&2; fi
+done
+if ! output=$(systemctl is-active --quiet dispatch-runner.service 2>&1); then
+  start_failed
+fi
+printf 'Connected. This runner is online in Dispatch.\n'

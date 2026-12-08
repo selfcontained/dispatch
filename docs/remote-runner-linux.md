@@ -345,8 +345,11 @@ fence; let that update finish or recover it first.
 
 Install, update and uninstall print a short line as each step starts, followed
 by the result and next action. Connect shows the machine name, confirmation code,
-approval destination and waiting status, then
-`Connected. This runner is online in Dispatch.` Output is plain text,
+approval destination and waiting status. After approval it prints `Approved.`,
+starts the service, and finishes with `Connected. This runner is online in Dispatch.`
+only after systemd reports that service active. A startup failure shows the error
+and `sudo dispatch runner status` instead. Custom config/credential destinations
+print approval without starting the managed service. Output is plain text,
 including when piped. A verified release reports **Verified: official Dispatch release**.
 Add `--verbose` to install, update or uninstall for command
 diagnostics; failed steps always show their diagnostic output.
