@@ -103,6 +103,9 @@ systemctl() {
         fixture_update_units_ready && [[ -e "$root/loaded-update-units" ]] || return 1
         # Health drops a failure older than this record in its first sample.
         grep -Fq " $tag" "$runtime/installed-release" || return 1
+        # The candidate checks embedded tools at startup, before health.
+        tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/install-dispatch-runner.sh | cmp -s - "$runtime/install-dispatch-runner.sh" || return 1
+        tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/dispatch-runner | cmp -s - "$runtime/runner-cli" || return 1
         : > "$root/candidate-saw-units"
       fi
       if [[ -e "$root/reject-new" ]] && grep -q release-new "$runtime/dispatch"; then
@@ -311,6 +314,9 @@ for version in 1.0.0 1.0.1 1.0.2-staging.1; do
   for arch in x64 arm64; do
     printf 'server-only fixture\n' > "$root/archive/dist/bun/dispatch-$version-bun-linux-$arch"
     binary="$root/archive/dist/runner/dist/bun/dispatch-$version-bun-linux-$arch"
+    mkdir -p "$binary.tools/bin"
+    cp bin/install-dispatch-runner.sh bin/dispatch-runner "$binary.tools/bin/"
+    chmod 0755 "$binary.tools/bin/"*
     printf '#!/usr/bin/env bash\nversion=%s\n' "$version" > "$binary"
     cat >> "$binary" <<'RUNNER'
 if [[ "$*" == runner-update-compatibility ]]; then
@@ -783,11 +789,15 @@ touch "$root/show-empty"
 
 printf '# prior staging unit\n' >> "$root/dispatch-runner-update@.service"
 cp "$root/dispatch-runner-update@.service" "$root/prior-staging-unit"
+ln -sf "$root/runtime/runner-cli" "$root/bin/dispatch-runner"
 : > "$root/reject-new"
 expect_status 1 update v1.0.1 arm64
 cmp "$root/prior-staging-unit" "$root/dispatch-runner-update@.service"
 cmp "$root/original" "$root/runtime/dispatch"
 [[ ! -e "$root/runtime/previous" && -e "$root/running" ]] || fail
+grep -Fxq '# stale updater' "$root/runtime/install-dispatch-runner.sh" || fail
+grep -Fxq '# stale cli' "$root/runtime/runner-cli" || fail
+[[ "$(readlink "$root/bin/dispatch-runner")" == "$root/runtime/runner-cli" ]] || fail
 rm "$root/reject-new"
 
 grep -Fq "New runner failed to start" "$root/runtime/last-maintenance.log"
@@ -1121,4 +1131,81 @@ unset fixture_root
   [[ ! -e "$selection/executed" ]] || fail
   if dispatch_select_release_gh "$selection/old" 2>/dev/null; then fail; fi
   [[ "$dispatch_gh_selection_error" == *'2.4.0; requires 2.57.0'* ]] || fail
+)
+
+# Frozen-process handoff gates use processes, never session-directory counts.
+(
+  source bin/install-dispatch-runner.sh
+  root="$root/handoff-selection"
+  stage="$root/stage"; runtime="$root/runtime"; proc_root="$root/proc"
+  config="$root/config"; action=update
+  mkdir -p "$stage" "$runtime" "$proc_root/101" "$proc_root/102"
+  chmod 0755 "$root" "$stage" "$runtime" "$proc_root" "$proc_root/101" "$proc_root/102"
+  printf executable > "$runtime/dispatch"
+  chmod 0755 "$runtime/dispatch"
+  ln "$runtime/dispatch" "$proc_root/101/exe"
+  ln "$runtime/dispatch" "$proc_root/102/exe"
+  printf 'PPid:\t101\n' > "$proc_root/102/status"
+  printf 'dispatch\0runner-engine-host\0' > "$proc_root/102/cmdline"
+  printf '101\n102\n' > "$stage/pids"
+  chmod 0644 "$stage/pids" "$proc_root/102/status" "$proc_root/102/cmdline"
+  defer() { printf '%s\n' "$*" >&2; exit 75; }
+  # No handoff helper: an idle engine and abandoned session directories suffice.
+  mkdir -p "$root/sessions/archived-one" "$root/sessions/archived-two"
+  check_session_handoff "$stage/pids" 101 || fail
+  printf '101\n' > "$stage/pids"
+  check_session_handoff "$stage/pids" 101 || fail
+  printf '101\n102\n' > "$stage/pids"
+  for hostile in parent executable; do
+    printf 'PPid:\t999\n' > "$proc_root/102/status"
+    if [[ "$hostile" == executable ]]; then
+      printf 'PPid:\t101\n' > "$proc_root/102/status"
+      rm "$proc_root/102/exe"
+      printf foreign > "$proc_root/102/exe"
+    fi
+    if (check_session_handoff "$stage/pids" 101) 2>"$root/reason"; then fail; else [[ "$?" == 75 ]] || fail; fi
+    grep -Fq 'a runner operation is still in progress' "$root/reason" || fail
+  done
+  rm "$proc_root/102/exe"
+  ln "$runtime/dispatch" "$proc_root/102/exe"
+  printf 'PPid:\t101\n' > "$proc_root/102/status"
+  printf 'dispatch\0agent-host\0' > "$proc_root/102/cmdline"
+  if (check_session_handoff "$stage/pids" 101) 2>"$root/reason"; then fail; else
+    [[ "$?" == 75 ]] || fail
+  fi
+  grep -Fq '1 agent session is running; target release cannot reattach open sessions' "$root/reason" || fail
+  printf helper > "$stage/handoff.py"; chmod 0644 "$stage/handoff.py"
+  preserves_session_processes() { return 0; }
+  python3() { printf 'Preserving 1 open runner session(s).\n'; }
+  check_session_handoff "$stage/pids" 101 || fail
+)
+
+# Recovery from persisted snapshots restores tools after a killed updater;
+# snapshots made by old installers leave installed tools untouched.
+(
+  source bin/install-dispatch-runner.sh
+  runtime="$root/tools-recovery/runtime"; stage="$root/tools-recovery/stage"
+  state="$root/tools-recovery/state"; unit=runner.service; update_unit=update.service
+  unit_path="$root/tools-recovery/units/$unit"
+  command_path="$root/tools-recovery/bin/dispatch"
+  mkdir -p "$runtime" "$stage" "$state" "${unit_path%/*}" "${command_path%/*}"
+  printf old-installer > "$runtime/install-dispatch-runner.sh"
+  printf old-wrapper > "$runtime/runner-cli"
+  chmod 0755 "$runtime/install-dispatch-runner.sh" "$runtime/runner-cli"
+  ln -s "$runtime/runner-cli" "$command_path"
+  ln -s "$runtime/runner-cli" "${command_path%/*}/dispatch-runner"
+  sync() { :; }
+  systemctl() { :; }
+  snapshot_update_units
+  printf new > "$runtime/install-dispatch-runner.sh"
+  printf new > "$runtime/runner-cli"
+  rm "${command_path%/*}/dispatch-runner"
+  (restore_update_units)
+  [[ "$(<"$runtime/install-dispatch-runner.sh")" == old-installer ]] || fail
+  [[ "$(<"$runtime/runner-cli")" == old-wrapper ]] || fail
+  [[ "$(readlink "${command_path%/*}/dispatch-runner")" == "$runtime/runner-cli" ]] || fail
+  rm -rf "$runtime/previous-units/tools"
+  printf retained > "$runtime/runner-cli"
+  restore_update_units
+  [[ "$(<"$runtime/runner-cli")" == retained ]] || fail
 )

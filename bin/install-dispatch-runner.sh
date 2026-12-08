@@ -470,6 +470,13 @@ snapshot_update_units() {
   if [[ -e "$runtime/update/activate-helper" ]]; then
     ln "$runtime/update/activate-helper" "$stage/previous-units/activate-helper"
   fi
+  mkdir "$stage/previous-units/tools"
+  for relative in install-dispatch-runner.sh runner-cli; do
+    if [[ -e "$runtime/$relative" ]]; then cp -pP "$runtime/$relative" "$stage/previous-units/tools/$relative"; fi
+  done
+  for relative in dispatch dispatch-runner; do
+    if [[ -L "${command_path%/*}/$relative" ]]; then cp -pP "${command_path%/*}/$relative" "$stage/previous-units/tools/command-$relative"; fi
+  done
   [[ -d "$runtime/update" ]] || touch "$stage/previous-units/no-runtime-update"
   [[ -d "$state/update" ]] || touch "$stage/previous-units/no-state-update"
   [[ -d "$unit_path.d" ]] || touch "$stage/previous-units/no-dropin"
@@ -499,6 +506,22 @@ restore_update_units() {
     fi
   else
     rm -f -- "$runtime/update/activate-helper"
+  fi
+  # Older recovery snapshots predate tools; leave them untouched in that case.
+  if [[ -d "$saved/tools" ]]; then
+    for relative in install-dispatch-runner.sh runner-cli; do
+      if [[ -e "$saved/tools/$relative" ]]; then
+        cp -pP "$saved/tools/$relative" "$stage/restore-$relative"
+        mv -fT "$stage/restore-$relative" "$runtime/$relative"
+      else rm -f -- "$runtime/$relative"; fi
+    done
+    for relative in dispatch dispatch-runner; do
+      replacement="${command_path%/*}/$relative"
+      if [[ -L "$replacement" && "$(readlink "$replacement")" == "$runtime/runner-cli" ]]; then rm -f -- "$replacement"; fi
+      if [[ -L "$saved/tools/command-$relative" && ! -e "$replacement" && ! -L "$replacement" ]]; then
+        cp -pP "$saved/tools/command-$relative" "$replacement"
+      fi
+    done
   fi
   # Keep any state written while the candidate was running.
   if [[ -e "$saved/no-runtime-update" ]]; then rmdir "$runtime/update" 2>/dev/null || :; fi
@@ -588,6 +611,21 @@ install_runner() {
   else step 'Next: copy the connect command from Dispatch → Settings → Runners.'; fi
 }
 
+# Refuse missing assets or command conflicts before stopping a healthy service.
+check_managed_tools() {
+  local name
+  for name in install-dispatch-runner.sh dispatch-runner; do
+    tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" "bin/$name" > "$stage/tool-check" ||
+      error "Missing runner tool $name from $tag"
+    [[ -s "$stage/tool-check" ]] || error "Missing runner tool $name from $tag"
+  done
+  rm -f -- "$stage/tool-check"
+  if [[ -e "$command_path" || -L "$command_path" ]]; then
+    [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]] ||
+      error "Another dispatch command occupies $command_path. Move it before retrying"
+  fi
+}
+
 # On-host maintenance runs these copies, so they follow the verified release.
 install_managed_tools() {
   tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/install-dispatch-runner.sh > "$stage/updater"
@@ -640,14 +678,24 @@ preserves_session_processes() {
 }
 
 check_session_handoff() {
-  local pids=$1 main_pid=$2
+  local pids=$1 main_pid=$2 sessions unknown
   if [[ "${action:-}" == uninstall ]]; then check_uninstall_processes "$pids" "$main_pid"; return; fi
-  [[ -s "$stage/handoff.py" ]] || defer "target release cannot reattach open sessions"
+  scan_session_processes "$pids" "$main_pid"
+  # Idle engine/watcher helpers are replaceable; stale session directories
+  # are not evidence of a live host.
+  [[ "$sessions" != 0 || "$unknown" != 0 ]] || return 0
+  local activity="a runner operation is still in progress" reason
+  if [[ "$sessions" == 1 ]]; then activity="1 agent session is running"
+  elif [[ "$sessions" != 0 ]]; then activity="$sessions agent sessions are running"; fi
+  [[ -s "$stage/handoff.py" ]] || defer "$activity; target release cannot reattach open sessions"
   preserves_session_processes ||
-    defer "the service stop policy cannot preserve open sessions"
-  command -v python3 >/dev/null || defer "python3 is needed to verify open sessions"
-  quiet python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" ||
-    defer "retry after the reported activity finishes"
+    defer "$activity; the service stop policy cannot preserve open sessions"
+  command -v python3 >/dev/null || defer "$activity; python3 is needed to verify open sessions"
+  if reason=$(python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" 2>&1); then
+    [[ -z "$reason" ]] || printf '%s\n' "$reason"
+  else
+    defer "$activity; ${reason#Runner handoff deferred: }"
+  fi
 }
 
 # The last step before the old supervisor is stopped: nothing after it
@@ -943,6 +991,7 @@ update_runner() {
   fi
   maintenance_step=stage
   stage_release
+  check_managed_tools
   if [[ -z "$installed" && "${allow_downgrade:-0}" != 1 ]] && ! cmp -s "$stage/dispatch" "$runtime/dispatch"; then
     # Every installer with this guard writes the record, so a missing one
     # means the runner predates it and is older than any offered build.
@@ -992,6 +1041,8 @@ update_runner() {
   install_service_unit
   install_update_unit
   quiet systemctl daemon-reload
+  # Startup checks the embedded tools immediately; publish them before launch.
+  install_managed_tools
   maintenance_step=start
   step "Starting runner…"
   if ! start_enabled_runner; then
@@ -1012,8 +1063,6 @@ update_runner() {
   rm -f -- "$runtime/previous" "$runtime/previous-handoff.py" "$runtime/previous-active"
   rm -rf -- "$runtime/previous-units"
   sync -f "$runtime"
-  maintenance_step=unit
-  install_managed_tools
   step 'Runner updated.'
   step 'Next: check this runner in Dispatch → Settings → Runners.'
 }
@@ -1102,8 +1151,9 @@ parse_install_options() {
 
 # The frozen supervisor cannot fork during this check. Only its own idle
 # engine helper and checkout watcher may remain; all other processes block.
-check_uninstall_processes() {
-  local pid main_pid=$2 parent command proc=${proc_root:-/proc} sessions=0 unknown=0
+scan_session_processes() {
+  local pid main_pid=$2 parent command proc=${proc_root:-/proc}
+  sessions=0 unknown=0
   sort -nu "$1" > "$stage/uninstall-pids"
   while read -r pid; do
     [[ "$pid" != "$main_pid" ]] || continue
@@ -1115,6 +1165,10 @@ check_uninstall_processes() {
           "$proc/$pid/exe" -ef "$proc/$main_pid/exe" ]]; then continue; fi
     unknown=1
   done < "$stage/uninstall-pids"
+}
+check_uninstall_processes() {
+  local sessions unknown
+  scan_session_processes "$1" "$2"
   if [[ "$sessions" != 0 ]]; then
     failure_reported=1
     printf 'This runner has %s open agent session(s). Archive or stop them in Dispatch, then run this again.\n' "$sessions" >&2

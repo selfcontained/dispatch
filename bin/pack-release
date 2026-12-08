@@ -76,11 +76,16 @@ if [[ -n "$RUNNER_ARCH" ]]; then
     echo "error: expected one Linux $RUNNER_ARCH runner and a build identity for this release" >&2
     exit 1
   fi
+  tools="$ROOT_DIR/${binaries[0]}.tools"
+  for name in install-dispatch-runner.sh dispatch-runner; do
+    [[ -s "$tools/bin/$name" ]] || { echo "error: missing embedded maintenance snapshot; rebuild the runner" >&2; exit 1; }
+  done
   tar_inputs=(-C "$ROOT_DIR/dist/runner" "${binaries[0]#dist/runner/}" -C "$ROOT_DIR"
     dist/bun/BUILD_IDENTITY.json
-    bin/install-dispatch-runner.sh bin/dispatch-runner bin/dispatch-runner.service \
+    bin/dispatch-runner.service \
     'bin/dispatch-runner-update@.service' bin/dispatch-runner-trial.service \
-    bin/50-dispatch-trial.conf bin/runner-handoff-v1.py)
+    bin/50-dispatch-trial.conf bin/runner-handoff-v1.py
+    -C "$tools" bin/install-dispatch-runner.sh bin/dispatch-runner)
 else
   cat > "$MANIFEST" <<'LIST'
 dist/bun

@@ -154,20 +154,9 @@ it("takes both existing maintenance locks around the installed binary command", 
   ]);
 });
 
-it.each(["hash", "version", "trial", "fence"])(
+it.each(["trial", "fence"])(
   "refuses repair while the %s does not prove a completed update",
   async (condition) => {
-    if (condition === "hash")
-      await fixtureFile(context.layout.installed, "different binary", 0o755);
-    if (condition === "version")
-      await fixtureFile(
-        path.join(context.layout.state, "confirmed.json"),
-        JSON.stringify({
-          ...build,
-          version: "old",
-          sha256: await sha256File(context.layout.installed),
-        })
-      );
     if (condition === "trial")
       await fixtureFile(
         path.join(context.layout.state, "trial.json"),
@@ -215,4 +204,29 @@ it("reports a new wrapper paired with an old installer and ignores unrelated leg
     "unrelated legacy command"
   );
   expect(await toolsMigrationNotice(context)).toBeUndefined();
+});
+
+it("manual installs need no confirmed update record and current tools repair is a no-op", async () => {
+  await rm(path.join(context.layout.state, "confirmed.json"));
+  await fixtureFile(
+    path.join(root, "install-dispatch-runner.sh"),
+    installerScript,
+    0o755
+  );
+  await fixtureFile(path.join(root, "runner-cli"), commandWrapper, 0o755);
+  await rm(path.join(context.commandDirectory, "dispatch-runner"));
+  await symlink(
+    path.join(root, "runner-cli"),
+    path.join(context.commandDirectory, "dispatch")
+  );
+  expect(await toolsMigrationNotice(context)).toBeUndefined();
+  expect(await repairCurrentTools(context, build)).toBe(false);
+});
+
+it("repairs old-helper tools without a confirmed record and clears the notice", async () => {
+  await rm(path.join(context.layout.state, "confirmed.json"));
+  expect(await toolsMigrationNotice(context)).toContain("runner repair");
+  expect(await repairCurrentTools(context, build)).toBe(true);
+  expect(await toolsMigrationNotice(context)).toBeUndefined();
+  expect(await repairCurrentTools(context, build)).toBe(false);
 });

@@ -144,7 +144,7 @@ async function privateRecord(context: ToolContext, name: string) {
 /** The CLI invokes this only under both existing maintenance locks. No downloads. */
 export async function repairCurrentTools(
   context: ToolContext,
-  build: BuildIdentity
+  _build: BuildIdentity
 ) {
   const { layout, uid } = context;
   for (const directory of [layout.state, layout.staging])
@@ -159,16 +159,9 @@ export async function repairCurrentTools(
   )
     throw new Error("Recover the interrupted update before repairing tools");
   const sha256 = await sha256File(layout.installed);
-  const confirmed = await privateRecord(context, "confirmed.json");
-  if (
-    !confirmed ||
-    confirmed.sha256 !== sha256 ||
-    confirmed.version !== build.version ||
-    confirmed.revision !== build.revision
-  )
-    throw new Error(
-      "This binary has no matching confirmed update. Use the manual install command from Settings"
-    );
+  // Manual installs have no confirmed self-update record. The installed
+  // root-controlled executable supplies its own embedded tools under both locks.
+  if (!(await toolsMigrationNotice(context))) return false;
   const tx = maintenanceTransaction({
     runtime: path.dirname(layout.installed),
     staging: layout.staging,
@@ -182,6 +175,7 @@ export async function repairCurrentTools(
     prepared = true;
     await tx.activate(sha256);
     await tx.cleanup();
+    return true;
   } catch (error) {
     if (prepared) {
       await tx.restore(sha256);
@@ -257,9 +251,11 @@ export async function runMaintenanceCli(
     }
     if (process.getuid?.() !== 0) throw new Error("Run this command with sudo");
     if (action === "repair-locked") {
-      await repairCurrentTools(defaults, build);
+      const changed = await repairCurrentTools(defaults, build);
       process.stdout.write(
-        `Runner tools updated. Next: ${RUNNER_COMMAND} runner status\n`
+        changed
+          ? `Runner tools updated. Next: ${RUNNER_COMMAND} runner status\n`
+          : "Runner tools are already current.\n"
       );
       return;
     }
