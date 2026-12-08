@@ -72,7 +72,15 @@ const STATUS = {
   revoked: { label: "Revoked", tone: "danger" },
 } as const;
 
-export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
+type RemovedHandler = (command: string, name: string) => void;
+
+export function RunnerDetail({
+  runner,
+  onRemoved,
+}: {
+  runner: Runner;
+  onRemoved?: RemovedHandler;
+}): JSX.Element {
   const href = useRunnerHref();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [runner.id]);
@@ -119,7 +127,7 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
               </p>
             </div>
           </div>
-          <RunnerMenu runner={runner} />
+          <RunnerMenu runner={runner} onRemoved={onRemoved} />
         </div>
       </div>
 
@@ -414,7 +422,13 @@ function ActivityGroup({ runner }: { runner: Runner }) {
 
 // ---- Management -----------------------------------------------------------
 
-function RunnerMenu({ runner }: { runner: Runner }) {
+function RunnerMenu({
+  runner,
+  onRemoved,
+}: {
+  runner: Runner;
+  onRemoved?: RemovedHandler;
+}) {
   const actions = [
     ...(runner.capabilities.rename ? ["rename"] : []),
     ...(runner.capabilities.revoke ? ["revoke"] : []),
@@ -423,8 +437,6 @@ function RunnerMenu({ runner }: { runner: Runner }) {
   const [revoking, setRevoking] = useState(false);
   const [name, setName] = useState(runner.name);
   const { rename, revoke } = useRunnerMutations();
-  const navigate = useNavigate();
-  const href = useRunnerHref();
   if (actions.length === 0) return null;
   return (
     <>
@@ -514,8 +526,8 @@ function RunnerMenu({ runner }: { runner: Runner }) {
         tone="danger"
         confirmTestId={`runner-revoke-confirm-${runner.id}`}
         onConfirm={async () => {
-          await revoke.mutateAsync(runner.id);
-          navigate(href({ runner: null, engine: null, signin: null }));
+          const result = await revoke.mutateAsync(runner.id);
+          onRemoved?.(result.uninstallCommand, runner.name);
         }}
       />
     </>

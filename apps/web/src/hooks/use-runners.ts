@@ -104,7 +104,10 @@ export function useRunnerMutations() {
   });
   const revoke = useMutation({
     mutationFn: (id: string) =>
-      api(`/api/runners/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      api<{ ok: boolean; uninstallCommand: string }>(
+        `/api/runners/${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      ),
     onSuccess: invalidate,
   });
   const rename = useMutation({

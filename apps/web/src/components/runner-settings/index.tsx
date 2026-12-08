@@ -2,11 +2,22 @@
  * Settings → Runners. `?runner=<id>` opens a runner, `&engine=<id>` one of
  * its engines, and `&signin=1` starts that engine's sign-in on arrival.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { RunnerOnboarding } from "@/components/app/runner-onboarding";
+import {
+  RunnerOnboarding,
+  RunnerCommand,
+} from "@/components/app/runner-onboarding";
 import { SettingsPage } from "@/components/app/settings-layout";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogBody,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useRunners } from "@/hooks/use-runners";
 import { EnginePage } from "./engine-page";
@@ -16,6 +27,10 @@ import { RunnerList } from "./runner-list";
 import { useRunnerHref } from "./use-runner-href";
 
 export function RunnerSettings(): JSX.Element {
+  const [removed, setRemoved] = useState<{
+    command: string;
+    name: string;
+  } | null>(null);
   const runners = useRunners();
   const [params] = useSearchParams();
   const href = useRunnerHref();
@@ -70,20 +85,49 @@ export function RunnerSettings(): JSX.Element {
       />
     );
   } else if (runner) {
-    body = <RunnerDetail key={runner.id} runner={runner} />;
+    body = (
+      <RunnerDetail
+        key={runner.id}
+        runner={runner}
+        onRemoved={(command, name) => setRemoved({ command, name })}
+      />
+    );
   } else {
     body = <RunnerList runners={runners.data ?? []} />;
   }
 
   return (
-    <SettingsPage
-      page="runners"
-      actions={runnerId ? undefined : <RunnerOnboarding />}
-    >
-      <section data-testid="runner-settings" className="min-w-0">
-        {body}
-      </section>
-    </SettingsPage>
+    <>
+      <Dialog
+        open={!!removed}
+        onOpenChange={(open) => {
+          if (!open) setRemoved(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Runner removed</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            <p className="text-body-md">Run on {removed?.name} to uninstall.</p>
+            {removed && (
+              <RunnerCommand value={removed.command} label="Uninstall" />
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button onClick={() => setRemoved(null)}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <SettingsPage
+        page="runners"
+        actions={runnerId ? undefined : <RunnerOnboarding />}
+      >
+        <section data-testid="runner-settings" className="min-w-0">
+          {body}
+        </section>
+      </SettingsPage>
+    </>
   );
 }
 

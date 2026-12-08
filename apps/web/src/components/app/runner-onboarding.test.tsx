@@ -20,7 +20,11 @@ function open(installer: RunnerInstaller) {
   vi.mocked(api).mockImplementation(async (path: string) =>
     path === "/api/v1/runners/installer"
       ? installer
-      : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
+      : path === "/api/runners"
+        ? { runners: [] }
+        : path === "/api/v1/runners/connect"
+          ? { requests: [] }
+          : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -99,7 +103,11 @@ it("looks again while blocked and offers the command once gh is fixed", async ()
         ? answers.length > 1
           ? answers.shift()
           : answers[0]
-        : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
+        : path === "/api/runners"
+          ? { runners: [] }
+          : path === "/api/v1/runners/connect"
+            ? { requests: [] }
+            : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
     );
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -120,4 +128,100 @@ it("shows the install command when downloads can be verified", async () => {
   open({ ...build, source: "release", command: "curl -fsSL x | sudo bash" });
   expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
   expect(screen.queryByTestId("runner-downloads-blocked")).toBeNull();
+});
+
+it("approves inside Add runner using the terminal code and runner name", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const request = {
+    id: "request-1",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 600000).toISOString(),
+  };
+  vi.mocked(api).mockImplementation(async (path, options) => {
+    if (path === "/api/v1/runners/connect/request-1/approve") {
+      expect(JSON.parse(options!.body as string)).toEqual({
+        name: "Build machine",
+        code: "ABC123",
+      });
+      return { id: "runner-1", name: "Build machine" };
+    }
+    if (path === "/api/v1/runners/connect") return { requests: [request] };
+    if (path === "/api/runners") return { runners: [] };
+    return { ...build, command: "connect-command" };
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RunnerOnboarding />
+    </QueryClientProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+  await screen.findByText("A runner is waiting to connect");
+  fireEvent.change(screen.getByRole("textbox", { name: "Runner name" }), {
+    target: { value: "Build machine" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Pairing code" }), {
+    target: { value: "ABC123" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Approve runner" }));
+  await screen.findByText("Waiting for runner…");
+  expect(
+    screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
+  ).toBe(true);
+  client.setQueryData(
+    ["runners"],
+    [{ id: "runner-1", name: "Build machine", status: "online" }]
+  );
+  await screen.findByText("Runner online");
+  expect(
+    screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
+  ).toBe(false);
+  client.clear();
+});
+
+it("keeps a wrong-code error in the approval form and lists requests separately", async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path.endsWith("/approve"))
+      throw new Error("Pairing code does not match.");
+    if (path === "/api/v1/runners/connect")
+      return {
+        requests: ["first", "second"].map((id) => ({
+          id,
+          createdAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+        })),
+      };
+    if (path === "/api/runners") return { runners: [] };
+    return { ...build, command: "connect-command" };
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RunnerOnboarding />
+    </QueryClientProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+  await screen.findByText("A runner is waiting to connect");
+  expect(screen.getAllByRole("textbox", { name: "Pairing code" })).toHaveLength(
+    2
+  );
+  fireEvent.change(screen.getAllByRole("textbox", { name: "Runner name" })[0], {
+    target: { value: "Machine" },
+  });
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Pairing code" })[0],
+    { target: { value: "WRONG" } }
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Approve runner" })[0]);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Pairing code does not match."
+  );
+  expect(api).toHaveBeenCalledWith(
+    "/api/v1/runners/connect/first/approve",
+    expect.anything()
+  );
+  client.clear();
 });

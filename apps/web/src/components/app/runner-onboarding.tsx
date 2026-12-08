@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Plus, X } from "lucide-react";
+import { ExternalLink, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
 import { CommandBlock } from "@/components/ui/command-block";
 import {
   Dialog,
@@ -17,7 +16,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { runnerInstallerQueryKey, runnersQueryKey } from "@/hooks/use-runners";
+import {
+  useRunners,
+  runnerInstallerQueryKey,
+  runnersQueryKey,
+} from "@/hooks/use-runners";
 
 export function RunnerCommand({
   value,
@@ -39,14 +42,21 @@ export function RunnerCommand({
 
 type PairRequest = { id: string; createdAt: string; expiresAt: string };
 
-function RunnerPairingRequest({ request }: { request: PairRequest }) {
-  const reference = request.id.slice(-8);
+export function RunnerApprovalForm({
+  request,
+  onApproved,
+  onDenied,
+}: {
+  request: PairRequest;
+  onApproved?: (runner: { id: string; name: string }) => void;
+  onDenied?: () => void;
+}) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const approve = useMutation({
     mutationFn: () =>
-      api(
+      api<{ id: string; name: string }>(
         "/api/v1/runners/connect/" +
           encodeURIComponent(request.id) +
           "/approve",
@@ -55,7 +65,8 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
           body: JSON.stringify({ name: name.trim(), code: code.trim() }),
         }
       ),
-    onSuccess: async () => {
+    onSuccess: async (runner) => {
+      onApproved?.(runner);
       setCode("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: runnersQueryKey }),
@@ -70,9 +81,91 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
       api("/api/v1/runners/connect/" + encodeURIComponent(request.id), {
         method: "DELETE",
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["runner-pairing-requests"] }),
+    onSuccess: () => {
+      onDenied?.();
+      void queryClient.invalidateQueries({
+        queryKey: ["runner-pairing-requests"],
+      });
+    },
   });
+  return (
+    <form
+      className="min-h-0 space-y-3 overflow-y-auto p-0.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (
+          name.trim() &&
+          code.trim() &&
+          !approve.isPending &&
+          !dismiss.isPending
+        ) {
+          approve.mutate();
+        }
+      }}
+      data-testid="runner-approval"
+    >
+      <div className="grid gap-3">
+        <label className="space-y-1 text-body-md">
+          Runner name
+          <Input
+            value={name}
+            placeholder="e.g. Build machine"
+            maxLength={64}
+            required
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label className="space-y-1 text-body-md">
+          Pairing code
+          <span className="block text-body-sm text-muted-foreground">
+            Enter the code shown in the terminal
+          </span>
+          <Input
+            aria-label="Pairing code"
+            value={code}
+            required
+            autoCapitalize="characters"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setCode(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 pt-1">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={approve.isPending || dismiss.isPending}
+          onClick={() => dismiss.mutate()}
+        >
+          {dismiss.isPending ? "Denying…" : "Deny request"}
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={
+            !name.trim() ||
+            !code.trim() ||
+            approve.isPending ||
+            dismiss.isPending
+          }
+        >
+          {approve.isPending ? "Approving…" : "Approve runner"}
+        </Button>
+      </div>
+      <div className="min-h-12" aria-live="polite">
+        {(approve.error || dismiss.error) && (
+          <p className="text-body-md text-danger" role="alert">
+            {(approve.error ?? dismiss.error)?.message}
+          </p>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function RunnerPairingRequest({ request }: { request: PairRequest }) {
+  const reference = request.id.slice(-8);
   return (
     <li
       className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
@@ -82,7 +175,6 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
       <Dialog>
         <DialogTrigger asChild>
           <Button
-            type="button"
             size="sm"
             aria-label={`Review request ${reference}`}
             data-testid={`runner-approval-review-${request.id}`}
@@ -91,83 +183,13 @@ function RunnerPairingRequest({ request }: { request: PairRequest }) {
           </Button>
         </DialogTrigger>
         <DialogContent>
-          <DialogHeader className="pr-8">
+          <DialogHeader>
             <DialogTitle>Review request {reference}</DialogTitle>
             <DialogDescription>
               Enter the pairing code printed on the runner.
             </DialogDescription>
           </DialogHeader>
-          <DialogClose asChild>
-            <IconButton className="absolute right-3 top-3" label="Close review">
-              <X aria-hidden="true" />
-            </IconButton>
-          </DialogClose>
-          <form
-            className="min-h-0 space-y-3 overflow-y-auto p-0.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                name.trim() &&
-                code.trim() &&
-                !approve.isPending &&
-                !dismiss.isPending
-              ) {
-                approve.mutate();
-              }
-            }}
-            data-testid="runner-approval"
-          >
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="space-y-1 text-body-md">
-                Runner name
-                <Input
-                  value={name}
-                  placeholder="e.g. Build machine"
-                  maxLength={64}
-                  required
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <label className="space-y-1 text-body-md">
-                Pairing code
-                <Input
-                  value={code}
-                  required
-                  autoCapitalize="characters"
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="flex flex-wrap justify-end gap-2 pt-1">
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={approve.isPending || dismiss.isPending}
-                onClick={() => dismiss.mutate()}
-              >
-                {dismiss.isPending ? "Denying…" : "Deny request"}
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={
-                  !name.trim() ||
-                  !code.trim() ||
-                  approve.isPending ||
-                  dismiss.isPending
-                }
-              >
-                {approve.isPending ? "Approving…" : "Approve runner"}
-              </Button>
-            </div>
-            {(approve.error || dismiss.error) && (
-              <p className="text-body-md text-danger" role="alert">
-                {(approve.error ?? dismiss.error)?.message}
-              </p>
-            )}
-          </form>
+          <RunnerApprovalForm request={request} />
         </DialogContent>
       </Dialog>
     </li>
@@ -249,13 +271,19 @@ export function useRunnerInstaller(enabled: boolean) {
   });
 }
 
-export function RunnerPairingRequests() {
-  const pending = useQuery({
+function usePairingRequests(enabled = true) {
+  return useQuery({
+    enabled,
+
     queryKey: ["runner-pairing-requests"],
     queryFn: () => api<{ requests: PairRequest[] }>("/api/v1/runners/connect"),
     refetchInterval: 5000,
     retry: false,
   });
+}
+
+export function RunnerPairingRequests() {
+  const pending = usePairingRequests();
   if (pending.isError && !pending.data) {
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -292,6 +320,30 @@ export function RunnerPairingRequests() {
 
 export function RunnerOnboarding() {
   const [opened, setOpened] = useState(false);
+  const pending = usePairingRequests(opened);
+  const runners = useRunners({ enabled: opened, poll: opened });
+  const [approved, setApproved] = useState<{ id: string; name: string } | null>(
+    null
+  );
+  const [notice, setNotice] = useState("");
+  const previousRequests = useRef<PairRequest[]>([]);
+  const requests = pending.data?.requests ?? [];
+  useEffect(() => {
+    if (!opened) return;
+    const requests = pending.data?.requests ?? [];
+    if (
+      previousRequests.current.some(
+        (request) =>
+          !requests.some((current) => current.id === request.id) &&
+          Date.parse(request.expiresAt) <= Date.now()
+      )
+    )
+      setNotice("Request expired. Run the connect command again.");
+    previousRequests.current = requests;
+  }, [opened, pending.data]);
+  const online = runners.data?.some(
+    (runner) => runner.id === approved?.id && runner.status === "online"
+  );
   const instructions = useQuery({
     queryKey: ["runner-connect-instructions"],
     queryFn: () => api<{ command: string }>("/api/v1/runners/connect-command"),
@@ -300,79 +352,140 @@ export function RunnerOnboarding() {
   });
   const installer = useRunnerInstaller(opened);
   return (
-    <Dialog open={opened} onOpenChange={setOpened}>
+    <Dialog
+      open={opened}
+      onOpenChange={(open) => {
+        setOpened(open);
+        if (!open) {
+          setApproved(null);
+          setNotice("");
+          previousRequests.current = [];
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button type="button" variant="primary" className="shrink-0 gap-1.5">
           <Plus className="size-4" aria-hidden="true" />
           Add runner
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="h-[min(640px,85dvh)]">
         <DialogHeader>
           <DialogTitle>Add runner</DialogTitle>
           <DialogDescription>
             Install and connect a Linux runner.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 divide-y divide-border overflow-y-auto p-0.5">
-          <section className="space-y-2 pb-4">
-            <h4 className="text-body-md font-medium">1. Install on Linux</h4>
-            <p className="text-body-sm text-muted-foreground">
-              Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub CLI
-              2.57.0+.
-            </p>
-            {installer.isError ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void installer.refetch()}
-              >
-                Retry installer check
-              </Button>
-            ) : installer.isPending ? (
-              <p role="status" className="text-body-md text-muted-foreground">
-                Preparing command…
-              </p>
-            ) : installer.data?.blocked ? (
-              <RunnerDownloadsBlocked blocked={installer.data.blocked} />
-            ) : installer.data?.command ? (
-              <RunnerCommand value={installer.data.command} label="Install" />
-            ) : (
-              <p className="text-body-sm text-muted-foreground">
-                This Dispatch build does not serve a runner installer. If the
-                runner is already installed, continue below.
-              </p>
-            )}
-          </section>
-          <section className="space-y-2 pt-4">
-            <h4 className="text-body-md font-medium">2. Connect to Dispatch</h4>
-            <p className="text-body-sm text-muted-foreground">
-              Run this on the runner, then approve its pairing code from the
-              list.
-            </p>
-            {instructions.data ? (
-              <RunnerCommand
-                value={instructions.data.command}
-                label="Connect"
-              />
-            ) : instructions.isError ? (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => void instructions.refetch()}
-              >
-                Retry connection instructions
-              </Button>
-            ) : (
-              <p role="status" className="text-body-md text-muted-foreground">
-                Preparing command…
-              </p>
-            )}
-          </section>
+        <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
+          {approved ? (
+            <div className="space-y-3" role="status">
+              <h4 className="text-body-md font-medium">
+                {online ? "Runner online" : "Waiting for runner…"}
+              </h4>
+              <p className="text-body-md">{approved.name}</p>
+            </div>
+          ) : requests.length ? (
+            <section className="space-y-3">
+              <h4 className="text-body-md font-medium">
+                A runner is waiting to connect
+              </h4>
+              {requests.map((request, index) => (
+                <div key={request.id} className="space-y-2">
+                  {requests.length > 1 && (
+                    <p className="text-body-sm text-muted-foreground">
+                      Request {index + 1} ·{" "}
+                      {new Date(request.createdAt).toLocaleTimeString()}
+                    </p>
+                  )}
+                  <RunnerApprovalForm
+                    request={request}
+                    onApproved={setApproved}
+                    onDenied={() => setNotice("Request denied.")}
+                  />
+                </div>
+              ))}
+            </section>
+          ) : (
+            <>
+              {notice && (
+                <p role="status" className="mb-3 text-body-md">
+                  {notice}
+                </p>
+              )}
+              <section className="space-y-2 pb-4">
+                <h4 className="text-body-md font-medium">
+                  1. Install on Linux
+                </h4>
+                <p className="text-body-sm text-muted-foreground">
+                  Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub
+                  CLI 2.57.0+.
+                </p>
+                {installer.isError ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void installer.refetch()}
+                  >
+                    Retry installer check
+                  </Button>
+                ) : installer.isPending ? (
+                  <p
+                    role="status"
+                    className="text-body-md text-muted-foreground"
+                  >
+                    Preparing command…
+                  </p>
+                ) : installer.data?.blocked ? (
+                  <RunnerDownloadsBlocked blocked={installer.data.blocked} />
+                ) : installer.data?.command ? (
+                  <RunnerCommand
+                    value={installer.data.command}
+                    label="Install"
+                  />
+                ) : (
+                  <p className="text-body-sm text-muted-foreground">
+                    This Dispatch build does not serve a runner installer. If
+                    the runner is already installed, continue below.
+                  </p>
+                )}
+              </section>
+              <section className="space-y-2 pt-4">
+                <h4 className="text-body-md font-medium">
+                  2. Connect to Dispatch
+                </h4>
+                <p className="text-body-sm text-muted-foreground">
+                  Run this on the runner. Enter its code here next.
+                </p>
+                {instructions.data ? (
+                  <RunnerCommand
+                    value={instructions.data.command}
+                    label="Connect"
+                  />
+                ) : instructions.isError ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => void instructions.refetch()}
+                  >
+                    Retry connection instructions
+                  </Button>
+                ) : (
+                  <p
+                    role="status"
+                    className="text-body-md text-muted-foreground"
+                  >
+                    Preparing command…
+                  </p>
+                )}
+              </section>
+            </>
+          )}
         </div>
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button">Done</Button>
+            <Button type="button" disabled={!!approved && !online}>
+              {approved ? "Done" : "Close"}
+            </Button>
           </DialogClose>
         </DialogFooter>
       </DialogContent>
