@@ -2,7 +2,22 @@
 # Install and maintain the Linux system service from attested Dispatch releases.
 set -euo pipefail
 
-error() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# Capture diagnostics until the caller can report the failed step and next action.
+quiet() {
+  local status=0
+  "$@" > "$stage/command.log" 2>&1 || status=$?
+  if [[ "$status" != 0 ]]; then cp "$stage/command.log" "$stage/failed-command.log"
+  elif [[ "${verbose:-0}" == 1 ]]; then cat "$stage/command.log" >&2; fi
+  return "$status"
+}
+step() { current_step=${1%…}; printf '%s\n' "$*"; }
+report_failure() {
+  failure_reported=1
+  printf '%s failed: %s\n' "${current_step:-Runner setup}" "$1" >&2
+  if [[ -n "${stage:-}" && -f "$stage/failed-command.log" ]]; then cat "$stage/failed-command.log" >&2; fi
+  printf 'Next: %s\n' "${2:-retry this command. If it fails again, contact your Dispatch administrator.}" >&2
+}
+error() { report_failure "$*"; exit 1; }
 
 usage() {
   cat <<'USAGE'
@@ -10,7 +25,7 @@ Usage:
   install-dispatch-runner.sh install --tag vX.Y.Z[-PRERELEASE] [--user USER | --dedicated-user] [SOURCE]
   install-dispatch-runner.sh update --tag vX.Y.Z[-PRERELEASE] [SOURCE]
   install-dispatch-runner.sh recover
-  install-dispatch-runner.sh uninstall
+  install-dispatch-runner.sh uninstall [--keep-sessions] [--verbose]
 
 Add --allow-downgrade to install or update to permit replacing a newer runner.
 It also sets the self-update version floor to the installed release.
@@ -32,7 +47,8 @@ Update preserves idle sessions on compatible runners. Exit 75 means retry after 
 Add --clear-unreadable-fence to update, or to install on a managed runner, to set
 aside a damaged fence when no trial is active.
 Recover restores the previous binary after an interrupted update.
-Uninstall removes the managed service and binaries and retains enrollment and session data.
+Uninstall removes all runner files and session artifacts. --keep-sessions retains session artifacts.
+Add --verbose to show command diagnostics.
 USAGE
 }
 
@@ -56,21 +72,30 @@ fetch_asset() {
 
 release_fetch() {
   local asset="$1" digest
-  fetch_asset "$asset" || error "Could not download $asset for $tag. Releases without native runner payloads are unsupported"
+  step "Downloading runner…"
+  quiet fetch_asset "$asset" || error "Could not download $asset for $tag. Releases without native runner payloads are unsupported"
   if [[ "${allow_dev:-0}" == 1 ]]; then
+    step "Verifying download…"
     digest=$(sha256sum "$stage/$asset")
     [[ "${digest%% *}" == "$dev_sha256" ]] ||
       error "The dev build from $source_url does not match the copied digest. Copy the command again"
+    step "Verified: development build download"
     return
   fi
-  fetch_asset "$asset.sigstore.json" || error "Could not download the attestation for $asset ($tag)"
-  run_release_gh attestation verify "$stage/$asset" --hostname github.com \
+  quiet fetch_asset "$asset.sigstore.json" || error "Could not download the attestation for $asset ($tag)"
+  step "Verifying download…"
+  quiet run_release_gh attestation verify "$stage/$asset" --hostname github.com \
     --bundle "$stage/$asset.sigstore.json" --repo selfcontained/dispatch \
-    --signer-workflow selfcontained/dispatch/.github/workflows/release.yml
+    --signer-workflow selfcontained/dispatch/.github/workflows/release.yml ||
+    error "The download is not a verified Dispatch release"
+  step "Verified: official Dispatch release"
 }
 
 # Options may name a source without GitHub. Check them before any download.
 validate_source() {
+  if [[ -n "${connect_url:-}" ]]; then
+    [[ "$connect_url" == https://* && "$connect_url" != *[!A-Za-z0-9.:/\[\]#=_-]* ]] || error "Invalid connect URL"
+  fi
   local pattern='^https?://[][A-Za-z0-9.:-]+/api/v1/runner-artifacts/[a-f0-9]{7,40}$'
   if [[ -n "${source_url:-}" ]]; then
     [[ "$source_url" =~ $pattern ]] ||
@@ -85,8 +110,7 @@ validate_source() {
   if [[ "${allow_dev:-0}" == 1 ]]; then
     [[ "${dev_sha256:-}" =~ ^[0-9a-f]{64}$ ]] ||
       error "An unverified dev build needs its --sha256 digest"
-    printf 'WARNING: This is an unverified dev build of Dispatch from %s.\n' "$source_url" >&2
-    printf 'WARNING: No release provenance is checked; only the copied SHA-256 digest is.\n' >&2
+    printf 'WARNING: This is an unverified dev build of Dispatch.\n' >&2
   elif [[ -n "${dev_sha256:-}" ]]; then
     error "--sha256 applies only with --allow-unverified-dev-build"
   fi
@@ -129,7 +153,7 @@ resolve_release_gh() {
   local candidate
   gh_bin=
   for candidate in /usr/bin /bin /usr/bin/env /usr/bin/readlink /usr/bin/stat /usr/bin/sed /usr/bin/sort /bin/bash; do
-    trusted_system_path "$candidate" || error "A system-wide gh is needed"
+    trusted_system_path "$candidate" || error "Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager"
   done
   for candidate in /usr/bin/gh /usr/local/bin/gh /bin/gh; do
     if [[ -f "$candidate" && -x "$candidate" ]] && trusted_system_path "$candidate"; then
@@ -137,7 +161,7 @@ resolve_release_gh() {
       return
     fi
   done
-  error "A system-wide gh is needed"
+  error "Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager"
 }
 
 run_release_gh() {
@@ -166,11 +190,12 @@ system_gh_version() {
 # upgraded here: a present tool is used as it is, a missing one is named.
 check_dependencies() {
   local command found missing=()
+  [[ "${current_step:-}" == "Checking requirements" ]] || step "Checking requirements…"
   for command in curl tar ps find sed sort; do
     if found=$(command -v "$command"); then
-      printf 'Found %s: %s\n' "$command" "$found"
+      :
     else
-      printf 'Missing %s\n' "$command"
+      printf 'Missing %s. Install it with your Linux package manager.\n' "$command"
       missing+=("$command")
     fi
   done
@@ -180,15 +205,15 @@ check_dependencies() {
   if [[ "${allow_dev:-0}" == 1 ]]; then
     # A dev build is checked by digest alone; gh is not needed for it.
     if found=$(command -v sha256sum); then
-      printf 'Found sha256sum: %s\n' "$found"
+      :
     else
-      printf 'Missing sha256sum\n'
+      printf 'Missing sha256sum. Install coreutils with your Linux package manager.\n'
       missing+=(sha256sum)
     fi
   elif [[ -n "$gh_bin" ]]; then
-    printf 'Found gh: %s\n' "$gh_bin"
+    :
   else
-    printf 'Missing gh\n'
+    printf 'Missing gh. Install GitHub CLI from cli.github.com.\n'
     missing+=(gh)
   fi
   [[ ${#missing[@]} -eq 0 ]] || error "Install ${missing[*]}. The installer does not install or upgrade packages"
@@ -203,9 +228,9 @@ check_workload_tools() {
   for tool in git gh; do
     found=$(account_tool "$account" "$uid" "$gid" "$home" "$shell" "$tool")
     if [[ -n "$found" ]]; then
-      printf 'Found %s for %s: %s\n' "$tool" "$account" "$found"
+      :
     elif [[ -x "/usr/bin/$tool" ]]; then
-      printf 'Found %s for %s: /usr/bin/%s\n' "$tool" "$account" "$tool"
+      :
     elif [[ "$tool" == git ]]; then
       error "Install git for $account. The installer does not install or upgrade packages"
     else
@@ -220,7 +245,7 @@ stage_release() {
     cp -- "$source_ca" "$stage/ca.pem"
   fi
   release_fetch "$archive"
-  tar -xOzf "$stage/$archive" "$member" > "$stage/dispatch"
+  tar -xOzf "$stage/$archive" "$member" > "$stage/dispatch" 2> "$stage/extract.log" || { cat "$stage/extract.log" >&2; error "Could not unpack runner. Copy the install command again"; }
   [[ -s "$stage/dispatch" ]] || error "Missing Linux executable for $tag ($arch)"
   if tar -xOzf "$stage/$archive" "bin/$update_unit" > "$stage/$update_unit" 2>/dev/null &&
      [[ -s "$stage/$update_unit" ]]; then
@@ -242,7 +267,7 @@ stage_release() {
 
 stable_start() {
   local pid
-  systemctl start "$unit" || return 1
+  quiet systemctl start "$unit" || return 1
   pid=$(systemctl show -p MainPID --value "$unit") || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   # Detect startup failure and rapid restart loops. Settings reports connectivity.
@@ -319,7 +344,7 @@ install_service_unit() {
     cmp -s "$stage/$unit" "$unit_path" && return 0
     sed 's/^KillMode=process$/KillMode=control-group/' "$stage/$unit" > "$stage/legacy-unit"
     if ! cmp -s "$stage/legacy-unit" "$unit_path"; then
-      printf 'Keeping customized %s. Check its KillMode before testing daemon recovery.\n' "$unit_path" >&2
+      step 'Keeping customized runner service.'
       return 0
     fi
   fi
@@ -420,7 +445,7 @@ restore_update_units() {
   if [[ -e "$saved/no-dropin" ]]; then rmdir "$unit_path.d" 2>/dev/null || :; fi
   sync -f "$dir"
   sync -f "$runtime"
-  systemctl daemon-reload
+  quiet systemctl daemon-reload
 }
 
 # The shared ancestor contains account directories. Their private files and
@@ -435,7 +460,7 @@ install_runner() {
   local account account_entry uid gid account_home account_shell
   if [[ -e "$command_path" || -L "$command_path" ]]; then
     [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]] ||
-      error "Another dispatch-runner command already occupies $command_path"
+      error "Another dispatch command already occupies $command_path"
   fi
   if [[ ! -f "$runtime/managed-install" ]]; then
     [[ ! -e "$config" && ! -e "$unit_path" && ! -e "$runtime/dispatch" ]] ||
@@ -454,6 +479,7 @@ install_runner() {
       if ! getent passwd "$account" >/dev/null; then
         useradd --system --user-group --no-create-home --home-dir "$state/home" \
           --shell /usr/sbin/nologin "$account"
+        printf '%s\n' "$account" > "$runtime/created-account"
       fi
     else
       account=${requested_user:-${SUDO_USER:-}}
@@ -463,6 +489,7 @@ install_runner() {
     IFS=: read -r _ _ uid gid _ account_home account_shell <<< "$account_entry"
     [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ && "$account_home" == /* ]] ||
       error "Invalid workload account or home"
+    if [[ -f "$runtime/created-account" ]]; then printf '%s\n' "$account_entry" > "$runtime/created-account"; fi
     check_workload_tools "$account" "$uid" "$gid" "$account_home" "$account_shell"
     : > "$runtime/managed-install"
     install -d -m 0755 "$state"
@@ -488,18 +515,16 @@ install_runner() {
     record_release "$stage/initial"
     mv -fT "$stage/initial" "$runtime/dispatch"
   fi
+  step "Installing service…"
   install_service_unit
   install_update_unit
   install_managed_tools
-  if [[ ! -L "$command_path" ]]; then
-    if [[ ! -d "$(dirname "$command_path")" ]]; then
-      install -d -m 0755 "$(dirname "$command_path")"
-    fi
-    ln -s "$runtime/runner-cli" "$command_path"
-  fi
-  systemctl daemon-reload
+  quiet systemctl daemon-reload
   if [[ "${allow_downgrade:-0}" == 1 ]]; then set_update_floor; fi
-  printf 'Runner installed. Use the connect command from Dispatch Settings to enroll.\n'
+  step 'Runner installed.'
+  if [[ -n "${connect_url:-}" ]]; then
+    printf "Next: sudo dispatch runner connect '%s'\n" "$connect_url"
+  else step 'Next: copy the connect command from Dispatch → Settings → Runners.'; fi
 }
 
 # On-host maintenance runs these copies, so they follow the verified release.
@@ -512,16 +537,32 @@ install_managed_tools() {
   [[ -s "$stage/runner-cli" ]] || error "Missing runner command from $tag"
   chmod 0755 "$stage/runner-cli"
   mv -fT "$stage/runner-cli" "$runtime/runner-cli"
+  if [[ -e "$command_path" || -L "$command_path" ]]; then
+    [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]] ||
+      error "Another dispatch command occupies $command_path. Move it before retrying"
+  else
+    install -d -m 0755 "${command_path%/*}"
+    ln -s "$runtime/runner-cli" "$command_path"
+  fi
+  local legacy="${command_path%/*}/dispatch-runner"
+  if [[ -L "$legacy" && "$(readlink "$legacy")" == "$runtime/runner-cli" ]]; then
+    rm -f -- "$legacy"
+    step 'The command is now "dispatch runner". "dispatch-runner" has been removed.'
+  fi
 }
 
 defer() {
+  if [[ "${action:-}" == uninstall ]]; then
+    printf 'Runner uninstall deferred: agent sessions or runner operations are open. Close all agents and terminals, then retry.\n' >&2
+    exit 75
+  fi
   printf 'Runner update deferred: %s.\n' "${1:-could not verify the service is ready for an update}" >&2
   exit 75
 }
 
 thaw() {
   if [[ "$frozen" == 1 ]]; then
-    systemctl thaw "$unit" || return 1
+    quiet systemctl thaw "$unit" || return 1
     frozen=0
   fi
 }
@@ -539,11 +580,12 @@ preserves_session_processes() {
 
 check_session_handoff() {
   local pids=$1 main_pid=$2
+  if [[ "${action:-}" == uninstall ]]; then check_uninstall_processes "$pids" "$main_pid"; return; fi
   [[ -s "$stage/handoff.py" ]] || defer "target release cannot reattach open sessions"
   preserves_session_processes ||
     defer "the service stop policy cannot preserve open sessions"
   command -v python3 >/dev/null || defer "python3 is needed to verify open sessions"
-  python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" ||
+  quiet python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" ||
     defer "retry after the reported activity finishes"
 }
 
@@ -573,7 +615,7 @@ stop_runner_for_update() {
     if [[ "$(systemctl show -p SubState --value "$unit")" == auto-restart* ]] &&
        { [[ "$empty_cgroup" == 1 ]] ||
          { [[ -f "$runtime/previous" && -s "$runtime/previous-handoff.py" ]] && preserves_session_processes; }; }; then
-      systemctl stop "$unit"
+      quiet systemctl stop "$unit"
     fi
     [[ "$(systemctl show -p ActiveState --value "$unit")" =~ ^(inactive|failed)$ ]] || defer
     cgroup=$(systemctl show -p ControlGroup --value "$unit")
@@ -587,11 +629,11 @@ stop_runner_for_update() {
       fi
     fi
     "$before_stop"
-    systemctl stop "$unit"
+    quiet systemctl stop "$unit"
     return
   fi
   frozen=1
-  systemctl freeze "$unit" || error "Could not freeze the runner service"
+  quiet systemctl freeze "$unit" || error "Could not freeze the runner service"
   cgroup=$(systemctl show -p ControlGroup --value "$unit")
   main_pid=$(systemctl show -p MainPID --value "$unit")
   [[ "$cgroup" == /* && "$main_pid" =~ ^[1-9][0-9]*$ ]] || defer
@@ -621,18 +663,22 @@ stop_runner_for_update() {
   "$before_stop"
   maintenance_step=signal
   paused_target=$target
-  systemctl kill "$target" --signal=SIGSTOP "$unit"
+  quiet systemctl kill "$target" --signal=SIGSTOP "$unit"
   thaw
-  systemctl kill "$target" --signal=SIGKILL "$unit"
+  if [[ "${action:-}" == uninstall ]]; then
+    quiet systemctl kill "${target%=main}=all" --signal=SIGKILL "$unit"
+  else
+    quiet systemctl kill "$target" --signal=SIGKILL "$unit"
+  fi
   paused_target=
   maintenance_step=stop
-  systemctl stop "$unit"
+  quiet systemctl stop "$unit"
   frozen=0
 }
 
 recover_runner() {
   # A killed updater may have left its cgroup frozen.
-  systemctl thaw "$unit" 2>/dev/null || true
+  quiet systemctl thaw "$unit" 2>/dev/null || true
   if [[ -f "$runtime/previous" ]]; then
     if [[ -s "$runtime/previous-handoff.py" ]]; then
       cp "$runtime/previous-handoff.py" "$stage/handoff.py"
@@ -781,7 +827,7 @@ retain_previous_verified() {
     # A build from before that command cannot be named. The record would
     # otherwise describe whichever build was retained before it.
     rm -f -- "$state/update/previous-verified.json"
-    printf 'Not recording previous-verified.json: the replaced runner cannot report its identity.\n'
+    if [[ "${verbose:-0}" == 1 ]]; then step 'Previous runner identity unavailable.'; fi
   fi
   sync -f "$state/update"
   if [[ ! "$runtime/previous" -ef "$runtime/previous-verified" ]]; then
@@ -799,16 +845,16 @@ set_update_floor() {
   sync -f "$record"
   mv -fT "$record" "$state/update/floor.json"
   sync -f "$state/update"
-  printf 'Self-update version floor set to %s (--allow-downgrade).\n' "$tag"
+  step 'Self-update minimum version reset.'
 }
 
 clear_unreadable_update_fence() {
   chmod 0700 "$stage/dispatch"
-  "$stage/dispatch" runner-update-trial clear-unreadable-fence
+  quiet "$stage/dispatch" runner-update-trial clear-unreadable-fence
 }
 
 update_runner() {
-  local installed clearing_fence=0
+  local installed old_version clearing_fence=0
   maintenance_step=prepare
   if [[ "${clear_unreadable_fence:-0}" != 1 ]]; then assert_no_update_fence; fi
   # Keep the original tool error on the runner. Only the bounded status record
@@ -827,6 +873,10 @@ update_runner() {
     [[ "$action" != recover ]] || return 0
   fi
   installed=$(installed_release)
+  old_version=${installed#v}
+  step "Updating Dispatch runner ${old_version:-unknown} → ${tag#v}"
+  step "Checking requirements…"
+  check_dependencies
   if [[ -n "$installed" && "${allow_downgrade:-0}" != 1 ]] && version_is_lower "$tag" "$installed"; then
     error "Refusing to downgrade Dispatch runner from $installed to $tag. Use --allow-downgrade to proceed"
   fi
@@ -849,15 +899,17 @@ update_runner() {
     install_service_unit
     install_update_unit
     install_managed_tools
-    systemctl daemon-reload
+    quiet systemctl daemon-reload
     if [[ "${allow_downgrade:-0}" == 1 ]]; then set_update_floor; fi
     printf 'Runner already has the requested release.\n'
+    step 'Next: check this runner in Dispatch → Settings → Runners.'
     return
   fi
   install -m 0755 "$stage/dispatch" "$stage/next"
   # Record the old inode before any change that could interrupt the service.
   # Create the record only after the idle check, so a deferred update leaves
   # no transaction to recover.
+  step "Stopping runner…"
   maintenance_step=stop
   rm -f -- "$runtime/previous-active"
   rm -rf -- "$runtime/previous-units"
@@ -878,13 +930,14 @@ update_runner() {
   maintenance_step=unit
   install_service_unit
   install_update_unit
-  systemctl daemon-reload
+  quiet systemctl daemon-reload
   maintenance_step=start
+  step "Starting runner…"
   if ! start_enabled_runner; then
     maintenance_step=restore
     recover_runner
     maintenance_step=start
-    error "New runner failed to start. Restored the previous release"
+    error "New runner failed to start. Restored the previous release. Run dispatch runner status before retrying"
   fi
   install -o root -g root -d -m 0700 "$state/update"
   # A repair replaces the build with itself. The last distinct verified build
@@ -900,7 +953,8 @@ update_runner() {
   sync -f "$runtime"
   maintenance_step=unit
   install_managed_tools
-  printf 'Runner updated to %s.\n' "$tag"
+  step 'Runner updated.'
+  step 'Next: check this runner in Dispatch → Settings → Runners.'
 }
 
 install_cleanup_traps() {
@@ -914,9 +968,12 @@ install_cleanup_traps() {
 cleanup() {
   local status=$?
   trap '' PIPE
-  thaw || printf 'Could not thaw %s. Run the recovery command.\n' "$unit" >&2
+  if [[ "$status" != 0 && "${failure_reported:-0}" != 1 && "$status" != 75 ]]; then
+    report_failure "The command stopped unexpectedly (exit $status)" || :
+  fi
+  thaw || printf 'Could not thaw %s. Run the recovery command.\n' "$unit" >&2 || :
   if [[ -n "${paused_target:-}" ]]; then
-    systemctl kill "$paused_target" --signal=SIGCONT "$unit" || :
+    quiet systemctl kill "$paused_target" --signal=SIGCONT "$unit" || :
   fi
   if [[ "${action:-}" == update || "${action:-}" == recover ]]; then
     if [[ "$status" == 0 ]]; then
@@ -953,16 +1010,18 @@ parse_install_options() {
         dedicated=1
         shift
         ;;
-      --source|--cacert|--sha256)
+      --source|--cacert|--sha256|--connect-url)
         value=${2:-}
         [[ -n "$value" && "$value" != -* ]] || error "Supply a value with $1"
         case "$1" in
+          --connect-url) [[ "$value" == https://* && "$value" != *[!A-Za-z0-9.:/\[\]#=_-]* ]] || error "Invalid connect URL"; connect_url=$value ;;
           --source) [[ -z "${source_url:-}" ]] || error "Supply one --source"; source_url=$value ;;
           --cacert) [[ -z "${source_ca:-}" ]] || error "Supply one --cacert"; source_ca=$value ;;
           --sha256) [[ -z "${dev_sha256:-}" ]] || error "Supply one --sha256"; dev_sha256=$value ;;
         esac
         shift 2
         ;;
+      --verbose) verbose=1; shift ;;
       --clear-unreadable-fence)
         clear_unreadable_fence=1
         shift
@@ -980,29 +1039,72 @@ parse_install_options() {
   done
 }
 
+# The frozen supervisor cannot fork during this check. Only its own idle
+# engine helper and checkout watcher may remain; all other processes block.
+check_uninstall_processes() {
+  local pid main_pid=$2 parent command proc=${proc_root:-/proc} sessions=0 unknown=0
+  sort -nu "$1" > "$stage/uninstall-pids"
+  while read -r pid; do
+    [[ "$pid" != "$main_pid" ]] || continue
+    parent=$(sed -n 's/^PPid:[[:space:]]*//p' "$proc/$pid/status" 2>/dev/null) || { unknown=1; continue; }
+    command=$({ tr '\0' '\n' < "$proc/$pid/cmdline" | sed -n '2p'; } 2>/dev/null) || { unknown=1; continue; }
+    if [[ "$command" == agent-host ]]; then sessions=$((sessions + 1)); continue; fi
+    if [[ "$parent" == "$main_pid" &&
+          ( "$command" == runner-engine-host || "$command" == runner-watch-checkout ) &&
+          "$proc/$pid/exe" -ef "$proc/$main_pid/exe" ]]; then continue; fi
+    unknown=1
+  done < "$stage/uninstall-pids"
+  if [[ "$sessions" != 0 ]]; then
+    failure_reported=1
+    printf 'This runner has %s open agent session(s). Archive or stop them in Dispatch, then run this again.\n' "$sessions" >&2
+    exit 75
+  fi
+  [[ "$unknown" == 0 ]] || defer
+}
+
 uninstall_runner() {
+  step 'Checking for open sessions…'
   assert_no_update_fence
   managed_runner_installed || error "No managed Dispatch runner is installed"
-  [[ ! -e "$runtime/previous" ]] || error "Recover the interrupted manual update first"
-  # Without a handoff probe this refuses to stop a unit with agent processes.
-  local was_running=0
-  if systemctl is-active --quiet "$unit"; then was_running=1; fi
+  [[ ! -e "$runtime/previous" ]] || error "Run dispatch runner recover, then retry uninstall"
+  local created_account=
+  if [[ -f "$runtime/created-account" ]]; then created_account=$(<"$runtime/created-account"); fi
+  step 'Stopping runner…'
   stop_runner_for_update
-  if [[ -e "$state/update/fence.json" || -L "$state/update/fence.json" ]]; then
-    if [[ "$was_running" == 1 ]]; then stable_start; fi
-    assert_no_update_fence
+  # Staging uses its own lock and can outlive the supervisor. Stop every
+  # loaded maintenance unit before deleting its executable and state.
+  local maintenance_unit units
+  units=$(systemctl list-units --all --plain --no-legend 'dispatch-runner-update@*.service' 'dispatch-runner-trial.service' 'dispatch-runner-probe-*.service') ||
+    error 'Could not list runner maintenance services. Retry uninstall'
+  while read -r maintenance_unit _; do
+    [[ -n "$maintenance_unit" ]] || continue
+    quiet systemctl stop "$maintenance_unit" || error 'Could not stop runner maintenance. Retry uninstall'
+  done <<< "$units"
+  step 'Removing runner files…'
+  quiet systemctl disable "$unit" || error 'Could not disable runner. Retry uninstall'
+  quiet systemctl reset-failed 'dispatch-runner*' || :
+  local command
+  for command in "$command_path" "${command_path%/*}/dispatch-runner"; do
+    if [[ -L "$command" && "$(readlink "$command")" == "$runtime/runner-cli" ]]; then rm -f -- "$command"; fi
+  done
+  rm -rf -- "$unit_path" "$unit_path.d" "${unit_path%/*}/$update_unit" \
+    "${unit_path%/*}/$update_unit.d" "${unit_path%/*}/dispatch-runner-trial.service" \
+    "${unit_path%/*}/dispatch-runner-trial.service.d" "$state/update"
+  find "${unit_path%/*}" -maxdepth 1 -name 'dispatch-runner-update@*.service*' -exec rm -rf -- {} +
+  if [[ "${keep_sessions:-0}" != 1 ]]; then rm -rf -- "$state"; fi
+  # Never delete a pre-existing account or an account still used by processes.
+  # Keep its home when the operator asked to retain session artifacts.
+  if [[ "$created_account" == dispatch-runner:* && "${keep_sessions:-0}" != 1 &&
+        "$(getent passwd dispatch-runner)" == "$created_account" ]]; then
+    if ! quiet userdel dispatch-runner; then
+      step 'Workload account retained. Remove it after its other processes stop.'
+    fi
   fi
-  systemctl disable "$unit"
-  if [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]]; then
-    rm -f -- "$command_path"
-  fi
-  rm -f -- "$unit_path" "${unit_path}.d/50-dispatch-trial.conf" \
-    "${unit_path%/*}/$update_unit" "${unit_path%/*}/dispatch-runner-trial.service"
-  rm -f -- "$runtime/update/activate-helper" "$runtime/runner-cli" \
-    "$runtime/install-dispatch-runner.sh" "$runtime/previous-verified" \
-    "$runtime/installed-release" "$runtime/dispatch"
-  systemctl daemon-reload
-  printf 'Runner uninstalled. Enrollment and session data were retained.\n'
+  quiet systemctl daemon-reload || error 'Could not reload services. Run systemctl daemon-reload'
+  rm -rf -- "$settings" "$runtime"
+  step 'Runner uninstalled.'
+  if [[ "${keep_sessions:-0}" == 1 ]]; then step "Session artifacts kept in $state"; fi
+  step 'Next: remove this runner in Dispatch → Settings → Runners.'
 }
 
 managed_runner_installed() {
@@ -1021,14 +1123,31 @@ run_action() {
   if [[ "$action" == install && "${clear_unreadable_fence:-0}" == 1 ]]; then
     error "--clear-unreadable-fence requires an installed runner"
   fi
+  if [[ "$action" == install || "$action" == update ]]; then
+    if [[ -e "$command_path" || -L "$command_path" ]]; then
+      [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]] ||
+        error "Another dispatch command occupies $command_path. Move it before retrying"
+    fi
+  fi
   case "$action" in
-    install) stage_release; install_runner ;;
+    install)
+      if [[ "${DISPATCH_RUNNER_INSTALL_ANNOUNCED:-0}" != 1 ]]; then
+        step "Installing Dispatch runner ${tag#v}"
+      fi
+      step "Checking requirements…"
+      check_dependencies
+      stage_release
+      install_runner
+      ;;
     uninstall) uninstall_runner ;;
     *) update_runner ;;
   esac
 }
 
 main() {
+  connect_url=${DISPATCH_RUNNER_CONNECT_URL:-}
+  verbose=0
+  keep_sessions=0
   dedicated=0
   requested_user=
   source_url=
@@ -1043,7 +1162,13 @@ main() {
     *) usage >&2; error "Choose install, update, recover, or uninstall" ;;
   esac
   if [[ "$action" == recover || "$action" == uninstall ]]; then
-    [[ $# -eq 0 ]] || error "$action takes no options"
+    for option do
+      case "$option" in
+        --verbose) verbose=1 ;;
+        --keep-sessions) [[ "$action" == uninstall ]] || error 'Only uninstall accepts --keep-sessions'; keep_sessions=1 ;;
+        *) error "Unknown $action option: $option" ;;
+      esac
+    done
   else
     [[ $# -ge 2 && "$1" == --tag ]] || error "Supply --tag vX.Y.Z"
     tag=$2
@@ -1062,14 +1187,11 @@ main() {
   [[ -r "$cgroup_root/cgroup.controllers" && -d /run/systemd/system ]] ||
     error "The managed runner needs systemd and cgroup v2"
   [[ -x /usr/bin/setpriv ]] || error "Install util-linux with /usr/bin/setpriv"
-  if [[ "$action" == install || "$action" == update ]]; then
-    check_dependencies
-  fi
   umask 077
   unit=dispatch-runner.service
   unit_path="/etc/systemd/system/$unit"
   update_unit=dispatch-runner-update@.service
-  command_path=/usr/local/bin/dispatch-runner
+  command_path=/usr/local/bin/dispatch
   runtime=/opt/dispatch-runner
   settings=/etc/dispatch-runner
   config="$settings/runner.json"

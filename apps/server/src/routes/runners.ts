@@ -68,6 +68,20 @@ function fail(reply: FastifyReply, error: unknown) {
   throw error;
 }
 
+/** Only a matching reported build proves the runner includes this CLI generation.
+ * Unknown and older revisions keep using the stable installed script path. */
+export function runnerUninstallCommand(
+  reported: { version: string; revision?: string } | undefined,
+  controller: { version: string; revision: string | null } | undefined
+) {
+  return reported?.revision &&
+    controller?.revision &&
+    reported.revision === controller.revision &&
+    reported.version === controller.version
+    ? "sudo dispatch runner uninstall"
+    : "sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall";
+}
+
 /**
  * Runner enrollment control API. These are ordinary /api routes, so the
  * global auth hook protects them like every other control route.
@@ -332,10 +346,17 @@ export async function registerRunnerRoutes(
       if (!deps.runners)
         return reply.code(404).send({ error: "Runner not found." });
       try {
+        const runner = (await deps.runners.list()).find(
+          (entry) => entry.id === id
+        );
+        const uninstallCommand = runnerUninstallCommand(
+          runner?.health,
+          deps.software?.build
+        );
         await deps.runners.revoke(id);
         // A revoked runner shows no details; its snapshot goes with it.
         await deps.snapshots?.forget([id]);
-        return { ok: true };
+        return { ok: true, uninstallCommand };
       } catch (error) {
         return fail(reply, error);
       }

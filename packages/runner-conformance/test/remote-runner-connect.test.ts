@@ -446,7 +446,7 @@ describe("runner-initiated connect enrollment", () => {
     const service = makeService();
     const { command } = await service.connectCommand(HOST);
     const [, endpoint] =
-      /^sudo dispatch-runner connect '(https:\/\/[^']+)'$/.exec(command) ?? [];
+      /^sudo dispatch runner connect '(https:\/\/[^']+)'$/.exec(command) ?? [];
     const dir = await mkdtemp(path.join(tmpdir(), "malformed-connect-cli-"));
     const create = service.createConnectRequest.bind(service);
     const createReply = vi.spyOn(service, "createConnectRequest");
@@ -720,7 +720,7 @@ describe("runner-initiated connect enrollment", () => {
     const service = makeService();
     const { command } = await service.connectCommand(HOST);
     const [, endpoint] =
-      /^sudo dispatch-runner connect '(https:\/\/[^']+)'$/.exec(command) ?? [];
+      /^sudo dispatch runner connect '(https:\/\/[^']+)'$/.exec(command) ?? [];
     const dir = await mkdtemp(path.join(tmpdir(), "connect-cli-"));
 
     const printed: string[] = [];
@@ -741,17 +741,19 @@ describe("runner-initiated connect enrollment", () => {
     await waitFor(async () => {
       const pending = await service.listConnectRequests();
       id = pending[0]?.id;
-      code = /Code: (\S+)/.exec(printed.join(""))?.[1];
+      code = /Confirmation code: (\S+)/.exec(printed.join(""))?.[1];
       return Boolean(id && code);
     });
-    // The UI's own last-8-characters reference matches what the CLI prints.
-    expect(printed.join("")).toContain(`Request: ${id!.slice(-8)}`);
-
+    expect(printed.join("")).toContain("Machine: ");
     expect(printed.join("")).toContain(
-      `Approve at: http://${HOST}:${(api.address() as AddressInfo).port}/settings/runners`
+      "Approve this runner in Dispatch → Settings → Runners"
     );
+    expect(printed.join("")).toContain("Waiting for approval…");
     await service.approveConnectRequest(id!, code!, "zeta", HOST);
     await connectPromise;
+    expect(printed.join("")).toContain(
+      "Connected. This runner is online in Dispatch.\n"
+    );
 
     const cert = await readFile(path.join(dir, "cert.pem"), "utf8");
     const key = await readFile(path.join(dir, "key.pem"), "utf8");
@@ -841,7 +843,7 @@ describe("connect command shell safety", () => {
       caFingerprint: "AB".repeat(32),
     });
     expect(command).toBe(
-      `sudo dispatch-runner connect 'https://runner.example:12345/#sha256=${Buffer.alloc(32, 0xab).toString("base64url")}'`
+      `sudo dispatch runner connect 'https://runner.example:12345/#sha256=${Buffer.alloc(32, 0xab).toString("base64url")}'`
     );
   });
 
@@ -912,15 +914,21 @@ describe("connect HTTP response body", () => {
         ":",
         ""
       );
-      await expect(
-        runRunnerConnect([
-          `https://${HOST}:${port}`,
-          "--ca-sha256",
-          pin,
-          "--dir",
-          dir,
-        ])
-      ).rejects.toThrow(message);
+      const args = [
+        `https://${HOST}:${port}`,
+        "--ca-sha256",
+        pin,
+        "--dir",
+        dir,
+      ];
+      const error = await runRunnerConnect(args).then(
+        () => undefined,
+        (error: Error) => error
+      );
+      expect(error?.message).toContain(message);
+      expect(error?.message).toContain(
+        `Next: sudo dispatch runner connect '${args[0]}' '--ca-sha256' '${pin}' '--dir' '${dir}'`
+      );
       expect(await readdir(dir)).toEqual([]);
     } finally {
       for (const socket of sockets) socket.destroy();
@@ -937,6 +945,32 @@ describe("connect HTTP response body", () => {
     socket.write(chunk);
     socket.write("\r\n");
   }
+
+  it.each(["denied", "expired"] as const)(
+    "prints what happened and an exact retry command when %s",
+    async (status) => {
+      let requests = 0;
+      await expectFailure(
+        (socket) => {
+          const body = JSON.stringify(
+            requests++ === 0
+              ? {
+                  id: "fixture-id",
+                  code: "TEST-CODE",
+                  expiresAt: "2099-01-01T00:00:00Z",
+                }
+              : { status }
+          );
+          socket.end(
+            `HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
+          );
+        },
+        status === "denied"
+          ? "Runner approval was denied."
+          : "Approval expired."
+      );
+    }
+  );
 
   it("rejects a response interrupted before the declared body is complete", async () => {
     await expectFailure((socket) => {

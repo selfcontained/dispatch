@@ -34,6 +34,7 @@ try {
     ],
     [["remote-runner-pair"], "", /Usage:/],
     [["connect"], "", /Usage:/],
+    [["runner", "connect"], "", /Connecting runner failed: Usage:/],
     [["runner-worker", "git-context", dir], "", /\{/],
     [
       ["runner-view-checkout", dir],

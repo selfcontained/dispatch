@@ -14,6 +14,7 @@ fail() {
 cat > "$root/run" <<'HARNESS'
 source bin/install-dispatch-runner.sh
 root=$1
+exec 3>&1
 action=$2
 tag=$3
 arch=${4:-x64}
@@ -32,7 +33,8 @@ allow_downgrade=0
 unit=dispatch-runner.service
 unit_path="$root/$unit"
 update_unit=dispatch-runner-update@.service
-command_path="$root/bin/dispatch-runner"
+command_path="$root/bin/dispatch"
+proc_root="$root/proc"
 cgroup_root="$root/cgroups"
 frozen=0
 umask 077
@@ -68,6 +70,7 @@ gh() {
 }
 resolve_release_gh() { gh_bin=fixture; }
 run_release_gh() { gh "$@"; }
+system_gh_version() { printf '2.60.0\n'; }
 stat() {
   if [[ "$(uname -s)" == Darwin && "$1" == -c && "$2" == '%d:%i' ]]; then
     command stat -f '%d:%i' "$3"
@@ -112,6 +115,7 @@ systemctl() {
       : > "$root/running"
       ;;
     disable) rm -f "$root/enabled" ;;
+    list-units|reset-failed) : ;;
     is-active) [[ -e "$root/running" ]];;
     is-enabled)
       if [[ -e "$root/enabled" ]]; then
@@ -153,13 +157,26 @@ systemctl() {
       printf '%s\n' 101 > "$cgroup_root/service/cgroup.procs"
       if [[ -e "$root/interrupt-hup" ]]; then kill -HUP "$$"; fi
       if [[ -e "$root/close-stderr" ]]; then
-        printf 'frozen-ready\n'
+        printf 'frozen-ready\n' >&3
         read -r _
         printf 'closed downstream\n' >&2
       fi
+      if [[ -e "$root/engine-helper" ]]; then
+        printf '%s\n' 102 >> "$cgroup_root/service/cgroup.procs"
+        mkdir -p "$proc_root/101" "$proc_root/102"
+        ln -sf "$runtime/dispatch" "$proc_root/101/exe"
+        ln -sf "$runtime/dispatch" "$proc_root/102/exe"
+        printf 'PPid:\t101\n' > "$proc_root/102/status"
+        printf 'dispatch\0runner-engine-host\0' > "$proc_root/102/cmdline"
+      fi
       if [[ -e "$root/busy" ]]; then
         mkdir -p "$cgroup_root/service/child"
-        printf '%s\n' 102 > "$cgroup_root/service/child/cgroup.procs"
+        if [[ -e "$root/engine-helper" ]]; then
+          printf '%s\n' 103 > "$cgroup_root/service/child/cgroup.procs"
+          mkdir -p "$proc_root/103"
+          printf 'PPid:\t101\n' > "$proc_root/103/status"
+          printf 'dispatch\0agent-host\0' > "$proc_root/103/cmdline"
+        else printf '%s\n' 102 > "$cgroup_root/service/child/cgroup.procs"; fi
       fi
       ;;
     thaw) rm -f "$root/frozen"; rm -rf "$cgroup_root/service/child" ;;
@@ -167,10 +184,11 @@ systemctl() {
     kill)
       local target=--kill-whom=main
       [[ ! -e "$root/legacy-systemctl" ]] || target=--kill-who=main
-      [[ "$*" == "kill $target --signal=SIGKILL dispatch-runner.service" || "$*" == "kill $target --signal=SIGSTOP dispatch-runner.service" || "$*" == "kill $target --signal=SIGCONT dispatch-runner.service" ]]
+      [[ "$*" == "kill ${target%=main}=all --signal=SIGKILL dispatch-runner.service" || "$*" == "kill $target --signal=SIGKILL dispatch-runner.service" || "$*" == "kill $target --signal=SIGSTOP dispatch-runner.service" || "$*" == "kill $target --signal=SIGCONT dispatch-runner.service" ]]
       if [[ "$*" == *SIGSTOP* && -e "$root/interrupt-paused" ]]; then kill -HUP "$$"; fi
       ;;
     daemon-reload)
+      [[ ! -e "$root/reject-reload" ]] || return 1
       if fixture_update_units_ready; then : > "$root/loaded-update-units"
       else rm -f "$root/loaded-update-units"
       fi
@@ -198,6 +216,7 @@ getent() {
   esac
 }
 useradd() { : > "$root/account"; }
+userdel() { rm -f "$root/account"; }
 install() {
   # Skip ownership changes in the unprivileged fixture.
   local args=()
@@ -226,7 +245,7 @@ case "$action" in
     exec 2> >(exec 9>&-; tee --output-error=warn "$runtime/last-maintenance.log" >&2)
     stop_runner_for_update
     ;;
-  install) parse_install_options "${@:5}"; stage_release; install_runner ;;
+  install) parse_install_options "${@:5}"; step "Installing Dispatch runner ${tag#v}"; step "Checking requirements…"; check_dependencies; stage_release; install_runner ;;
   apply)
     # The copied command's entry point: install, or update a managed runner.
     action=install
@@ -252,9 +271,9 @@ case "$action" in
   connect)
     export root settings
     export -f systemctl flock
-    "$command_path" connect --service "$tag"
+    "$command_path" runner connect --service "$tag"
     ;;
-  uninstall) run_action ;;
+  uninstall) keep_sessions=0; for option in "${@:5}"; do case "$option" in --keep-sessions) keep_sessions=1 ;; --verbose) verbose=1 ;; esac; done; run_action ;;
   *)
     parse_install_options "${@:5}"
     if [[ "$action" != recover && "$allow_dev" == 0 && -n "${SUDO_USER:-}" ]]; then
@@ -311,7 +330,15 @@ run() { bash "$root/run" "${fixture_root:-$root}" "$@"; }
 expect_status() {
   local expected="$1" status=0
   shift
-  run "$@" || status=$?
+  run "$@" > "$root/expected-stdout" 2> "$root/expected-stderr" || status=$?
+  cat "$root/expected-stdout"
+  cat "$root/expected-stderr" >&2
+  if [[ -n "${INSTALLER_SAMPLES_FILE:-}" ]]; then
+    {
+      printf '\nFAILURE CASE: %s (exit %s)\n' "$*" "$status"
+      cat "$root/expected-stdout" "$root/expected-stderr"
+    } >> "$INSTALLER_SAMPLES_FILE"
+  fi
   if [[ "$expected" != "$status" ]]; then
     printf 'Expected exit %s, got %s from %s\n' "$expected" "$status" "$*" >&2
     exit 1
@@ -422,20 +449,14 @@ chmod 0755 "$deps/rootbin/gh" "$deps/installer home/tools/bin/gh"
 printf 'PATH="$HOME/tools/bin:/usr/bin:/bin"\n' > "$deps/installer home/.bash_profile"
 fixture_root=$deps
 SUDO_USER=installer run deps "" > "$deps/out"
-for tool in curl tar ps find; do
-  grep -Fxq "Found $tool: $deps/rootbin/$tool" "$deps/out"
-done
-grep -Fxq "Found gh: $deps/installer home/tools/bin/gh" "$deps/out"
-grep -Fxq "Found git for installer: $deps/installer home/tools/bin/git" "$deps/out"
-grep -Fxq "Found gh for installer: $deps/installer home/tools/bin/gh" "$deps/out"
+! grep -q 'Found ' "$deps/out" || fail
 [[ ! -e "$deps/package-installs" ]] || fail
 
 rm "$deps/rootbin/tar" "$deps/rootbin/gh"
 SUDO_USER=installer expect_status 1 deps "" > "$deps/out" 2> "$deps/err"
-grep -Fxq "Missing tar" "$deps/out"
-grep -Fxq "Found curl: $deps/rootbin/curl" "$deps/out"
-grep -Fxq "Found gh: $deps/installer home/tools/bin/gh" "$deps/out"
-grep -Fxq "error: Install tar. The installer does not install or upgrade packages" "$deps/err"
+grep -Fxq "Missing tar. Install it with your Linux package manager." "$deps/out"
+! grep -q "Found " "$deps/out" || fail
+grep -Fxq "Checking requirements failed: Install tar. The installer does not install or upgrade packages" "$deps/err"
 [[ ! -e "$deps/package-installs" ]] || fail
 
 ln -s "$(command -v tar)" "$deps/rootbin/tar"
@@ -462,7 +483,7 @@ run install v1.0.0 x64 --dedicated-user
 run install v1.0.0 x64 --dedicated-user
 [[ -e "$root/account" && -d "$root/state/home" ]] || fail
 grep -Fq '"uid": 103' "$root/settings/runner.json"
-[[ "$(readlink "$root/bin/dispatch-runner")" == "$root/runtime/runner-cli" ]] || fail
+[[ "$(readlink "$root/bin/dispatch")" == "$root/runtime/runner-cli" ]] || fail
 [[ ! -e "$root/running" && ! -e "$root/settings/key.pem" ]] || fail
 ! grep -Eq '^(start|enable) ' "$root/systemctl" || fail
 [[ "$(find "$root/settings/runner.json" -perm 0600 -print)" == "$root/settings/runner.json" ]] || fail
@@ -643,7 +664,7 @@ run update v1.0.0
 [[ "$(<"$floor")" == "$high_floor" ]] || fail
 run update v1.0.0 x64 --allow-downgrade > "$fixture_root/out"
 expect_floor 1.0.0 || fail
-[[ $(grep -Fxc 'Self-update version floor set to v1.0.0 (--allow-downgrade).' "$fixture_root/out") -eq 1 ]] || fail
+[[ $(grep -Fxc 'Self-update minimum version reset.' "$fixture_root/out") -eq 1 ]] || fail
 [[ -n "$(find "$floor" -perm 0600 -print)" ]] || fail
 printf '%s' "$high_floor" > "$floor"
 touch "$fixture_root/reject-new"
@@ -655,11 +676,11 @@ run update v1.0.1
 run apply v1.0.0 x64 --allow-downgrade
 expect_floor 1.0.0 || fail
 [[ -z "$(find "$fixture_root/state/update" -name '.floor.*' -print)" ]] || fail
-# Uninstall retains the floor, so a later install can also need the authority.
+# Uninstall clears update records even when retaining session artifacts.
 printf '%s' "$high_floor" > "$floor"
-run uninstall unused
-run install v1.0.0
-[[ "$(<"$floor")" == "$high_floor" ]] || fail
+run uninstall unused x64 --keep-sessions
+[[ ! -e "$floor" ]] || fail
+SUDO_USER=installer run install v1.0.0
 run install v1.0.0 x64 --allow-downgrade
 expect_floor 1.0.0 || fail
 unset fixture_root
@@ -698,7 +719,7 @@ printf '#!/usr/bin/env bash\nexit 1\n' > "$fixture_root/runtime/dispatch"
 cp "$fixture_root/runtime/dispatch" "$fixture_root/unidentified"
 run update v1.0.0 x64 --allow-downgrade > "$fixture_root/out"
 [[ ! -e "$fixture_root/state/update/previous-verified.json" ]] || fail
-grep -Fq 'Not recording previous-verified.json' "$fixture_root/out" || fail
+! grep -Fq 'previous-verified.json' "$fixture_root/out" || fail
 cmp "$fixture_root/unidentified" "$fixture_root/runtime/previous-verified" || fail
 unset fixture_root
 
@@ -905,12 +926,73 @@ rm -f "$root/busy" "$root/idle-host"
 run uninstall unused
 [[ ! -e "$root/runtime/dispatch" && ! -e "$root/runtime/update/activate-helper" ]] || fail
 [[ ! -e "$root/dispatch-runner-trial.service" && ! -e "$root/dispatch-runner.service.d/50-dispatch-trial.conf" ]] || fail
-[[ -s "$root/settings/runner.json" && -d "$root/state" ]] || fail
-
-cp "$root/settings/runner.json" "$root/before-reinstall.json"
-run install v1.0.0
-cmp "$root/before-reinstall.json" "$root/settings/runner.json" || fail
+[[ ! -e "$root/settings" && ! -e "$root/state" && ! -e "$root/runtime" ]] || fail
+SUDO_USER=installer run install v1.0.0
+[[ -s "$root/settings/runner.json" ]] || fail
 [[ "$root/runtime/update/activate-helper" -ef "$root/runtime/dispatch" ]] || fail
+
+# New uninstall cases use only fixture processes and directories.
+for mode in idle busy keep; do
+  fixture_root="$root/uninstall-$mode"
+  mkdir -p "$fixture_root"
+  ln -s "$root/releases" "$fixture_root/releases"
+  ln -s "$root/public.pem" "$fixture_root/public.pem"
+  run install v1.0.0 x64 --dedicated-user > "$fixture_root/install-out"
+  grep -Fxq 'Downloading runner…' "$fixture_root/install-out" || fail
+  grep -Fxq 'Verifying download…' "$fixture_root/install-out" || fail
+  grep -Fxq 'Installing service…' "$fixture_root/install-out" || fail
+  grep -Fxq 'Runner installed.' "$fixture_root/install-out" || fail
+  ! grep -Eq 'Verified OK|Found |\.stage\.' "$fixture_root/install-out" || fail
+  touch "$fixture_root/engine-helper" "$fixture_root/running"
+  mkdir -p "$fixture_root/dispatch-runner-update@fixture.service.d"
+  touch "$fixture_root/dispatch-runner-update@fixture.service.d/override.conf"
+  mkdir -p "$fixture_root/state/sessions" "$fixture_root/state/repositories"
+  printf 'artifact' > "$fixture_root/state/sessions/kept"
+  if [[ "$mode" == busy ]]; then
+    touch "$fixture_root/busy"
+    expect_status 75 uninstall unused > "$fixture_root/out" 2> "$fixture_root/err"
+    grep -Fq 'This runner has 1 open agent session(s). Archive or stop them in Dispatch, then run this again.' "$fixture_root/err" || fail
+    [[ -e "$fixture_root/runtime/dispatch" && -e "$fixture_root/running" && ! -e "$fixture_root/frozen" ]] || fail
+    continue
+  fi
+  if [[ "$mode" == keep ]]; then run uninstall unused x64 --keep-sessions > "$fixture_root/out"
+  else run uninstall unused > "$fixture_root/out"; fi
+  grep -Fxq 'Runner uninstalled.' "$fixture_root/out" || fail
+  if [[ -n "${INSTALLER_SAMPLES_FILE:-}" ]]; then
+    { printf '\nSUCCESS: install\n'; cat "$fixture_root/install-out"; printf '\nSUCCESS: uninstall %s\n' "$mode"; cat "$fixture_root/out"; } >> "$INSTALLER_SAMPLES_FILE"
+  fi
+  [[ ! -e "$fixture_root/runtime" && ! -e "$fixture_root/settings" && ! -e "$fixture_root/bin/dispatch" && ! -e "$fixture_root/dispatch-runner.service.d" && ! -e "$fixture_root/dispatch-runner-update@fixture.service.d" ]] || fail
+  if [[ "$mode" == keep ]]; then
+    [[ -f "$fixture_root/state/sessions/kept" && ! -e "$fixture_root/state/update" && -e "$fixture_root/account" ]] || fail
+  else [[ ! -e "$fixture_root/state" && ! -e "$fixture_root/account" ]] || fail; fi
+done
+unset fixture_root
+
+# Updating a managed installation migrates the command, including same-build repair.
+fixture_root="$root/command-migration"
+mkdir -p "$fixture_root"
+ln -s "$root/releases" "$fixture_root/releases"
+ln -s "$root/public.pem" "$fixture_root/public.pem"
+run install v1.0.0 x64 --dedicated-user > /dev/null
+mv "$fixture_root/bin/dispatch" "$fixture_root/bin/dispatch-runner"
+run update v1.0.0 > /dev/null
+[[ -L "$fixture_root/bin/dispatch" && ! -L "$fixture_root/bin/dispatch-runner" ]] || fail
+run update v1.0.0 x64 --verbose > "$fixture_root/out" 2> "$fixture_root/err"
+grep -Fq 'Verified OK' "$fixture_root/err" || fail
+unset fixture_root
+
+fixture_root="$root/uninstall-retry"
+mkdir -p "$fixture_root"
+ln -s "$root/releases" "$fixture_root/releases"
+ln -s "$root/public.pem" "$fixture_root/public.pem"
+run install v1.0.0 x64 --dedicated-user > /dev/null
+touch "$fixture_root/reject-reload"
+expect_status 1 uninstall unused > "$fixture_root/out" 2> "$fixture_root/err"
+[[ -f "$fixture_root/settings/runner.json" && -x "$fixture_root/runtime/install-dispatch-runner.sh" ]] || fail
+rm "$fixture_root/reject-reload"
+run uninstall unused > /dev/null
+[[ ! -e "$fixture_root/settings" && ! -e "$fixture_root/runtime" ]] || fail
+unset fixture_root
 
 printf 'Runner installer fixtures passed.\n'
 

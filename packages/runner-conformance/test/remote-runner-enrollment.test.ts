@@ -403,7 +403,7 @@ describe("runner enrollment service", () => {
     expect(created.id).toMatch(/^rnr_[a-f0-9]+$/);
     expect(new Date(created.expiresAt).getTime()).toBeGreaterThan(Date.now());
     expect(created.command).toMatch(
-      /^dispatch-runner remote-runner-pair --endpoint https:\/\/127\.0\.0\.1:\d+ --ca-sha256 [a-f0-9]{64} --code \S+$/
+      /^dispatch remote-runner-pair --endpoint https:\/\/127\.0\.0\.1:\d+ --ca-sha256 [a-f0-9]{64} --code \S+$/
     );
     expect(await service.list()).toMatchObject([
       {
