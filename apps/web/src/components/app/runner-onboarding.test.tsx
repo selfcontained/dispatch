@@ -20,7 +20,7 @@ function open(installer: RunnerInstaller) {
   vi.mocked(api).mockImplementation(async (path: string) =>
     path === "/api/v1/runners/installer"
       ? installer
-      : { command: "sudo dispatch-runner connect 'https://x/#sha256=y'" }
+      : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -99,7 +99,7 @@ it("looks again while blocked and offers the command once gh is fixed", async ()
         ? answers.length > 1
           ? answers.shift()
           : answers[0]
-        : { command: "sudo dispatch-runner connect 'https://x/#sha256=y'" }
+        : { command: "sudo dispatch runner connect 'https://x/#sha256=y'" }
     );
     render(
       <QueryClientProvider client={new QueryClient()}>
