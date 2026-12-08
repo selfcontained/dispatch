@@ -56,12 +56,19 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   const root = JSON.parse(readFileSync("package.json"));
   assert.doesNotMatch(root.scripts.test, /test:native/);
   assert.doesNotMatch(root.scripts.ci, /test:native/);
-  // Four package lanes plus the shared runner-tunnel real-service proof.
-  assert.equal(root.scripts["test:native"].split(" && ").length, 5);
+  // Four package lanes, the runner-tunnel proof, and both conformance lanes.
+  assert.equal(root.scripts["test:native"].split(" && ").length, 7);
   assert.match(
     root.scripts["test:native"],
-    /pnpm run test:runner-tunnel:native$/
+    /pnpm run test:runner-tunnel:native && pnpm conformance:local && pnpm conformance:remote$/
   );
+  for (const command of ["conformance:local", "conformance:remote"]) {
+    assert.ok(
+      root.scripts["test:native"].split(" && ").includes(`pnpm ${command}`)
+    );
+    assert.doesNotMatch(root.scripts.test, /conformance:/);
+    assert.doesNotMatch(root.scripts.ci, /conformance:/);
+  }
   const tunnelNative = readFileSync(
     "scripts/test-support/runner-tunnel/native.vitest.ts",
     "utf8"
@@ -97,9 +104,21 @@ test("native witnesses stay out of ordinary CI and run at release verification",
     ci.jobs.ci.steps.find((s) => s.name === "Report CI time budget").if,
     "always()"
   );
-  assert.ok(!ci.jobs.ci.steps.some((s) => /test:native/.test(s.run ?? "")));
+  assert.ok(
+    !ci.jobs.ci.steps.some((s) => /test:native|conformance:/.test(s.run ?? ""))
+  );
   const release = YAML.parse(
     readFileSync(".github/workflows/release.yml", "utf8")
+  );
+  assert.deepEqual(release.jobs["verify-release"]["runs-on"], [
+    "self-hosted",
+    "Linux",
+  ]);
+  assert.match(
+    release.jobs["verify-release"].steps.find(
+      (s) => s.name === "Start Postgres"
+    ).run,
+    /docker run/
   );
   assert.match(
     release.jobs["verify-release"].steps.find(

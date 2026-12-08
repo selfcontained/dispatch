@@ -96,8 +96,8 @@ export async function runLane(
 const elapsed = (started: number) => Math.round(performance.now() - started);
 
 /**
- * Green must pass and red must fail: an unbaselined failure, an unexpected
- * pass and an entry for a scenario that was not run are all errors.
+ * Executable scenarios must pass; only unwritten /pending gaps may fail.
+ * Unexpected passes and baseline entries that were not run are also errors.
  */
 export function compareBaseline(
   lane: LaneName,
@@ -117,7 +117,7 @@ export function compareBaseline(
       errors.push(
         `${lane} ${result.id} passed unexpectedly; remove its baseline entry (${entry.task}).`
       );
-    if (!result.ok && !entry)
+    if (!result.ok && (!entry || !result.id.endsWith("/pending")))
       errors.push(`${lane} ${result.id} failed: ${result.error}`);
   }
   for (const entry of red.values())

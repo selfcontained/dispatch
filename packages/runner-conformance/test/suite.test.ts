@@ -10,7 +10,13 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { checked, ContractViolation } from "../src/checked.js";
-import { compareBaseline, readBaseline, type Result } from "../src/run.js";
+import {
+  compareBaseline,
+  readBaseline,
+  runLane,
+  type Lane,
+  type Result,
+} from "../src/run.js";
 import {
   localScenarios,
   remoteScenarios,
@@ -140,14 +146,20 @@ describe("compareBaseline", () => {
   };
   const result = (id: string, ok: boolean): Result => ({ id, ok, ms: 0 });
 
-  it("accepts red failures and green passes", () => {
+  it("accepts unwritten gaps and green passes", () => {
     expect(
       compareBaseline(
         "remote",
-        [result("a/x", false), result("b/y", true)],
-        [entry]
+        [result("a/pending", false), result("b/y", true)],
+        [{ ...entry, scenario: "a/pending" }]
       )
     ).toEqual([]);
+  });
+
+  it("rejects observed failures even when baselined", () => {
+    expect(compareBaseline("remote", [result("a/x", false)], [entry])).toEqual([
+      "remote a/x failed: undefined",
+    ]);
   });
 
   it("fails an unexpected pass, an unbaselined failure and an entry not run", () => {
@@ -300,3 +312,30 @@ it("covers every read operation's declared target kinds on both lanes", async ()
         .sort()
     ).toEqual(["path", "repository", "session"]);
 });
+
+it.each([false, true])(
+  "closes the lane after scenarios (failure: %s)",
+  async (fails) => {
+    let closed = false;
+    const results = await runLane(
+      async () =>
+        ({
+          runner: {},
+          close: async () => {
+            closed = true;
+          },
+        }) as unknown as Lane,
+      [
+        {
+          id: "cleanup",
+          op: "runner.describe",
+          async run() {
+            if (fails) throw new Error("scenario failed");
+          },
+        },
+      ]
+    );
+    expect(results[0]?.ok).toBe(!fails);
+    expect(closed).toBe(true);
+  }
+);

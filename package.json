@@ -41,7 +41,7 @@
     "test:e2e:live": "pnpm run test:e2e e2e/agent-live.spec.ts",
     "prepare": "husky",
     "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
-    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native && pnpm run test:runner-tunnel:native",
+    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native && pnpm run test:runner-tunnel:native && pnpm conformance:local && pnpm conformance:remote",
     "test:runner-tunnel": "vitest run --config scripts/test-support/runner-tunnel/vitest.config.ts",
     "test:runner-tunnel:native": "vitest run --config scripts/test-support/runner-tunnel/native.vitest.ts",
     "check:runner-tunnel": "tsc -p scripts/test-support/runner-tunnel/tsconfig.json"
