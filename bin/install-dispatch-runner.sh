@@ -640,14 +640,24 @@ preserves_session_processes() {
 }
 
 check_session_handoff() {
-  local pids=$1 main_pid=$2
+  local pids=$1 main_pid=$2 sessions unknown
   if [[ "${action:-}" == uninstall ]]; then check_uninstall_processes "$pids" "$main_pid"; return; fi
-  [[ -s "$stage/handoff.py" ]] || defer "target release cannot reattach open sessions"
+  scan_session_processes "$pids" "$main_pid"
+  # Idle engine/watcher helpers are replaceable; stale session directories
+  # are not evidence of a live host.
+  [[ "$sessions" != 0 || "$unknown" != 0 ]] || return 0
+  local activity="a runner operation is still in progress" reason
+  if [[ "$sessions" == 1 ]]; then activity="1 agent session is running"
+  elif [[ "$sessions" != 0 ]]; then activity="$sessions agent sessions are running"; fi
+  [[ -s "$stage/handoff.py" ]] || defer "$activity; target release cannot reattach open sessions"
   preserves_session_processes ||
-    defer "the service stop policy cannot preserve open sessions"
-  command -v python3 >/dev/null || defer "python3 is needed to verify open sessions"
-  quiet python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" ||
-    defer "retry after the reported activity finishes"
+    defer "$activity; the service stop policy cannot preserve open sessions"
+  command -v python3 >/dev/null || defer "$activity; python3 is needed to verify open sessions"
+  if reason=$(python3 -I "$stage/handoff.py" "$config" "$pids" "$main_pid" 2>&1); then
+    [[ -z "$reason" ]] || printf '%s\n' "$reason"
+  else
+    defer "$activity; ${reason#Runner handoff deferred: }"
+  fi
 }
 
 # The last step before the old supervisor is stopped: nothing after it
@@ -1102,8 +1112,9 @@ parse_install_options() {
 
 # The frozen supervisor cannot fork during this check. Only its own idle
 # engine helper and checkout watcher may remain; all other processes block.
-check_uninstall_processes() {
-  local pid main_pid=$2 parent command proc=${proc_root:-/proc} sessions=0 unknown=0
+scan_session_processes() {
+  local pid main_pid=$2 parent command proc=${proc_root:-/proc}
+  sessions=0 unknown=0
   sort -nu "$1" > "$stage/uninstall-pids"
   while read -r pid; do
     [[ "$pid" != "$main_pid" ]] || continue
@@ -1115,6 +1126,10 @@ check_uninstall_processes() {
           "$proc/$pid/exe" -ef "$proc/$main_pid/exe" ]]; then continue; fi
     unknown=1
   done < "$stage/uninstall-pids"
+}
+check_uninstall_processes() {
+  local sessions unknown
+  scan_session_processes "$1" "$2"
   if [[ "$sessions" != 0 ]]; then
     failure_reported=1
     printf 'This runner has %s open agent session(s). Archive or stop them in Dispatch, then run this again.\n' "$sessions" >&2

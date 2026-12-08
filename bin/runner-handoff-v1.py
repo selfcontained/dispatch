@@ -32,7 +32,8 @@ def check(config_file, pid_file, main_pid):
         # The checkout watcher exits on stdin EOF and Dispatch re-subscribes.
         if parent == main_pid:
             args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if (len(args) == 4 and args[1] == b"runner-watch-checkout" and
+            if (((len(args) == 4 and args[1] == b"runner-watch-checkout") or
+                 (len(args) == 3 and args[1] == b"runner-engine-host")) and
                     os.path.samefile(f"/proc/{pid}/exe", f"/proc/{main_pid}/exe")):
                 continue
         processes[pid] = (parent, int(fields[3]), fields[19])

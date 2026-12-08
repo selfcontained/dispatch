@@ -1122,3 +1122,37 @@ unset fixture_root
   if dispatch_select_release_gh "$selection/old" 2>/dev/null; then fail; fi
   [[ "$dispatch_gh_selection_error" == *'2.4.0; requires 2.57.0'* ]] || fail
 )
+
+# Frozen-process handoff gates use processes, never session-directory counts.
+(
+  source bin/install-dispatch-runner.sh
+  root="$root/handoff-selection"
+  stage="$root/stage"; runtime="$root/runtime"; proc_root="$root/proc"
+  config="$root/config"; action=update
+  mkdir -p "$stage" "$runtime" "$proc_root/101" "$proc_root/102"
+  chmod 0755 "$root" "$stage" "$runtime" "$proc_root" "$proc_root/101" "$proc_root/102"
+  printf executable > "$runtime/dispatch"
+  chmod 0755 "$runtime/dispatch"
+  ln "$runtime/dispatch" "$proc_root/101/exe"
+  ln "$runtime/dispatch" "$proc_root/102/exe"
+  printf 'PPid:\t101\n' > "$proc_root/102/status"
+  printf 'dispatch\0runner-engine-host\0' > "$proc_root/102/cmdline"
+  printf '101\n102\n' > "$stage/pids"
+  chmod 0644 "$stage/pids" "$proc_root/102/status" "$proc_root/102/cmdline"
+  defer() { printf '%s\n' "$*" >&2; exit 75; }
+  # No handoff helper: an idle engine and abandoned session directories suffice.
+  mkdir -p "$root/sessions/archived-one" "$root/sessions/archived-two"
+  check_session_handoff "$stage/pids" 101 || fail
+  printf '101\n' > "$stage/pids"
+  check_session_handoff "$stage/pids" 101 || fail
+  printf '101\n102\n' > "$stage/pids"
+  printf 'dispatch\0agent-host\0' > "$proc_root/102/cmdline"
+  if (check_session_handoff "$stage/pids" 101) 2>"$root/reason"; then fail; else
+    [[ "$?" == 75 ]] || fail
+  fi
+  grep -Fq '1 agent session is running; target release cannot reattach open sessions' "$root/reason" || fail
+  printf helper > "$stage/handoff.py"; chmod 0644 "$stage/handoff.py"
+  preserves_session_processes() { return 0; }
+  python3() { printf 'Preserving 1 open runner session(s).\n'; }
+  check_session_handoff "$stage/pids" 101 || fail
+)
