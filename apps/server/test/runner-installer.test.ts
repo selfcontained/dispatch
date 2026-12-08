@@ -85,6 +85,7 @@ if [ "$*" = "--version" ]; then
   exit 0
 fi
 printf 'gh %s\\n' "$*" >> "$LOG"
+echo 'Verifier diagnostic'
 [ ! -e "$SERVED/reject" ]`,
     uname: `#!/bin/sh\ncase "$1" in -s) echo "\${STUB_OS:-Linux}" ;; -m) echo "\${STUB_ARCH:-x86_64}" ;; esac`,
     id: `#!/bin/sh\necho "\${STUB_UID:-0}"`,
@@ -119,38 +120,44 @@ function pipe(
   args: string[] = [],
   options: { shell?: string; env?: Record<string, string> } = {}
 ) {
-  return new Promise<{ code: number; stderr: string; log: string[] }>(
-    (resolve) => {
-      const child = spawn(options.shell ?? "bash", ["-s", "--", ...args], {
-        env: {
-          PATH: `${path.join(temp, "bin")}:/usr/bin:/bin:/sbin`,
-          LOG: path.join(temp, "log"),
-          SERVED: path.join(temp, "served"),
-          TMPDIR: path.join(temp, "tmp"),
-          ...options.env,
-        },
+  return new Promise<{
+    code: number;
+    stdout: string;
+    stderr: string;
+    log: string[];
+  }>((resolve) => {
+    const child = spawn(options.shell ?? "bash", ["-s", "--", ...args], {
+      env: {
+        PATH: `${path.join(temp, "bin")}:/usr/bin:/bin:/sbin`,
+        LOG: path.join(temp, "log"),
+        SERVED: path.join(temp, "served"),
+        TMPDIR: path.join(temp, "tmp"),
+        ...options.env,
+      },
+    });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", async (code) => {
+      const log = await readFile(path.join(temp, "log"), "utf8").catch(
+        () => ""
+      );
+      await rm(path.join(temp, "log"), { force: true });
+      resolve({
+        code: code ?? 1,
+        stdout,
+        stderr,
+        log: log.split("\n").filter(Boolean),
       });
-      let stderr = "";
-      child.stderr.on("data", (chunk) => (stderr += chunk));
-      child.on("close", async (code) => {
-        const log = await readFile(path.join(temp, "log"), "utf8").catch(
-          () => ""
-        );
-        await rm(path.join(temp, "log"), { force: true });
-        resolve({
-          code: code ?? 1,
-          stderr,
-          log: log.split("\n").filter(Boolean),
-        });
-      });
-      // Model system-owned paths without installing anything on the host.
-      script = script
-        .replaceAll("/usr/bin/stat", path.join(temp, "bin/stat"))
-        .replaceAll("/usr/bin/gh", path.join(temp, "bin/gh"))
-        .replaceAll("/usr/bin/env", path.join(temp, "bin/cleanenv"));
-      child.stdin.end(script);
-    }
-  );
+    });
+    // Model system-owned paths without installing anything on the host.
+    script = script
+      .replaceAll("/usr/bin/stat", path.join(temp, "bin/stat"))
+      .replaceAll("/usr/bin/gh", path.join(temp, "bin/gh"))
+      .replaceAll("/usr/bin/env", path.join(temp, "bin/cleanenv"));
+    child.stdin.end(script);
+  });
 }
 
 beforeEach(async () => {
@@ -185,12 +192,16 @@ describe.each(["sh", "bash", "dash"])(
   "runner install script under %s",
   (shell) => {
     it("trusts only the embedded CA, verifies the release bootstrap, then installs with the operator's options", async () => {
-      const { code, log } = await pipe(
+      const { code, log, stdout, stderr } = await pipe(
         runnerInstallScript(release),
         ["--user", "build"],
         { shell }
       );
       expect(code).toBe(0);
+      expect(stdout).toBe(
+        "Installing Dispatch runner 1.7.28\nDownloading installer…\nVerifying installer…\nVerified: official Dispatch release\n"
+      );
+      expect(stderr).toBe("");
       for (const line of log.slice(0, 2))
         expect(line).toMatch(
           /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem -w %\{http_code\} https:\/\//
@@ -207,6 +218,22 @@ describe.each(["sh", "bash", "dash"])(
         )
       );
       expect(await leftovers()).toEqual([]);
+    });
+
+    it("shows verifier diagnostics with --verbose and on verification failure", async () => {
+      const verbose = await pipe(runnerInstallScript(release), ["--verbose"], {
+        shell,
+      });
+      expect(verbose.code).toBe(0);
+      expect(verbose.stderr).toContain("Verifier diagnostic");
+      await writeFile(path.join(temp, "served/reject"), "");
+      const rejected = await pipe(runnerInstallScript(release), [], { shell });
+      expect(rejected.code).toBe(1);
+      expect(rejected.stderr).toContain("Verifier diagnostic");
+      expect(rejected.stderr).toContain("Installer verification failed");
+      expect(rejected.log.some((line) => line.startsWith("installer "))).toBe(
+        false
+      );
     });
 
     it("ignores the invoking account's login shell for release verification", async () => {
@@ -275,7 +302,7 @@ describe.each(["sh", "bash", "dash"])(
         );
         expect(code).toBe(1);
         expect(stderr).toBe(
-          "error: GitHub CLI 2.52.0 on this machine is too old to verify this Dispatch release. Update it to 2.57.0 or newer.\n"
+          "Verifying installer failed: GitHub CLI 2.52.0 on this machine is too old to verify this Dispatch release. Update it to 2.57.0 or newer.\nNext: copy the install command from Dispatch → Settings → Runners and try again.\n"
         );
         expect(log.some((line) => /^(gh|installer) /.test(line))).toBe(false);
       }
@@ -337,14 +364,14 @@ describe.each(["sh", "bash", "dash"])(
       });
       expect(pending.code).toBe(1);
       expect(pending.stderr).toBe(
-        "error: Dispatch is still preparing the runner download. Try again in a minute.\n"
+        "Downloading installer failed: Dispatch is still preparing the runner download. Try again in a minute.\nNext: copy the install command from Dispatch → Settings → Runners and try again.\n"
       );
       expect(
         pending.log.filter((line) => line.startsWith("curl "))
       ).toHaveLength(1);
       expect(explained.code).toBe(1);
       expect(explained.stderr).toBe(
-        "error: GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.\n"
+        "Downloading installer failed: GitHub CLI 2.45.0 on the Dispatch machine is too old to verify runner downloads.\nNext: copy the install command from Dispatch → Settings → Runners and try again.\n"
       );
       expect(failed.log.some((line) => line.startsWith("installer"))).toBe(
         false
@@ -418,7 +445,7 @@ describe.each(["sh", "bash", "dash"])(
       );
       expect(accepted.code).toBe(0);
       expect(accepted.stderr).toBe(
-        "warning: Installing an unverified dev build of Dispatch 1.7.28 (2c8f997d5349). Only its SHA-256 digests are checked.\n"
+        "warning: Installing an unverified dev build of Dispatch.\n"
       );
       expect(accepted.log.some((line) => line.startsWith("gh"))).toBe(false);
       expect(accepted.log.at(-1)).toMatch(

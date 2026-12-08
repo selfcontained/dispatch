@@ -51,9 +51,21 @@ extension NativeRecoveryStore {
         value.opened = true; try Self.durableJSON(value, to: handoffURL)
     }
     /// The menu restored (or never needed to restore) the service intent.
-    public func markHandoffHandled(_ journal: NativeRecoveryJournal) throws {
-        // Best effort here; pruneHistory retries and never deletes a crossing it cannot keep.
-        try? preserveCrossing(journal)
+    public func markHandoffHandled(_ journal: NativeRecoveryJournal, preserve: ((NativeRecoveryJournal) throws -> Bool)? = nil) throws {
+        do {
+            _ = try preserve?(journal) ?? preserveCrossing(journal)
+        } catch {
+            let message = "Recovery backup preservation failed for \(journal.id): \(error.localizedDescription)"
+            let log = root.appendingPathComponent("app-update.log")
+            if !fm.fileExists(atPath: log.path) { fm.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+            if let file = try? FileHandle(forWritingTo: log) {
+                defer { try? file.close() }
+                _ = try? file.seekToEnd()
+                try? file.write(contentsOf: Data("\(Date().ISO8601Format()) \(message)\n".utf8))
+            }
+            try? Self.durableData(Data(message.utf8), to: transaction(journal).appendingPathComponent("preservation-error.txt"))
+            throw error
+        }
         try beginHandoff(journal, opened: true, handled: true)
     }
     /// The menu's only abort path. Applies only while this transaction is still in the

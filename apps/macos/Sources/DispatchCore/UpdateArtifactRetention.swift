@@ -33,23 +33,37 @@ extension NativeRecoveryStore {
         let point = kept.appendingPathComponent("point", isDirectory: true)
         if fm.fileExists(atPath: point.path) { return true }
         guard fm.fileExists(atPath: tx.path) else { return false }
-        func version(_ app: URL) -> String? {
-            NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+        func version(_ app: URL) throws -> String {
+            let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
+            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty else {
+                throw ConfigurationError("Cannot identify the recovery app version.")
+            }
+            return version
         }
         let target = URL(fileURLWithPath: journal.appPath)
-        let previous = version(tx.appendingPathComponent("previous.app"))
         // Points marked by earlier 2.0 betas, which kept them in place.
         let legacy = tx.appendingPathComponent("pre-v2-until.json")
         let legacyExpiry = fm.fileExists(atPath: legacy.path) ? try JSONDecoder().decode(Date.self, from: Data(contentsOf: legacy)) : nil
+        let previousApp = tx.appendingPathComponent("previous.app")
+        // An interrupted ordinary cleanup can leave only its manifest. Distinguish
+        // ENOENT from unreadable metadata; a legacy crossing must still fail closed.
+        var info = stat()
+        if lstat(previousApp.path, &info) != 0 {
+            guard errno == ENOENT, legacyExpiry == nil else { throw ConfigurationError("Cannot inspect the previous recovery app.") }
+            return false
+        }
+        let previous = try version(previousApp)
         // No build match: a later 2.x install (e.g. a manual fix) before a retried move
         // must not turn the crossing into an ordinary prune. A 2.x → 2.y point has a
         // 2.x `previous.app`, so it is still discarded.
-        guard legacyExpiry != nil || (version(target)?.hasPrefix("2.") == true && previous?.hasPrefix("1.") == true) else { return false }
+        let targetVersion = try version(target)
+        guard legacyExpiry != nil || (targetVersion.hasPrefix("2.") && previous.hasPrefix("1.")) else { return false }
         let manifest = try fm.attributesOfItem(atPath: tx.appendingPathComponent("manifest.json").path)
         guard let committed = manifest[.modificationDate] as? Date else { throw ConfigurationError("Missing recovery commit time.") }
         let created = (try? fm.attributesOfItem(atPath: tx.path)[.creationDate] as? Date) ?? committed
-        let record = PreV2Retention(transactionId: journal.id, previousVersion: previous ?? "1.x",
-                                    targetVersion: version(target) ?? "2.x", createdAt: created, committedAt: committed,
+        let record = PreV2Retention(transactionId: journal.id, previousVersion: previous,
+                                    targetVersion: targetVersion, createdAt: created, committedAt: committed,
                                     expiresAt: legacyExpiry ?? committed.addingTimeInterval(Self.preV2Retention),
                                     appPath: journal.appPath, stateRoot: root.path)
         for folder in [preV2Directory, kept] where !fm.fileExists(atPath: folder.path) {
@@ -188,7 +202,16 @@ extension NativeRecoveryStore {
         Automatically**, then choose **Quit Dispatch**. Then:
 
         ```sh
-        if pgrep -fl "Dispatch Worker"; then
+        launchctl bootout "gui/$(id -u)/dev.bradharris.dispatch.mac.server"
+        launchctl print "gui/$(id -u)/dev.bradharris.dispatch.mac.server"
+        ```
+
+        The print command must report that the service was not found. If it prints
+        a job or any other error, stop here. Do not move the data folder yet.
+        Check for remaining service, worker and database processes:
+
+        ```sh
+        if pgrep -fl "Dispatch Service|Dispatch Worker|$APP/Contents/Helpers/Postgres|$DATA/postgres"; then
           false
         else
           test "$?" -eq 1
@@ -207,7 +230,8 @@ extension NativeRecoveryStore {
         Each line is an agent host, its launcher shell, or the built-in runner.
         Stop the listed PIDs with `kill -TERM <PID>`, then repeat the check.
         If any remain after ten seconds, use `kill -KILL <PID>` and check again.
-        Stop any other client that writes to this database.
+        Stop any other client that writes to this database. Repeat all process checks;
+        each must print nothing before moving the data folder.
 
         ### 2. Verify this backup
 

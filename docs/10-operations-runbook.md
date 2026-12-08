@@ -211,7 +211,7 @@ Hand the agent the folder; its `RESTORE.md` has every command below with the rea
 
 Hand the agent the folder; its `RESTORE.md` has these commands with the real paths.
 
-1. **Stop.** Menu → **Stop Server**, turn off **Install Updates Automatically**, then **Quit Dispatch**. `pgrep -fl "Dispatch Worker"` prints nothing and `<data>/postgres/postmaster.pid` does not exist.
+1. **Stop.** Menu → **Stop Server**, turn off **Install Updates Automatically**, then **Quit Dispatch**. Run `launchctl bootout "gui/$(id -u)/dev.bradharris.dispatch.mac.server"`, then `launchctl print "gui/$(id -u)/dev.bradharris.dispatch.mac.server"`. The print command must report that the service was not found; stop on any other result. Verify `pgrep -fl "Dispatch Service|Dispatch Worker|<app>/Contents/Helpers/Postgres|<data>/postgres"` and `pgrep -fl "<app>/Contents/Helpers/dispatch"` print nothing. Stop any listed PIDs with `kill -TERM <PID>`, then repeat the checks; use `kill -KILL <PID>` if needed. Verify `<data>/postgres/postmaster.pid` does not exist. Complete every check before moving the data folder.
 2. **Verify.** `codesign --verify --deep --strict point/previous.app`; `defaults read <folder>/point/previous.app/Contents/Info CFBundleShortVersionString` prints 1.8.x; `point/state/postgres/PG_VERSION` exists; `point/manifest.json` has `"phase":"committed"`.
 3. **Move the current install aside.** `mv <data> <data>.v2-<stamp>` and `mv <app> <app>.v2-<stamp>` (the suffix stops it being an app).
 4. **Put the backup in place.** `ditto point/previous.app <app>`, `ditto point/state <data>`, `chmod 700 <data>`. `ditto` leaves the backup intact; use `mv` only if disk space is short.

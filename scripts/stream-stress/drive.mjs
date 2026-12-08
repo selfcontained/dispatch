@@ -11,6 +11,7 @@
 //
 // `setup` prints the ids as JSON (root, children, reviewers, findings) for
 // measure.mjs. Nothing here touches a stack other than the one named.
+import { agentMcpToken } from "../mcp-token.mjs";
 import { execSync } from "node:child_process";
 
 const args = Object.fromEntries(
@@ -54,6 +55,7 @@ async function tool(agentId, name, argsIn) {
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
+      authorization: `Bearer ${agentMcpToken(agentId)}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",

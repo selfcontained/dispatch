@@ -3,6 +3,19 @@
 set -euo pipefail
 
 runtime=$(dirname "$(readlink -f "$0")")
+case "${1:-}" in
+  ''|-h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 0 ;;
+esac
+if [[ "${1:-}" == runner ]]; then
+  shift
+  case "${1:-}" in
+    update|recover|uninstall) exec "$runtime/install-dispatch-runner.sh" "$@" ;;
+    status|repair) exec "$runtime/dispatch" runner "$@" ;;
+    connect) ;;
+    -h|--help) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 0 ;;
+    *) printf 'Usage: dispatch runner connect|status|update|recover|uninstall|repair\n'; exit 2 ;;
+  esac
+fi
 if [[ "${1:-}" != connect ]]; then
   exec "$runtime/dispatch" "$@"
 fi
@@ -16,5 +29,37 @@ done
 exec 9>"$runtime/install.lock"
 flock -n 9 || { printf 'Another runner install, update, or connection is running.\n' >&2; exit 1; }
 "$runtime/dispatch" "$@"
-systemctl enable --now dispatch-runner.service
-printf 'Runner service started.\n'
+printf 'Starting runner…\n'
+start_failed() {
+  printf 'Starting runner failed: The runner service did not start.\n' >&2
+  if [[ -n "$output" ]]; then printf '%s\n' "$output" >&2; fi
+  printf 'Next: sudo dispatch runner status\n' >&2
+  exit 1
+}
+if ! output=$(systemctl enable --now dispatch-runner.service 2>&1); then
+  start_failed
+fi
+for argument in "${@:2}"; do
+  if [[ "$argument" == --verbose && -n "$output" ]]; then printf '%s\n' "$output" >&2; fi
+done
+if ! output=$(systemctl show -p MainPID --value dispatch-runner.service 2>&1); then
+  start_failed
+fi
+initial_pid=$output
+if [[ ! "$initial_pid" =~ ^[1-9][0-9]*$ ]]; then
+  output='The runner service has no running process.'
+  start_failed
+fi
+# Match the installer's bounded check for immediate failures and restart loops.
+sleep 5
+if ! output=$(systemctl is-active --quiet dispatch-runner.service 2>&1); then
+  start_failed
+fi
+if ! output=$(systemctl show -p MainPID --value dispatch-runner.service 2>&1); then
+  start_failed
+fi
+if [[ "$output" != "$initial_pid" ]]; then
+  output='The runner restarted during startup.'
+  start_failed
+fi
+printf 'Connected. This runner is online in Dispatch.\n'

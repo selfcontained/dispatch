@@ -21,12 +21,51 @@ export async function runRunnerMode(
   embedding: RunnerEmbedding
 ): Promise<boolean> {
   useRunnerEmbedding(embedding);
-  if (argv[0] === "remote-runner-pair") {
+  if (argv[0] === "runner" && argv[1] === "connect") argv = argv.slice(1);
+  const toolAction =
+    argv[0] === "runner-maintenance-repair"
+      ? "repair-locked"
+      : argv[0] === "status" || (argv[0] === "runner" && argv[1] === "status")
+        ? "status"
+        : argv[0] === "runner" && argv[1] === "repair"
+          ? "repair"
+          : undefined;
+  if (toolAction) {
+    const { runMaintenanceCli } =
+      await import("./workload/agents/remote/update-tools-cli.js");
+    await runMaintenanceCli(toolAction, assets.build);
+    return true;
+  }
+  if (
+    !argv[0] ||
+    ["--help", "-h", "connect", "remote-runner-pair"].includes(argv[0])
+  ) {
+    const { reportLegacyToolMigration } =
+      await import("./workload/agents/remote/update-tools-cli.js");
+    const reported = await reportLegacyToolMigration();
+    if (reported && (!argv[0] || argv[0] === "--help" || argv[0] === "-h"))
+      return true;
+  }
+  if (argv[0] === "runner-maintenance-assets") {
+    const { installerScript, commandWrapper } =
+      await import("./generated/runtime-assets.js");
+    process.stdout.write(
+      JSON.stringify({ installer: installerScript, wrapper: commandWrapper }) +
+        "\n"
+    );
+  } else if (argv[0] === "remote-runner-pair") {
     const { runRunnerPairing } = await workers.loadEnrollment();
     await runRunnerPairing(argv.slice(1));
   } else if (argv[0] === "connect") {
     const { runRunnerConnect } = await workers.loadEnrollment();
-    await runRunnerConnect(argv.slice(1));
+    try {
+      await runRunnerConnect(argv.slice(1));
+    } catch (error) {
+      process.stderr.write(
+        `${error instanceof Error ? error.message : String(error)}\n`
+      );
+      process.exitCode = 1;
+    }
   } else if (argv[0] === "runner-terminal") {
     const { runTerminalWorker, runTypedTerminalWorker } =
       await workers.loadRunnerWorker();
@@ -94,6 +133,9 @@ export async function runRunnerMode(
     const { packageVersion } = assets;
     await runRunnerUpdateStage(argv.slice(1), { packageVersion });
   } else if (argv[0] === "remote-runner") {
+    const { reportStartupToolMigration } =
+      await import("./workload/agents/remote/update-tools-cli.js");
+    await reportStartupToolMigration();
     const { packageVersion, gitSha } = assets;
     const embeddedBuild = assets.build;
     const { runRemoteRunner } = await workers.loadRunner();

@@ -1,4 +1,4 @@
-import { RUNNER_BINARY } from "./distribution.js";
+import { RUNNER_COMMAND } from "./distribution.js";
 import { isOpaqueId } from "./placement.js";
 import { isHttpUrl, isRecord } from "./validation.js";
 
@@ -109,7 +109,7 @@ export function formatPairingCommand(input: {
     .replace(/:/g, "")
     .toLowerCase();
   return [
-    `${RUNNER_BINARY} remote-runner-pair`,
+    `${RUNNER_COMMAND} remote-runner-pair`,
     `--endpoint https://${input.host}:${input.port}`,
     `--ca-sha256 ${pin}`,
     `--code ${input.code}`,
@@ -136,5 +136,5 @@ export function formatConnectCommand(
   const service = new URL(`https://${input.host}:${input.port}`);
   // The fragment conveys trust from Settings and is never sent over HTTP.
   service.hash = `sha256=${encodePin(pin)}`;
-  return `sudo ${RUNNER_BINARY} connect '${service.href}'`;
+  return `sudo ${RUNNER_COMMAND} runner connect '${service.href}'`;
 }

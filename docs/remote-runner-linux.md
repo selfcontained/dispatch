@@ -25,11 +25,11 @@ For session routing, recovery, and enrolled limitations, see [How Dispatch runs 
 2. Run the separate connect command on Linux. Copy the service URL from Dispatch Settings:
 
    ```sh
-   sudo dispatch-runner connect 'https://dispatch.example'
+   sudo dispatch runner connect 'https://dispatch.example'
    ```
 
    Keep the full URL when copying. For a private certificate it includes a
-   fingerprint. Open the approval link printed by the runner and enter its code. The installed command enables
+   fingerprint. Approve the confirmation code in **Dispatch → Settings → Runners**. The installed command enables
    and starts the service once enrollment succeeds. Wait for **Online** in
    Settings.
 
@@ -176,7 +176,7 @@ Otherwise, and when an update needs all agents idle, use the command: when
 update command and run it on the Linux host. It updates the existing managed
 installation to the controller's build and keeps its enrollment and workload
 account. A successful update also refreshes
-`/opt/dispatch-runner/install-dispatch-runner.sh` and the `dispatch-runner`
+`/opt/dispatch-runner/install-dispatch-runner.sh` and the `dispatch`
 command from the verified archive. Running it again on the same build exits
 successfully without restarting the service. Exit status 75 means the update
 was deferred while agents were working; run it again once they finish.
@@ -185,7 +185,7 @@ For a manual update from GitHub, run the installed updater with the exact
 target release tag. The tag must have published Linux build provenance.
 
 ```sh
-sudo /opt/dispatch-runner/install-dispatch-runner.sh update --tag vX.Y.Z
+sudo dispatch runner update --tag vX.Y.Z
 ```
 
 The updater stages and verifies the complete archive before it makes service
@@ -200,7 +200,7 @@ Retry after the reported activity finishes.
 
 A manual install or update never lowers the self-update version floor unless
 you pass `--allow-downgrade`. With that flag, a successful run sets the floor
-to the installed release and prints the new floor, also when the release was
+to the installed release, also when the release was
 already installed. Use it when the runner refuses controller updates as
 `downgrade` after a manual downgrade:
 
@@ -226,7 +226,7 @@ Updating before connecting keeps the service stopped.
 If an update was interrupted, run:
 
 ```sh
-sudo /opt/dispatch-runner/install-dispatch-runner.sh recover
+sudo dispatch runner recover
 ```
 
 Recovery can also defer while a turn or runner operation is active. It restores
@@ -269,6 +269,37 @@ sudo cat /var/lib/dispatch-runner/update/last-stage.json
 
 ## Runner update trial
 
+The native runner embeds its installer script and command wrapper at build time.
+They are covered by the executable's existing signature and digest; the signed
+manifest and update messages have the same format. The verified candidate exports
+those embedded bytes locally to the activation helper.
+
+An activation helper with bundled-tool support saves the previous installer,
+wrapper, permissions and command links in a private maintenance snapshot before
+stopping the supervisor. It switches the executable and both scripts under the
+installer and staging locks, installs the `dispatch` command and removes the old
+`dispatch-runner` link. The new supervisor starts only after all three are ready.
+A rollback restores all three and their previous command links. Boot recovery
+replays a confirmed commit or restores an interrupted trial before startup.
+A damaged journal permits recovery only for a verified executable inode, using
+its matching script snapshot; unrelated commands are never replaced.
+
+An older activation helper, including beta.9's helper, can leave the installer
+and wrapper stale on its first hop. The new runner logs this once at startup.
+The old `dispatch-runner` wrapper and `dispatch runner status` print the exact
+one-time command:
+
+```sh
+sudo /opt/dispatch-runner/dispatch runner repair
+```
+
+This uses the scripts already embedded in the confirmed installed binary; it
+makes no downloads and leaves the running service and its agents alone. It takes
+both maintenance locks, refuses an active/interrupted update or a mismatched
+confirmed build, installs the current tools and migrates the public command.
+Afterward use `dispatch runner status`. Startup logs and status show the finishing
+command until the tools are current.
+
 After the controller requests activation, systemd starts
 `dispatch-runner-trial.service` independently of the supervisor. The helper
 holds the installer lock, validates the staged build again, pins the old
@@ -287,10 +318,59 @@ boot. On the wire that is `cancelled` with `interrupted: true`, which older
 controllers accept. Inspect `/var/lib/dispatch-runner/update/trial.json` and
 `journalctl -u dispatch-runner-trial.service` for the outcome.
 
-Manual update and uninstall share the same lock and refuse an active update
-fence. Run `sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall`
-to remove the service and executable after its sessions are closed. Enrollment
-and session data remain on disk.
+## Uninstall
+
+Close all agents and terminals on the runner, then run:
+
+```sh
+sudo dispatch runner uninstall
+```
+
+The command stops an idle runner automatically. Open agent sessions or runner
+operations block removal; close them and retry. Uninstall removes the service,
+its drop-ins and update units, both command links, all of `/opt/dispatch-runner`
+and `/etc/dispatch-runner`, and update records. Session artifacts, checkouts and
+repository caches in `/var/lib/dispatch-runner` are deleted by default.
+Use `sudo dispatch runner uninstall --keep-sessions` to retain session artifacts;
+the result names the retained directory.
+Enrollment, keys and update records are always removed.
+
+An account created by this installer is removed if it has no other processes
+and session artifacts are being deleted. Pre-existing accounts are retained.
+Older installs without an account ownership record retain the account too.
+Remove the runner in **Dispatch → Settings → Runners** to revoke its access.
+Removing it in Settings returns `sudo dispatch runner uninstall` when its reported
+version and revision match the controller build with the new CLI. Older or
+unidentified builds get `sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall`.
+It does not uninstall the machine remotely. Manual maintenance refuses an active update
+fence; let that update finish or recover it first.
+
+## Move to another Dispatch instance
+
+1. Close the runner's agents and terminals. Uninstall using the command above.
+   Add `--keep-sessions` to keep local artifacts; this does not migrate agents.
+2. Remove the old runner in the old instance's Settings.
+3. Copy and run the install command from the new instance's **Settings → Runners**.
+4. Run its `sudo dispatch runner connect …` command and approve the confirmation
+   code in the new instance. The runner generates fresh enrollment credentials.
+
+Install, update and uninstall print a short line as each step starts, followed
+by the result and next action. Connect shows the machine name, confirmation code,
+approval destination and waiting status. After approval it prints `Approved.`,
+starts the service, and finishes with `Connected. This runner is online in Dispatch.`
+only after systemd reports that service active with a stable process. A startup failure shows the error
+and `sudo dispatch runner status` instead. Custom config/credential destinations
+print approval without starting the managed service. Output is plain text,
+including when piped. A verified release reports **Verified: official Dispatch release**.
+Add `--verbose` to install, update or uninstall for command
+diagnostics; failed steps always show their diagnostic output.
+
+A manual install or update replaces the old `/usr/local/bin/dispatch-runner` command with
+`/usr/local/bin/dispatch`. Service and data directory names stay the same. A first self-update from an older activation helper can leave the installed tools
+stale. Run the one-time repair command described above before using the new CLI.
+Later self-updates use the complete transaction below.
+Use `dispatch runner status`, `update`, `recover`, `uninstall` or `connect` for
+machine operations. The binary's internal service subcommands remain available.
 
 ## Clear a stuck update fence
 
@@ -335,7 +415,7 @@ fixed release instead, run its installer with
 where a managed runner is installed. Under the installer lock, the installer
 uses the verified release to check the fence and trial journal. With an absent
 or terminal journal, it renames an unreadable fence to
-`fence.json.unreadable-<id>`, prints the saved path, and updates the runner.
+`fence.json.unreadable-<id>` and updates the runner.
 A readable fence, pending trial, or unreadable journal still blocks this
 recovery.
 

@@ -1,6 +1,7 @@
 import { AlertCircle, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 
 export function LaunchTargetError({
   queries,
@@ -42,17 +43,15 @@ export function LaunchTargetError({
         <>
           {compact && (
             <div className="flex justify-end sm:hidden">
-              <Button
+              <IconButton
                 type="button"
-                variant="link"
-                size="inline"
-                className="size-6 shrink-0 p-1 text-inherit"
-                aria-label={`${message}. Retry`}
-                title={`${message}. Retry`}
+                size="icon-xs"
+                className="shrink-0 text-inherit"
+                label={`${message}. Retry`}
                 onClick={retry}
               >
-                <Icon aria-hidden="true" className="size-4" />
-              </Button>
+                <Icon aria-hidden="true" />
+              </IconButton>
             </div>
           )}
           <div

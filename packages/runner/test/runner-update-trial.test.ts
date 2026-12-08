@@ -1,3 +1,4 @@
+import { maintenanceTransaction } from "../src/workload/agents/remote/update-tools.js";
 import {
   chmod,
   link,
@@ -5,6 +6,8 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
+  symlink,
   readdir,
   rename,
   rm,
@@ -30,8 +33,14 @@ import {
   identity,
 } from "./relocated-fixtures/runner-update-fixtures.js";
 
+async function privateFixtureFile(file: string, data: string) {
+  await writeFile(file, data, { mode: 0o600 });
+  await chmod(file, 0o600);
+}
+
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "runner-trial-"));
+  await chmod(root, 0o700);
   const uid = process.getuid!();
   const layout = {
     config: path.join(root, "config"),
@@ -39,17 +48,22 @@ async function fixture() {
     staging: path.join(root, "update"),
     state: path.join(root, "state"),
   };
-  for (const dir of [layout.staging, layout.state])
+  for (const dir of [layout.staging, layout.state]) {
     await mkdir(dir, { mode: 0o700 });
+    await chmod(dir, 0o700);
+  }
   await writeFile(layout.installed, "old verified bytes", { mode: 0o755 });
+  await chmod(layout.installed, 0o755);
   const oldInode = (await lstat(layout.installed)).ino;
   const oldSha = await sha256File(layout.installed);
   const helper = path.join(root, TRIAL_HELPER);
   await link(layout.installed, helper);
   const previous = path.join(root, "previous-verified");
   await writeFile(previous, "formerly confirmed predecessor", { mode: 0o755 });
+  await chmod(previous, 0o755);
   const candidate = path.join(layout.staging, "candidate");
   await writeFile(candidate, "signed candidate", { mode: 0o700 });
+  await chmod(candidate, 0o700);
   const target = { ...fenceRecord.target, sha256: await sha256File(candidate) };
   const fence = { ...fenceRecord, phase: "activating", target } as const;
   const store = fileFenceStore(layout.state, uid);
@@ -127,6 +141,290 @@ describe("durable runner trial", () => {
   afterEach(async () => {
     await rm(s.root, { recursive: true, force: true });
   });
+
+  const oldTools = {
+    installer: "#!/usr/bin/env bash\n# old installer\n",
+    wrapper: "#!/usr/bin/env bash\n# old wrapper\n",
+  };
+  const newTools = {
+    installer: "#!/usr/bin/env bash\n# signed new installer\n",
+    wrapper: "#!/usr/bin/env bash\n# signed new wrapper\n",
+  };
+  async function enableTools() {
+    const commands = path.join(s.root, "bin");
+    await mkdir(commands, { mode: 0o755 });
+    await chmod(commands, 0o755);
+    await writeFile(
+      path.join(s.root, "install-dispatch-runner.sh"),
+      oldTools.installer,
+      { mode: 0o755 }
+    );
+    await writeFile(path.join(s.root, "runner-cli"), oldTools.wrapper, {
+      mode: 0o755,
+    });
+    await chmod(path.join(s.root, "runner-cli"), 0o755);
+    await chmod(path.join(s.root, "install-dispatch-runner.sh"), 0o755);
+    await symlink(
+      path.join(s.root, "runner-cli"),
+      path.join(commands, "dispatch-runner")
+    );
+    s.options.tools = maintenanceTransaction({
+      runtime: s.root,
+      staging: s.layout.staging,
+      uid: process.getuid!(),
+      commandDirectory: commands,
+      readAssets: async () => newTools,
+      checkpoint: async (name) => {
+        await s.options.checkpoint?.(name);
+      },
+    });
+    return commands;
+  }
+  async function expectTools(commands: string, confirmed: boolean) {
+    const wanted = confirmed ? newTools : oldTools;
+    expect(
+      await readFile(path.join(s.root, "install-dispatch-runner.sh"), "utf8")
+    ).toBe(wanted.installer);
+    expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+      wanted.wrapper
+    );
+    expect((await lstat(path.join(s.root, "runner-cli"))).mode & 0o777).toBe(
+      0o755
+    );
+    expect(
+      await readlink(
+        path.join(commands, confirmed ? "dispatch" : "dispatch-runner")
+      )
+    ).toBe(path.join(s.root, "runner-cli"));
+    await expect(
+      lstat(path.join(commands, confirmed ? "dispatch-runner" : "dispatch"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await sha256File(s.layout.installed)).toBe(
+      confirmed ? s.target.sha256 : s.oldSha
+    );
+  }
+
+  it("activates the signed trio and migrates the command before starting the candidate", async () => {
+    const commands = await enableTools();
+    const start = s.system.start.getMockImplementation()!;
+    s.system.start.mockImplementation(async () => {
+      await expectTools(commands, true);
+      await start();
+    });
+    s.options.checkpoint = async (name) => {
+      if (name === "trial") await s.confirm();
+    };
+    s.options.sleep = async () => {
+      await s.ready();
+    };
+    await s.live();
+    await expectTools(commands, true);
+    expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+    await expect(
+      lstat(path.join(s.layout.staging, "trial-maintenance.json"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    "swap-renamed",
+    "tools-installer",
+    "tools-wrapper",
+    "tools-command",
+    "tools-legacy",
+    "starting",
+    "trial",
+  ])(
+    "restores the entire trio and command links after a crash at %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      s.options.checkpoint = async (name) => {
+        if (name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await s.boot();
+      await s.boot();
+      await expectTools(commands, false);
+      expect(await s.journal()).toMatchObject({ phase: "rolled_back" });
+    }
+  );
+
+  it.each([
+    "tools-installer",
+    "tools-wrapper",
+    "tools-command",
+    "tools-legacy",
+    "helper-refreshed",
+  ])(
+    "finishes the entire confirmed trio after a commit crash at %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      let committing = false;
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+        if (name === "committing") committing = true;
+        if (committing && name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await s.boot();
+      await expectTools(commands, true);
+      expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+    }
+  );
+
+  it.each([
+    "tools-restored-installer",
+    "tools-restored-wrapper",
+    "tools-restored-command",
+    "tools-restored-legacy",
+  ])("resumes interrupted rollback at %s", async (boundary) => {
+    const commands = await enableTools();
+    s.system.start.mockRejectedValueOnce(new Error("candidate cannot start"));
+    s.options.checkpoint = async (name) => {
+      if (name === boundary) throw new Error("power cut");
+    };
+    await expect(s.live()).rejects.toThrow("power cut");
+    s.options.checkpoint = undefined;
+    await s.boot();
+    await expectTools(commands, false);
+    expect(await s.journal()).toMatchObject({ phase: "rolled_back" });
+  });
+
+  it.each(["tools-restored-installer", "helper-refreshed"])(
+    "repairs the scripts for a verified inode when the journal is damaged after %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      if (boundary.startsWith("tools-restored"))
+        s.system.start.mockRejectedValueOnce(
+          new Error("candidate cannot start")
+        );
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+        if (name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await privateFixtureFile(path.join(s.layout.state, "trial.json"), "{");
+      await s.boot();
+      await expectTools(commands, boundary === "helper-refreshed");
+    }
+  );
+
+  it("refuses an unverified candidate inode with a damaged journal and mixed scripts", async () => {
+    await enableTools();
+    s.options.checkpoint = async (name) => {
+      if (name === "tools-installer") throw new Error("power cut");
+    };
+    await expect(s.live()).rejects.toThrow("power cut");
+    s.options.checkpoint = undefined;
+    await privateFixtureFile(path.join(s.layout.state, "trial.json"), "{");
+    await expect(s.boot()).rejects.toThrow();
+    expect(s.system.start).not.toHaveBeenCalled();
+  });
+
+  it("refuses a conflicting command before stopping the old runner", async () => {
+    const commands = await enableTools();
+    await writeFile(path.join(commands, "dispatch"), "unrelated command", {
+      mode: 0o755,
+    });
+    await chmod(path.join(commands, "dispatch"), 0o755);
+    await s.live();
+    expect(await s.journal()).toMatchObject({
+      phase: "deferred",
+      reason: "verify_failed",
+    });
+    expect(await s.store.read()).toBeNull();
+    for (const name of [
+      "trial-next",
+      "trial-previous",
+      "trial-maintenance.json",
+    ]) {
+      await expect(
+        lstat(path.join(s.layout.staging, name))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    expect(s.system.stop).not.toHaveBeenCalled();
+    expect(await readFile(path.join(commands, "dispatch"), "utf8")).toBe(
+      "unrelated command"
+    );
+    expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+      oldTools.wrapper
+    );
+    expect(await sha256File(s.layout.installed)).toBe(s.oldSha);
+  });
+
+  it("defers a candidate without the maintenance export and cleans its fence and staged records", async () => {
+    const commands = await enableTools();
+    s.options.tools = maintenanceTransaction({
+      runtime: s.root,
+      staging: s.layout.staging,
+      uid: process.getuid!(),
+      commandDirectory: commands,
+      readAssets: async () => {
+        throw new Error("Candidate does not support runner-maintenance-assets");
+      },
+    });
+    await s.live();
+    expect(await s.journal()).toMatchObject({
+      phase: "deferred",
+      reason: "verify_failed",
+    });
+    expect(await s.store.read()).toBeNull();
+    expect(s.system.stop).not.toHaveBeenCalled();
+    await expectTools(commands, false);
+    for (const name of [
+      "trial-next",
+      "trial-previous",
+      "trial-maintenance.json",
+    ]) {
+      await expect(
+        lstat(path.join(s.layout.staging, name))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it.each(["file", "symlink"])(
+    "updates successfully while preserving a foreign legacy %s",
+    async (kind) => {
+      const commands = await enableTools();
+      const legacy = path.join(commands, "dispatch-runner");
+      await rm(legacy);
+      const unrelated = path.join(s.root, "unrelated-command");
+      await writeFile(unrelated, "keep this command", { mode: 0o755 });
+      await chmod(unrelated, 0o755);
+      if (kind === "file") {
+        await writeFile(legacy, "keep this command", { mode: 0o755 });
+        await chmod(legacy, 0o755);
+      } else await symlink(unrelated, legacy);
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await s.live();
+      expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+      expect(await readFile(legacy, "utf8")).toBe("keep this command");
+      if (kind === "symlink") expect(await readlink(legacy)).toBe(unrelated);
+      expect(await sha256File(s.layout.installed)).toBe(s.target.sha256);
+      expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+        newTools.wrapper
+      );
+      expect(await readlink(path.join(commands, "dispatch"))).toBe(
+        path.join(s.root, "runner-cli")
+      );
+    }
+  );
 
   const malformedFence = async (
     layout: Awaited<ReturnType<typeof fixture>>["layout"]

@@ -4,6 +4,38 @@ import XCTest
 @testable import DispatchCore
 
 final class LocalServerTrustTests: XCTestCase {
+    func testRunnerSettlesWithInjectedHealth() async throws {
+        var responses = 0
+        let health = try await LocalServerTrust.settledHealth(maxResponses: 4, health: {
+            responses += 1
+            return ["localRunner": ["state": responses < 3 ? "starting" : "ready"]]
+        }, pause: {})
+        XCTAssertEqual(responses, 3)
+        XCTAssertNotNil(health)
+        responses = 0
+        let pending = try await LocalServerTrust.settledHealth(maxResponses: 3, health: {
+            responses += 1; return ["localRunner": ["state": "starting"]]
+        }, pause: {})
+        XCTAssertEqual(responses, 3); XCTAssertNil(pending)
+        let failed = try await LocalServerTrust.settledHealth(maxResponses: 3, health: {
+            ["localRunner": ["state": "failed"]]
+        }, pause: { XCTFail("Failed runner must not wait") })
+        XCTAssertNotNil(failed)
+        let stillStarting = try await LocalServerTrust.settledHealth(maxResponses: 2, allowStartingAfterBudget: true, health: {
+            ["localRunner": ["state": "starting"]]
+        }, pause: {})
+        XCTAssertNotNil(stillStarting)
+        let unavailable = try await LocalServerTrust.settledHealth(maxResponses: 2, health: { nil }, pause: {})
+        XCTAssertNil(unavailable)
+        XCTAssertTrue(RecoveryDeferral(code: "HEALTH_UNAVAILABLE", reasons: []).localizedDescription.contains("readiness server"))
+        XCTAssertTrue(RecoveryDeferral(code: "RUNNER_STARTING", reasons: []).localizedDescription.contains("runner is still starting"))
+    }
+    func testRunnerEnvironmentScrub() {
+        for key in ["DISPATCH_STATE_DIR", "RUNNER_HOST_COMMAND", "RUNNER_LOCAL_LAUNCH", "RUNNER_UPDATE_TEST_FAILURE"] {
+            XCTAssertTrue(ServerEnvironment.shouldRemove(key))
+        }
+        XCTAssertFalse(ServerEnvironment.shouldRemove("PATH"))
+    }
     func testRecoveryHealthUsesInstallationCAWithoutSystemTrust() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dispatch-recovery-tls-\(UUID())")
         let ca = root.appendingPathComponent("tls/ca")

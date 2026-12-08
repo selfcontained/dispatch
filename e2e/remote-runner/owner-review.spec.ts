@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { authHeaders, callMcpToolViaAPI, deleteAgentViaAPI } from "../helpers";
+import {
+  agentMcpHeaders,
+  authHeaders,
+  callMcpToolViaAPI,
+  deleteAgentViaAPI,
+} from "../helpers";
 import {
   agentInfo,
   enrollViaUi,
@@ -143,7 +148,10 @@ function copyCheckoutToRunner(directory: string, agentId: string) {
 
 async function listTools(request: APIRequestContext, id: string) {
   const res = await request.post("/api/mcp/" + id, {
-    headers: { Accept: "application/json, text/event-stream" },
+    headers: {
+      Accept: "application/json, text/event-stream",
+      ...(await agentMcpHeaders(id)),
+    },
     data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
   });
   const text = await res.text();

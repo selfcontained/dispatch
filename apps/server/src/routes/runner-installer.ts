@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   RUNNER_INSTALL_PATH,
@@ -104,13 +105,26 @@ export function runnerInstallScript(input: RunnerInstallScript) {
   const scheme = https ? "https" : "http";
   const cacert = caPem ? ' --cacert "$dir/ca.pem"' : "";
   const build = `Dispatch ${version} (${revision})`;
-  const fail = (message: string) => `{ echo ${quote(message)} >&2; exit 1; }`;
+  const fail = (message: string) =>
+    `{ failed ${quote(message.replace(/^error: /, ""))}; }`;
+  const connectUrl = caPem
+    ? `${origin}/#sha256=${Buffer.from(new X509Certificate(caPem).fingerprint256.replace(/:/g, ""), "hex").toString("base64url")}`
+    : undefined;
   const lines = [
     "{",
     `# Installs or updates a Dispatch runner from ${build}.`,
     `# Options: ${command.replace(/ \| sudo bash$/, " | sudo bash -s -- [--user USER | --dedicated-user] [--allow-downgrade] [--clear-unreadable-fence]")}`,
     "dispatch_runner_install() (",
     "  set -eu",
+    "  step='Runner setup'",
+    `  failed() { printf '%s failed: %s\\n' "$step" "$1" >&2; if [ -f "\${dir:-}/failed-command.log" ]; then cat "$dir/failed-command.log" >&2; fi; echo 'Next: copy the install command from Dispatch → Settings → Runners and try again.' >&2; exit 1; }`,
+    `  echo ${quote(`Installing Dispatch runner ${version}`)}`,
+    ...(connectUrl
+      ? [`  export DISPATCH_RUNNER_CONNECT_URL=${quote(connectUrl)}`]
+      : []),
+    "  export DISPATCH_RUNNER_INSTALL_ANNOUNCED=1",
+    "  verbose=0",
+    '  for arg do [ "$arg" != --verbose ] || verbose=1; done',
     `  [ "$(id -u)" = 0 ] || ${fail(`error: Run this as root: ${command}`)}`,
     ...(dev
       ? [
@@ -159,18 +173,22 @@ export function runnerInstallScript(input: RunnerInstallScript) {
             .join(" ")} > "$dir/ca.pem"`,
         ]
       : []),
-    `  fetch() { http=$(curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null) || return; case "$http" in 2??) return 0 ;; *) return 22 ;; esac; }`,
+    `  fetch() { http=$(curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null 2> "$dir/failed-command.log") || return; case "$http" in 2??) return 0 ;; *) return 22 ;; esac; }`,
     `  reason() { sed -n 's/^{"error":"\\([^"\\\\]*\\)".*$/\\1/p' "$dir/${BOOTSTRAP}" 2>/dev/null; }`,
-    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP} || { why=$(reason) || why=; if [ -n "$why" ]; then printf 'error: %s\\n' "$why" >&2; exit 1; fi; if [ "$http" = 404 ]; then ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; fi; ${fail(`error: Could not download the runner installer for ${build}. Check the controller logs and try again.`)}; }`,
+    "  step='Downloading installer'",
+    "  echo 'Downloading installer…'",
+    `  fetch "install-dispatch-runner-linux-$arch.sh" ${BOOTSTRAP} || { why=$(reason) || why=; if [ -n "$why" ]; then failed "$why"; fi; if [ "$http" = 404 ]; then ${fail(`error: Could not download the release installer for ${build}. The controller must publish attested native runner payloads.`)}; fi; ${fail(`error: Could not download the runner installer for ${build}. Check the controller logs and try again.`)}; }`,
     ...(dev
       ? [
           `  [ "$(sha256sum < "$dir/${BOOTSTRAP}" | cut -c1-64)" = '${dev.bootstrapSha256}' ] || ${fail(
             "error: The downloaded installer does not match this Dispatch build. Copy the command again."
           )}`,
-          `  echo ${quote(`warning: Installing an unverified dev build of ${build}. Only its SHA-256 digests are checked.`)} >&2`,
+          `  echo ${quote(`warning: Installing an unverified dev build of Dispatch.`)} >&2`,
         ]
       : [
-          `  fetch "install-dispatch-runner-linux-$arch.sh.sigstore.json" ${BOOTSTRAP}.sigstore.json`,
+          `  fetch "install-dispatch-runner-linux-$arch.sh.sigstore.json" ${BOOTSTRAP}.sigstore.json || ${fail("error: Could not download installer verification. Copy the install command again.")}`,
+          "  step='Verifying installer'",
+          "  echo 'Verifying installer…'",
           "  trusted_system_path() {",
           '    target=$(command /usr/bin/readlink -f -- "$1") || return 1',
           "    while :; do",
@@ -184,7 +202,7 @@ export function runnerInstallScript(input: RunnerInstallScript) {
           "    done",
           "  }",
           "  for candidate in /usr/bin /bin /usr/bin/env /usr/bin/readlink /usr/bin/stat /usr/bin/sed /usr/bin/sort /bin/sh; do",
-          "    trusted_system_path \"$candidate\" || { echo 'error: A system-wide gh is needed' >&2; exit 1; }",
+          "    trusted_system_path \"$candidate\" || { failed 'Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager.'; }",
           "  done",
           "  gh_bin=",
           "  for candidate in /usr/bin/gh /usr/local/bin/gh /bin/gh; do",
@@ -193,15 +211,17 @@ export function runnerInstallScript(input: RunnerInstallScript) {
           "      break",
           "    fi",
           "  done",
-          "  [ -n \"$gh_bin\" ] || { echo 'error: A system-wide gh is needed' >&2; exit 1; }",
+          "  [ -n \"$gh_bin\" ] || { failed 'Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager.'; }",
           '  run_gh() { command /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin GH_CONFIG_DIR=/root/.config/gh "$gh_bin" "$@"; }',
           // The shared version rule, the same one the controller runs.
           GH_VERSION_CHECK_SH,
           `  if ! found=$(command /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root /bin/sh -c ${quote(GH_VERSION_CHECK_SH + '\ndispatch_gh_version_ok "$@"')} dispatch-system-version "$gh_bin"); then`,
-          `    if [ -n "$found" ]; then echo "error: GitHub CLI $found on this machine is too old to verify this Dispatch release. Update it to ${MIN_GH_ATTESTATION_VERSION} or newer." >&2; else echo ${quote(`error: Install GitHub CLI ${MIN_GH_ATTESTATION_VERSION} or newer to verify this Dispatch release.`)} >&2; fi`,
+          `    if [ -n "$found" ]; then failed "GitHub CLI $found on this machine is too old to verify this Dispatch release. Update it to ${MIN_GH_ATTESTATION_VERSION} or newer."; else failed ${quote(`Install GitHub CLI ${MIN_GH_ATTESTATION_VERSION} or newer to verify this Dispatch release.`)}; fi`,
           "    exit 1",
           "  fi",
-          `  run_gh attestation verify "$dir/${BOOTSTRAP}" --hostname github.com --bundle "$dir/${BOOTSTRAP}.sigstore.json" --repo selfcontained/dispatch --signer-workflow selfcontained/dispatch/.github/workflows/release.yml < /dev/null`,
+          `  run_gh attestation verify "$dir/${BOOTSTRAP}" --hostname github.com --bundle "$dir/${BOOTSTRAP}.sigstore.json" --repo selfcontained/dispatch --signer-workflow selfcontained/dispatch/.github/workflows/release.yml < /dev/null > "$dir/verify.log" 2>&1 || { cp "$dir/verify.log" "$dir/failed-command.log"; failed 'Installer verification failed.'; }`,
+          '  if [ "$verbose" = 1 ]; then cat "$dir/verify.log" >&2; fi',
+          "  echo 'Verified: official Dispatch release'",
         ]),
     `  bash "$dir/${BOOTSTRAP}" install --tag v${version} --source "$base"${cacert}${
       dev ? ' --sha256 "$digest"' : ""
