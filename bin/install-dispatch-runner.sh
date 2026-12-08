@@ -611,6 +611,21 @@ install_runner() {
   else step 'Next: copy the connect command from Dispatch → Settings → Runners.'; fi
 }
 
+# Refuse missing assets or command conflicts before stopping a healthy service.
+check_managed_tools() {
+  local name
+  for name in install-dispatch-runner.sh dispatch-runner; do
+    tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" "bin/$name" > "$stage/tool-check" ||
+      error "Missing runner tool $name from $tag"
+    [[ -s "$stage/tool-check" ]] || error "Missing runner tool $name from $tag"
+  done
+  rm -f -- "$stage/tool-check"
+  if [[ -e "$command_path" || -L "$command_path" ]]; then
+    [[ -L "$command_path" && "$(readlink "$command_path")" == "$runtime/runner-cli" ]] ||
+      error "Another dispatch command occupies $command_path. Move it before retrying"
+  fi
+}
+
 # On-host maintenance runs these copies, so they follow the verified release.
 install_managed_tools() {
   tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/install-dispatch-runner.sh > "$stage/updater"
@@ -976,6 +991,7 @@ update_runner() {
   fi
   maintenance_step=stage
   stage_release
+  check_managed_tools
   if [[ -z "$installed" && "${allow_downgrade:-0}" != 1 ]] && ! cmp -s "$stage/dispatch" "$runtime/dispatch"; then
     # Every installer with this guard writes the record, so a missing one
     # means the runner predates it and is older than any offered build.
