@@ -923,7 +923,7 @@ const interactiveTerminal: Scenario = {
       const dimensions = lines.indexOf("37 91");
       expect(
         dimensions >= 0,
-        "The PTY did not start at the requested dimensions."
+        `The PTY did not start at the requested dimensions: ${JSON.stringify(output)}`
       );
       expect(
         lines[dimensions + 1] === info.cwd,

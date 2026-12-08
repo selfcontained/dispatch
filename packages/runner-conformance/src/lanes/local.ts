@@ -220,7 +220,8 @@ export async function startLocalLane(): Promise<Lane> {
       GH_CONFIG_DIR: join(home, ".config/gh"),
       XDG_CONFIG_HOME: join(home, ".config"),
       TMPDIR: process.env.TMPDIR,
-      SHELL: process.env.SHELL,
+      // Keep interactive shell startup independent of the host login shell.
+      SHELL: "/bin/sh",
       BUN_RUNTIME_TRANSPILER_CACHE_PATH:
         process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH,
     },
