@@ -52,7 +52,10 @@ import { launchRequest } from "../session.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const entry = join(root, "packages/runner/src/standalone.ts");
-const adapter = join(root, "apps/server/test/helpers/remote-acp-fixture.ts");
+const adapter = join(
+  root,
+  "packages/runner/test/helpers/remote-acp-fixture.ts"
+);
 const SESSION = sessionFromWire("conformance-session");
 const bun = process.env.BUN_BINARY ?? "bun";
 
