@@ -278,7 +278,7 @@ describe("runner update hold in the runtime queue", () => {
     expect(operations).toEqual([]);
     await holds.release("r1", ATTEMPT, "committed");
     await delivery.settled;
-    expect(operations).toEqual(["attach:agt_held"]);
+    expect(operations).toEqual(["alive:agt_held", "attach:agt_held"]);
     expect(held.prompts.map((p) => p.text)).toEqual(["first contact"]);
   });
 
