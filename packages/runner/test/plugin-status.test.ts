@@ -166,8 +166,11 @@ describe("plugin-status", () => {
 
     describe("codex plugin list", () => {
       const timeout = () =>
-        new Error(
-          "Command timed out (/bin/codex plugin list --json --disable remote_plugin), timeoutMs=30000"
+        Object.assign(
+          new Error(
+            "Command timed out (/bin/codex plugin list --json --disable remote_plugin), timeoutMs=30000"
+          ),
+          { timedOut: true, timeoutMs: 30_000 }
         );
 
       it("skips the remote marketplace step", async () => {
@@ -211,6 +214,15 @@ describe("plugin-status", () => {
           }),
           expect.stringContaining("codex plugin list failed")
         );
+      });
+
+      it("retries when a quick failure merely mentions timing out", async () => {
+        const { runner, calls } = fakeRunner([
+          fail("network timed out"),
+          ok(JSON.stringify({ installed: [] })),
+        ]);
+        await checkPluginStatus("codex", "codex", runner);
+        expect(calls).toHaveLength(2);
       });
 
       it("does not retry a missing CLI", async () => {

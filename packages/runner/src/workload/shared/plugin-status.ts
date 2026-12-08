@@ -190,7 +190,7 @@ async function runStep(
     return {
       error: errorMessage(err),
       missing: (err as { code?: unknown } | null)?.code === "ENOENT",
-      timedOut: /timed out/i.test(errorMessage(err)),
+      timedOut: (err as { timedOut?: unknown } | null)?.timedOut === true,
     };
   }
 }
