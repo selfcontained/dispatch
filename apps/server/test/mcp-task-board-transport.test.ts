@@ -196,12 +196,6 @@ it("enforces board watch identity and project contracts over real agent/job/admi
       (await call("task_list")).body.result.structuredContent.boardWatching
     ).toBe(false);
   }
-  const publicCall = await rpc("/api/mcp", token, "tools/call", {
-    name: "task_board_watch",
-    arguments: {},
-  });
-  expect(publicCall.status).toBe(200);
-  expect(publicCall.body.error ?? publicCall.body.result?.isError).toBeTruthy();
   expect(
     (
       await rpc(

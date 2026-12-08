@@ -54,22 +54,6 @@ function parseToolText(body: string): string {
 }
 
 describe("MCP login-link tool", () => {
-  it("does not expose or invoke the tool on the root MCP endpoint", async () => {
-    const listed = await mcpRequest("/api/mcp", authToken, "tools/list");
-    expect(listed.statusCode).toBe(200);
-    expect(listed.body).not.toContain('"name":"login_link"');
-
-    const called = await mcpRequest("/api/mcp", authToken, "tools/call", {
-      name: "login_link",
-      arguments: {},
-    });
-    expect(called.statusCode).toBe(200);
-    // The root endpoint registers no tools at all, so tools/call is not a
-    // method it serves.
-    expect(called.body).toContain('"code":-32601');
-    expect(called.body).not.toContain("login_link");
-  });
-
   it("lists and issues a 60-second login link for agent-scoped callers", async () => {
     const agentId = "agt_login_link_agent";
     await ctx.pool.query(

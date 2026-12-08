@@ -171,20 +171,17 @@ beforeEach(() => {
 // Method-not-allowed (405) routes
 // ---------------------------------------------------------------------------
 
-describe("GET /api/mcp", () => {
-  it("returns 405", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/mcp" });
-    expect(res.statusCode).toBe(405);
-    expect(res.json().error).toMatch(/method not allowed/i);
-  });
-});
-
-describe("DELETE /api/mcp", () => {
-  it("returns 405", async () => {
-    const res = await app.inject({ method: "DELETE", url: "/api/mcp" });
-    expect(res.statusCode).toBe(405);
-    expect(res.json().error).toMatch(/method not allowed/i);
-  });
+it("returns 404 for bare MCP requests with and without credentials", async () => {
+  for (const method of ["POST", "GET", "DELETE"] as const) {
+    for (const headers of [
+      {},
+      { authorization: "Bearer bearer-token" },
+      { cookie: "session=test" },
+    ]) {
+      const res = await app.inject({ method, url: "/api/mcp", headers });
+      expect(res.statusCode).toBe(404);
+    }
+  }
 });
 
 describe("GET /api/mcp/:agentId", () => {

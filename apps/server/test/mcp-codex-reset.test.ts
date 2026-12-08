@@ -380,37 +380,25 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
         expect(response.statusCode).toBe(403);
         transcript.push({ route, wrongScopeStatus: response.statusCode });
       }
-      for (const route of ["/api/mcp", "/api/mcp/agent-test"]) {
+      for (const route of ["/api/mcp/agent-test"]) {
         const client = new Client({ name: "unprivileged-test", version: "1" });
         await client.connect(
           new StreamableHTTPClientTransport(new URL(route, address))
         );
         try {
-          if (route === "/api/mcp") {
-            await expect(client.listTools()).rejects.toThrow(
-              "Method not found"
-            );
-            await expect(
-              client.callTool({
+          expect(
+            (await client.listTools()).tools.some(
+              (tool) => tool.name === "redeem_codex_reset"
+            )
+          ).toBe(false);
+          expect(
+            (
+              await client.callTool({
                 name: "redeem_codex_reset",
                 arguments: { idempotencyKey: key },
               })
-            ).rejects.toThrow();
-          } else {
-            expect(
-              (await client.listTools()).tools.some(
-                (tool) => tool.name === "redeem_codex_reset"
-              )
-            ).toBe(false);
-            expect(
-              (
-                await client.callTool({
-                  name: "redeem_codex_reset",
-                  arguments: { idempotencyKey: key },
-                })
-              ).isError
-            ).toBe(true);
-          }
+            ).isError
+          ).toBe(true);
           transcript.push({
             route,
             withoutScopedBearer: "redemption unavailable",

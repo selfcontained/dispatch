@@ -301,7 +301,7 @@ export type McpRequestContext = UsageCallbacks & {
   /**
    * Publishes `agent.tool_invoked` for every tool call on this server
    * (dynamic repo tools included). Optional so
-   * the token-less `/api/mcp` route and unit tests can omit it.
+   * unit tests can omit it.
    */
   publishUiEvent?: (event: ToolInvokedEvent) => void;
   /** The stream: post / update / react. */
@@ -441,12 +441,8 @@ export type McpRequestContext = UsageCallbacks & {
 export async function handleMcpRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  parsedBody?: unknown,
-  context: McpRequestContext = {
-    agent: null,
-    repoRoot: null,
-    worktreeRoot: null,
-  }
+  parsedBody: unknown,
+  context: McpRequestContext
 ): Promise<void> {
   const requestWork = new Set<Promise<unknown>>();
   let server: McpServer;

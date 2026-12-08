@@ -621,11 +621,10 @@ These endpoints use the `/api/mcp` base path (not `/api/v1`).
 
 | Method | Path                            | Description                                               |
 | ------ | ------------------------------- | --------------------------------------------------------- |
-| POST   | `/api/mcp`                      | Handle global MCP requests                                |
 | POST   | `/api/mcp/:agentId`             | Handle agent-scoped MCP requests with repo context        |
 | POST   | `/api/mcp/jobs/:runId/:agentId` | Handle job-scoped MCP requests (adds job lifecycle tools) |
 
-Agent-scoped and job-scoped MCP both load repo tools from `.dispatch/tools.json` at the root of the agent's checkout — the worktree root when the agent has one, otherwise the repo root — resolved from `agent.cwd`. A tool's optional `scope` array decides which of the two routes exposes it (`agent` or `job`); the global `/api/mcp` route has no agent and loads none.
+Agent-scoped and job-scoped MCP both load repo tools from `.dispatch/tools.json` at the root of the agent's checkout — the worktree root when the agent has one, otherwise the repo root — resolved from `agent.cwd`. A tool's optional `scope` array decides which of the two routes exposes it (`agent` or `job`). Bare `/api/mcp` requests return 404.
 
 ## Error Codes
 

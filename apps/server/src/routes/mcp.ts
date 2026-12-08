@@ -402,15 +402,6 @@ export async function registerMcpRoutes(
   const enabledAgentTypes = () => getEnabledAgentTypes(deps.pool);
 
   app.post(
-    "/api/mcp",
-    { config: { retireLostAfterHandler: true } },
-    async (request, reply) => {
-      reply.hijack();
-      await handleMcpRequest(request.raw, reply.raw, request.body);
-    }
-  );
-
-  app.post(
     "/api/mcp/jobs/:runId/:agentId",
     { config: { retireLostAfterHandler: true } },
     async (request, reply) => {
@@ -690,14 +681,6 @@ export async function registerMcpRoutes(
       } as Parameters<typeof handleMcpRequest>[3]);
     }
   );
-
-  app.get("/api/mcp", async (_, reply) => {
-    return reply.code(405).send(deps.mcpMethodNotAllowed());
-  });
-
-  app.delete("/api/mcp", async (_, reply) => {
-    return reply.code(405).send(deps.mcpMethodNotAllowed());
-  });
 
   app.get("/api/mcp/:agentId", async (_, reply) => {
     return reply.code(405).send(deps.mcpMethodNotAllowed());

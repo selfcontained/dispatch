@@ -192,18 +192,6 @@ describe("MCP auth integration", () => {
     });
   });
 
-  it("accepts session-cookie auth on /api/mcp", async () => {
-    const response = await ctx.app.inject({
-      method: "POST",
-      url: "/api/mcp",
-      headers: { cookie: sessionCookie },
-      payload: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
-    });
-
-    expect(response.statusCode).toBe(406);
-    expect(response.body).not.toContain("Authentication required.");
-  });
-
   it("does not treat malformed MCP paths as scoped routes", async () => {
     const response = await ctx.app.inject({
       method: "POST",
