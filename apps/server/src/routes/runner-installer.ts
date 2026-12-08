@@ -13,10 +13,7 @@ import {
 } from "../server/runner-artifacts.js";
 import { hostHint } from "./runners.js";
 import { describeRunnerDownloadProblem } from "../server/runner-download-verifier.js";
-import {
-  GH_VERSION_CHECK_SH,
-  MIN_GH_ATTESTATION_VERSION,
-} from "../server/gh-version-check.js";
+import { GH_VERSION_CHECK_SH } from "../server/gh-version-check.js";
 
 import { RUNNER_DOWNLOAD_RETRY_SH } from "../server/runner-download-retry.js";
 
@@ -217,21 +214,10 @@ export function runnerInstallScript(input: RunnerInstallScript) {
           "  for candidate in /usr/bin /bin /usr/bin/env /usr/bin/readlink /usr/bin/stat /usr/bin/sed /usr/bin/sort /bin/sh; do",
           "    trusted_system_path \"$candidate\" || { failed 'Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager.'; }",
           "  done",
-          "  gh_bin=",
-          "  for candidate in /usr/bin/gh /usr/local/bin/gh /bin/gh; do",
-          '    if [ -f "$candidate" ] && [ -x "$candidate" ] && trusted_system_path "$candidate"; then',
-          '      gh_bin=$(command /usr/bin/readlink -f -- "$candidate")',
-          "      break",
-          "    fi",
-          "  done",
-          "  [ -n \"$gh_bin\" ] || { failed 'Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager.'; }",
           '  run_gh() { command /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin GH_CONFIG_DIR=/root/.config/gh "$gh_bin" "$@"; }',
-          // The shared version rule, the same one the controller runs.
           GH_VERSION_CHECK_SH,
-          `  if ! found=$(command /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root /bin/sh -c ${quote(GH_VERSION_CHECK_SH + '\ndispatch_gh_version_ok "$@"')} dispatch-system-version "$gh_bin"); then`,
-          `    if [ -n "$found" ]; then failed "GitHub CLI $found on this machine is too old to verify this Dispatch release. Update it to ${MIN_GH_ATTESTATION_VERSION} or newer."; else failed ${quote(`Install GitHub CLI ${MIN_GH_ATTESTATION_VERSION} or newer to verify this Dispatch release.`)}; fi`,
-          "    exit 1",
-          "  fi",
+          `  system_gh_version() { command /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root /bin/sh -c ${quote(GH_VERSION_CHECK_SH + '\ndispatch_gh_version_ok "$@"')} dispatch-system-version "$gh_bin"; }`,
+          '  dispatch_select_release_gh /usr/bin/gh /usr/local/bin/gh /bin/gh || failed "$dispatch_gh_selection_error"',
           `  run_gh attestation verify "$dir/${BOOTSTRAP}" --hostname github.com --bundle "$dir/${BOOTSTRAP}.sigstore.json" --repo selfcontained/dispatch --signer-workflow selfcontained/dispatch/.github/workflows/release.yml < /dev/null > "$dir/verify.log" 2>&1 || { cp "$dir/verify.log" "$dir/failed-command.log"; failed 'Installer verification failed.'; }`,
           '  if [ "$verbose" = 1 ]; then cat "$dir/verify.log" >&2; fi',
           "  echo 'Verified: official Dispatch release'",

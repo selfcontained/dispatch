@@ -1094,3 +1094,31 @@ touch "$fixture_root/restarting"
 expect_status 75 freeze-test v1.0.0
 [[ -e "$fixture_root/restarting" ]] || fail
 unset fixture_root
+
+# Exercise the shared selection with explicit-mode fixtures, without root or
+# executing rejected candidates. The trust callback models system ownership.
+(
+  source bin/install-dispatch-runner.sh
+  selection="$(cd "$root" && pwd -P)/selection"
+  mkdir -m 0755 "$selection"
+  for name in old new hostile; do
+    version=2.4.0
+    [[ "$name" == old ]] || version=2.102.1
+    printf '#!/bin/sh\necho "gh version %s"\n' "$version" > "$selection/$name"
+    chmod 0755 "$selection/$name"
+  done
+  printf '#!/bin/sh\ntouch "%s"\n' "$selection/executed" > "$selection/hostile"
+  chmod 0777 "$selection/hostile"
+  trusted_system_path() { [[ "$1" != "$selection/hostile" ]]; }
+  system_gh_version() { dispatch_gh_version_ok "$gh_bin"; }
+  dispatch_select_release_gh "$selection/old" "$selection/new" || fail
+  [[ "$gh_bin" == "$selection/new" ]] || fail
+  dispatch_select_release_gh "$selection/new" "$selection/old" || fail
+  [[ "$gh_bin" == "$selection/new" ]] || fail
+  if dispatch_select_release_gh "$selection/old" "$selection/hostile" 2>"$selection/err"; then fail; fi
+  [[ "$dispatch_gh_selection_error" == "Newest trusted GitHub CLI at $selection/old is 2.4.0; requires 2.57.0 or newer." ]] || fail
+  grep -Fq 'user-writable copies are not used' "$selection/err" || fail
+  [[ ! -e "$selection/executed" ]] || fail
+  if dispatch_select_release_gh "$selection/old" 2>/dev/null; then fail; fi
+  [[ "$dispatch_gh_selection_error" == *'2.4.0; requires 2.57.0'* ]] || fail
+)

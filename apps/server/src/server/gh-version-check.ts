@@ -25,6 +25,34 @@ dispatch_gh_version_ok() {
   [ -n "$dispatch_gh_found" ] || return 1
   printf '%s\\n%s\\n' "$dispatch_gh_min_version" "$dispatch_gh_found" | sort -t. -k1,1n -k2,2n -k3,3n -C
 }
+# Select only trusted system candidates. The caller supplies a clean version
+# probe and handles the diagnostic; untrusted binaries are never executed.
+dispatch_select_release_gh() {
+  dispatch_gh_rejected=
+  dispatch_gh_newest=
+  dispatch_gh_newest_version=
+  for dispatch_gh_candidate do
+    [ -f "$dispatch_gh_candidate" ] && [ -x "$dispatch_gh_candidate" ] || continue
+    trusted_system_path "$dispatch_gh_candidate" || { dispatch_gh_rejected=1; continue; }
+    gh_bin=$(command /usr/bin/readlink -f -- "$dispatch_gh_candidate") || continue
+    if dispatch_gh_version=$(system_gh_version); then
+      return 0
+    fi
+    if [ -z "$dispatch_gh_newest" ] || { [ -n "$dispatch_gh_version" ] && printf '%s\\n%s\\n' "$dispatch_gh_newest_version" "$dispatch_gh_version" | command /usr/bin/sort -t. -k1,1n -k2,2n -k3,3n -C; }; then
+      dispatch_gh_newest=$gh_bin
+      dispatch_gh_newest_version=$dispatch_gh_version
+    fi
+  done
+  gh_bin=
+  dispatch_gh_selection_error="Missing system-wide gh. Install GitHub CLI from cli.github.com using your Linux package manager."
+  if [ -n "$dispatch_gh_newest" ]; then
+    dispatch_gh_selection_error="Newest trusted GitHub CLI at $dispatch_gh_newest is \${dispatch_gh_newest_version:-unknown}; requires $dispatch_gh_min_version or newer."
+    if [ -n "$dispatch_gh_rejected" ] || [ -f "\${HOME:-/root}/.local/bin/gh" ]; then
+    printf '%s\\n' 'A newer user-writable gh must be copied to a root-controlled system location; user-writable copies are not used for release verification.' >&2
+    fi
+  fi
+  return 1
+}
 # <<< dispatch gh version check`;
 
 /** The helper block inside a script, for the test that keeps copies identical. */
