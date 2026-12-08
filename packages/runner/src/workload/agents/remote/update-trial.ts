@@ -2,7 +2,7 @@ import {
   maintenanceTransaction,
   type ToolTransaction,
 } from "./update-tools.js";
-import { LINUX } from "@dispatch/runner-protocol/distribution";
+import { LINUX, RUNNER_PRODUCT } from "@dispatch/runner-protocol/distribution";
 import { execFile } from "node:child_process";
 import {
   copyFile,
@@ -560,7 +560,18 @@ export async function runTrial(options: {
   await replaceLink(layout.installed, backup);
   await fileSync(backup);
   await checkpoint("backup-pinned");
-  await options.tools?.prepare(next, target.sha256);
+  try {
+    await options.tools?.prepare(next, target.sha256);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(
+      `Runner maintenance preparation failed: ${reason.replace(/[\r\n]+/g, " ")}`
+    );
+    console.error(
+      `Next: run the manual update command from ${RUNNER_PRODUCT} → Settings → Runners.`
+    );
+    return finish({ fence, phase: "deferred", reason: "verify_failed" });
+  }
   const record: Pending = {
     fence,
     previous,

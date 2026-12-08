@@ -323,7 +323,21 @@ describe("durable runner trial", () => {
   it("refuses a conflicting command before stopping the old runner", async () => {
     const commands = await enableTools();
     await writeFile(path.join(commands, "dispatch"), "unrelated command");
-    await expect(s.live()).rejects.toThrow("Another command occupies");
+    await s.live();
+    expect(await s.journal()).toMatchObject({
+      phase: "deferred",
+      reason: "verify_failed",
+    });
+    expect(await s.store.read()).toBeNull();
+    for (const name of [
+      "trial-next",
+      "trial-previous",
+      "trial-maintenance.json",
+    ]) {
+      await expect(
+        lstat(path.join(s.layout.staging, name))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
     expect(s.system.stop).not.toHaveBeenCalled();
     expect(await readFile(path.join(commands, "dispatch"), "utf8")).toBe(
       "unrelated command"
@@ -333,6 +347,66 @@ describe("durable runner trial", () => {
     );
     expect(await sha256File(s.layout.installed)).toBe(s.oldSha);
   });
+
+  it("defers a candidate without the maintenance export and cleans its fence and staged records", async () => {
+    const commands = await enableTools();
+    s.options.tools = maintenanceTransaction({
+      runtime: s.root,
+      staging: s.layout.staging,
+      uid: process.getuid!(),
+      commandDirectory: commands,
+      readAssets: async () => {
+        throw new Error("Candidate does not support runner-maintenance-assets");
+      },
+    });
+    await s.live();
+    expect(await s.journal()).toMatchObject({
+      phase: "deferred",
+      reason: "verify_failed",
+    });
+    expect(await s.store.read()).toBeNull();
+    expect(s.system.stop).not.toHaveBeenCalled();
+    await expectTools(commands, false);
+    for (const name of [
+      "trial-next",
+      "trial-previous",
+      "trial-maintenance.json",
+    ]) {
+      await expect(
+        lstat(path.join(s.layout.staging, name))
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it.each(["file", "symlink"])(
+    "updates successfully while preserving a foreign legacy %s",
+    async (kind) => {
+      const commands = await enableTools();
+      const legacy = path.join(commands, "dispatch-runner");
+      await rm(legacy);
+      const unrelated = path.join(s.root, "unrelated-command");
+      await writeFile(unrelated, "keep this command");
+      if (kind === "file") await writeFile(legacy, "keep this command");
+      else await symlink(unrelated, legacy);
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await s.live();
+      expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+      expect(await readFile(legacy, "utf8")).toBe("keep this command");
+      if (kind === "symlink") expect(await readlink(legacy)).toBe(unrelated);
+      expect(await sha256File(s.layout.installed)).toBe(s.target.sha256);
+      expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+        newTools.wrapper
+      );
+      expect(await readlink(path.join(commands, "dispatch"))).toBe(
+        path.join(s.root, "runner-cli")
+      );
+    }
+  );
 
   const malformedFence = async (
     layout: Awaited<ReturnType<typeof fixture>>["layout"]

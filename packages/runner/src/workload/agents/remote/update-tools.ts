@@ -49,16 +49,23 @@ function assets(value: unknown): MaintenanceAssets {
 export async function readMaintenanceAssets(
   executable: string
 ): Promise<MaintenanceAssets> {
-  const { stdout } = await promisify(execFile)(
-    executable,
-    ["runner-maintenance-assets"],
-    {
-      env: { HOME: "/root", PATH: "/usr/bin:/bin" },
-      maxBuffer: 2 * MAX_SCRIPT,
-      timeout: 30_000,
-    }
-  );
-  return assets(JSON.parse(stdout));
+  try {
+    const { stdout } = await promisify(execFile)(
+      executable,
+      ["runner-maintenance-assets"],
+      {
+        env: { HOME: "/root", PATH: "/usr/bin:/bin" },
+        maxBuffer: 2 * MAX_SCRIPT,
+        timeout: 30_000,
+      }
+    );
+    return assets(JSON.parse(stdout));
+  } catch (error) {
+    throw new Error(
+      "The verified runner cannot export its maintenance tools. Install this release manually.",
+      { cause: error }
+    );
+  }
 }
 
 export type ToolTransaction = ReturnType<typeof maintenanceTransaction>;
@@ -82,7 +89,7 @@ export function maintenanceTransaction(input: {
   const links = { command: RUNNER_COMMAND, legacy: LINUX.legacyCommand };
   const checkpoint = input.checkpoint ?? (async () => {});
 
-  async function ownedLink(name: string) {
+  async function ownedLink(name: string, tolerateForeign = false) {
     const file = path.join(directory, name);
     const stat = await lstat(file).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
@@ -93,10 +100,12 @@ export function maintenanceTransaction(input: {
       !stat.isSymbolicLink() ||
       stat.uid !== uid ||
       (await readlink(file)) !== wrapper
-    )
+    ) {
+      if (tolerateForeign) return null;
       throw new Error(
         `Another command occupies ${file}. Move it before retrying`
       );
+    }
     return true;
   }
   async function saveFile(name: string): Promise<SavedFile> {
@@ -160,9 +169,13 @@ export function maintenanceTransaction(input: {
       await checkpoint(`tools-${restore ? "restored-" : ""}${key}`);
     }
     for (const key of ["command", "legacy"] as const) {
-      const exists = await ownedLink(links[key]);
+      const exists = await ownedLink(links[key], key === "legacy");
       const wanted = restore ? saved.links[key] : key === "command";
       const destination = path.join(directory, links[key]);
+      if (exists === null) {
+        await checkpoint(`tools-${restore ? "restored-" : ""}${key}`);
+        continue;
+      }
       if (wanted && !exists) {
         const temporary = path.join(
           directory,
@@ -198,8 +211,8 @@ export function maintenanceTransaction(input: {
           wrapper: await saveFile(names.wrapper),
         },
         links: {
-          command: await ownedLink(links.command),
-          legacy: await ownedLink(links.legacy),
+          command: (await ownedLink(links.command)) === true,
+          legacy: (await ownedLink(links.legacy, true)) === true,
         },
       };
       if ((await sha256File(candidate)) !== sha256)
