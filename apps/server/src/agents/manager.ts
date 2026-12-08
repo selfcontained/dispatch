@@ -446,7 +446,11 @@ export const LAUNCH_CONTEXT_RESOLVE_TIMEOUT_MS = 5_000;
 const TIMED_OUT = Symbol("timed-out");
 
 class RecycleSuperseded extends Error {}
-type RecycleRestart = { mayStart(): boolean; drain?: true };
+type RecycleRestart = {
+  mayStart(): boolean;
+  drain?: true;
+  requireResume?: true;
+};
 
 /** Resolve with the promise's value, or `TIMED_OUT` after `ms`. */
 function withTimeout<T>(
@@ -755,6 +759,7 @@ export class AgentManager {
       streamChanged: (id) => this.notifyStreamWrite(id, true),
       logger,
     });
+    this.runtime.onLegacyMcpIdle?.((id) => this.recycleLegacyMcpHost(id));
     this.runtime.onEvent((agentId, event, seq, receivedRemotely) =>
       this.handleRuntimeEvent(agentId, event, seq, receivedRemotely)
     );
@@ -3978,7 +3983,9 @@ export class AgentManager {
         ...(opts.launchId && {
           launchId: opts.launchId,
           beforeLaunchReconcile: () => this.assertLifecycleCurrent(agent),
-          ...(opts.recycle?.drain && { requireResume: true }),
+          ...((opts.recycle?.drain || opts.recycle?.requireResume) && {
+            requireResume: true,
+          }),
         }),
       });
     } finally {
@@ -4561,6 +4568,63 @@ export class AgentManager {
       )
     )
       await this.emitAttention(id, "blocked", RUNNER_RESUME_FAILED);
+  }
+
+  /** Crossing the old web MCP launch record never interrupts a running turn.
+   * The runtime holds new input before announcing an idle legacy host. */
+  private async recycleLegacyMcpHost(id: string): Promise<void> {
+    if (
+      this.recyclingHosts.has(id) ||
+      this.stoppingOrArchiving.has(id) ||
+      this.lifecycleOperations.has(id)
+    )
+      return;
+    const agent = await this.getAgent(id);
+    if (!agent || agent.status !== "running") return;
+    const runnerId = runnerIdForPlacement(agent.placement);
+    const host = this.runtime
+      .runnerHosts?.(runnerId)
+      .find((host) => host.agentId === id && host.legacyControllerMcp);
+    if (!host || this.recyclingHosts.has(id)) return;
+    this.recyclingHosts.add(id);
+    const eligible = () => !this.stoppingOrArchiving.has(id);
+    const hold = this.runtime.holdForRecycle?.(runnerId, host);
+    try {
+      if (!hold)
+        throw new Error("The legacy host could not be held for migration.");
+      if (!(await hold.quiesce())) return;
+      await this.serializeLifecycle(id, async () => {
+        const current = await this.getAgent(id);
+        if (!eligible() || current?.status !== "running" || !hold.current())
+          return;
+        if (!current.cliSessionId)
+          throw new Error("The saved agent session is missing.");
+        if (!(await hold.shutdown())) return;
+        const resumed = await this.restartHostLocked(current, {
+          mayStart: eligible,
+          requireResume: true,
+        });
+        if (
+          resumed.status !== "running" ||
+          resumed.cliSessionId !== current.cliSessionId
+        )
+          throw new Error("The saved agent session could not be resumed.");
+      });
+    } catch (error) {
+      this.logger.error(
+        { error, agentId: id },
+        "Legacy agent tools migration failed"
+      );
+      if (eligible())
+        await this.setAgentStatus(
+          id,
+          "error",
+          "Dispatch could not restore this agent's tools. Start it to resume the saved session."
+        );
+    } finally {
+      hold?.release();
+      this.recyclingHosts.delete(id);
+    }
   }
 
   private async recycleRunnerHost(

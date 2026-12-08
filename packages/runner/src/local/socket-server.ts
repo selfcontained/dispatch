@@ -96,7 +96,8 @@ export async function serveSocket(
   nonce: string,
   handlers: CallHandlers | Handlers,
   fence?: WriteFence,
-  receipts?: RetainedRequests
+  receipts?: RetainedRequests,
+  connected?: (sender: UpcallSender) => () => void
 ): Promise<{ close(): void }> {
   rmSync(path, { force: true }); // Safe: the state lock is held.
   const connections = new Set<Socket>();
@@ -108,7 +109,8 @@ export async function serveSocket(
       { kind: "local", nonce },
       handlers,
       fence,
-      receipts
+      receipts,
+      connected
     );
   });
   await new Promise<void>((resolve, reject) => {
@@ -131,7 +133,8 @@ export function serveOperationSocket(
   endpoint: { kind: "local"; nonce: string } | { kind: "enrolled" },
   handlers: CallHandlers | Handlers,
   fence?: Pick<WriteFence, "enter"> & { message?: string },
-  receipts?: RetainedRequests
+  receipts?: RetainedRequests,
+  connected?: (sender: UpcallSender) => () => void
 ) {
   const families =
     "calls" in handlers ? (handlers as Handlers) : { calls: handlers };
@@ -263,6 +266,8 @@ export function serveOperationSocket(
       )
         return socket.destroy();
       trusted = true;
+      const disconnect = connected?.(upcalls);
+      if (disconnect) socket.once("close", disconnect);
       if (message.streamCredit) {
         send({ type: "stream", action: "accept" });
         streams.enable();

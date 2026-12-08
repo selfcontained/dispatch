@@ -151,6 +151,7 @@ type Waiting = {
 };
 
 type Live = {
+  legacyControllerMcp?: boolean;
   agentId: string;
   inbox?: Pick<RemoteEventInbox, "receive" | "projected">;
   runnerId: string;
@@ -457,6 +458,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   };
   const connecting = new Map<string, Promise<Live>>();
   const listeners = new Set<RuntimeEventListener>();
+  let legacyMcpIdle: ((agentId: string) => Promise<void>) | undefined;
+  const migrateLegacy = (agentId: string, entry: Live) => {
+    if (entry.legacyControllerMcp && !entry.turnOpen && entry.client.isReady())
+      void legacyMcpIdle?.(agentId).catch((error) =>
+        logger.error({ error, agentId }, "Could not migrate legacy agent tools")
+      );
+  };
 
   const placementOf = async (agentId: string) =>
     (await deps.placement?.(agentId)) ?? defaultRunnerId();
@@ -473,7 +481,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   /** An update holds new work for this host's runner. */
   const held = (entry: Live) =>
     deps.holds?.isHeld(entry.runnerId) === true ||
-    recycleHolds.has(entry.agentId);
+    recycleHolds.has(entry.agentId) ||
+    entry.legacyControllerMcp === true;
 
   const draining = (entry: Live) =>
     deps.holds?.current(entry.runnerId)?.draining === true &&
@@ -680,6 +689,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       live.get(agentId) !== entry
     )
       return;
+    if (entry.legacyControllerMcp && !entry.turnOpen) return;
     entry.pumping = true;
     try {
       while (
@@ -992,6 +1002,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         const waiters = entry.settleWaiters;
         entry.settleWaiters = [];
         for (const resolve of waiters) resolve();
+        migrateLegacy(agentId, entry);
         void pump(agentId, entry);
       }
     }
@@ -1108,6 +1119,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         await entry.events;
         // No await before the request: it goes over exactly this connection.
         const epoch = sessionRunnerAt(placement).connection.epoch;
+        if (entry.runnerId === defaultRunnerId()) {
+          const observation = await sessionRunnerAt(placement).call(
+            "session.alive",
+            { session: sessionFromWire(agentId) }
+          );
+          entry.legacyControllerMcp = observation.legacyControllerMcp === true;
+        }
         const { channel } = await requestSession(placement, {
           kind: "attach",
           agentId,
@@ -1118,7 +1136,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       },
       reconnectError: hostReconnectDisposition,
       // A host that is ready again takes the input queued while it was not.
-      onReady: () => void pump(agentId, entry),
+      onReady: () => {
+        migrateLegacy(agentId, entry);
+        void pump(agentId, entry);
+      },
       updateDeadline: () => {
         const hold = deps.holds?.current(entry.runnerId);
         return hold ? Date.parse(hold.expiresAt) : undefined;
@@ -1489,6 +1510,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     const welcome = entry.client.welcome;
     return {
       agentId: entry.agentId,
+      legacyControllerMcp: entry.legacyControllerMcp,
       build: welcome?.hostBuild,
       instanceId: welcome?.hostInstanceId,
       quiesceSupported: welcome?.quiesceSupported === true,
@@ -1498,6 +1520,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   };
 
   runtime = {
+    onLegacyMcpIdle(listener) {
+      legacyMcpIdle = listener;
+    },
     runnerHosts(runnerId) {
       return [...live.values()]
         .filter((entry) => entry.runnerId === runnerId)
@@ -1541,7 +1566,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         reason = "connection_changed";
       else if (drain && entry.turnOpen) reason = "turn_open";
       else if (drain && recycleHolds.has(agentId)) reason = "host_already_held";
-      else if (!drain && held(entry))
+      else if (
+        !drain &&
+        (deps.holds?.isHeld(entry.runnerId) === true ||
+          recycleHolds.has(agentId))
+      )
         reason =
           deps.holds?.isHeld(entry.runnerId) === true
             ? "runner_update_hold"

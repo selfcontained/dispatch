@@ -181,7 +181,10 @@ export async function runRunnerMode(
         github: githubWorkload,
         engines: localEnginePort(),
       },
-      sessions: { entry: localHostEntry(), createSessions: createSessionCore },
+      sessions: {
+        entry: (origin) => localHostEntry(undefined, origin),
+        createSessions: createSessionCore,
+      },
       handlers: () => localTerminalHandlers(),
     });
   } else if (argv[0] === "agent-host") {

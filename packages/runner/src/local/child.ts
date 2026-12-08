@@ -1,3 +1,7 @@
+import { startMcpEndpoint } from "./mcp-lifecycle.js";
+import type { createMcpEndpoint } from "./mcp-endpoint.js";
+import { readFile } from "node:fs/promises";
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { stopEngineProbes } from "../workload/shared/process/engine-probes.js";
 import { RetainedRequests } from "./request-results.js";
 import { BUNDLED_ADAPTERS } from "../session-events/adapters.generated.js";
@@ -123,7 +127,12 @@ export async function runLocalRunner(
      * The app's host entry point; without it, no session family is served.
      * The core is injected as the remote runner's is.
      */
-    sessions?: { entry: PosixHostEntry; createSessions?: SessionCoreFactory };
+    sessions?: {
+      entry:
+        | PosixHostEntry
+        | ((origin: () => string | undefined) => PosixHostEntry);
+      createSessions?: SessionCoreFactory;
+    };
   } = {}
 ): Promise<void> {
   let start: LauncherStart | undefined;
@@ -247,6 +256,7 @@ export async function runLocalRunner(
     protocol: RUNNER_WIRE_VERSION,
     engines: message.config.engines,
     capabilities: {
+      localMcp: true,
       sessionEvents: {
         version: SESSION_EVENTS_VERSION,
         adapters: BUNDLED_ADAPTERS,
@@ -266,10 +276,15 @@ export async function runLocalRunner(
     : {};
   // Host directories are named under the root exactly as the app names
   // them in each host's command line, which identifies the host.
+  let mcpEndpoint: Awaited<ReturnType<typeof createMcpEndpoint>> | undefined;
+  let mcpState: "starting" | "ready" | "unavailable" = "starting";
   const sessions = options.sessions
     ? localSessionHandlers({
         root: message.roots.state,
-        entry: options.sessions.entry,
+        entry:
+          typeof options.sessions.entry === "function"
+            ? options.sessions.entry(() => mcpEndpoint?.origin)
+            : options.sessions.entry,
         command: message.config.hostCommand,
         createSessions: options.sessions.createSessions,
         retireBinding: (key) => store!.retire(key),
@@ -301,6 +316,39 @@ export async function runLocalRunner(
     join(root, "engine-updates")
   );
   const engines = options.platform ? engineHandlers(options.platform) : {};
+  let upcalls:
+    | import("@dispatch/runner-client/transport/local-socket").UpcallSender
+    | undefined;
+  let disconnectMcp: (() => void) | undefined;
+  const toolsEndpoint = startMcpEndpoint(
+    {
+      stateFile: join(root, "mcp-port"),
+      log,
+      onPortChanged: async (oldOrigin) => {
+        for (const dir of (await sessions?.liveDirectories()) ?? []) {
+          const launch = JSON.parse(
+            await readFile(join(dir, "launch.json"), "utf8")
+          );
+          if (launch.mcp && new URL(launch.mcp.url).origin === oldOrigin)
+            await sessions?.calls["session.stop"]?.(
+              { session: sessionFromWire(launch.agentId), force: false },
+              {} as never
+            );
+        }
+      },
+    },
+    {
+      ready(endpoint) {
+        mcpEndpoint = endpoint;
+        mcpState = "ready";
+        if (upcalls) disconnectMcp = endpoint.relay.connect(upcalls);
+      },
+      failed(error) {
+        mcpState = "unavailable";
+        log(`Runner-local agent tools unavailable: ${String(error)}`);
+      },
+    }
+  );
   const socket = await serveSocket(
     socketPath,
     message.nonce,
@@ -314,8 +362,10 @@ export async function runLocalRunner(
         ...extra?.calls,
         "runner.describe": () => description,
         // `sessions` counts the live hosts this runner tracks.
-        "runner.health": async () =>
-          health((await sessions?.liveDirectories()) ?? []),
+        "runner.health": async () => ({
+          ...(await health((await sessions?.liveDirectories()) ?? [])),
+          agentTools: mcpState,
+        }),
       },
       opens: {
         ...(options.platform && checkoutOpens(store!, options.platform)),
@@ -325,12 +375,25 @@ export async function runLocalRunner(
       },
     },
     fence,
-    new RetainedRequests(root, { write: () => fence!.enter("request.result") })
+    new RetainedRequests(root, { write: () => fence!.enter("request.result") }),
+    (sender) => {
+      upcalls = sender;
+      disconnectMcp?.();
+      disconnectMcp = mcpEndpoint?.relay.connect(sender);
+      return () => {
+        if (upcalls === sender) {
+          upcalls = undefined;
+          disconnectMcp?.();
+          disconnectMcp = undefined;
+        }
+      };
+    }
   );
 
   const shutdown = async () => {
     githubLifetime.abort();
     socket.close();
+    await toolsEndpoint.stop();
     // A sign-in's CLI waits on its own process group; end it with the runner.
     options.platform?.engines?.close();
     await stopEngineProbes();

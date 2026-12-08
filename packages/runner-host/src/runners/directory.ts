@@ -228,9 +228,11 @@ export function runnerDirectory(
     },
     mcpUrl(placement, agentId, jobRunId) {
       const id = runnerIdToWire(placementRunner(placement));
-      if (runnerIdentities.builtIn()?.id === id)
-        return controllerMcpUrl?.(agentId, jobRunId);
-      if (this.for(placement).describe().capabilities.localMcp)
+
+      if (
+        runnerIdentities.builtIn()?.id === id ||
+        this.for(placement).describe().capabilities.localMcp
+      )
         return {
           local: {
             path: jobRunId

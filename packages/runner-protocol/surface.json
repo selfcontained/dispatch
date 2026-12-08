@@ -2461,6 +2461,9 @@
         "object": {
           "state": {
             "literal": ["live", "gone", "stale"]
+          },
+          "legacyControllerMcp": {
+            "optional": "boolean"
           }
         }
       },

@@ -43,13 +43,16 @@ import {
  * user's login shell, with an ownership marker whose processes are cleaned
  * up after the host.
  */
-export function localHostEntry(settings = configuredLaunchEnvironment()) {
+export function localHostEntry(
+  settings = configuredLaunchEnvironment(),
+  mcpOrigin: () => string | undefined = () => undefined
+) {
   return {
     command: () => hostCommand(),
     wrap: (command: string[]) => loginShellCommand(command),
     env: () => childProcessEnv(),
     prepare: (dir: string, request: Req<"session.launch">) =>
-      writeLocalHostLaunch(dir, request, settings),
+      writeLocalHostLaunch(dir, request, settings, mcpOrigin()),
     ownership: {
       create: (env: NodeJS.ProcessEnv) => ownedEnvironment(env),
       cleanup: (marker: string) => killOwnedProcesses(marker),
@@ -129,16 +132,26 @@ async function resolveLocalBins(
 export async function writeLocalHostLaunch(
   dir: string,
   request: Req<"session.launch">,
-  local = configuredLaunchEnvironment()
+  local = configuredLaunchEnvironment(),
+  mcpOrigin?: string
 ) {
   const agentId = sessionToWire(request.session);
   validateLocalMcpPaths(request);
-  const [mcp] = request.mcp;
-  if (mcp && "local" in mcp)
+  const [entry] = request.mcp;
+  if (entry && "local" in entry && !mcpOrigin)
     throw new RunnerCallError({
-      code: "unsupported",
-      message: "Runner-local MCP is not available yet",
+      code: "unavailable",
+      message: "Runner-local agent tools are unavailable. Retry shortly.",
     });
+  const mcp =
+    entry &&
+    ("local" in entry
+      ? {
+          name: entry.name,
+          url: `${mcpOrigin}${entry.local.path}`,
+          token: entry.token,
+        }
+      : entry);
   if (!request.directory) throw new Error("A local launch names its directory");
   const engine = request.engine;
   if (!isAcpEngine(engine))

@@ -194,7 +194,10 @@ export const operations = {
     scope: "session",
     kind: "call",
     request: object(session),
-    response: object({ state: hostState }),
+    response: object({
+      state: hostState,
+      legacyControllerMcp: optional(boolean),
+    }),
     errors: [],
     retry: repeatSafe,
     timeout: "default",

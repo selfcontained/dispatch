@@ -16,7 +16,7 @@ import {
  * not written its pid yet). An app rolled back to an older build finds the
  * same records and drives the same hosts.
  */
-import { mkdir, open, readdir, rm, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, unlink } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -510,7 +510,21 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
       },
       async "session.alive"({ session }) {
         const { state } = await inspectHostDir(layout.hostDir(keyOf(session)));
-        return { state };
+        let legacyControllerMcp = false;
+        try {
+          const launch = JSON.parse(
+            await readFile(
+              join(layout.hostDir(keyOf(session)), "launch.json"),
+              "utf8"
+            )
+          );
+          legacyControllerMcp =
+            typeof launch.mcp?.url === "string" &&
+            new URL(launch.mcp.url).pathname.startsWith("/api/mcp/");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        return { state, ...(legacyControllerMcp && { legacyControllerMcp }) };
       },
       async "session.logs"({ session, lines }) {
         const key = keyOf(session);

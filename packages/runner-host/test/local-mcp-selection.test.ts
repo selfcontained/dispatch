@@ -8,7 +8,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 
 it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
-  "selects MCP by capability for %s; the built-in runner keeps its URL",
+  "selects runner-local MCP for built-in %s sessions",
   (kind) => {
     const identity = vi.spyOn(runnerIdentities, "builtIn").mockReturnValue({
       id: "builtin",
@@ -51,7 +51,7 @@ it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
         );
         expect(
           directory.mcpUrl(placementOf(runnerIdFromWire("builtin")), "agt_test")
-        ).toBe("http://controller/api/mcp/agt_test");
+        ).toEqual({ local: { path: "/mcp/agt_test" } });
       }
     } finally {
       identity.mockRestore();

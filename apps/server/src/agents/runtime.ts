@@ -68,6 +68,7 @@ export type RunnerHostIdentity = {
   build: BuildIdentity | undefined;
   instanceId: string | undefined;
   quiesceSupported: boolean;
+  legacyControllerMcp?: boolean;
   /**
    * The runner connection that carries this host's completed attach: its
    * welcome and journal replay. Absent while not fully attached.
@@ -94,6 +95,7 @@ export type AgentRuntime = {
   attach(agentId: string): Promise<boolean>;
   isAlive(agentId: string): Promise<boolean>;
   runnerHosts?(runnerId: string): RunnerHostIdentity[];
+  onLegacyMcpIdle?(listener: (agentId: string) => Promise<void>): void;
   wakeRunnerDrain?(runnerId: string): void;
   runnerHostAlive?(runnerId: string, agentId: string): Promise<boolean>;
   holdForRecycle?(
