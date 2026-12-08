@@ -443,13 +443,44 @@ async function checkCodex(
 ): Promise<CheckOutcome> {
   // Codex 0.174 also queries the remote marketplace on `plugin list`, a call
   // that can hang with no timeout of its own. Only the installed list is
-  // needed, so skip that step; a Codex that doesn't know the flag rejects it
-  // quickly and gets the plain command.
+  // needed, so skip that step. A Codex that rejects the flag, or ignores it
+  // and answers with something unusable, gets the plain command instead; a
+  // timeout or a missing CLI is not retried.
+  const parseList = (stdout: string) => {
+    const parsed = JSON.parse(stdout) as {
+      installed?: Array<{
+        pluginId?: unknown;
+        version?: unknown;
+        enabled?: unknown;
+      }>;
+    };
+    if (!Array.isArray(parsed.installed))
+      throw new Error("Invalid plugin list");
+    return parsed.installed.find((p) => p.pluginId === plugin.id);
+  };
   let listArgs = ["plugin", "list", "--json", "--disable", "remote_plugin"];
   let listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
-  if (stepFailed(listResult) && !listResult.missing && !listResult.timedOut) {
+  let entry:
+    | { pluginId?: unknown; version?: unknown; enabled?: unknown }
+    | undefined;
+  let parseError: unknown;
+  const attempt = () => {
+    parseError = undefined;
+    if (stepFailed(listResult)) return;
+    try {
+      entry = parseList(listResult.stdout);
+    } catch (err) {
+      parseError = err;
+    }
+  };
+  attempt();
+  if (
+    (stepFailed(listResult) && !listResult.missing && !listResult.timedOut) ||
+    parseError !== undefined
+  ) {
     listArgs = ["plugin", "list", "--json"];
     listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
+    attempt();
   }
   if (stepFailed(listResult)) {
     logger.warn(
@@ -466,24 +497,9 @@ async function checkCodex(
       probeFailed: true,
     };
   }
-
-  let entry:
-    | { pluginId?: unknown; version?: unknown; enabled?: unknown }
-    | undefined;
-  try {
-    const parsed = JSON.parse(listResult.stdout) as {
-      installed?: Array<{
-        pluginId?: unknown;
-        version?: unknown;
-        enabled?: unknown;
-      }>;
-    };
-    if (!Array.isArray(parsed.installed))
-      throw new Error("Invalid plugin list");
-    entry = parsed.installed.find((p) => p.pluginId === plugin.id);
-  } catch (err) {
+  if (parseError !== undefined) {
     logger.warn(
-      { err },
+      { err: parseError, command: [bin, ...listArgs].join(" ") },
       "codex plugin list output didn't parse; reporting status unavailable"
     );
     return { status: unknownStatus("codex"), probeFailed: true };

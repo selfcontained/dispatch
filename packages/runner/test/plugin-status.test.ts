@@ -225,6 +225,27 @@ describe("plugin-status", () => {
         expect(calls).toHaveLength(2);
       });
 
+      it("retries plain when the flagged call answers with unusable output", async () => {
+        const { runner, calls } = fakeRunner([
+          ok(""),
+          ok(
+            JSON.stringify({
+              installed: [
+                {
+                  pluginId: "dispatch@dispatch",
+                  version: "1.2.3",
+                  enabled: true,
+                },
+              ],
+            })
+          ),
+        ]);
+        const status = await checkPluginStatus("codex", "codex", runner);
+        expect(calls[1].args).toEqual(["plugin", "list", "--json"]);
+        expect(status.installed).toBe(true);
+        expect(status.currentVersion).toBe("1.2.3");
+      });
+
       it("does not retry a missing CLI", async () => {
         const { runner, calls } = fakeRunner([
           Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),

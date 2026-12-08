@@ -124,16 +124,18 @@ else { console.error('fixture raw probe failure'); process.exitCode = 1; }
       expect(await executor.callHost("engine.plugin.status", request)).toEqual(
         first
       );
+      // One check is the flagged call plus its plain fallback; the second
+      // status is served from cache with no further calls.
       expect(
         (await readFile(log, "utf8")).match(/plugin list --json/g)
-      ).toHaveLength(1);
+      ).toHaveLength(2);
       await executor.callHost("engine.plugin.status", {
         ...request,
         refresh: true,
       });
       expect(
         (await readFile(log, "utf8")).match(/plugin list --json/g)
-      ).toHaveLength(2);
+      ).toHaveLength(4);
       const failure = await executor.callHost("engine.plugin.apply", {
         ...request,
         action: "update",
