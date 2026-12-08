@@ -96,7 +96,7 @@ fi
 printf 200
 cp "$SERVED/$name" "$arg"`,
     date: `#!/bin/sh
-if [ -n "\${STUB_PREPARING_COUNT:-}" ]; then cat "$SERVED/clock" 2>/dev/null || echo 0; else exec /bin/date "$@"; fi`,
+cat "$SERVED/clock" 2>/dev/null || echo 0`,
     sleep: `#!/bin/sh
 printf 'sleep %s\\n' "$*" >> "$LOG"; now=$(cat "$SERVED/clock"); echo $((now + $1)) > "$SERVED/clock"`,
     // The version check is answered, not logged.
