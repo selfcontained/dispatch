@@ -128,6 +128,7 @@ type SupervisorOptions = {
   uid: number;
   gid: number;
   ca: string;
+  mcpOrigin?: string | (() => string);
   bins: HostLaunch["bins"];
   resolveBins?: (engine: RunnerEngine) => Promise<HostLaunch["bins"]>;
   env: NodeJS.ProcessEnv;
@@ -218,6 +219,10 @@ export async function createSessionSupervisor(
   )
 ) {
   const { asWorkload, env } = config;
+  const localMcpOrigin = () =>
+    typeof config.mcpOrigin === "function"
+      ? config.mcpOrigin()
+      : config.mcpOrigin;
   await mkdir(config.state, { recursive: true, mode: 0o700 });
   // Tools such as Bun open checkout ancestors for reading. Keep them
   // supervisor-owned and give the workload group read access.
@@ -368,6 +373,9 @@ export async function createSessionSupervisor(
     path.join(bindings, `${key}.borrowed-from`);
   const markerFile = (key: string) => path.join(bindings, `${key}.owner`);
   const identityFile = (key: string) => path.join(bindings, `${key}.host`);
+  const mcpOriginFile = (key: string) =>
+    path.join(bindings, `${key}.mcp-origin`);
+  const mcpErrorFile = (key: string) => path.join(bindings, `${key}.mcp-error`);
   const launchFile = (key: string) => path.join(bindings, `${key}.launch`);
   const socketPath = (key: string) =>
     hostFile(path.join(hostRoot, key), "socket");
@@ -798,7 +806,11 @@ export async function createSessionSupervisor(
   ) {
     const { mcp } = host;
     const mcpUrl = mcp === undefined ? undefined : new URL(mcp.url);
-    if (mcpUrl && (mcpUrl.protocol !== "https:" || !mcp?.token)) {
+    const localMcp = mcpUrl?.origin === localMcpOrigin();
+    if (
+      mcpUrl &&
+      ((!localMcp && mcpUrl.protocol !== "https:") || !mcp?.token)
+    ) {
       throw new Error("Remote service MCP requires HTTPS and a scoped token.");
     }
     if ((await readOptional(retireFile(key))) !== null)
@@ -905,7 +917,7 @@ export async function createSessionSupervisor(
     const mcpCaPath = hostFile(dir, "serviceMcpCa");
     // The enrollment CA may live under a root-only directory. Publish just
     // the certificate into the private workload state before starting the host.
-    const mcpCa = mcp ? await readFile(config.ca) : undefined;
+    const mcpCa = mcp && !localMcp ? await readFile(config.ca) : undefined;
     const {
       owner: _sessionOwner,
       launchId: _launchId,
@@ -932,18 +944,15 @@ export async function createSessionSupervisor(
           : config.bins,
         hostInstanceId: hostIdentity.hostInstanceId,
         // Agents reach the service MCP with the enrollment CA.
-        ...(mcpUrl && { trustCaFile: mcpCaPath }),
+        ...(mcpCa && { trustCaFile: mcpCaPath }),
       },
       {
         filesDir: files,
         helperBin: "",
         home: env.HOME,
         mcpOrigin: mcpUrl?.origin,
-        mcpCaFile: mcpCaPath,
-        env: {
-          ...callerEnv,
-          ...(!mcpUrl && { NODE_EXTRA_CA_CERTS: config.ca }),
-        },
+        mcpCaFile: mcpCa ? mcpCaPath : undefined,
+        env: callerEnv,
       }
     );
     if (firstText && launch.firstText !== firstText)
@@ -954,6 +963,8 @@ export async function createSessionSupervisor(
       await writeFile(mcpCaPath, mcpCa, { mode: 0o600, flag: "wx" });
       await chown(mcpCaPath, config.uid, config.gid);
     }
+    await writePrivateState(mcpOriginFile(key), mcpUrl?.origin ?? "");
+    await rm(mcpErrorFile(key), { force: true });
     await writeHostLaunch(dir, launch, "wx");
     await chown(hostFile(dir, "launch"), config.uid, config.gid);
     await chown(dir, config.uid, config.gid);
@@ -1116,10 +1127,10 @@ export async function createSessionSupervisor(
         });
       validateLocalMcpPaths(request);
       const [mcp] = request.mcp;
-      if (mcp && "local" in mcp)
+      if (mcp && "local" in mcp && !localMcpOrigin())
         throw new RunnerCallError({
           code: "unsupported",
-          message: "Runner-local MCP is not available yet",
+          message: "Runner-local MCP is unavailable",
         });
       const key = runnerStorageKey(agentId);
       // Preparation records the immutable checkout owner. Only lock and use
@@ -1148,7 +1159,12 @@ export async function createSessionSupervisor(
         firstText: request.firstText,
         overflowNotice: request.overflowNotice,
         ...(mcp && {
-          mcp: { name: mcp.name, url: mcp.url, token: mcp.token },
+          mcp: {
+            name: mcp.name,
+            url:
+              "local" in mcp ? `${localMcpOrigin()}${mcp.local.path}` : mcp.url,
+            token: mcp.token,
+          },
         }),
       };
       await withLaunchLocks(checkout ? [key, checkout] : [key], async () => {
@@ -1376,11 +1392,27 @@ export async function createSessionSupervisor(
         return core.alive(key);
       });
     },
+    async stopHostsUsingMcpOrigin(origin: string) {
+      for (const key of await trackedKeys()) {
+        await serialize(key, async () => {
+          if ((await readOptional(mcpOriginFile(key))) !== origin) return;
+          if (!(await core.alive(key))) return;
+          await writePrivateState(
+            mcpErrorFile(key),
+            "Runner MCP port changed. Restart this agent to restore tools."
+          );
+          await core.stop(key, true);
+        });
+      }
+    },
     attach(agentId: string) {
       const key = runnerStorageKey(agentId);
       return serialize(key, async () => {
         if (!(await bound(key)))
           throw new Error("Agent is not bound to this workspace");
+        const mcpError = await readOptional(mcpErrorFile(key));
+        if (mcpError)
+          throw new RunnerCallError({ code: "host_gone", message: mcpError });
         return core.attach(key);
       });
     },

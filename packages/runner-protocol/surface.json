@@ -9,7 +9,7 @@
       "request": {
         "object": {
           "path": "string",
-          "token": "string",
+          "authorization": "string",
           "body": "string",
           "contentType": "string",
           "accept": {

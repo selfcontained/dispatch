@@ -13,7 +13,7 @@ export const MAX_UPCALL_BODY_BYTES = 1024 * 1024;
 export const MAX_UPCALLS = 64;
 export const agentMcpInput = object({
   path: string,
-  token: string,
+  authorization: string,
   body: string,
   contentType: string,
   accept: optional(string),

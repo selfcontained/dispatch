@@ -25,11 +25,15 @@ import { createAcpRuntime, type AcpRuntimeDeps } from "./acp/runtime.js";
  * Native preparation supplies an effective cwd before launch. Enrolled
  * runners prepare their own session workspace as part of launch.
  */
-export type RuntimeLaunch = Omit<HostLaunch, "bins" | "env" | "pathPrefix"> & {
+export type RuntimeLaunch = Omit<
+  HostLaunch,
+  "bins" | "env" | "pathPrefix" | "mcp"
+> & {
   /** The adapter is the runtime's own setting, never a launch's. */
   bins?: Omit<HostLaunch["bins"], "adapter">;
   env?: HostLaunch["env"];
   pathPrefix?: HostLaunch["pathPrefix"];
+  mcp?: import("@dispatch/runner-protocol/contract").Req<"session.launch">["mcp"][number];
   placement?: string;
   /** Recheck ownership after waiting for a runner whose launch reply was lost. */
   beforeLaunchReconcile?: () => Promise<void>;

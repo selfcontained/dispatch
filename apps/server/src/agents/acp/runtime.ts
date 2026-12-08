@@ -390,15 +390,7 @@ function launchRequest(
     firstText: input.firstText ?? null,
     overflowNotice: FIRST_TEXT_OVERFLOW_NOTICE,
     env: { ...agentEnvironment(input.mcp), ...input.env },
-    mcp: input.mcp
-      ? [
-          {
-            name: input.mcp.name,
-            url: input.mcp.url,
-            token: input.mcp.token,
-          },
-        ]
-      : [],
+    mcp: input.mcp ? [input.mcp] : [],
     owner: null,
     directory: pathFromWire(input.cwd),
     ...(input.programs && { programs: input.programs }),
@@ -1747,6 +1739,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         pathPrefix,
         beforeLaunchReconcile,
         requireResume,
+        mcp: _mcp,
         ...launch
       } = input;
       if (requireResume) {

@@ -57,7 +57,7 @@ it("declares nonretrying cancellable upcalls and validates both reply forms", ()
       op: "agent.mcp",
       input: {
         path: "/mcp/session",
-        token: "token",
+        authorization: "token",
         body: "{}",
         contentType: "application/json",
       },

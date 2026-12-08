@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
+import { getBearerToken } from "../src/server/http-helpers.js";
 import { createInProcessUpcallLane as upcallLane } from "@dispatch/runner-host/testing";
 import { agentMcpUpcall } from "../src/routes/agent-mcp-upcall.js";
 import { registerMcpRoutes, type McpRouteDeps } from "../src/routes/mcp.js";
@@ -36,10 +37,7 @@ function dependencies() {
   };
   const deps = {
     config: { authToken: secret },
-    getBearerToken: (request: { headers: { authorization?: string } }) =>
-      request.headers.authorization?.startsWith("Bearer ")
-        ? request.headers.authorization.slice(7)
-        : null,
+    getBearerToken,
     validateAgentMcpToken,
     validateJobMcpToken,
     pool: { query: async () => ({ rows: [] }) },
@@ -81,7 +79,7 @@ for (const lane of ["local", "remote"] as const)
       const up = (body: unknown, token = own, path = `/mcp/${agentId}`) =>
         link.request({
           path,
-          token,
+          authorization: `Bearer ${token}`,
           body: JSON.stringify(body),
           contentType: "application/json",
           accept: "application/json, text/event-stream",
@@ -128,6 +126,31 @@ for (const lane of ["local", "remote"] as const)
           expect(result(tunneled.body)).toEqual(result(httpBody));
         }
         expect(mocks.mcpRenameSession).toHaveBeenCalledTimes(2);
+      }
+    );
+    it.each(["Basic secret", "bearer secret", "Bearer ", "garbage", ""])(
+      "rejects malformed authorization identically: %s",
+      async (authorization) => {
+        const { deps, link } = await fixture();
+        const app = Fastify();
+        await registerMcpRoutes(app, deps);
+        closers.push(() => app.close());
+        const body = rpc("tools/list");
+        const http = await app.inject({
+          method: "POST",
+          url: `/api/mcp/${agentId}`,
+          headers: { authorization },
+          payload: body,
+        });
+        expect(http.statusCode).toBe(401);
+        await expect(
+          link.request({
+            path: `/mcp/${agentId}`,
+            authorization,
+            body: JSON.stringify(body),
+            contentType: "application/json",
+          })
+        ).rejects.toMatchObject({ code: "unauthenticated" });
       }
     );
     it("lets already-started tool work settle after the carrier closes", async () => {

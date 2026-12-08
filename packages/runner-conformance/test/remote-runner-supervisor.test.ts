@@ -231,6 +231,7 @@ describe("runner session supervision", () => {
       Pick<
         Parameters<typeof createSessionSupervisor>[0],
         | "env"
+        | "mcpOrigin"
         | "bins"
         | "hostCommand"
         | "mayStartProcess"
@@ -841,6 +842,83 @@ describe("runner session supervision", () => {
     expect(await readFile(payload.trustCaFile!, "utf8")).toBe("enrolled CA");
     expect(processes.spawn).toHaveBeenCalledOnce();
   });
+
+  it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
+    "resolves a local MCP launch for %s without a controller CA or API environment",
+    async (kind) => {
+      const origin = "http://127.0.0.1:12345";
+      const runner = await start(undefined, { mcpOrigin: origin });
+      const localPath =
+        kind === "job"
+          ? `/mcp/jobs/11111111-1111-1111-1111-111111111111/${agentId}`
+          : `/mcp/${agentId}`;
+      await runner.launchSession({
+        session: sessionFromWire(agentId),
+        launchId: randomUUID(),
+        engine: "claude",
+        model: null,
+        effort: null,
+        access: "full",
+        systemText: null,
+        firstText: null,
+        overflowNotice: null,
+        resume: kind === "resumed" ? "saved-session" : null,
+        mcp: [
+          { name: "dispatch", local: { path: localPath }, token: "scoped" },
+        ],
+        env: { DISPATCH_AGENT_ID: { from: "session.id" } },
+        owner: null,
+      });
+      const payload = JSON.parse(
+        await readFile(
+          path.join(state, "hosts", agentId, "launch.json"),
+          "utf8"
+        )
+      );
+      expect(payload.mcp).toEqual({
+        name: "dispatch",
+        url: origin + localPath,
+        token: "scoped",
+      });
+      expect(payload.trustCaFile).toBeUndefined();
+      expect(payload.env).not.toHaveProperty("DISPATCH_API_URL");
+      expect(payload.env).not.toHaveProperty("NODE_EXTRA_CA_CERTS");
+    }
+  );
+
+  it.each([true, false])(
+    "stops only hosts configured with a replaced loopback MCP origin: local=%s",
+    async (local) => {
+      const origin = "http://127.0.0.1:12345";
+      const runner = await start(undefined, { mcpOrigin: origin });
+      if (!local)
+        await writeFile(path.join(state, "runner-ca.pem"), "CA", {
+          mode: 0o600,
+        });
+      await startHost(runner, {
+        agentId,
+        launch: {
+          mcp: {
+            name: "dispatch",
+            url: local
+              ? origin + `/mcp/${agentId}`
+              : `https://controller.invalid/mcp/${agentId}`,
+            token: "scoped",
+          },
+        },
+      });
+      expect(await runner.alive(agentId)).toBe(true);
+      await runner.stopHostsUsingMcpOrigin(origin);
+      expect(processes.stop).toHaveBeenCalledTimes(local ? 1 : 0);
+      expect(await runner.alive(agentId)).toBe(!local);
+      if (local)
+        await expect(runner.attach(agentId)).rejects.toMatchObject({
+          code: "host_gone",
+          message:
+            "Runner MCP port changed. Restart this agent to restore tools.",
+        });
+    }
+  );
 
   it("answers operations for a missing session from this runner's records", async () => {
     const runner = await start();

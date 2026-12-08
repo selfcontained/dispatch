@@ -74,7 +74,7 @@ export interface CheckoutDirectory extends Runners {
     placement: Placement,
     agentId: string,
     jobRunId?: string
-  ): string | undefined;
+  ): string | { local: { path: string } } | undefined;
   selfUpdate(runnerId: string): ReturnType<RemoteRunnerService["selfUpdate"]>;
   readyRunnerIds(): Promise<string[]>;
   engines(runnerId: string, liveInventory?: boolean): RunnerEngineCalls;
@@ -230,6 +230,14 @@ export function runnerDirectory(
       const id = runnerIdToWire(placementRunner(placement));
       if (runnerIdentities.builtIn()?.id === id)
         return controllerMcpUrl?.(agentId, jobRunId);
+      if (this.for(placement).describe().capabilities.localMcp)
+        return {
+          local: {
+            path: jobRunId
+              ? `/mcp/jobs/${jobRunId}/${agentId}`
+              : `/mcp/${agentId}`,
+          },
+        };
       const origin = remote?.originFor(id);
       return (
         origin &&

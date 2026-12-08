@@ -14,7 +14,7 @@ afterEach(() => {
 });
 const input: AgentMcpInput = {
   path: "/mcp/agt_test",
-  token: "token",
+  authorization: "Bearer token",
   body: "{}",
   contentType: "application/json",
 };

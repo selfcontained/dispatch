@@ -3963,7 +3963,7 @@ export class AgentManager {
         mcp: mcpUrl
           ? {
               name: "dispatch",
-              url: mcpUrl,
+              ...(typeof mcpUrl === "string" ? { url: mcpUrl } : mcpUrl),
               token: opts.jobRunId
                 ? createJobMcpToken(
                     this.config.authToken,

@@ -36,7 +36,9 @@ export function agentMcpUpcall(
       { agentId: path[2], ...(path[1] && { runId: path[1] }) },
       body,
       {
-        token: input.token || null,
+        token: deps.getBearerToken({
+          headers: { authorization: input.authorization },
+        }),
         runnerId,
         whenResponseFinished: () => responseFinished,
       },

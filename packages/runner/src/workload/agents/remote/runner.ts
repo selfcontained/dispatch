@@ -1,3 +1,4 @@
+import { createMcpEndpoint } from "../../../local/mcp-endpoint.js";
 import {
   installEngineProbeShutdown,
   stopEngineProbes,
@@ -559,7 +560,6 @@ export async function runRemoteRunner(
     SHELL: shell,
     USER: username,
     LOGNAME: username,
-    NODE_EXTRA_CA_CERTS: config.ca,
     ...(config.trustBundle ? { SSL_CERT_FILE: config.trustBundle } : {}),
   };
   const childArgs = executionArgs(config.uid, config.gid);
@@ -739,7 +739,9 @@ export async function runRemoteRunner(
   let workspacePreparation:
     | Awaited<ReturnType<WorkspacePreparationFactory>>
     | undefined;
+  let mcpEndpoint: Awaited<ReturnType<typeof createMcpEndpoint>>;
   const supervisor = await createSessionSupervisor({
+    mcpOrigin: () => mcpEndpoint.origin,
     ...config,
     sessions:
       updateOptions.createSessions ??
@@ -811,6 +813,18 @@ export async function runRemoteRunner(
     bindingWritten: (agentId) =>
       workspacePreparation?.bindingWritten(agentId) ?? Promise.resolve(),
   });
+  // Acquire the supervisor state lock before publishing or changing its port.
+  try {
+    mcpEndpoint = await createMcpEndpoint({
+      stateFile: path.join(config.state, "mcp-port"),
+      log: console.warn,
+      onPortChanged: (oldOrigin) =>
+        supervisor.stopHostsUsingMcpOrigin(oldOrigin),
+    });
+  } catch (error) {
+    supervisor.close();
+    throw error;
+  }
   const receipts = new RetainedRequests(supervisor.stateDirectory, {
     write: () => admission.admit(5000)?.release ?? null,
   });
@@ -954,7 +968,7 @@ export async function runRemoteRunner(
           },
           signal
         );
-        serveOperationSocket(
+        const upcalls = serveOperationSocket(
           socket,
           { kind: "enrolled" },
           {
@@ -1028,6 +1042,7 @@ export async function runRemoteRunner(
                       adapters: BUNDLED_ADAPTERS,
                     },
                     ...(advert && { selfUpdate: advert }),
+                    localMcp: true,
                     repositoryPicker: true,
                     pathCheckoutViews: false,
                     revoke: true,
@@ -1048,9 +1063,12 @@ export async function runRemoteRunner(
           enrolledAdmission(admission),
           receipts
         );
+        const disconnectMcp = mcpEndpoint.relay.connect(upcalls);
+        socket.once("close", disconnectMcp);
       });
     }).catch(async (error) => {
       supervisor.close();
+      await mcpEndpoint.close();
       process.removeListener("exit", closeEngines);
       removeProbeShutdown();
       await closeEngines();

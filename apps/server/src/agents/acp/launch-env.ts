@@ -6,13 +6,13 @@ import type { AppConfig } from "../../config.js";
  * and how to reach this server's API. The runner resolves each `from`.
  */
 export function agentEnvironment(
-  mcp: { url: string } | undefined
+  mcp: { url: string } | { local: { path: string } } | undefined
 ): Req<"session.launch">["env"] {
   const env: Req<"session.launch">["env"] = {
     DISPATCH_AGENT_ID: { from: "session.id" },
     DISPATCH_FILES_DIR: { from: "session.filesDir" },
   };
-  if (!mcp) return env;
+  if (!mcp || !("url" in mcp)) return env;
   const url = new URL(mcp.url);
   const https = url.protocol === "https:";
   return {
