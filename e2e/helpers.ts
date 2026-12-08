@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { type Page, type APIRequestContext } from "@playwright/test";
 
@@ -271,6 +271,27 @@ export async function seedChatMessageViaDB(message: {
   });
 }
 
+/** Operator-only test helper: use the isolated stack's persisted signing secret. */
+export async function agentMcpHeaders(
+  agentId: string
+): Promise<Record<string, string>> {
+  if (!process.env.DATABASE_URL)
+    throw new Error("DATABASE_URL is required for scoped MCP probes");
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  try {
+    const result = await pool.query<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'auth_token'"
+    );
+    const secret = result.rows[0]?.value;
+    if (!secret) throw new Error("Stack auth token is missing");
+    const scope = `agent:${agentId}`;
+    const token = `${Buffer.from(scope).toString("base64url")}.${createHmac("sha256", secret).update(scope).digest("base64url")}`;
+    return { Authorization: `Bearer ${token}` };
+  } finally {
+    await pool.end();
+  }
+}
+
 /** Calls an MCP tool the way an agent would, through its per-agent endpoint. */
 export async function callMcpToolViaAPI(
   request: APIRequestContext,
@@ -283,6 +304,7 @@ export async function callMcpToolViaAPI(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
+      ...(await agentMcpHeaders(agentId)),
     },
     data: {
       jsonrpc: "2.0",

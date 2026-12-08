@@ -325,11 +325,8 @@ async function request(
     method: "POST",
     url: `/api/mcp/${id}`,
     headers: {
-      ...(auth === "session"
-        ? { cookie }
-        : {
-            authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
-          }),
+      authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
+      ...(auth === "session" ? { cookie } : {}),
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
     },
@@ -465,7 +462,7 @@ it("keeps persona, owner review and repo-tool call outcomes equal", async () => 
   );
   await call("repo_fixture", "repo_fixture", {}, true);
   await call(
-    "repo_fixture/session-cookie",
+    "repo_fixture/scoped-token-with-cookie",
     "repo_fixture",
     {},
     true,

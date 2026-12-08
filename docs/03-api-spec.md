@@ -776,3 +776,9 @@ change. On-demand reads return the current content. This does not change
 recipient selection, steering/queue policy, or ordinary output placement.
 
 For project-associated jobs, the project repository root supplies the working directory, including updates that omit `projectId`. Switch to Folder mode (API/MCP: `projectId: null`) to save a custom `directory`. Job directory and backing template changes commit together.
+
+### Scoped MCP authentication
+
+Both MCP POST routes require their matching scoped bearer token, even without an install password. Browser cookies, server admin tokens and Mac control tokens do not grant MCP access. Agents receive their token at launch; job tokens bind both the run and agent. Tokens are derived from the persisted server secret and survive restarts and updates; changing that secret invalidates previously issued tokens.
+
+For operator-driven development, read the `settings` row with key `auth_token` using operator database access to the target dev stack, then set the helper's `AUTH_TOKEN` environment variable to that value. This variable is helper input, not a server configuration override. With that environment and run `node scripts/mcp-token.mjs <agentId>`. Use the output as `Authorization: Bearer <token>` on that agent's route. This helper requires operator credentials; keep its output private. Do not use another agent's token.

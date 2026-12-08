@@ -249,7 +249,7 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
     expect(res.json().error).toMatch(/does not match/i);
   });
 
-  it("skips token validation when no bearer token is present", async () => {
+  it("rejects requests without a bearer token", async () => {
     deps.getBearerToken.mockReturnValue(null);
     deps.agentManager.getAgent.mockResolvedValue(null);
 
@@ -258,9 +258,8 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
       url: "/api/mcp/jobs/run_1/agt_test1",
       payload: {},
     });
-    // Token validation is skipped — the route continues to the agent lookup
     expect(deps.validateJobMcpToken).not.toHaveBeenCalled();
-    expect(res.statusCode).toBe(404);
+    expect(res.statusCode).toBe(401);
   });
 });
 
@@ -307,7 +306,7 @@ describe("POST /api/mcp/:agentId", () => {
     expect(res.json().error).toMatch(/job-scoped mcp route/i);
   });
 
-  it("skips token validation when no bearer token is present", async () => {
+  it("rejects requests without a bearer token", async () => {
     deps.getBearerToken.mockReturnValue(null);
     deps.agentManager.getAgent.mockResolvedValue(null);
 
@@ -317,7 +316,7 @@ describe("POST /api/mcp/:agentId", () => {
       payload: {},
     });
     expect(deps.validateAgentMcpToken).not.toHaveBeenCalled();
-    expect(res.statusCode).toBe(404);
+    expect(res.statusCode).toBe(401);
   });
 });
 
@@ -341,8 +340,8 @@ describe("usage callback wiring", () => {
 });
 
 describe("runner-scoped manifests", () => {
-  // One rule for every runner caller (N15): the credential does not gate tools.
-  it.each([true, false])(
+  // Authenticated callers see runner capability diagnostics.
+  it.each([true])(
     "explains why a listed runner tool cannot execute (session credential: %s)",
     async (credential) => {
       const reason = /runner version does not support checkout commands/i;
