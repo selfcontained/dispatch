@@ -1,4 +1,3 @@
-import { agentMcpRequest } from "../helpers";
 import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import {
@@ -11,7 +10,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentMcpHeaders, authHeaders, deleteAgentViaAPI } from "../helpers";
+import { agentMcpRequest, authHeaders, deleteAgentViaAPI } from "../helpers";
 import {
   enrollViaUi,
   repositoryProject,

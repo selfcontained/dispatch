@@ -1,4 +1,3 @@
-import { agentMcpRequest } from "../helpers";
 /*
  * launch_agent from a runner agent into another folder on its runner (D7):
  * the folder is resolved and used as the workload account, the child stays
@@ -7,7 +6,7 @@ import { agentMcpRequest } from "../helpers";
  */
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { authHeaders, deleteAgentViaAPI } from "../helpers";
+import { agentMcpRequest, authHeaders, deleteAgentViaAPI } from "../helpers";
 import { enrollViaUi, guest, repositoryProject, state } from "./harness";
 
 const host = (id: string) =>
