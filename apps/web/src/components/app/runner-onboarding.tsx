@@ -7,6 +7,7 @@ import { CommandBlock } from "@/components/ui/command-block";
 import {
   Dialog,
   DialogClose,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -369,14 +370,14 @@ export function RunnerOnboarding() {
           Add runner
         </Button>
       </DialogTrigger>
-      <DialogContent className="h-[min(640px,85dvh)]">
+      <DialogContent steady>
         <DialogHeader>
           <DialogTitle>Add runner</DialogTitle>
           <DialogDescription>
             Install and connect a Linux runner.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-0.5">
+        <DialogBody className="p-0.5">
           {approved ? (
             <div className="space-y-3" role="status">
               <h4 className="text-body-md font-medium">
@@ -444,8 +445,7 @@ export function RunnerOnboarding() {
                   />
                 ) : (
                   <p className="text-body-sm text-muted-foreground">
-                    This Dispatch build does not serve a runner installer. If
-                    the runner is already installed, continue below.
+                    Installer unavailable. Connect an installed runner below.
                   </p>
                 )}
               </section>
@@ -480,7 +480,7 @@ export function RunnerOnboarding() {
               </section>
             </>
           )}
-        </div>
+        </DialogBody>
         <DialogFooter>
           <DialogClose asChild>
             <Button type="button" disabled={!!approved && !online}>
