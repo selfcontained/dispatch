@@ -557,9 +557,11 @@ function PluginGroup({
           title={
             status?.installed
               ? (status.currentVersion ?? "Installed")
-              : status
-                ? "Not installed"
-                : "Dispatch plugin"
+              : status?.detectionError
+                ? "Couldn’t check"
+                : status
+                  ? "Not installed"
+                  : "Dispatch plugin"
           }
           meta={meta}
           metaTone={tone}
