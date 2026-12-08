@@ -1,5 +1,5 @@
 ## What's Changed
-* fix(agents): guard runner update resume from liveness probes by @selfcontained in https://github.com/selfcontained/dispatch/pull/1676
+* Fix Mac update backups and server resume after failed updates by @selfcontained in https://github.com/selfcontained/dispatch/pull/1673
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.0-beta.9...v2.0.0-beta.10
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v2.0.0-beta.10...v2.0.0-beta.11
