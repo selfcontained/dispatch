@@ -204,7 +204,7 @@ async function connectCommand(page: Page) {
   await page.goto("/settings/runners", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Add runner", exact: true }).click();
   const command = page.getByTestId("runner-connect-command");
-  await expect(command).toContainText("dispatch-runner connect");
+  await expect(command).toContainText("dispatch runner connect");
   const text = (await command.innerText()).trim();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   return text;
@@ -216,7 +216,7 @@ export async function requestConnection(
   dir = "/etc/dispatch-runner"
 ) {
   const command = await connectCommand(page);
-  const match = /^sudo dispatch-runner connect '(https:\/\/[^']+)'$/.exec(
+  const match = /^sudo dispatch runner connect '(https:\/\/[^']+)'$/.exec(
     command
   );
   expect(match, "Settings supplies exactly one service URL").toBeTruthy();
@@ -235,6 +235,11 @@ export async function requestConnection(
       ? ["--config", "/run/cfg/runner.json"]
       : []),
   ];
+  // Match the new pending request independently of human-facing stdout.
+  const before = await page.request.get("/api/v1/runners/connect");
+  const existing = new Set<string>(
+    (await before.json()).requests.map((request: { id: string }) => request.id)
+  );
   let output = "";
   let failure: Error | null = null;
   const finished = new Promise<boolean>((resolve) => {
@@ -255,25 +260,33 @@ export async function requestConnection(
       output += chunk;
     });
   });
-  const approval = () => {
-    const code = /^Code: ([A-Z0-9_-]+)\r?$/im.exec(output)?.[1];
-    const reference = /^Request: ([A-Z0-9_-]+)\r?$/im.exec(output)?.[1];
-    return code && reference ? { code, reference } : undefined;
-  };
+  const approvalCode = () =>
+    /^Confirmation code: ([A-Z0-9_-]+)\r?$/im.exec(output)?.[1];
   await expect
     .poll(
       () => {
         if (failure) throw failure;
-        return approval();
+        return approvalCode();
       },
       { timeout: 20_000 }
     )
     .toBeTruthy();
-  const { code, reference } = approval()!;
+  const code = approvalCode()!;
   expect(output).toContain(
-    `Approve at: ${new URL("/settings/runners", page.url()).href}`
+    "Approve this runner in Dispatch → Settings → Runners"
   );
-  const label = `Review request ${reference}`;
+  let requestId = "";
+  await expect
+    .poll(async () => {
+      const response = await page.request.get("/api/v1/runners/connect");
+      const added = (await response.json()).requests.filter(
+        (request: { id: string }) => !existing.has(request.id)
+      );
+      if (added.length === 1) requestId = added[0].id;
+      return added.length;
+    })
+    .toBe(1);
+  const label = `Review request ${requestId.slice(-8)}`;
   const review = page.getByRole("button", { name: label, exact: true });
   await expect(review).toBeVisible({ timeout: 15_000 });
   await review.click();

@@ -21,6 +21,7 @@ export async function runRunnerMode(
   embedding: RunnerEmbedding
 ): Promise<boolean> {
   useRunnerEmbedding(embedding);
+  if (argv[0] === "runner" && argv[1] === "connect") argv = argv.slice(1);
   if (argv[0] === "remote-runner-pair") {
     const { runRunnerPairing } = await workers.loadEnrollment();
     await runRunnerPairing(argv.slice(1));

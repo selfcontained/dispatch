@@ -1,4 +1,9 @@
-import { LINUX, RUNNER_BINARY } from "@dispatch/runner-protocol/distribution";
+import { hostname } from "node:os";
+import {
+  LINUX,
+  RUNNER_COMMAND,
+  RUNNER_PRODUCT,
+} from "@dispatch/runner-protocol/distribution";
 import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -100,7 +105,7 @@ function parseArgs(argv: string[]): PairOptions {
   const code = values.get("code");
   if (!endpoint || !pin || !code)
     throw new Error(
-      `Usage: ${RUNNER_BINARY} remote-runner-pair --endpoint https://HOST:PORT --ca-sha256 HEX --code CODE [--dir ${LINUX.configDir}] [--config FILE]`
+      `Usage: ${RUNNER_COMMAND} remote-runner-pair --endpoint https://HOST:PORT --ca-sha256 HEX --code CODE [--dir ${LINUX.configDir}] [--config FILE]`
     );
   const dir = path.resolve(values.get("dir") ?? LINUX.configDir);
   return {
@@ -357,7 +362,7 @@ function parseConnectArgs(argv: string[]): ConnectOptions {
   const address = positional ?? values.get("service");
   if (!address)
     throw new Error(
-      `Usage: ${RUNNER_BINARY} connect <https-service-url> [--dir DIR] [--config FILE]`
+      `Usage: ${RUNNER_COMMAND} runner connect <https-service-url> [--dir DIR] [--config FILE]`
     );
   const service = new URL(address);
   let pin = values.get("ca-sha256");
@@ -570,7 +575,21 @@ function verifyIssuedConnectCredentials(
 
 /** `<runner> connect …`: ask an operator to approve this runner. */
 export async function runRunnerConnect(argv: string[]) {
-  const options = parseConnectArgs(argv);
+  const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  const retry = `sudo ${RUNNER_COMMAND} runner connect ${argv.map(quote).join(" ")}`;
+  try {
+    await connectRunner(argv);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Connecting runner failed: ${reason}\nNext: ${retry}`, {
+      cause: error,
+    });
+  }
+}
+
+async function connectRunner(argv: string[]) {
+  const options = parseConnectArgs(argv.filter((arg) => arg !== "--verbose"));
+  process.stdout.write("Connecting runner…\n");
   const { key, publicKey } = generateRunnerKey();
   const created = parseConnectCreated(
     await requestJson(
@@ -584,17 +603,13 @@ export async function runRunnerConnect(argv: string[]) {
   if (!created)
     throw new Error("Invalid connect creation response from the service.");
 
-  const approveUrl = options.approvalUrl ?? created.approveUrl;
   process.stdout.write(
     [
-      `Code: ${created.code}`,
-      // Same reference the pending-requests list shows in Settings, so an
-      // operator juggling more than one pending runner can tell them apart.
-      `Request: ${created.id.slice(-8)}`,
-      approveUrl
-        ? `Approve at: ${approveUrl}`
-        : "Ask an operator to approve this runner using the code and request reference above.",
-      `This code expires at ${created.expiresAt}.`,
+      `Machine: ${hostname()}`,
+      `Confirmation code: ${created.code}`,
+      "",
+      `Approve this runner in ${RUNNER_PRODUCT} → Settings → Runners`,
+      ...(options.approvalUrl ? [`Approval page: ${options.approvalUrl}`] : []),
       "Waiting for approval…",
       "",
     ].join("\n")
@@ -603,8 +618,7 @@ export async function runRunnerConnect(argv: string[]) {
   const deadline = new Date(created.expiresAt).getTime();
   const pollIntervalMs = 2_000;
   for (;;) {
-    if (Date.now() > deadline)
-      throw new Error("The connect request expired before it was approved.");
+    if (Date.now() > deadline) throw new Error("Approval expired.");
     const polled = parseConnectPoll(
       await requestJson(
         options.service,
@@ -617,9 +631,8 @@ export async function runRunnerConnect(argv: string[]) {
     if (!polled)
       throw new Error("Invalid connect polling response from the service.");
     if (polled.status === "denied")
-      throw new Error("The connect request was denied.");
-    if (polled.status === "expired")
-      throw new Error("The connect request expired before it was approved.");
+      throw new Error("Runner approval was denied.");
+    if (polled.status === "expired") throw new Error("Approval expired.");
     if (polled.status === "approved") {
       verifyIssuedConnectCredentials(polled, publicKey, options.pin);
       const { configFile } = await persistRunnerCredentials({
@@ -631,20 +644,12 @@ export async function runRunnerConnect(argv: string[]) {
         ca: polled.ca,
       });
       process.stdout.write(
-        [
-          `Enrolled runner "${polled.name}" (${polled.id}).`,
-          `Credentials: ${options.dir}`,
-          configFile
-            ? `Updated ${configFile}.`
-            : `Add to runner.json: ${JSON.stringify({
-                endpoint: polled.endpoint,
-                ca: path.join(options.dir, "ca.pem"),
-                cert: path.join(options.dir, "cert.pem"),
-                key: path.join(options.dir, "key.pem"),
-              })}`,
-          "",
-        ].join("\n")
+        `Connected. This runner is online in ${RUNNER_PRODUCT}.\n`
       );
+      if (!configFile)
+        process.stdout.write(
+          "Next: add the saved credentials to runner.json.\n"
+        );
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));

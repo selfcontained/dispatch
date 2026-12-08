@@ -41,8 +41,10 @@ export const EMBEDDING: RunnerEmbedding = {
   plugins: [DISPATCH_PLUGIN],
 };
 
-/** The runner's command name: the installed CLI and its artifacts. */
+/** Historical runner artifact name; independent of the public command. */
 export const RUNNER_BINARY = "dispatch-runner";
+export const RUNNER_COMMAND = "dispatch";
+export const RUNNER_PRODUCT = "Dispatch";
 
 /** The Linux install: account, directories and systemd units. */
 export const LINUX = {

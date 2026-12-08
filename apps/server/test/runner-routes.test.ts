@@ -1,3 +1,4 @@
+import { runnerUninstallCommand } from "../src/routes/runners.js";
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -211,7 +212,11 @@ describe("runner control API", () => {
       url: `/api/runners/${body.id}`,
       headers: { cookie },
     });
-    expect(revoked.json()).toEqual({ ok: true });
+    expect(revoked.json()).toEqual({
+      ok: true,
+      uninstallCommand:
+        "sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall",
+    });
     const after = await ctx.app.inject({
       method: "GET",
       url: "/api/runners",
@@ -294,4 +299,21 @@ describe("runner control API", () => {
       })
     );
   });
+});
+
+it("uses the new uninstall command only for the known matching reported build", () => {
+  const current = { version: "2.0.0-beta.10", revision: "abc1234" };
+  expect(runnerUninstallCommand(current, current)).toBe(
+    "sudo dispatch runner uninstall"
+  );
+  for (const reported of [
+    undefined,
+    { version: "2.0.0-beta.9", revision: "old1234" },
+    { ...current, revision: "unknown" },
+    { version: current.version },
+  ]) {
+    expect(runnerUninstallCommand(reported, current)).toBe(
+      "sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall"
+    );
+  }
 });
