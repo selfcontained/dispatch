@@ -103,6 +103,9 @@ systemctl() {
         fixture_update_units_ready && [[ -e "$root/loaded-update-units" ]] || return 1
         # Health drops a failure older than this record in its first sample.
         grep -Fq " $tag" "$runtime/installed-release" || return 1
+        # The candidate checks embedded tools at startup, before health.
+        tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/install-dispatch-runner.sh | cmp -s - "$runtime/install-dispatch-runner.sh" || return 1
+        tar -xOzf "$stage/dispatch-runner-linux-$arch.tar.gz" bin/dispatch-runner | cmp -s - "$runtime/runner-cli" || return 1
         : > "$root/candidate-saw-units"
       fi
       if [[ -e "$root/reject-new" ]] && grep -q release-new "$runtime/dispatch"; then

@@ -470,6 +470,13 @@ snapshot_update_units() {
   if [[ -e "$runtime/update/activate-helper" ]]; then
     ln "$runtime/update/activate-helper" "$stage/previous-units/activate-helper"
   fi
+  mkdir "$stage/previous-units/tools"
+  for relative in install-dispatch-runner.sh runner-cli; do
+    if [[ -e "$runtime/$relative" ]]; then cp -pP "$runtime/$relative" "$stage/previous-units/tools/$relative"; fi
+  done
+  for relative in dispatch dispatch-runner; do
+    if [[ -L "${command_path%/*}/$relative" ]]; then cp -pP "${command_path%/*}/$relative" "$stage/previous-units/tools/command-$relative"; fi
+  done
   [[ -d "$runtime/update" ]] || touch "$stage/previous-units/no-runtime-update"
   [[ -d "$state/update" ]] || touch "$stage/previous-units/no-state-update"
   [[ -d "$unit_path.d" ]] || touch "$stage/previous-units/no-dropin"
@@ -499,6 +506,22 @@ restore_update_units() {
     fi
   else
     rm -f -- "$runtime/update/activate-helper"
+  fi
+  # Older recovery snapshots predate tools; leave them untouched in that case.
+  if [[ -d "$saved/tools" ]]; then
+    for relative in install-dispatch-runner.sh runner-cli; do
+      if [[ -e "$saved/tools/$relative" ]]; then
+        cp -pP "$saved/tools/$relative" "$stage/restore-$relative"
+        mv -fT "$stage/restore-$relative" "$runtime/$relative"
+      else rm -f -- "$runtime/$relative"; fi
+    done
+    for relative in dispatch dispatch-runner; do
+      replacement="${command_path%/*}/$relative"
+      if [[ -L "$replacement" && "$(readlink "$replacement")" == "$runtime/runner-cli" ]]; then rm -f -- "$replacement"; fi
+      if [[ -L "$saved/tools/command-$relative" && ! -e "$replacement" && ! -L "$replacement" ]]; then
+        cp -pP "$saved/tools/command-$relative" "$replacement"
+      fi
+    done
   fi
   # Keep any state written while the candidate was running.
   if [[ -e "$saved/no-runtime-update" ]]; then rmdir "$runtime/update" 2>/dev/null || :; fi
@@ -1002,6 +1025,8 @@ update_runner() {
   install_service_unit
   install_update_unit
   quiet systemctl daemon-reload
+  # Startup checks the embedded tools immediately; publish them before launch.
+  install_managed_tools
   maintenance_step=start
   step "Starting runner…"
   if ! start_enabled_runner; then
@@ -1022,8 +1047,6 @@ update_runner() {
   rm -f -- "$runtime/previous" "$runtime/previous-handoff.py" "$runtime/previous-active"
   rm -rf -- "$runtime/previous-units"
   sync -f "$runtime"
-  maintenance_step=unit
-  install_managed_tools
   step 'Runner updated.'
   step 'Next: check this runner in Dispatch → Settings → Runners.'
 }
