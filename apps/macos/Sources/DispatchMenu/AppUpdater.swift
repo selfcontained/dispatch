@@ -768,7 +768,13 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     if let native, native.terminal { try nativeStore.markHandoffHandled(native) }
                     needsRecovery = false
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
-                    if confirmed { UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning, runner: runner) }
+                    if confirmed {
+                        if let native, native.phase == .rolledBack {
+                            UpdateNotifier.shared.notifyRolledBack()
+                        } else {
+                            UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning, runner: runner)
+                        }
+                    }
                     return
                 }
             }

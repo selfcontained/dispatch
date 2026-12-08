@@ -203,11 +203,16 @@ extension NativeRecoveryStore {
 
         ```sh
         launchctl bootout "gui/$(id -u)/dev.bradharris.dispatch.mac.server"
+        waited=0
+        while [ "$waited" -lt 60 ] && launchctl print "gui/$(id -u)/dev.bradharris.dispatch.mac.server" >/dev/null 2>&1; do
+          sleep 2
+          waited=$((waited + 2))
+        done
         launchctl print "gui/$(id -u)/dev.bradharris.dispatch.mac.server"
         ```
 
-        The print command must report that the service was not found. If it prints
-        a job or any other error, stop here. Do not move the data folder yet.
+        The final print must report that the service could not be found.
+        If it prints a job or anything else, stop without moving any data.
         Check for remaining service, worker and database processes:
 
         ```sh

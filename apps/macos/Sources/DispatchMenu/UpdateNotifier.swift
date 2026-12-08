@@ -8,7 +8,7 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = UpdateNotifier()
 
     struct Message: Equatable {
-        enum Kind: String { case postponed, completed }
+        enum Kind: String { case postponed, completed, rolledBack }
         let kind: Kind
         let title: String
         let body: String
@@ -46,6 +46,11 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async { self?.fallback?(message) }
         }
     }
+    func notifyRolledBack(version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) {
+        notify(Message(kind: .rolledBack, title: "Update rolled back",
+                       body: (version.map { "Dispatch rolled back to \($0)." } ?? "Dispatch rolled back.") + " Your data is unchanged."))
+    }
+
     func notifyUpdated(serverRunning: Bool, runner: LocalRunnerPresentation? = nil) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         notify(Message(kind: .completed,
