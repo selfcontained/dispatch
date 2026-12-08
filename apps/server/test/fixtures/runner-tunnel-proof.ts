@@ -11,13 +11,20 @@ import {
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { get } from "node:https";
-import { Readable, Writable } from "node:stream";
+import { Duplex, Readable, Writable } from "node:stream";
 import Fastify from "fastify";
 import fastifyPackage from "fastify/package.json" with { type: "json" };
 import websocketPackage from "@fastify/websocket/package.json" with { type: "json" };
 import wsPackage from "ws/package.json" with { type: "json" };
 import websocket from "@fastify/websocket";
-import WebSocket, { createWebSocketStream } from "ws";
+import WebSocket from "ws";
+import {
+  Carrier,
+  byteAdapter,
+  SOCKET_CAP,
+  ManualClock,
+  idleDeadline,
+} from "./runner-tunnel-adapter.js";
 import { LocalSocketConnection } from "../../../../packages/runner-client/src/transport/local-socket.js";
 import {
   frameWriter,
@@ -31,12 +38,18 @@ import {
 } from "../../../../packages/runner-client/src/v1/streams.js";
 
 const dir = process.argv[2];
+const serverKind = process.argv[3] ?? "fastify";
+const clientKind = process.argv[4] ?? "ws";
 const pem = (name: string) => readFileSync(`${dir}/${name}.pem`, "utf8");
 const ca = pem("ca"),
   cert = pem("server"),
   key = pem("server-key");
-const identity = new X509Certificate(cert);
-const fingerprint = createHash("sha256").update(identity.raw).digest("hex");
+const runnerCert = pem("runner"),
+  runnerKey = pem("runner-key");
+const identity = new X509Certificate(runnerCert);
+const fingerprint = createHash("sha256")
+  .update(identity.publicKey.export({ type: "spki", format: "der" }))
+  .digest("hex");
 const wrongKey = generateKeyPairSync("ec", {
   namedCurve: "prime256v1",
 }).privateKey;
@@ -57,7 +70,7 @@ const deferred = <T = void>() => {
 };
 const payload = (nonce: string, origin: string, registration: string) =>
   Buffer.from(`dispatch-runner-tunnel/2\n${nonce}\n${origin}\n${registration}`);
-const message = async (ws: WebSocket) =>
+const message = async (ws: Carrier) =>
   JSON.parse(String((await once(ws, "message"))[0]));
 const source = (size: number) =>
   Readable.from(
@@ -66,28 +79,66 @@ const source = (size: number) =>
         yield Buffer.alloc(Math.min(STREAM_CHUNK, size - n), 0x5a);
     })()
   );
-// ws deliberately leaves the Duplex half alive on a remote close when writes
-// remain queued. The runner protocol owns no half-open connections: propagate
-// the carrier close to the Duplex so real FlowStreams/pending calls reject.
-let observedBufferPeak = 0;
-function adapter(ws: WebSocket) {
-  const io = createWebSocketStream(ws, { allowHalfOpen: false });
+let observedBufferPeak = 0,
+  socketPeak = 0,
+  readPeak = 0,
+  writePeak = 0;
+function adapter(ws: Carrier) {
+  let io: Duplex;
   const observe = () => {
+    if (!io) return;
+    socketPeak = Math.max(socketPeak, ws.bufferedAmount);
+    readPeak = Math.max(readPeak, io.readableLength);
+    writePeak = Math.max(writePeak, io.writableLength);
     observedBufferPeak = Math.max(observedBufferPeak, buffered(ws, io));
-    assert(observedBufferPeak <= 4 * CONNECTION_WINDOW);
+    assert(ws.bufferedAmount <= SOCKET_CAP);
+    assert(io.readableLength <= SOCKET_CAP);
   };
-  const write = io._write;
-  io._write = (chunk, encoding, done) => {
-    observe();
-    write.call(io, chunk, encoding, (error) => {
-      observe();
-      done(error);
-    });
-    observe();
-  };
-  io.on("data", observe);
-  ws.once("close", () => io.destroy());
+  io = byteAdapter(ws, observe);
   return io;
+}
+function wsCarrier(raw: WebSocket) {
+  const ws = new Carrier(
+    (data) => raw.send(data),
+    (code) => raw.close(code),
+    () => raw.terminate(),
+    () => raw.bufferedAmount
+  );
+  raw.on("open", () => ws.emit("open"));
+  raw.on("message", (data) =>
+    ws.deliver(Array.isArray(data) ? Buffer.concat(data) : data)
+  );
+  raw.on("error", (error) => ws.emit("error", error));
+  raw.on("close", () => ws.emit("close"));
+  return ws;
+}
+function clientSocket(trust: string) {
+  const url = origin.replace("https:", "wss:") + "/runner/v1/tunnel";
+  let ws: Carrier;
+  if (clientKind === "native") {
+    const raw = new globalThis.WebSocket(url, {
+      protocols: ["dispatch-runner.2"],
+      tls: { ca: trust, rejectUnauthorized: true },
+    });
+    raw.binaryType = "arraybuffer";
+    ws = new Carrier(
+      (data) => raw.send(data),
+      (code) => raw.close(code),
+      () => raw.terminate(),
+      () => raw.bufferedAmount
+    );
+    raw.addEventListener("open", () => ws.emit("open"));
+    raw.addEventListener("message", (event) => ws.deliver(event.data));
+    raw.addEventListener("error", (event) => ws.emit("error", event));
+    raw.addEventListener("close", () => ws.emit("close"));
+  } else
+    ws = wsCarrier(
+      new WebSocket(url, "dispatch-runner.2", {
+        ca: trust,
+        rejectUnauthorized: true,
+      })
+    );
+  return ws;
 }
 let origin = "",
   revoked = false,
@@ -96,7 +147,7 @@ const app = Fastify({ https: { key, cert } });
 await app.register(websocket);
 const attached = deferred<ReturnType<typeof serverPeer>>();
 let onAttach = attached.resolve;
-function serverPeer(ws: WebSocket) {
+function serverPeer(ws: Carrier) {
   const io = adapter(ws);
   io.on("error", () => {});
   const send = frameWriter<any>(io);
@@ -138,7 +189,7 @@ app.get("/download", (_req, reply) => {
   stream.sent = 0;
   return reply.type("application/octet-stream").send(stream);
 });
-app.get("/runner/v1/tunnel", { websocket: true }, (ws) => {
+function handshake(ws: Carrier) {
   const nonce = randomBytes(32).toString("base64");
   ws.send(
     JSON.stringify({
@@ -152,8 +203,9 @@ app.get("/runner/v1/tunnel", { websocket: true }, (ws) => {
     const hello = JSON.parse(String(data));
     const presented = new X509Certificate(hello.cert);
     const known =
-      createHash("sha256").update(presented.raw).digest("hex") ===
-        fingerprint && hello.registration === "runner-test";
+      createHash("sha256")
+        .update(presented.publicKey.export({ type: "spki", format: "der" }))
+        .digest("hex") === fingerprint && hello.registration === "runner-test";
     const reason = !known
       ? "unknown_runner"
       : revoked
@@ -174,9 +226,64 @@ app.get("/runner/v1/tunnel", { websocket: true }, (ws) => {
     ws.send(JSON.stringify({ type: "welcome", contract: 2, epoch: ++epoch }));
     onAttach(serverPeer(ws));
   });
-});
-origin = await app.listen({ host: "127.0.0.1", port: 0 });
-const connections: WebSocket[] = [];
+}
+let nativeServer: Bun.Server<{ carrier?: Carrier }> | undefined;
+if (serverKind === "fastify") {
+  app.get("/runner/v1/tunnel", { websocket: true }, (raw) =>
+    handshake(wsCarrier(raw))
+  );
+  origin = await app.listen({ host: "127.0.0.1", port: 0 });
+} else {
+  nativeServer = Bun.serve<{ carrier?: Carrier }>({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { key, cert },
+    fetch(req, server) {
+      const path = new URL(req.url).pathname;
+      if (path === "/runner/v1/tunnel" && server.upgrade(req, { data: {} }))
+        return;
+      if (path === "/ping") return Response.json({ ok: true });
+      if (path === "/download") {
+        let sent = 0;
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (sent === 40 * MiB) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(Buffer.alloc(STREAM_CHUNK, 0x5a));
+              sent += STREAM_CHUNK;
+              if ((controller.desiredSize ?? 0) <= 0) httpBackpressure++;
+            },
+          })
+        );
+      }
+      return new Response("not found", { status: 404 });
+    },
+    websocket: {
+      open(raw) {
+        const carrier = new Carrier(
+          (data) => {
+            if (raw.send(data) === 0) throw new Error("Native send dropped");
+          },
+          (code) => raw.close(code),
+          () => raw.terminate(),
+          () => raw.getBufferedAmount()
+        );
+        raw.data.carrier = carrier;
+        handshake(carrier);
+      },
+      message(raw, data) {
+        raw.data.carrier!.deliver(data);
+      },
+      close(raw) {
+        raw.data.carrier!.emit("close");
+      },
+    },
+  });
+  origin = `https://127.0.0.1:${nativeServer.port}`;
+}
 function tlsError(error: unknown) {
   const e = error as { code?: string; message?: string };
   const code =
@@ -193,30 +300,18 @@ function isTlsFailure(error: unknown) {
 }
 // Isolate TLS acceptance from challenge parsing, identity and adapter setup.
 async function tlsProbe(trust: string) {
-  const ws = new WebSocket(
-    origin.replace("https:", "wss:") + "/runner/v1/tunnel",
-    "dispatch-runner.2",
-    { ca: trust, rejectUnauthorized: true }
-  );
-  connections.push(ws);
-  ws.on("error", () => {});
+  const ws = clientSocket(trust);
   const closed = new Promise<void>((resolve) => ws.once("close", resolve));
   try {
     await once(ws, "open");
   } finally {
-    ws.close();
+    if (!ws.closed) ws.close();
     await closed;
   }
 }
 let replay: any;
 async function dial(mode = "valid") {
-  const ws = new WebSocket(
-    origin.replace("https:", "wss:") + "/runner/v1/tunnel",
-    "dispatch-runner.2",
-    { ca, rejectUnauthorized: true }
-  );
-  connections.push(ws);
-  ws.on("error", () => {});
+  const ws = clientSocket(ca);
   // Install message observer before open; challenge can arrive in the same turn.
   const challenge = message(ws);
   const { nonce } = await challenge;
@@ -226,13 +321,17 @@ async function dial(mode = "valid") {
       : {
           type: "hello",
           registration: "runner-test",
-          cert,
+          cert: mode === "unknown" ? cert : runnerCert,
           contract: { min: 2, max: 2 },
           build: { version: "stage0", revision: "test" },
           sig: sign(
             "sha256",
-            payload(nonce, origin, "runner-test"),
-            mode === "wrong-key" ? wrongKey : key
+            payload(
+              nonce,
+              mode === "wrong-origin" ? origin + "/wrong" : origin,
+              "runner-test"
+            ),
+            mode === "wrong-key" ? wrongKey : runnerKey
           ).toString("base64"),
         };
   if (mode === "valid") replay = hello;
@@ -243,7 +342,11 @@ async function dial(mode = "valid") {
     assert.equal(answer.type, "refused");
     assert.equal(
       answer.reason,
-      mode === "revoked" ? "revoked" : "bad_signature"
+      mode === "unknown"
+        ? "unknown_runner"
+        : mode === "revoked"
+          ? "revoked"
+          : "bad_signature"
     );
     await once(ws, "close");
     return;
@@ -268,11 +371,11 @@ function sink(gate?: { promise: Promise<void> }) {
   });
   return { io, started, bytes: () => bytes };
 }
-function buffered(ws: WebSocket, io: ReturnType<typeof createWebSocketStream>) {
+function buffered(ws: Carrier, io: Duplex) {
   // Public byte counters: adapter read/write queues plus WS outbound queue.
   return io.readableLength + io.writableLength + ws.bufferedAmount;
 }
-async function http(path: string) {
+async function http(path: string, onChunk?: () => void) {
   return new Promise<number>((resolve, reject) => {
     const req = get(
       origin + path,
@@ -281,7 +384,11 @@ async function http(path: string) {
         try {
           assert.equal(res.statusCode, 200);
           let bytes = 0;
-          for await (const chunk of res) bytes += chunk.length;
+          for await (const chunk of res) {
+            bytes += chunk.length;
+            onChunk?.();
+          }
+          req.destroy();
           resolve(bytes);
         } catch (error) {
           reject(error);
@@ -291,6 +398,35 @@ async function http(path: string) {
     req.on("error", reject);
   });
 }
+// Deterministically exercise exposed-queue overflow independently of network
+// scheduling: a native send can accept bytes before reporting a larger queue.
+async function assertOverflowPolicy() {
+  for (const direction of ["outbound", "inbound"] as const) {
+    let queued = 0,
+      terminated = false;
+    const carrier = new Carrier(
+      () => {
+        queued = SOCKET_CAP + 1;
+      },
+      () => {},
+      () => {
+        terminated = true;
+        carrier.emit("close");
+      },
+      () => queued
+    );
+    const io = byteAdapter(carrier);
+    const failed = new Promise<Error>((resolve) => io.once("error", resolve));
+    const closed = new Promise<void>((resolve) => io.once("close", resolve));
+    if (direction === "outbound") io.write(Buffer.from("x"), () => {});
+    else carrier.emit("message", Buffer.alloc(SOCKET_CAP + 1));
+    assert.match((await failed).message, /buffer limit exceeded/);
+    await closed;
+    assert(terminated);
+    assert(io.destroyed);
+  }
+}
+await assertOverflowPolicy();
 let phase = "custom-ca";
 try {
   console.error("phase: TLS and identity");
@@ -301,6 +437,8 @@ try {
   await assert.rejects(tlsProbe(pem("wrong-ca")), isTlsFailure);
   await dial("replay");
   await dial("wrong-key");
+  await dial("unknown");
+  await dial("wrong-origin");
   revoked = true;
   await dial("revoked");
   revoked = false;
@@ -316,7 +454,11 @@ try {
     c.client.streams.send("up", source(100 * MiB)),
   ]);
   let maxBuffered = 0,
+    maxUpSink = 0,
+    maxDownSink = 0,
     calls = 0;
+  const upExhausted = deferred(),
+    downExhausted = deferred();
   const sample = () => {
     maxBuffered = Math.max(
       maxBuffered,
@@ -325,14 +467,22 @@ try {
       buffered(s.ws, s.io)
     );
     // Base64 + JSON plus adapter/WS accounting duplication. No RSS heuristic.
-    assert(maxBuffered <= 4 * CONNECTION_WINDOW);
+
+    maxUpSink = Math.max(maxUpSink, up.io.writableLength);
+    maxDownSink = Math.max(maxDownSink, down.io.writableLength);
+    if (maxUpSink >= STREAM_WINDOW) upExhausted.resolve();
+    if (maxDownSink >= STREAM_WINDOW) downExhausted.resolve();
     assert(up.io.writableLength <= STREAM_WINDOW);
     assert(down.io.writableLength <= STREAM_WINDOW);
   };
   c.io.on("data", sample);
   s.io.on("data", sample);
-  await Promise.all([up.started.promise, down.started.promise]);
-  const download = http("/download");
+  await Promise.all([
+    up.started.promise,
+    down.started.promise,
+    upExhausted.promise,
+    downExhausted.promise,
+  ]);
   assert((await http("/ping")) > 0);
   // Each roundtrip happens while both receivers withhold credit. Then a
   // steady sequence of calls runs while both bulk producers drain.
@@ -351,7 +501,11 @@ try {
   assert(up.bytes() < 100 * MiB && down.bytes() < 100 * MiB);
   upGate.resolve();
   downGate.resolve();
-  let finished = false;
+  let finished = false,
+    httpChunksDuringBulk = 0;
+  const download = http("/download", () => {
+    if (!finished) httpChunksDuringBulk++;
+  });
   void transfers.then(() => {
     finished = true;
   });
@@ -365,42 +519,82 @@ try {
   assert.equal(down.bytes(), 100 * MiB);
   assert.equal(await download, 40 * MiB);
   assert(httpBackpressure > 0);
+  assert(httpChunksDuringBulk > 0);
   console.error("phase: bulk complete; graceful close");
-  c.ws.close();
+  c.io.end();
   await once(c.io, "close");
   console.error("phase: disconnects");
-  for (const side of ["client", "server"] as const) {
-    const next = deferred<ReturnType<typeof serverPeer>>();
-    onAttach = next.resolve;
-    const peer = (await dial())!,
-      server = await next.promise;
-    server.holdCalls();
-    const gate = deferred(),
-      target = sink(gate);
-    const rx = server.streams.receive("cut", target.io);
-    const tx = peer.client.streams.send("cut", source(100 * MiB));
-    const call = peer.client.call(
-      "engine.list",
-      { refresh: false },
-      { timeoutMs: null }
-    );
-    const failures = [rx, tx, call].map((p) =>
-      assert.rejects(p, (e: any) => e.code === "unavailable")
-    );
-    await Promise.all([target.started.promise, server.called.promise]);
-    const closes = [peer.io, server.io].map(
-      (io) => new Promise<void>((resolve) => io.once("close", resolve))
-    );
-    (side === "client" ? peer.ws : server.ws).terminate();
-    console.error(`phase: ${side} cut issued`);
-    await Promise.all([...failures, ...closes]);
-    console.error(`phase: ${side} cut settled`);
-    gate.resolve();
-  }
+  for (const mode of ["cut", "silent"] as const)
+    for (const side of ["client", "server"] as const) {
+      const next = deferred<ReturnType<typeof serverPeer>>();
+      onAttach = next.resolve;
+      const peer = (await dial())!,
+        server = await next.promise;
+      server.holdCalls();
+      const gate = deferred(),
+        target = sink(gate);
+      const rx = server.streams.receive("cut", target.io);
+      const tx = peer.client.streams.send("cut", source(100 * MiB));
+      const call = peer.client.call(
+        "engine.list",
+        { refresh: false },
+        { timeoutMs: null }
+      );
+      const failures = [rx, tx, call].map((p) =>
+        assert.rejects(p, (e: any) => e.code === "unavailable")
+      );
+      await Promise.all([target.started.promise, server.called.promise]);
+      const closes = [peer.io, server.io].map(
+        (io) => new Promise<void>((resolve) => io.once("close", resolve))
+      );
+      if (mode === "cut") (side === "client" ? peer.ws : server.ws).terminate();
+      else {
+        const clock = new ManualClock();
+        const watched = side === "client" ? peer : server;
+        idleDeadline(watched.ws, watched.io, clock, 60_000);
+        peer.ws.blackholed = true;
+        server.ws.blackholed = true;
+        const dropped = once(watched.ws, "dropped");
+        watched.ws.send("blackhole probe");
+        await dropped;
+        assert(!peer.ws.closed && !server.ws.closed);
+        clock.advance(59_999);
+        assert(!watched.io.destroyed);
+        clock.advance(1);
+        assert(watched.io.destroyed);
+        await Promise.all([...failures, ...closes]);
+        assert.equal(clock.pending, 0);
+      }
+      console.error(`phase: ${side} cut issued`);
+      await Promise.all([...failures, ...closes]);
+      console.error(`phase: ${side} cut settled`);
+      gate.resolve();
+    }
   console.log(
     JSON.stringify({
       runtime: versions,
-      outcome: "ws-full-proof",
+      serverKind,
+      clientKind,
+      cleanup:
+        "harness terminates isolated server process after result; graceful server shutdown not proved",
+      maxUpSink,
+      maxDownSink,
+      socketPeak,
+      readPeak,
+      writePeak,
+      socketCap: SOCKET_CAP,
+      socketPeakObserved: socketPeak > 0,
+      socketCounterLimit:
+        socketPeak === 0
+          ? "native exposed queue stayed zero; cannot prove native queue counter fidelity under congestion"
+          : "nonzero exposed queue observed",
+      overflowGuardCases: [
+        "outbound bufferedAmount exceeded",
+        "inbound adapter queue exceeded",
+      ],
+      overflowPolicy:
+        "fail connection above 2 MiB encoded outbound queue or inbound adapter queue; no polling",
+      outcome: "full-carrier-proof",
       itemStatus: {
         "custom-ca": "passed",
         frames: "passed",
@@ -412,15 +606,20 @@ try {
       adapterRequires: [
         "allowHalfOpen:false",
         "WebSocket close -> Duplex destroy",
+        "Duplex end -> WebSocket close",
       ],
-      untested: ["silent network drop without FIN; ping/pong liveness"],
+      silentLoss:
+        "client and server: blackholed carrier, no FIN; injected 60s idle deadline; pending calls/transfers reject unavailable",
+      untested: ["graceful server shutdown", "macOS"],
       callsDuringBulk: calls,
       maxAdapterAndWsBytes: maxBuffered,
-      adapterBound: 4 * CONNECTION_WINDOW,
+      adapterCounterEvidence:
+        "measured peak only; each socket and readable queue guarded at 2 MiB",
       streamWindow: STREAM_WINDOW,
       eachDirectionBytes: 100 * MiB,
       httpBytes: 40 * MiB,
       httpBackpressure,
+      httpChunksDuringBulk,
       items: [
         "CA",
         "frames",
@@ -433,101 +632,22 @@ try {
   );
 } catch (error) {
   if (
+    clientKind !== "ws" ||
     phase !== "custom-ca" ||
     typeof Bun === "undefined" ||
     !isTlsFailure(error)
   )
     throw error;
-  // Gate required by the design: preserve the standard ws failure unchanged;
-  // try ONLY its failing TLS item with both native server and native client.
-  const fallback = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: { key, cert },
-    fetch(req, server) {
-      if (server.upgrade(req)) return;
-      return new Response("not upgraded", { status: 400 });
-    },
-    websocket: {
-      message(ws, data) {
-        ws.send(data);
-      },
-    },
-  });
-  try {
-    const url = `wss://127.0.0.1:${fallback.port}/`;
-    async function nativeDial(trust: string, accepted: boolean) {
-      const socket = new globalThis.WebSocket(url, {
-        tls: { ca: trust, rejectUnauthorized: true },
-      });
-      const closed = new Promise<void>((resolve) =>
-        socket.addEventListener("close", () => resolve(), { once: true })
-      );
-      const opened = new Promise<void>((resolve, reject) => {
-        socket.addEventListener("open", () => resolve(), { once: true });
-        socket.addEventListener(
-          "error",
-          (event) => reject(new Error((event as ErrorEvent).message)),
-          { once: true }
-        );
-      });
-      if (accepted) {
-        await opened;
-        const echoed = new Promise<string>((resolve) =>
-          socket.addEventListener(
-            "message",
-            (event) => resolve(String(event.data)),
-            { once: true }
-          )
-        );
-        socket.send("CA-only trust");
-        assert.equal(await echoed, "CA-only trust");
-        socket.close();
-      } else await assert.rejects(opened, /TLS handshake failed/);
-      await closed;
-    }
-    await nativeDial(ca, true);
-    await nativeDial(pem("wrong-ca"), false);
-    console.log(
-      JSON.stringify({
-        runtime: versions,
-        outcome: "ws-failed-fallback-tls-only",
-        itemStatus: {
-          "custom-ca": "failed",
-          frames: "untested",
-          "bulk+calls": "untested",
-          "disconnect-both": "untested",
-          identity: "untested",
-          HTTP: "untested",
-          "native-fallback-TLS": "passed",
-        },
-        gateFailure: {
-          item: "custom-ca",
-          error: tlsError(error).message,
-          code: tlsError(error).code,
-          reproduction:
-            "Fastify({https:{key,cert}}) + @fastify/websocket; new ws(wssURL, protocol, {ca, rejectUnauthorized:true})",
-          untested: [
-            "frames",
-            "bulk+calls",
-            "disconnect-both",
-            "identity",
-            "HTTP",
-          ],
-        },
-        fallback: {
-          server: "Bun.serve",
-          client: "native WebSocket",
-          item: "custom-ca + wrong-ca + echo",
-          pass: true,
-        },
-      })
-    );
-  } finally {
-    await fallback.stop(true);
-  }
-} finally {
-  for (const ws of connections)
-    if (ws.readyState !== WebSocket.CLOSED) ws.terminate();
-  await app.close();
+  console.log(
+    JSON.stringify({
+      runtime: versions,
+      serverKind,
+      clientKind,
+      cleanup:
+        "harness terminates isolated server process after result; graceful server shutdown not proved",
+      outcome: "ws-ca-gate-failed",
+      gateFailure: { item: "custom-ca", ...tlsError(error) },
+    })
+  );
 }
+// Harness awaits the result line, stops this owned PID and removes its files.
