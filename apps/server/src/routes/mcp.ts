@@ -409,8 +409,12 @@ export async function registerMcpRoutes(
       const runId = params.runId ?? "";
       const agentId = params.agentId ?? "";
       const bearerToken = deps.getBearerToken(request);
+      if (!bearerToken) {
+        return reply
+          .code(401)
+          .send({ error: "Scoped MCP bearer token required." });
+      }
       if (
-        bearerToken &&
         !deps.validateJobMcpToken(
           deps.config.authToken,
           bearerToken,
@@ -563,8 +567,12 @@ export async function registerMcpRoutes(
       const params = request.params as { agentId?: string };
       const agentId = params.agentId ?? "";
       const bearerToken = deps.getBearerToken(request);
+      if (!bearerToken) {
+        return reply
+          .code(401)
+          .send({ error: "Scoped MCP bearer token required." });
+      }
       if (
-        bearerToken &&
         !deps.validateAgentMcpToken(deps.config.authToken, bearerToken, agentId)
       ) {
         return reply
