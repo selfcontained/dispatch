@@ -56,6 +56,12 @@ export type TransferOptions = {
   stall?: boolean | "blocked";
 };
 
+/** Only receivers may opt out of the initial sender-open deadline. */
+export type ReceiveOptions = TransferOptions & {
+  /** Wait for the sender's first open without a deadline; connection close and abort still cancel. */
+  waitForOpenWithoutDeadline?: boolean;
+};
+
 type Sender = Transfer & { direction: "send"; io: Readable };
 type Receiver = Transfer & { direction: "receive"; io: Writable };
 type Active = Sender | Receiver;
@@ -133,7 +139,7 @@ export class FlowStreams {
     id: string,
     io: Writable,
     signal?: AbortSignal,
-    options?: TransferOptions
+    options?: ReceiveOptions
   ): Promise<void> {
     return this.start({ id, io, direction: "receive" }, signal, options);
   }
@@ -179,7 +185,7 @@ export class FlowStreams {
       | { direction: "receive"; io: Writable }
     ),
     signal?: AbortSignal,
-    options?: TransferOptions
+    options?: ReceiveOptions
   ): Promise<void> {
     const { id, io } = input;
     if (!this.enabled || this.socket.destroyed)
@@ -234,7 +240,10 @@ export class FlowStreams {
       io.once("close", close);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) return abort();
-      this.touch(entry, true);
+      if (
+        !(entry.direction === "receive" && options?.waitForOpenWithoutDeadline)
+      )
+        this.touch(entry, true);
       if (entry.direction === "send") {
         if (!this.reply(entry, { action: "open" })) return;
         void this.pump(entry).catch(() => fail());

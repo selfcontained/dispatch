@@ -1,6 +1,8 @@
 import type { CheckoutReadName } from "@dispatch/runner-protocol";
 import type { Writable, Readable, Duplex } from "node:stream";
 import type {
+  AgentMcpInput,
+  AgentMcpHead,
   CallName,
   OpenName,
   Req,
@@ -9,6 +11,11 @@ import type {
 
 /** What a handler may use of the connection its request arrived on. */
 export type ConnectionContext = {
+  upcall?(
+    input: AgentMcpInput,
+    sink: Writable,
+    signal?: AbortSignal
+  ): Promise<{ head: AgentMcpHead; finished: Promise<void> }>;
   /** An enrolled caller cancelled its command, or its authenticated connection closed. */
   signal?: AbortSignal;
   /** Close this enrolled terminal at its protected update deadline. */

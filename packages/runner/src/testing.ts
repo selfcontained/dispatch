@@ -1,4 +1,5 @@
-/** Test-only checkout/workspace composition. No runner, worker, host or socket carrier. */
+/** Test-only in-process compositions. No runner, worker or host processes. */
+export { createInProcessUpcallLane } from "./testing-upcalls.js";
 import type { Readable } from "node:stream";
 import { basename, join } from "node:path";
 import { readdir, rm } from "node:fs/promises";

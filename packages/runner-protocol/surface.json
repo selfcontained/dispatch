@@ -1,5 +1,60 @@
 {
-  "version": 6,
+  "version": 7,
+  "supportedVersions": {
+    "min": 6,
+    "max": 7
+  },
+  "upcalls": {
+    "agent.mcp": {
+      "request": {
+        "object": {
+          "path": "string",
+          "token": "string",
+          "body": "string",
+          "contentType": "string",
+          "accept": {
+            "optional": "string"
+          },
+          "protocolVersion": {
+            "optional": "string"
+          }
+        }
+      },
+      "response": {
+        "object": {
+          "status": "integer",
+          "contentType": "string"
+        }
+      },
+      "error": {
+        "object": {
+          "code": {
+            "literal": [
+              "unauthenticated",
+              "forbidden",
+              "not_found",
+              "too_large",
+              "unavailable"
+            ]
+          },
+          "message": "string"
+        }
+      },
+      "limits": {
+        "bodyBytes": 1048576,
+        "inFlight": 64
+      },
+      "timeout": null,
+      "retry": {
+        "kind": "none"
+      },
+      "cancellable": true,
+      "body": {
+        "stream": "up:<id>:body",
+        "stall": "blocked"
+      }
+    }
+  },
   "sessionEvents": {
     "version": 1,
     "event": {
@@ -719,6 +774,9 @@
               }
             }
           },
+          "localMcp": {
+            "optional": "boolean"
+          },
           "repositoryPicker": {
             "optional": "boolean"
           },
@@ -822,6 +880,9 @@
                     }
                   }
                 }
+              },
+              "localMcp": {
+                "optional": "boolean"
               },
               "repositoryPicker": {
                 "optional": "boolean"
@@ -974,14 +1035,29 @@
           },
           "mcp": {
             "array": {
-              "object": {
-                "name": "string",
-                "url": "string",
-                "token": "string",
-                "caPem": {
-                  "optional": "string"
+              "union": [
+                {
+                  "object": {
+                    "name": "string",
+                    "url": "string",
+                    "token": "string",
+                    "caPem": {
+                      "optional": "string"
+                    }
+                  }
+                },
+                {
+                  "object": {
+                    "name": "string",
+                    "local": {
+                      "object": {
+                        "path": "string"
+                      }
+                    },
+                    "token": "string"
+                  }
                 }
-              }
+              ]
             }
           },
           "owner": {

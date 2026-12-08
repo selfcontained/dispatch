@@ -13,3 +13,5 @@ export * from "./runner.js";
 export * from "./surface.js";
 
 export * from "./session-events.js";
+
+export * from "./upcalls.js";

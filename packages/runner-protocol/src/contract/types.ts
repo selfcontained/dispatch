@@ -67,12 +67,10 @@ export const envValue = union(
   })
 );
 
-export const mcpServer = object({
-  name: string,
-  url: string,
-  token: string,
-  caPem: optional(string),
-});
+export const mcpServer = union(
+  object({ name: string, url: string, token: string, caPem: optional(string) }),
+  object({ name: string, local: object({ path: string }), token: string })
+);
 
 /** Opaque bytes. Wire v1 carries base64 text; other transports resolve it themselves. */
 export const blob = {

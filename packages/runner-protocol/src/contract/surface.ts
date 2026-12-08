@@ -1,11 +1,18 @@
 import { sessionEvent, SESSION_EVENTS_VERSION } from "./session-events.js";
+import { upcalls } from "./upcalls.js";
 import { runnerDescription } from "./description.js";
 import { COMMON_ERRORS, ERROR_CODES } from "./errors.js";
 import type { OperationSpec } from "./operation.js";
 import { operations } from "./operations.js";
 
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
-export const CONTRACT_VERSION = 6;
+export const CONTRACT_VERSION = 7;
+
+/** Declared for future negotiation; wire-v1 peers remain accepted today. */
+export const SUPPORTED_CONTRACT_VERSIONS = {
+  min: 6,
+  max: CONTRACT_VERSION,
+} as const;
 
 function describeOperation(spec: OperationSpec) {
   const channel = spec.channel && {
@@ -38,6 +45,18 @@ function describeOperation(spec: OperationSpec) {
 export function surface() {
   return {
     version: CONTRACT_VERSION,
+    supportedVersions: SUPPORTED_CONTRACT_VERSIONS,
+    upcalls: Object.fromEntries(
+      Object.entries(upcalls).map(([name, spec]) => [
+        name,
+        {
+          ...spec,
+          request: spec.request.shape,
+          response: spec.response.shape,
+          error: spec.error.shape,
+        },
+      ])
+    ),
     sessionEvents: {
       version: SESSION_EVENTS_VERSION,
       event: sessionEvent.shape,

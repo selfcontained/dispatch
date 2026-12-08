@@ -9,6 +9,7 @@ import type { ScheduledMessageService } from "../../scheduled-messages/service.j
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import * as z from "zod/v4";
 
@@ -489,6 +490,66 @@ export async function handleMcpRequest(
     // The SDK dispatches callbacks without awaiting them. A closed transport
     // is not settlement: tools may still be writing after the client leaves.
     while (requestWork.size) await Promise.allSettled([...requestWork]);
+  }
+}
+
+/** Web-standard entry for runner upcalls; it never fabricates a Node HTTP request. */
+export async function handleWebMcpRequest(
+  request: Request,
+  parsedBody: unknown,
+  context: McpRequestContext,
+  responseFinished: Promise<void>
+): Promise<Response> {
+  const requestWork = new Set<Promise<unknown>>();
+  let server: McpServer;
+  try {
+    server = await createDispatchMcpServer(context, requestWork);
+  } catch (error) {
+    if (!(error instanceof RunnerCallError) || error.code !== "too_large")
+      throw error;
+    const id =
+      parsedBody &&
+      typeof parsedBody === "object" &&
+      "id" in parsedBody &&
+      (typeof parsedBody.id === "string" || typeof parsedBody.id === "number")
+        ? parsedBody.id
+        : null;
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: error.message,
+          data: { code: error.code },
+        },
+      },
+      { status: 413 }
+    );
+  }
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+  const close = () => {
+    void transport.close();
+    void server.close();
+  };
+  request.signal.addEventListener("abort", close, { once: true });
+  await server.connect(transport);
+  if (request.signal.aborted) close();
+  void responseFinished
+    .then(async () => {
+      request.signal.removeEventListener("abort", close);
+      close();
+      // Lost delivery does not cancel already-admitted tool work.
+      while (requestWork.size) await Promise.allSettled([...requestWork]);
+    })
+    .catch(() => {});
+  try {
+    return await transport.handleRequest(request, { parsedBody });
+  } catch (error) {
+    close();
+    throw error;
   }
 }
 

@@ -1,3 +1,7 @@
+import {
+  RunnerCallError,
+  type UpcallHandler,
+} from "@dispatch/runner-protocol/contract";
 import type { LocalRunnerStatus } from "./local-status.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 import type { RunnerSessionConnection } from "./session.js";
@@ -31,6 +35,7 @@ export function lifecycleCarrier<T extends Runner | undefined>(runner: T): T {
 
 /** The application can supervise writers, but never own or retarget their carrier. */
 export interface RunnerLifecycle {
+  onUpcall(handler: (runnerId: string) => UpcallHandler): void;
   writers: RunnerWriterFence;
   status(): LocalRunnerStatus;
   connection(): RunnerSessionConnection | undefined;
@@ -48,6 +53,7 @@ export function createRunnerLifecycle(options: {
   log: LocalRunnerLog;
   databaseReady(): Promise<void>;
 }): RunnerLifecycle {
+  let upcallHandler: ((runnerId: string) => UpcallHandler) | undefined;
   let process: LocalRunnerProcess | undefined;
   let publicConnection:
     | { carrier: LocalRunnerProcess["runner"]; runner: RunnerSessionConnection }
@@ -113,6 +119,9 @@ export function createRunnerLifecycle(options: {
     },
   };
   return {
+    onUpcall(handler) {
+      upcallHandler = handler;
+    },
     writers,
     status: () =>
       process?.status ??
@@ -143,6 +152,14 @@ export function createRunnerLifecycle(options: {
       // Server startup: calls to runners still coming up wait briefly for them.
       openRunnerStartupWindow();
       process = startLocalRunnerProcess({
+        onUpcall: async (input, context) => {
+          if (!upcallHandler)
+            throw new RunnerCallError({
+              code: "unavailable",
+              message: "MCP handler unavailable",
+            });
+          return upcallHandler(identity.id)(input, context);
+        },
         ...options,
         ...input,
         bindings: async () => {

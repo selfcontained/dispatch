@@ -149,7 +149,8 @@ import {
   RunnerUpdateHolds,
   createRunnerUpdateHolds,
 } from "./runners/host.js";
-import { registerMcpRoutes } from "./routes/mcp.js";
+import { agentMcpUpcall } from "./routes/agent-mcp-upcall.js";
+import { registerMcpRoutes, type McpRouteDeps } from "./routes/mcp.js";
 import { backfillProjectRepositories } from "./projects/repository-backfill.js";
 import { ProjectStore } from "./projects/store.js";
 import { registerPersonaRoutes } from "./routes/personas.js";
@@ -1322,7 +1323,7 @@ async function registerRoutes() {
     for (const stop of stopUsageReports) stop();
     usageWatches.dispose();
   });
-  await registerMcpRoutes(app, {
+  const mcpDeps: McpRouteDeps = {
     usageForAgent,
     usageWatches,
     providerPlans,
@@ -1371,7 +1372,11 @@ async function registerRoutes() {
     mcpMethodNotAllowed,
     chat: streamService,
     scheduledMessages,
-  });
+  };
+  await registerMcpRoutes(app, mcpDeps);
+  const upcalls = (runnerId: string) => agentMcpUpcall(mcpDeps, runnerId);
+  runnerManagement?.onUpcall(upcalls);
+  runnerLifecycle.onUpcall(upcalls);
 
   await registerScheduledMessageRoutes(app, scheduledMessages);
   const defaultCalls: import("./runners/host.js").EngineCalls = {

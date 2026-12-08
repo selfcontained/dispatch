@@ -22,6 +22,7 @@ import {
   RunnerCallError,
 } from "@dispatch/runner-protocol/contract";
 import {
+  UpcallSender,
   blobPathFrame,
   channelStreams,
   commandOutputStream,
@@ -139,9 +140,7 @@ export function serveOperationSocket(
     : families;
   socket.on("error", () => socket.destroy());
   let trusted = endpoint.kind === "enrolled";
-  const send = frameWriter<
-    StreamFrame | SocketReply | SocketEvent | BlobPathReply
-  >(socket);
+  const send = frameWriter<unknown>(socket);
   const commands = new Map<number, AbortController>();
   const pendingFlushes = new Set<() => void>();
   socket.once("close", () => {
@@ -168,6 +167,7 @@ export function serveOperationSocket(
   };
   const streams = new FlowStreams(socket, send, undefined, CONNECTION_WINDOW);
   if (trusted) streams.enable();
+  const upcalls = new UpcallSender(socket, streams, send, () => trusted);
   const expected = new Map<string, Expected>();
   socket.once("close", () => {
     for (const blob of expected.values())
@@ -175,6 +175,7 @@ export function serveOperationSocket(
     expected.clear();
   });
   const context: Omit<ConnectionContext, "emit"> = {
+    upcall: (input, sink, signal) => upcalls.request(input, sink, signal),
     receiveBlob(id, sink) {
       if (endpoint.kind === "enrolled") return streams.receive(id, sink);
       return new Promise((resolve, reject) => {
@@ -268,6 +269,7 @@ export function serveOperationSocket(
       }
       return;
     }
+    if (upcalls.handle(message)) return;
     if (endpoint.kind === "local" && blobPathFrame.check(message))
       return void (message.inPlace
         ? takePathBlob(message.id, message.path, message.inPlace.mustExist)
@@ -454,6 +456,7 @@ export function serveOperationSocket(
       reply(result, release);
     });
   });
+  return upcalls;
 }
 
 function unsupported(op: string) {

@@ -1,4 +1,5 @@
 import {
+  type UpcallHandler,
   type CallResult,
   type OpenResult,
   mapOperationOutcome,
@@ -58,6 +59,7 @@ export type SessionCallOptions<K extends CallName | OpenName> =
   };
 
 export type LocalRunnerSessionOptions = {
+  onUpcall?: UpcallHandler;
   /** Last known description, served until the runner first answers. */
   description: RunnerDescription;
   /** Backoff between dials while an endpoint is known but refuses. */
@@ -157,6 +159,7 @@ export class LocalRunnerSession implements Runner {
         }
         this.failures = 0;
         this.current = connection;
+        if (this.options.onUpcall) connection.onUpcall(this.options.onUpcall);
         this.epoch += 1;
         connection.onClose(() => this.lost(connection));
         this.setState("ready");

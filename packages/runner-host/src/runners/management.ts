@@ -33,6 +33,7 @@ export type RunnerAdministration = Pick<
   | "denyConnectRequest"
   | "automaticUpdates"
   | "setAutomaticUpdates"
+  | "onUpcall"
   | "onConnectionChange"
   | "onInventory"
   | "onUpdateStatus"
@@ -77,6 +78,7 @@ export function createManagedRunnerDirectory(
           "denyConnectRequest",
           "automaticUpdates",
           "setAutomaticUpdates",
+          "onUpcall",
           "onConnectionChange",
           "onInventory",
           "onUpdateStatus",

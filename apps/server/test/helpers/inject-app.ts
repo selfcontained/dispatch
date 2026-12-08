@@ -194,6 +194,7 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     let started = false;
     let readiness = Promise.resolve();
     const lifecycle: ReturnType<typeof composition.createRunnerLifecycle> = {
+      onUpcall: () => {}, // This fixture has no command-channel carrier.
       connection: () => (started ? checkout.session : undefined),
       status: () => (started ? { state: "ready" } : { state: "starting" }),
       writers: {

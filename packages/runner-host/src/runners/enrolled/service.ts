@@ -1,4 +1,8 @@
 import {
+  RunnerCallError,
+  type UpcallHandler,
+} from "@dispatch/runner-protocol/contract";
+import {
   type CallResult,
   applied,
   mapOperationOutcome,
@@ -814,10 +818,15 @@ export class RemoteRunnerService {
     };
   }
 
+  private upcallHandler?: (runnerId: string) => UpcallHandler;
+  onUpcall(handler: (runnerId: string) => UpcallHandler): void {
+    this.upcallHandler = handler;
+  }
+
   private attachPeer(socket: TLSSocket, gate: Gate) {
     socket.setKeepAlive(true, 30_000);
     const epoch = ++this.peerEpoch;
-    attachAuthenticatedRunner(
+    const connection = attachAuthenticatedRunner(
       socket,
       {
         id: gate.key,
@@ -907,6 +916,20 @@ export class RemoteRunnerService {
         },
       }
     );
+    connection.onUpcall(async (input, context) => {
+      const current = this.peers.get(gate.key);
+      if (!gate.approved() || current?.connection !== connection)
+        throw new RunnerCallError({
+          code: "forbidden",
+          message: "Runner registration is not active",
+        });
+      if (!this.upcallHandler)
+        throw new RunnerCallError({
+          code: "unavailable",
+          message: "MCP handler unavailable",
+        });
+      return this.upcallHandler(gate.key)(input, context);
+    });
   }
 
   private pair(socket: TLSSocket) {

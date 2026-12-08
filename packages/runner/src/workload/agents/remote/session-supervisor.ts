@@ -1,3 +1,4 @@
+import { validateLocalMcpPaths } from "../../../local/mcp-launch.js";
 import { LINUX } from "@dispatch/runner-protocol/distribution";
 import type { CheckoutCommand } from "@dispatch/runner-protocol";
 import { randomUUID } from "node:crypto";
@@ -1113,7 +1114,13 @@ export async function createSessionSupervisor(
           code: "invalid",
           message: "v1 carries one MCP server.",
         });
+      validateLocalMcpPaths(request);
       const [mcp] = request.mcp;
+      if (mcp && "local" in mcp)
+        throw new RunnerCallError({
+          code: "unsupported",
+          message: "Runner-local MCP is not available yet",
+        });
       const key = runnerStorageKey(agentId);
       // Preparation records the immutable checkout owner. Only lock and use
       // the owner in this runner's binding, including after reconnect.

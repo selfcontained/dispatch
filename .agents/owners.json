@@ -423,6 +423,7 @@
       "paths": [
         "apps/server/src/shared/mcp/**",
         "apps/server/src/routes/mcp.ts",
+        "apps/server/src/routes/agent-mcp-upcall.ts",
         "apps/server/src/server/mcp-*.ts",
         "apps/server/src/server.ts",
         "plugins/dispatch/**",
@@ -698,6 +699,7 @@
         "apps/server/src/routes/local-trust.ts",
         "apps/server/src/routes/browser-extension.ts",
         "apps/server/src/routes/mcp.ts",
+        "apps/server/src/routes/agent-mcp-upcall.ts",
         "apps/server/src/server.ts",
         "apps/server/test/*auth*",
         "apps/server/test/*origin*",

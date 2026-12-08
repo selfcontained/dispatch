@@ -1,3 +1,6 @@
+import { UpcallReceiver } from "./upcalls.js";
+import type { UpcallHandler } from "@dispatch/runner-protocol/contract";
+export { UpcallSender, UpcallFailure } from "./upcalls.js";
 import {
   operationOutcome,
   type CallResult,
@@ -319,6 +322,10 @@ export class LocalSocketConnection {
   private readonly closeListeners = new Set<() => void>();
   private readonly send: ReturnType<typeof frameWriter<unknown>>;
   readonly streams: FlowStreams;
+  private readonly upcalls: UpcallReceiver;
+  onUpcall(handler: UpcallHandler): void {
+    this.upcalls.handler = handler;
+  }
   private open = true;
 
   private constructor(
@@ -335,6 +342,7 @@ export class LocalSocketConnection {
       CONNECTION_WINDOW
     );
     this.streams.enable();
+    this.upcalls = new UpcallReceiver(socket, this.streams, this.send);
     socket.once("close", () => {
       this.open = false;
       const lost = fail(
@@ -436,6 +444,7 @@ export class LocalSocketConnection {
       return;
     }
     if (this.streams.handle(frame)) return;
+    if (this.upcalls.handle(frame)) return;
     if (blobPathReply.check(frame)) {
       const blob = this.blobs.get(frame.id);
       this.blobs.delete(frame.id);

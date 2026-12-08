@@ -1,3 +1,4 @@
+import { validateLocalMcpPaths } from "../local/mcp-launch.js";
 /*
  * The agent host as the local runner child starts it: its entry point, its
  * launch file written from the launch request, and its ownership marker.
@@ -131,7 +132,13 @@ export async function writeLocalHostLaunch(
   local = configuredLaunchEnvironment()
 ) {
   const agentId = sessionToWire(request.session);
+  validateLocalMcpPaths(request);
   const [mcp] = request.mcp;
+  if (mcp && "local" in mcp)
+    throw new RunnerCallError({
+      code: "unsupported",
+      message: "Runner-local MCP is not available yet",
+    });
   if (!request.directory) throw new Error("A local launch names its directory");
   const engine = request.engine;
   if (!isAcpEngine(engine))

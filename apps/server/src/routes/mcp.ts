@@ -154,7 +154,7 @@ async function checkoutContext(
   };
 }
 
-type McpRouteDeps = {
+export type McpRouteDeps = {
   pullRequests?: Pick<PullRequestRefresher, "get">;
   riskEnabled?: () => Promise<boolean>;
   usageForAgent?: (id: string) => Promise<{
@@ -382,13 +382,34 @@ function buildCrudCallbacks(
   };
 }
 
-export async function registerMcpRoutes(
-  app: FastifyInstance,
-  deps: McpRouteDeps
-): Promise<void> {
-  const providerPlans =
-    deps.providerPlans ??
-    createRunnerUsage(unavailableEngineCalls).providerPlans;
+export type AgentMcpScope = { agentId: string; runId?: string };
+export type AgentMcpOptions = {
+  token: string | null;
+  /** Supplied only by the authenticated carrier, never the request body. */
+  runnerId?: string;
+  whenResponseFinished: () => Promise<void>;
+};
+
+const fallbackProviderPlans = new WeakMap<
+  McpRouteDeps,
+  ProviderPlansReporter
+>();
+
+/** One authorization and tool-context implementation for HTTP and runner upcalls. */
+export async function serveAgentMcp(
+  deps: McpRouteDeps,
+  scope: AgentMcpScope,
+  body: unknown,
+  options: AgentMcpOptions,
+  dispatch: (
+    context: Parameters<typeof handleMcpRequest>[3]
+  ) => Promise<Response | void>
+): Promise<Response | void> {
+  let providerPlans = deps.providerPlans ?? fallbackProviderPlans.get(deps);
+  if (!providerPlans) {
+    providerPlans = createRunnerUsage(unavailableEngineCalls).providerPlans;
+    fallbackProviderPlans.set(deps, providerPlans);
+  }
 
   function modelOptionsForRunner(
     runnerId: string
@@ -401,295 +422,181 @@ export async function registerMcpRoutes(
 
   const enabledAgentTypes = () => getEnabledAgentTypes(deps.pool);
 
-  app.post(
-    "/api/mcp/jobs/:runId/:agentId",
-    { config: { retireLostAfterHandler: true } },
-    async (request, reply) => {
-      const params = request.params as { runId?: string; agentId?: string };
-      const runId = params.runId ?? "";
-      const agentId = params.agentId ?? "";
-      const bearerToken = deps.getBearerToken(request);
-      if (!bearerToken) {
-        return reply
-          .code(401)
-          .send({ error: "Scoped MCP bearer token required." });
+  const { agentId, runId } = scope;
+  const jobRoute = runId !== undefined;
+  const bearerToken = options.token;
+  const deny = (status: number, error: string) =>
+    Response.json({ error }, { status });
+  if (!bearerToken) return deny(401, "Scoped MCP bearer token required.");
+  const valid = jobRoute
+    ? deps.validateJobMcpToken(
+        deps.config.authToken,
+        bearerToken,
+        runId,
+        agentId
+      )
+    : deps.validateAgentMcpToken(deps.config.authToken, bearerToken, agentId);
+  if (!valid)
+    return deny(
+      403,
+      jobRoute
+        ? "Invalid MCP token for the requested job agent route."
+        : "Invalid MCP token for the requested agent route."
+    );
+  const agent = await deps.agentManager.getAgent(agentId);
+  if (!agent) return deny(404, "Agent not found.");
+  const placement = runnerIdForPlacement(
+    agent.placement ?? defaultRunnerPlacement()
+  );
+  if (options.runnerId !== undefined && options.runnerId !== placement)
+    return deny(403, "Agent is not placed on the calling runner.");
+  if (!deps.agentManager.permitsRunnerAgentMcp(placement))
+    return deny(403, "The runner registration is no longer active.");
+  const run = await deps.jobService.getActiveRunForAgent(agentId);
+  if (jobRoute && run && run.id !== runId)
+    return deny(403, "Token does not match the active job run.");
+  if (!jobRoute && run)
+    return deny(403, "Job agents must use the job-scoped MCP route.");
+  const checkout = await checkoutContext(deps, agent, body);
+  const { workspaceDir, repoRoot, repositoryScope } = checkout;
+  const jobTools = run
+    ? {
+        complete: deps.mcpJobComplete,
+        failed: deps.mcpJobFailed,
+        needsInput: deps.mcpJobNeedsInput,
+        log: deps.mcpJobLog,
+        listAgents: async () => {
+          const agents = await deps.agentManager.listAgents();
+          return agents.map((a) => ({
+            id: a.id,
+            name: a.name,
+            status: a.status,
+            model: a.model ?? null,
+            effort: a.effort ?? null,
+            cwd: a.cwd,
+          }));
+        },
+        getFeedbackSummary: (params: Record<string, unknown>) =>
+          telemetry.getFeedbackSummary(deps.pool, params as never),
       }
-      if (
-        !deps.validateJobMcpToken(
-          deps.config.authToken,
-          bearerToken,
-          runId,
-          agentId
-        )
-      ) {
-        return reply.code(403).send({
-          error: "Invalid MCP token for the requested job agent route.",
-        });
-      }
+    : undefined;
 
-      const agent = await deps.agentManager.getAgent(agentId);
-      if (!agent) {
-        return reply.code(404).send({ error: "Agent not found." });
-      }
+  return dispatch({
+    readPullRequestRisk: createRiskReader({
+      caller: agent,
+      getAgent: (id) => deps.agentManager.getAgent(id),
+      visibleAgents: () =>
+        (
+          deps.mcpListAgentsForAgent as (
+            id: string,
+            root: string | null
+          ) => Promise<{ id: string }[]>
+        )(agent.id, repositoryScope),
+      inventory: deps.pullRequests,
+      enabled: deps.riskEnabled,
+    }),
+    providerPlans: deps.usageForAgent
+      ? (await deps.usageForAgent(agent.id)).providerPlans
+      : providerPlans,
+    modelOptions: modelOptionsForRunner(runnerIdForPlacement(agent.placement)),
+    usageWatches: deps.usageWatches,
+    redeemCodexReset: bearerToken
+      ? deps.usageForAgent
+        ? (await deps.usageForAgent(agent.id)).redeemCodexReset
+        : deps.redeemCodexReset
+      : undefined,
+    enabledAgentTypes,
+    whenResponseFinished: options.whenResponseFinished,
+    agent: {
+      id: agent.id,
+      cwd: workspaceDir,
+      type: agent.type,
+      role: agent.role,
+      persona: agent.persona,
+      parentAgentId: agent.parentAgentId,
+      baseBranch: agent.baseBranch,
+      projectId: agent.projectId ?? null,
+      fullAccess: agent.fullAccess === true,
+    },
+    repoRoot,
+    ...checkout.context,
+    sendNotify: deps.mcpSendNotify,
+    renameSession: deps.mcpRenameSession,
+    setWorkspace: deps.mcpSetWorkspace,
+    shareFile: deps.mcpShareFile,
+    listFiles: deps.mcpListFiles,
+    deleteFile: deps.mcpDeleteFile,
+    listPersonas: deps.mcpListPersonas,
+    launchOwnerReviews: deps.mcpLaunchOwnerReviews,
+    listPersonalities: deps.mcpListPersonalities,
+    createPersonality: deps.mcpCreatePersonality,
+    updatePersonality: deps.mcpUpdatePersonality,
+    deletePersonality: deps.mcpDeletePersonality,
+    setActivePersonality: deps.mcpSetActivePersonality,
+    clearActivePersonality: deps.mcpClearActivePersonality,
+    launchAgent: deps.mcpLaunchAgent,
+    listLaunchRunners: deps.mcpListLaunchRunners,
+    archiveAgent: deps.mcpArchiveAgent,
+    // list_agents takes the caller's repository key, not its host root.
+    listAgentsForAgent: (id: string) =>
+      (
+        deps.mcpListAgentsForAgent as (
+          id: string,
+          root: string | null
+        ) => Promise<unknown>
+      )(id, repositoryScope),
+    getFeedbackSummary: (params: Record<string, unknown>) =>
+      telemetry.getFeedbackSummary(deps.pool, params as never) as Promise<
+        Record<string, unknown>
+      >,
+    ...(jobRoute
+      ? { toolScope: run ? "job" : "agent", jobTools }
+      : { issueLoginLink: () => deps.loginLinkStore.issue() }),
+    crudTools: buildCrudCallbacks(deps, agent),
+    brainStore: deps.brainStore,
+    publishBrainChanged: deps.publishBrainChanged,
+    taskService: deps.taskService,
+    publishUiEvent: deps.publishUiEvent,
+    scheduledMessages: deps.scheduledMessages,
+    chat: deps.chat,
+  } as Parameters<typeof handleMcpRequest>[3]);
+}
 
-      const placement = runnerIdForPlacement(
-        agent.placement ?? defaultRunnerPlacement()
-      );
-      if (!deps.agentManager.permitsRunnerAgentMcp(placement)) {
-        return reply
-          .code(403)
-          .send({ error: "The runner registration is no longer active." });
-      }
-
-      const run = await deps.jobService.getActiveRunForAgent(agentId);
-      if (run && run.id !== runId) {
-        return reply
-          .code(403)
-          .send({ error: "Token does not match the active job run." });
-      }
-
-      const checkout = await checkoutContext(deps, agent, request.body);
-      const { workspaceDir, repoRoot, repositoryScope } = checkout;
-
-      const jobTools = run
-        ? {
-            complete: deps.mcpJobComplete,
-            failed: deps.mcpJobFailed,
-            needsInput: deps.mcpJobNeedsInput,
-            log: deps.mcpJobLog,
-            listAgents: async () => {
-              const agents = await deps.agentManager.listAgents();
-              return agents.map((a) => ({
-                id: a.id,
-                name: a.name,
-                status: a.status,
-                model: a.model ?? null,
-                effort: a.effort ?? null,
-                cwd: a.cwd,
-              }));
-            },
-            getFeedbackSummary: (params: Record<string, unknown>) =>
-              telemetry.getFeedbackSummary(deps.pool, params as never),
+export async function registerMcpRoutes(
+  app: FastifyInstance,
+  deps: McpRouteDeps
+): Promise<void> {
+  for (const path of ["/api/mcp/jobs/:runId/:agentId", "/api/mcp/:agentId"]) {
+    app.post(
+      path,
+      { config: { retireLostAfterHandler: true } },
+      async (request, reply) => {
+        const params = request.params as { agentId: string; runId?: string };
+        let responseFinished: Promise<void>;
+        const response = await serveAgentMcp(
+          deps,
+          params,
+          request.body,
+          {
+            token: deps.getBearerToken(request),
+            whenResponseFinished: () => responseFinished,
+          },
+          async (context) => {
+            reply.hijack();
+            responseFinished = onceResponseFinished(reply.raw);
+            await handleMcpRequest(
+              request.raw,
+              reply.raw,
+              request.body,
+              context
+            );
           }
-        : undefined;
-
-      reply.hijack();
-      // Captured before the transport writes anything, so an archive that stops
-      // the calling session can wait for its own response to be delivered.
-      const responseFinished = onceResponseFinished(reply.raw);
-      await handleMcpRequest(request.raw, reply.raw, request.body, {
-        readPullRequestRisk: createRiskReader({
-          caller: agent,
-          getAgent: (id) => deps.agentManager.getAgent(id),
-          visibleAgents: () =>
-            (
-              deps.mcpListAgentsForAgent as (
-                id: string,
-                root: string | null
-              ) => Promise<{ id: string }[]>
-            )(agent.id, repositoryScope),
-          inventory: deps.pullRequests,
-          enabled: deps.riskEnabled,
-        }),
-        providerPlans: deps.usageForAgent
-          ? (await deps.usageForAgent(agent.id)).providerPlans
-          : providerPlans,
-        modelOptions: modelOptionsForRunner(
-          runnerIdForPlacement(agent.placement)
-        ),
-        usageWatches: deps.usageWatches,
-        redeemCodexReset: bearerToken
-          ? deps.usageForAgent
-            ? (await deps.usageForAgent(agent.id)).redeemCodexReset
-            : deps.redeemCodexReset
-          : undefined,
-        enabledAgentTypes,
-        whenResponseFinished: () => responseFinished,
-        agent: {
-          id: agent.id,
-          cwd: workspaceDir,
-          type: agent.type,
-          role: agent.role,
-          persona: agent.persona,
-          parentAgentId: agent.parentAgentId,
-          baseBranch: agent.baseBranch,
-          projectId: agent.projectId ?? null,
-          fullAccess: agent.fullAccess === true,
-        },
-        repoRoot,
-        ...checkout.context,
-        sendNotify: deps.mcpSendNotify,
-        renameSession: deps.mcpRenameSession,
-        setWorkspace: deps.mcpSetWorkspace,
-        shareFile: deps.mcpShareFile,
-        listFiles: deps.mcpListFiles,
-        deleteFile: deps.mcpDeleteFile,
-        listPersonas: deps.mcpListPersonas,
-        launchOwnerReviews: deps.mcpLaunchOwnerReviews,
-        listPersonalities: deps.mcpListPersonalities,
-        createPersonality: deps.mcpCreatePersonality,
-        updatePersonality: deps.mcpUpdatePersonality,
-        deletePersonality: deps.mcpDeletePersonality,
-        setActivePersonality: deps.mcpSetActivePersonality,
-        clearActivePersonality: deps.mcpClearActivePersonality,
-        launchAgent: deps.mcpLaunchAgent,
-        listLaunchRunners: deps.mcpListLaunchRunners,
-        archiveAgent: deps.mcpArchiveAgent,
-        // list_agents takes the caller's repository key, not its host root.
-        listAgentsForAgent: (id: string) =>
-          (
-            deps.mcpListAgentsForAgent as (
-              id: string,
-              root: string | null
-            ) => Promise<unknown>
-          )(id, repositoryScope),
-        getFeedbackSummary: (params: Record<string, unknown>) =>
-          telemetry.getFeedbackSummary(deps.pool, params as never) as Promise<
-            Record<string, unknown>
-          >,
-        toolScope: run ? "job" : "agent",
-        jobTools,
-        crudTools: buildCrudCallbacks(deps, agent),
-        brainStore: deps.brainStore,
-        publishBrainChanged: deps.publishBrainChanged,
-        taskService: deps.taskService,
-        publishUiEvent: deps.publishUiEvent,
-        scheduledMessages: deps.scheduledMessages,
-        chat: deps.chat,
-      } as Parameters<typeof handleMcpRequest>[3]);
-    }
-  );
-
-  app.post(
-    "/api/mcp/:agentId",
-    { config: { retireLostAfterHandler: true } },
-    async (request, reply) => {
-      const params = request.params as { agentId?: string };
-      const agentId = params.agentId ?? "";
-      const bearerToken = deps.getBearerToken(request);
-      if (!bearerToken) {
-        return reply
-          .code(401)
-          .send({ error: "Scoped MCP bearer token required." });
+        );
+        if (response)
+          return reply.code(response.status).send(await response.json());
       }
-      if (
-        !deps.validateAgentMcpToken(deps.config.authToken, bearerToken, agentId)
-      ) {
-        return reply
-          .code(403)
-          .send({ error: "Invalid MCP token for the requested agent route." });
-      }
-
-      const agent = await deps.agentManager.getAgent(agentId);
-      if (!agent) {
-        return reply.code(404).send({ error: "Agent not found." });
-      }
-
-      const placement = runnerIdForPlacement(
-        agent.placement ?? defaultRunnerPlacement()
-      );
-      if (!deps.agentManager.permitsRunnerAgentMcp(placement)) {
-        return reply
-          .code(403)
-          .send({ error: "The runner registration is no longer active." });
-      }
-
-      const activeJobRun = await deps.jobService.getActiveRunForAgent(agentId);
-      if (activeJobRun) {
-        return reply
-          .code(403)
-          .send({ error: "Job agents must use the job-scoped MCP route." });
-      }
-
-      const checkout = await checkoutContext(deps, agent, request.body);
-      const { workspaceDir, repoRoot, repositoryScope } = checkout;
-
-      reply.hijack();
-      // Captured before the transport writes anything, so an archive that stops
-      // the calling session can wait for its own response to be delivered.
-      const responseFinished = onceResponseFinished(reply.raw);
-      await handleMcpRequest(request.raw, reply.raw, request.body, {
-        readPullRequestRisk: createRiskReader({
-          caller: agent,
-          getAgent: (id) => deps.agentManager.getAgent(id),
-          visibleAgents: () =>
-            (
-              deps.mcpListAgentsForAgent as (
-                id: string,
-                root: string | null
-              ) => Promise<{ id: string }[]>
-            )(agent.id, repositoryScope),
-          inventory: deps.pullRequests,
-          enabled: deps.riskEnabled,
-        }),
-        providerPlans: deps.usageForAgent
-          ? (await deps.usageForAgent(agent.id)).providerPlans
-          : providerPlans,
-        modelOptions: modelOptionsForRunner(
-          runnerIdForPlacement(agent.placement)
-        ),
-        usageWatches: deps.usageWatches,
-        redeemCodexReset: bearerToken
-          ? deps.usageForAgent
-            ? (await deps.usageForAgent(agent.id)).redeemCodexReset
-            : deps.redeemCodexReset
-          : undefined,
-        enabledAgentTypes,
-        whenResponseFinished: () => responseFinished,
-        agent: {
-          id: agent.id,
-          cwd: workspaceDir,
-          type: agent.type,
-          role: agent.role,
-          persona: agent.persona,
-          parentAgentId: agent.parentAgentId,
-          baseBranch: agent.baseBranch,
-          projectId: agent.projectId ?? null,
-          fullAccess: agent.fullAccess === true,
-        },
-        repoRoot,
-        ...checkout.context,
-        sendNotify: deps.mcpSendNotify,
-        renameSession: deps.mcpRenameSession,
-        setWorkspace: deps.mcpSetWorkspace,
-        shareFile: deps.mcpShareFile,
-        listFiles: deps.mcpListFiles,
-        deleteFile: deps.mcpDeleteFile,
-        listPersonas: deps.mcpListPersonas,
-        launchOwnerReviews: deps.mcpLaunchOwnerReviews,
-        listPersonalities: deps.mcpListPersonalities,
-        createPersonality: deps.mcpCreatePersonality,
-        updatePersonality: deps.mcpUpdatePersonality,
-        deletePersonality: deps.mcpDeletePersonality,
-        setActivePersonality: deps.mcpSetActivePersonality,
-        clearActivePersonality: deps.mcpClearActivePersonality,
-        launchAgent: deps.mcpLaunchAgent,
-        listLaunchRunners: deps.mcpListLaunchRunners,
-        archiveAgent: deps.mcpArchiveAgent,
-        // list_agents takes the caller's repository key, not its host root.
-        listAgentsForAgent: (id: string) =>
-          (
-            deps.mcpListAgentsForAgent as (
-              id: string,
-              root: string | null
-            ) => Promise<unknown>
-          )(id, repositoryScope),
-        issueLoginLink: () => deps.loginLinkStore.issue(),
-        getFeedbackSummary: (params: Record<string, unknown>) =>
-          telemetry.getFeedbackSummary(deps.pool, params as never) as Promise<
-            Record<string, unknown>
-          >,
-        crudTools: buildCrudCallbacks(deps, agent),
-        brainStore: deps.brainStore,
-        publishBrainChanged: deps.publishBrainChanged,
-        taskService: deps.taskService,
-        publishUiEvent: deps.publishUiEvent,
-        scheduledMessages: deps.scheduledMessages,
-        chat: deps.chat,
-      } as Parameters<typeof handleMcpRequest>[3]);
-    }
-  );
-
+    );
+  }
   app.get("/api/mcp/:agentId", async (_, reply) => {
     return reply.code(405).send(deps.mcpMethodNotAllowed());
   });

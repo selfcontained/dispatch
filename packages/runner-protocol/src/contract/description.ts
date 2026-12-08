@@ -48,6 +48,7 @@ export const runnerDescription = object({
       })
     ),
     selfUpdate: optional(selfUpdateCapability),
+    localMcp: optional(boolean),
     repositoryPicker: optional(boolean),
     /** Explicit filesystem path targets for checkout views and git.context.
      * Without this capability, use a bound session or supported repository target.

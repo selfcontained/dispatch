@@ -1,3 +1,4 @@
+import type { UpcallHandler } from "@dispatch/runner-protocol/contract";
 import {
   createLocalRunnerStatus,
   type LocalRunnerStatus,
@@ -241,6 +242,7 @@ export function createLocalRunnerFence(input: {
  * supervisor logs, backs off and retries.
  */
 export function startLocalRunnerProcess(options: {
+  onUpcall?: UpcallHandler;
   stateRoot: string;
   filesRoot: string;
   launchEnvironment?: string;
@@ -305,6 +307,7 @@ export function startLocalRunnerProcess(options: {
   let exposed: LaunchedRunner | null = null;
   const runnerId = runnerIdToWire(LOCAL_RUNNER_ID());
   const runner = new LocalRunnerSession({
+    onUpcall: options.onUpcall,
     description: {
       runnerId: LOCAL_RUNNER_ID(),
       displayName: "Local",
