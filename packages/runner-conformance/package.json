@@ -12,7 +12,10 @@
   ],
   "dependencies": {
     "@dispatch/runner-client": "workspace:*",
-    "@dispatch/runner-protocol": "workspace:*"
+    "@dispatch/runner-protocol": "workspace:*",
+    "fastify": "^5.8.5",
+    "@fastify/websocket": "^11.2.0",
+    "ws": "8.20.0"
   },
   "scripts": {
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
@@ -25,6 +28,7 @@
     "@dispatch/runner": "workspace:*",
     "@dispatch/runner-host": "workspace:*",
     "bun-types": "1.3.13",
-    "@dispatch/runner-utils": "workspace:*"
+    "@dispatch/runner-utils": "workspace:*",
+    "@types/ws": "^8.18.1"
   }
 }

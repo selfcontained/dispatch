@@ -80,6 +80,7 @@ it("resolves a folder as the workload, never as the supervisor", async () => {
   try {
     await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
     socket.emit("secureConnect");
+    await Promise.resolve();
 
     const request = { path: "~/src/../app", projectRoot: true };
     socket.emit("data", resolve(1, request));

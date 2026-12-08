@@ -1,3 +1,4 @@
+import { createRunnerTunnel } from "./tunnel.js";
 import { createMcpEndpoint } from "../../../local/mcp-endpoint.js";
 import {
   installEngineProbeShutdown,
@@ -34,7 +35,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { connect } from "node:tls";
 import { PassThrough, Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { checkoutWorkerStderr } from "../checkout-command-executor.js";
@@ -893,204 +893,226 @@ export async function runRemoteRunner(
   while (true) {
     const connectedMs = await new Promise<number>((finished) => {
       const connection = new AbortController();
-      const socket = connect({
+      const { carrier, ready: authenticated } = createRunnerTunnel({
+        endpoint,
         ...credentials,
-        host,
-        keepAlive: true,
-        keepAliveInitialDelay: 30_000,
-        port: Number(endpoint.port || 443),
-        ...(isIP(host) ? {} : { servername: host }),
-        rejectUnauthorized: true,
+        build: {
+          version: updateOptions.build?.version ?? "",
+          revision: updateOptions.build?.revision ?? undefined,
+        },
       });
+      let socket: import("node:stream").Duplex;
       let connectedAt: number | undefined;
       let updater: ReturnType<typeof enrolledUpdates> | undefined;
-      const timeout = setTimeout(() => socket.destroy(), 5000);
-      socket.on("error", (error: Error) =>
-        console.error("Runner transport:", error.message)
-      );
-      socket.once("close", () => {
+      const closed = () => {
         connection.abort();
-        clearTimeout(timeout);
         updater?.close();
         finished(
           connectedAt === undefined ? 0 : performance.now() - connectedAt
         );
-      });
-      socket.once("secureConnect", () => {
-        connectedAt = performance.now();
-        clearTimeout(timeout);
-        const signal = connection.signal;
-        const send = frameWriter<UpdateStatusFrame>(socket);
-        // The authenticated controller registers the description before it
-        // receives the durable outcome replayed by connect().
-        let ready = false;
-        const pending: UpdateStatusFrame[] = [];
-        updater = enrolledUpdates(updates, (frame) => {
-          if (!ready) pending.push(frame);
-          else if (!socket.destroyed) send(frame);
-        });
-        const watches = new SharedCheckoutWatches((cwd, changed, closed) =>
-          childWatch(
-            spawn(
-              setpriv,
-              [...childArgs, ...self("runner-worker"), "watch", cwd],
-              { env, stdio: ["pipe", "pipe", "pipe"] }
-            ),
-            changed,
-            closed
-          )
-        );
-        const channels = enrolledChannels(
-          supervisor,
-          watches,
-          admission,
-          (cwd, cols, rows) =>
-            startTerminalWorker(
-              [setpriv, ...childArgs],
-              [...self("runner-terminal"), cwd, String(cols), String(rows)],
-              terminalEnvironment(env)
+      };
+      carrier.once("close", closed);
+      void authenticated
+        .then(async (io) => {
+          socket = io;
+          socket.on("error", (error: Error) =>
+            console.error("Runner transport:", error.message)
+          );
+          socket.once("close", closed);
+          connectedAt = performance.now();
+          const signal = connection.signal;
+          const send = frameWriter<UpdateStatusFrame>(socket);
+          // The authenticated controller registers the description before it
+          // receives the durable outcome replayed by connect().
+          let ready = false;
+          const pending: UpdateStatusFrame[] = [];
+          updater = enrolledUpdates(updates, (frame) => {
+            if (!ready) pending.push(frame);
+            else if (!socket.destroyed) send(frame);
+          });
+          const watches = new SharedCheckoutWatches((cwd, changed, closed) =>
+            childWatch(
+              spawn(
+                setpriv,
+                [...childArgs, ...self("runner-worker"), "watch", cwd],
+                { env, stdio: ["pipe", "pipe", "pipe"] }
+              ),
+              changed,
+              closed
             )
-        );
-        const sessions = enrolledSessions(supervisor, channels.closeSession);
-        const checkouts = enrolledCheckouts(
-          supervisor,
-          {
-            repositoryClone: workspacePreparation?.repositoryClone,
-            run: async (op, cwd, input, active) =>
-              runCheckoutWorker(
-                workloadLogin([
-                  ...self("runner-worker"),
-                  op,
-                  ...(cwd ? [cwd] : []),
-                ]),
-                await checkoutGitEnv(),
-                JSON.stringify(input),
-                active
-              ),
-            manifest: (cwd, id, input, active) =>
-              runCheckoutWorker(
-                [...childArgs, ...self("runner-checkout-command"), cwd, id],
-                env,
-                JSON.stringify(input),
-                active
-              ),
-            read: (cwd, input, active) =>
-              streamCheckoutRead(
-                [setpriv, ...childArgs, ...self("runner-worker"), "read", cwd],
-                { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
-                JSON.stringify(input),
-                active
-              ),
-          },
-          signal
-        );
-        const upcalls = serveOperationSocket(
-          socket,
-          { kind: "enrolled" },
-          {
-            checkoutRead: checkouts.checkoutRead,
-            calls: {
-              ...sessions.calls,
-              ...checkouts.calls,
-              ...enrolledWorkspace(
-                supervisor,
-                workspacePreparation,
-                channels.closeSession
-              ),
-              ...enrolledEngineCalls(engineExecutor),
-              ...enrolledGitHubCalls(github, signal),
-              ...updater.calls,
-              ...enrolledFiles(supervisor, (kind, root, name) =>
-                workloadFileWorker(
-                  config.uid,
-                  config.gid,
-                  self("runner-session-file"),
+          );
+          const channels = enrolledChannels(
+            supervisor,
+            watches,
+            admission,
+            (cwd, cols, rows) =>
+              startTerminalWorker(
+                [setpriv, ...childArgs],
+                [...self("runner-terminal"), cwd, String(cols), String(rows)],
+                terminalEnvironment(env)
+              )
+          );
+          const sessions = enrolledSessions(supervisor, channels.closeSession);
+          const checkouts = enrolledCheckouts(
+            supervisor,
+            {
+              repositoryClone: workspacePreparation?.repositoryClone,
+              run: async (op, cwd, input, active) =>
+                runCheckoutWorker(
+                  workloadLogin([
+                    ...self("runner-worker"),
+                    op,
+                    ...(cwd ? [cwd] : []),
+                  ]),
+                  await checkoutGitEnv(),
+                  JSON.stringify(input),
+                  active
+                ),
+              manifest: (cwd, id, input, active) =>
+                runCheckoutWorker(
+                  [...childArgs, ...self("runner-checkout-command"), cwd, id],
                   env,
-                  signal
-                )(kind, root, name)
-              ),
-              "checkout.exec": enrolledCommand(
-                supervisor,
-                async (cwd, id, input, output, active) =>
-                  streamCommandOutput(
-                    [
-                      setpriv,
-                      ...childArgs,
-                      ...self("runner-checkout-command"),
-                      cwd,
-                      id,
-                      ...(input.shell === "direct"
-                        ? ["", await loginPath()]
-                        : []),
-                    ],
-                    env,
-                    JSON.stringify(input),
-                    input.maxOutput,
-                    output,
-                    active
-                  )
-              ),
-              "runner.health": async () => ({
-                ...(await sampleHealth(await supervisor.liveDirectories())),
-                agentTools: mcpState,
-              }),
-              "runner.describe": () => {
-                const advert = updates.advert();
-                if (!ready)
-                  setImmediate(() => {
-                    ready = true;
-                    if (!socket.destroyed)
-                      for (const frame of pending.splice(0)) send(frame);
-                  });
-                return {
-                  runnerId: runnerIdFromWire(runnerId),
-                  displayName: runnerId,
-                  builtIn: false,
-                  build: {
-                    version: updateOptions.build.version,
-                    ...(updateOptions.build.revision && {
-                      revision: updateOptions.build.revision,
-                    }),
-                  },
-                  protocol: RUNNER_WIRE_VERSION,
-                  engines: [],
-                  capabilities: {
-                    sessionEvents: {
-                      version: SESSION_EVENTS_VERSION,
-                      adapters: BUNDLED_ADAPTERS,
-                    },
-                    ...(advert && { selfUpdate: advert }),
-                    localMcp: true,
-                    repositoryPicker: true,
-                    pathCheckoutViews: false,
-                    revoke: true,
-                    rename: true,
-                    ideOpen: false,
-                    updateMode: "self",
-                    sources: {
-                      directory: false,
-                      repository: true,
-                      defaultBaseBranch: "",
-                    },
-                  },
-                };
-              },
+                  JSON.stringify(input),
+                  active
+                ),
+              read: (cwd, input, active) =>
+                streamCheckoutRead(
+                  [
+                    setpriv,
+                    ...childArgs,
+                    ...self("runner-worker"),
+                    "read",
+                    cwd,
+                  ],
+                  { ...env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+                  JSON.stringify(input),
+                  active
+                ),
             },
-            opens: { ...sessions.opens, ...channels.opens },
-          },
-          enrolledAdmission(admission),
-          receipts
-        );
-        currentUpcalls = upcalls;
-        disconnectMcp = mcpEndpoint?.relay.connect(upcalls);
-        socket.once("close", () => {
-          if (currentUpcalls === upcalls) {
-            currentUpcalls = undefined;
-            disconnectMcp?.();
-            disconnectMcp = undefined;
-          }
+            signal
+          );
+          const upcalls = serveOperationSocket(
+            socket,
+            { kind: "enrolled" },
+            {
+              checkoutRead: checkouts.checkoutRead,
+              calls: {
+                ...sessions.calls,
+                ...checkouts.calls,
+                ...enrolledWorkspace(
+                  supervisor,
+                  workspacePreparation,
+                  channels.closeSession
+                ),
+                ...enrolledEngineCalls(engineExecutor),
+                ...enrolledGitHubCalls(github, signal),
+                ...updater.calls,
+                ...enrolledFiles(supervisor, (kind, root, name) =>
+                  workloadFileWorker(
+                    config.uid,
+                    config.gid,
+                    self("runner-session-file"),
+                    env,
+                    signal
+                  )(kind, root, name)
+                ),
+                "checkout.exec": enrolledCommand(
+                  supervisor,
+                  async (cwd, id, input, output, active) =>
+                    streamCommandOutput(
+                      [
+                        setpriv,
+                        ...childArgs,
+                        ...self("runner-checkout-command"),
+                        cwd,
+                        id,
+                        ...(input.shell === "direct"
+                          ? ["", await loginPath()]
+                          : []),
+                      ],
+                      env,
+                      JSON.stringify(input),
+                      input.maxOutput,
+                      output,
+                      active
+                    )
+                ),
+                "runner.health": async () => ({
+                  ...(await sampleHealth(await supervisor.liveDirectories())),
+                  agentTools: mcpState,
+                }),
+                "runner.describe": () => {
+                  const advert = updates.advert();
+                  if (!ready)
+                    setImmediate(() => {
+                      ready = true;
+                      if (!socket.destroyed)
+                        for (const frame of pending.splice(0)) send(frame);
+                    });
+                  return {
+                    runnerId: runnerIdFromWire(runnerId),
+                    displayName: runnerId,
+                    builtIn: false,
+                    build: {
+                      version: updateOptions.build.version,
+                      ...(updateOptions.build.revision && {
+                        revision: updateOptions.build.revision,
+                      }),
+                    },
+                    protocol: RUNNER_WIRE_VERSION,
+                    engines: [],
+                    capabilities: {
+                      sessionEvents: {
+                        version: SESSION_EVENTS_VERSION,
+                        adapters: BUNDLED_ADAPTERS,
+                      },
+                      ...(advert && { selfUpdate: advert }),
+                      localMcp: true,
+                      repositoryPicker: true,
+                      pathCheckoutViews: false,
+                      revoke: true,
+                      rename: true,
+                      ideOpen: false,
+                      updateMode: "self",
+                      sources: {
+                        directory: false,
+                        repository: true,
+                        defaultBaseBranch: "",
+                      },
+                    },
+                  };
+                },
+              },
+              opens: { ...sessions.opens, ...channels.opens },
+            },
+            enrolledAdmission(admission),
+            receipts
+          );
+          void supervisor
+            .stopHostsUsingMcpOrigin(
+              endpoint.origin,
+              "Runner updated. Restart this agent to restore tools."
+            )
+            .catch((error) =>
+              console.error(
+                "Could not stop pre-update agent hosts:",
+                error.message
+              )
+            );
+          currentUpcalls = upcalls;
+          disconnectMcp = mcpEndpoint?.relay.connect(upcalls);
+          socket.once("close", () => {
+            if (currentUpcalls === upcalls) {
+              currentUpcalls = undefined;
+              disconnectMcp?.();
+              disconnectMcp = undefined;
+            }
+          });
+        })
+        .catch((error) => {
+          console.error("Runner transport:", error.message);
+          closed();
         });
-      });
     }).catch(async (error) => {
       supervisor.close();
       mcpClosed = true;

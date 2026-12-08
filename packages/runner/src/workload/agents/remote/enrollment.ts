@@ -10,20 +10,16 @@ import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import https from "node:https";
 import { isIP } from "node:net";
 import path from "node:path";
-import { connect, type TLSSocket } from "node:tls";
 import {
   parseConnectCreated,
   parseConnectPoll,
   type ConnectPoll,
-  type EnrollmentRequest,
-  type EnrollmentReply,
 } from "./protocol.js";
-import { wireFrames } from "@dispatch/runner-client/v1/node";
 import { generateRunnerKey, normalizeFingerprint } from "./x509.js";
 
 /*
  * One-time-code pairing. An unauthenticated TLS client on the runner port
- * may send exactly one `enroll` frame. The runner pins the service CA by
+ * uses the CA bootstrap and HTTP pairing routes. The runner pins the service CA by
  * its SHA-256 fingerprint (carried in the pairing command) before it reveals
  * the code, generates its private key locally and only sends the public key.
  */
@@ -54,32 +50,6 @@ export function pinnedAuthority(pem: unknown, pin: string): X509Certificate {
     );
   }
   return ca;
-}
-
-/**
- * Defense in depth after a handshake that trusted only the pinned CA: the
- * leaf (exposed the same way by Node and Bun) is issued and signed by it and
- * names the dialed host.
- */
-export function verifyServiceLeaf(
-  socket: TLSSocket,
-  host: string,
-  ca: X509Certificate
-) {
-  const leaf = socket.getPeerX509Certificate();
-  const names =
-    leaf && (isIP(host) ? leaf.checkIP(host) : leaf.checkHost(host));
-  if (
-    !socket.authorized ||
-    !leaf ||
-    !leaf.checkIssued(ca) ||
-    !leaf.verify(ca.publicKey) ||
-    !names
-  ) {
-    throw new Error(
-      "The service certificate does not match the pinned runner CA."
-    );
-  }
 }
 
 type PairOptions = {
@@ -131,66 +101,6 @@ async function writeAtomic(file: string, data: string, mode: number) {
 
 type Endpoint = { host: string; port: number };
 
-/** One frame out, one frame back, over a fresh TLS connection. */
-function roundTrip<T>(
-  endpoint: Endpoint,
-  tls: { ca?: string },
-  timeoutMs: number,
-  request: (socket: TLSSocket) => EnrollmentRequest,
-  accept: (reply: EnrollmentReply) => T
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const socket = connect({
-      host: endpoint.host,
-      port: endpoint.port,
-      ...(isIP(endpoint.host) ? {} : { servername: endpoint.host }),
-      ...(tls.ca
-        ? { ca: tls.ca, rejectUnauthorized: true }
-        : // Bootstrap only: nothing secret is sent on this connection and
-          // the returned CA must match the pinned digest.
-          { rejectUnauthorized: false }),
-    });
-    const finish = (...result: [Error] | [null, T]) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      if (result[0]) reject(result[0]);
-      else resolve(result[1]);
-    };
-    const timer = setTimeout(
-      () => finish(new Error("Pairing timed out.")),
-      timeoutMs
-    );
-    socket.on("error", (error: Error) => finish(error));
-    socket.on("close", () =>
-      finish(new Error("The service closed the pairing connection."))
-    );
-    socket.once("secureConnect", () => {
-      let frame: EnrollmentRequest;
-      try {
-        frame = request(socket);
-      } catch (error) {
-        return finish(error as Error);
-      }
-      const send = wireFrames<EnrollmentReply, EnrollmentRequest>(
-        socket,
-        (reply) => {
-          if (reply.type === "enroll_error")
-            return finish(new Error(reply.error));
-          try {
-            finish(null, accept(reply));
-          } catch (error) {
-            finish(error as Error);
-          }
-        }
-      );
-      send(frame);
-    });
-  });
-}
-
 /**
  * Dial the service and exchange the code for a certificate.
  *
@@ -217,35 +127,29 @@ export async function exchangeCode(input: {
   const timeoutMs = input.timeoutMs ?? 15_000;
   normalizeFingerprint(input.pin);
   const { caPem, ca } = await fetchPinnedCa(endpoint, input.pin, timeoutMs);
-  return roundTrip(
-    endpoint,
-    { ca: caPem },
-    timeoutMs,
-    (socket) => {
-      verifyServiceLeaf(socket, endpoint.host, ca);
-      return {
-        type: "enroll",
-        version: 1,
-        code: input.code,
-        publicKey: input.publicKey,
-      };
-    },
-    (reply) => {
-      if (reply.type !== "enrolled")
-        throw new Error("Unexpected pairing reply.");
-      const issuedCa = new X509Certificate(reply.ca);
-      const cert = new X509Certificate(reply.cert);
-      if (
-        issuedCa.fingerprint256 !== ca.fingerprint256 ||
-        !cert.checkIssued(issuedCa) ||
-        !cert.verify(issuedCa.publicKey) ||
-        cert.publicKey.export({ type: "spki", format: "pem" }) !==
-          input.publicKey
-      )
-        throw new Error("The issued certificate does not match.");
-      return reply;
-    }
-  );
+  const reply = (await requestJson(
+    input.endpoint,
+    "POST",
+    "/runner/v1/pair",
+    { code: input.code, publicKey: input.publicKey },
+    { ca: caPem, timeoutMs }
+  )) as {
+    type: "enrolled";
+    id: string;
+    name: string;
+    cert: string;
+    ca: string;
+  };
+  const issuedCa = new X509Certificate(reply.ca);
+  const cert = new X509Certificate(reply.cert);
+  if (
+    issuedCa.fingerprint256 !== ca.fingerprint256 ||
+    !cert.checkIssued(issuedCa) ||
+    !cert.verify(issuedCa.publicKey) ||
+    cert.publicKey.export({ type: "spki", format: "pem" }) !== input.publicKey
+  )
+    throw new Error("The issued certificate does not match.");
+  return reply;
 }
 
 /**
@@ -412,23 +316,21 @@ async function fetchPinnedCa(
   pin: string,
   timeoutMs: number
 ): Promise<{ caPem: string; ca: X509Certificate }> {
-  return roundTrip(
-    endpoint,
-    {},
-    timeoutMs,
-    () => ({ type: "ca_request", version: 1 }),
-    (reply) => {
-      if (reply.type !== "ca") throw new Error("Unexpected pairing reply.");
-      return { caPem: reply.ca, ca: pinnedAuthority(reply.ca, pin) };
-    }
-  );
+  const reply = (await requestJson(
+    `https://${endpoint.host.includes(":") ? `[${endpoint.host}]` : endpoint.host}:${endpoint.port}`,
+    "GET",
+    "/runner/v1/ca",
+    undefined,
+    { bootstrap: true, timeoutMs }
+  )) as { ca: string };
+  return { caPem: reply.ca, ca: pinnedAuthority(reply.ca, pin) };
 }
 
 const MAX_ENROLLMENT_RESPONSE_BYTES = 64 * 1024;
 
 /**
  * One HTTPS request to the service. With `pin`, first confirms the pinned
- * CA over the runner listener's own wire-protocol bootstrap (see
+ * CA over the runner listener's own HTTPS bootstrap (see
  * `fetchPinnedCa`), then makes the real request trusting only that CA —
  * ordinary, fully-verified TLS from there, not a from-scratch chain check.
  * Without `pin`, the service is expected to hold an ordinarily trusted
@@ -439,7 +341,12 @@ async function requestJson(
   method: string,
   requestPath: string,
   body: unknown,
-  options: { pin?: string; timeoutMs?: number } = {}
+  options: {
+    pin?: string;
+    timeoutMs?: number;
+    ca?: string;
+    bootstrap?: boolean;
+  } = {}
 ): Promise<unknown> {
   const url = new URL(requestPath, serviceUrl);
   if (url.protocol !== "https:")
@@ -481,9 +388,9 @@ async function requestJson(
         // deciding whether to send anything on it, surfacing as a spurious
         // "socket hang up" on the next call.
         agent: false,
-        ...(pinned
-          ? { ca: pinned.caPem, rejectUnauthorized: true }
-          : { rejectUnauthorized: true }),
+        ...(pinned || options.ca
+          ? { ca: pinned?.caPem ?? options.ca, rejectUnauthorized: true }
+          : { rejectUnauthorized: !options.bootstrap }),
       },
       (response) => {
         const chunks: Buffer[] = [];

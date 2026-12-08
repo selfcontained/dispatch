@@ -13,7 +13,9 @@
     "./host-framing": "./src/host-framing.ts",
     "./session/operations": "./src/session/operations.ts",
     "./session-files": "./src/session-files.ts",
-    "./checkout": "./src/checkout.ts"
+    "./checkout": "./src/checkout.ts",
+    "./transport/websocket": "./src/transport/websocket.ts",
+    "./transport/tunnel": "./src/transport/tunnel.ts"
   },
   "files": [
     "src"

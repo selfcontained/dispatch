@@ -57,6 +57,7 @@ export type RunnerView = {
   repositoryPicker?: boolean;
   health?: RunnerHealth;
   healthReceivedAt?: string;
+  connectionRefusal?: { reason: string; contract: number };
   update?: RunnerUpdateView & {
     software?: {
       version: string;

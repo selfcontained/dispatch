@@ -241,8 +241,7 @@ function unavailableScript(message: string) {
 type InstallerRunners = {
   /** Prepare the listener for this host; its origin and public-key pin. */
   artifactEndpoint(hostHint?: string): Promise<{ origin: string; pin: string }>;
-  /** Verify this process's signature before using the relayed origin. */
-  trustedListenerOrigin(headers: FastifyRequest["headers"]): string | undefined;
+  listenerOrigin?(host: string | undefined): string;
   /** The live listener's CA and pin, without preparing anything. */
   listenerInstall(): { caPem: string; pin: string } | undefined;
 };
@@ -260,46 +259,50 @@ export function registerRunnerInstaller(
       "enabled" | "kind" | "get" | "preparationFailed" | "blocked"
     >;
     build: { revision: string | null; version: string };
+    runnerPort?: boolean;
   }
 ) {
   const { runners, artifacts, build } = deps;
 
-  app.get("/api/v1/runners/installer", async (request) => {
-    const { revision, version } = build;
-    const unavailable = { revision, version, source: null, command: null };
-    if (!revision || !artifacts.enabled) return unavailable;
-    // The stored check of this machine's gh, or a recent failed
-    // verification; never a probe of its own.
-    const blocked = artifacts.blocked();
-    if (blocked) return { ...unavailable, blocked };
-    if (artifacts.preparationFailed()) return unavailable;
-    // The runner listener by default: its pinned key authenticates the
-    // script. Without one, the web origin serves the same script.
-    let endpoint: { origin: string; pin?: string };
-    try {
-      endpoint = await runners.artifactEndpoint(hostHint(request.headers.host));
-    } catch (error) {
-      if (!(error instanceof RunnerRequestError) || error.status !== 409)
-        throw error;
-      endpoint = { origin: webOrigin(request) };
-    }
-    try {
+  if (!deps.runnerPort)
+    app.get("/api/v1/runners/installer", async (request) => {
+      const { revision, version } = build;
+      const unavailable = { revision, version, source: null, command: null };
+      if (!revision || !artifacts.enabled) return unavailable;
+      // The stored check of this machine's gh, or a recent failed
+      // verification; never a probe of its own.
+      const blocked = artifacts.blocked();
+      if (blocked) return { ...unavailable, blocked };
       if (artifacts.preparationFailed()) return unavailable;
-      return {
-        revision,
-        version,
-        source: artifacts.kind,
-        command: runnerInstallCommand(endpoint),
-      };
-    } catch {
-      return unavailable;
-    }
-  });
+      // The runner listener by default: its pinned key authenticates the
+      // script. Without one, the web origin serves the same script.
+      let endpoint: { origin: string; pin?: string };
+      try {
+        endpoint = await runners.artifactEndpoint(
+          hostHint(request.headers.host)
+        );
+      } catch (error) {
+        if (!(error instanceof RunnerRequestError) || error.status !== 409)
+          throw error;
+        endpoint = { origin: webOrigin(request) };
+      }
+      try {
+        if (artifacts.preparationFailed()) return unavailable;
+        return {
+          revision,
+          version,
+          source: artifacts.kind,
+          command: runnerInstallCommand(endpoint),
+        };
+      } catch {
+        return unavailable;
+      }
+    });
 
   // Public like the artifacts it fetches. It is generated per request, so it
   // always names this controller's running revision.
   app.get(
-    RUNNER_INSTALL_PATH,
+    deps.runnerPort ? "/install" : RUNNER_INSTALL_PATH,
     { config: { publicRunnerArtifact: true } },
     async (request, reply) => {
       reply
@@ -314,14 +317,14 @@ export function registerRunnerInstaller(
       const blocked = artifacts.blocked();
       if (blocked)
         return unavailableScript(describeRunnerDownloadProblem(blocked));
-      const relayed = runners.trustedListenerOrigin(request.headers);
+
       let origin: string;
       let listener: { caPem: string; pin: string } | undefined;
-      if (typeof relayed === "string") {
+      if (deps.runnerPort) {
         listener = runners.listenerInstall();
         if (!listener)
           return unavailableScript("The runner listener is not ready.");
-        origin = relayed;
+        origin = runners.listenerOrigin!(request.headers.host);
       } else {
         origin = webOrigin(request);
       }

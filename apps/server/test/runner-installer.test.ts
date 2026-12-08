@@ -733,10 +733,7 @@ describe("runner installer routes", () => {
     registerRunnerInstaller(app, {
       runners: {
         artifactEndpoint,
-        trustedListenerOrigin: (headers) =>
-          headers["x-dispatch-runner-listener-proof"] === "fixture-proof"
-            ? (headers["x-dispatch-runner-listener"] as string)
-            : undefined,
+        listenerOrigin: () => listenerOrigin,
         listenerInstall: () =>
           "listener" in options ? options.listener : { caPem, pin },
       },
@@ -747,6 +744,7 @@ describe("runner installer routes", () => {
         blocked: () => options.blocked,
         get,
       } as never,
+      runnerPort: request.url === "/install",
       build: {
         revision: options.revision === undefined ? revision : options.revision,
         version,
@@ -762,7 +760,7 @@ describe("runner installer routes", () => {
   const installer = { url: "/api/v1/runners/installer" };
   const script = { url: "/api/v1/runner-artifacts/install" };
   const relayed = {
-    ...script,
+    url: "/install",
     headers: {
       "x-dispatch-runner-listener": listenerOrigin,
       "x-dispatch-runner-listener-proof": "fixture-proof",

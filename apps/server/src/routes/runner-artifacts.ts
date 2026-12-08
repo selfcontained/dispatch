@@ -61,18 +61,22 @@ async function streamArtifact(
 export function registerRunnerArtifacts(
   app: FastifyInstance,
   build: { revision: string | null; version: string; compiled: boolean },
-  now?: () => number
+  now?: () => number,
+  sharedSource?: ReturnType<typeof createRunnerArtifactSource>
 ) {
   const { revision, version } = build;
-  const source = createRunnerArtifactSource(
-    {
-      ...build,
-      revision: revision ?? "",
-    },
-    now,
-    createRunnerDownloadVerifier({ log: app.log })
-  );
-  app.addHook("onClose", async () => source.stopDownloadChecks());
+  const source =
+    sharedSource ??
+    createRunnerArtifactSource(
+      {
+        ...build,
+        revision: revision ?? "",
+      },
+      now,
+      createRunnerDownloadVerifier({ log: app.log })
+    );
+  if (!sharedSource)
+    app.addHook("onClose", async () => source.stopDownloadChecks());
   app.get<{ Params: { revision: string; file: string } }>(
     `${PREFIX}/:revision/:file`,
     { config: { publicRunnerArtifact: true } },

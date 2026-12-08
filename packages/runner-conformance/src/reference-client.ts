@@ -19,7 +19,12 @@ import {
  */
 import { randomUUID } from "node:crypto";
 import { Readable, Writable } from "node:stream";
-import { createServer, type TLSSocket } from "node:tls";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import { Carrier } from "@dispatch/runner-client/transport/websocket";
+import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunnel";
+import { X509Certificate } from "node:crypto";
+import type { Duplex } from "node:stream";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import { operationChannel } from "@dispatch/runner-client/session";
 
@@ -41,15 +46,14 @@ export function acceptRemoteRunner(
   credentials: Credentials,
   { host = "0.0.0.0", runnerId = "remote" } = {}
 ) {
-  const server = createServer({
-    ...credentials,
-    requestCert: true,
-    rejectUnauthorized: true,
+  const app = Fastify({
+    https: { cert: credentials.cert, key: credentials.key },
+    forceCloseConnections: true,
   });
-  const sockets = new Set<TLSSocket>();
+  const sockets = new Set<Duplex>();
+  let accept!: (socket: Duplex) => void;
   const accepted = new Promise<Accepted>((resolve, reject) => {
-    server.on("error", reject);
-    server.on("secureConnection", (socket) => {
+    accept = (socket) => {
       sockets.add(socket);
       socket.on("error", () => {});
       socket.once("close", () => sockets.delete(socket));
@@ -123,17 +127,38 @@ export function acceptRemoteRunner(
           socket.destroy();
           reject(error);
         });
-    });
+    };
   });
-  const port = new Promise<number>((resolve) =>
-    server.listen(0, host, () => {
-      const address = server.address();
-      resolve(typeof address === "object" && address ? address.port : 0);
-    })
-  );
+  const port = (async () => {
+    await app.register(websocket);
+    app.get("/runner/v1/tunnel", { websocket: true }, (raw, request) => {
+      const carrier = new Carrier(
+        (data) => raw.send(data),
+        (code) => raw.close(code),
+        () => raw.terminate(),
+        () => raw.bufferedAmount
+      );
+      raw.on("message", (data) =>
+        carrier.deliver(Array.isArray(data) ? Buffer.concat(data) : data)
+      );
+      raw.on("close", () => carrier.emit("close"));
+      raw.on("error", () => carrier.emit("error"));
+      const ca = new X509Certificate(credentials.ca);
+      authenticateTunnelServer(carrier, {
+        origin: `https://${request.headers.host}`,
+        epoch: 1,
+        identify: (cert) => cert.checkIssued(ca) && cert.verify(ca.publicKey),
+        refused: () => {},
+        accepted: (io) => accept(io),
+      });
+    });
+    await app.listen({ port: 0, host });
+    const address = app.server.address();
+    return typeof address === "object" && address ? address.port : 0;
+  })();
   const close = () => {
     for (const socket of sockets) socket.destroy();
-    server.close();
+    void app.close();
   };
   return { port, accepted, close };
 }

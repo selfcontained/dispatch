@@ -1,3 +1,5 @@
+import { dialTunnel, listenerFactory } from "./helpers/tunnel.js";
+import type { Duplex } from "node:stream";
 import { runnerIdToWire } from "@dispatch/runner-protocol/contract";
 import { runnerDirectory } from "../../runner-host/src/runners/directory.js";
 import { placementForRunner } from "../../runner-host/src/runners/placement.js";
@@ -63,14 +65,14 @@ function parseCommand(command: string) {
 
 type Request = { id: number; op: string; input: unknown };
 type FakeRunner = {
-  socket: TLSSocket;
+  socket: Duplex;
   closed: Promise<void>;
   requests: Request[];
   send: (frame: unknown) => void;
 };
 
 /** A certificate-authenticated operation peer for enrollment and revocation tests. */
-function dialRunner(input: {
+async function dialRunner(input: {
   endpoint: string;
   ca: string;
   cert: string;
@@ -83,17 +85,9 @@ function dialRunner(input: {
   builtIn?: boolean;
   engines?: unknown[];
 }): Promise<FakeRunner> {
-  const url = new URL(input.endpoint);
+  const socket = await dialTunnel(input);
   return new Promise((resolve, reject) => {
     const requests: Request[] = [];
-    const socket = connect({
-      host: url.hostname,
-      port: Number(url.port),
-      ca: input.ca,
-      cert: input.cert,
-      key: input.key,
-      rejectUnauthorized: true,
-    });
     const closed = new Promise<void>((done) => socket.on("close", done));
     socket.on("error", reject);
     const send = wireFrames<Request, unknown>(socket, (frame) => {
@@ -132,9 +126,7 @@ function dialRunner(input: {
           ],
         });
     });
-    socket.once("secureConnect", () =>
-      resolve({ socket, closed, requests, send })
-    );
+    resolve({ socket, closed, requests, send });
   });
 }
 
@@ -185,21 +177,12 @@ describe("runner enrollment service", () => {
   const runners: FakeRunner[] = [];
 
   const makeService = () => {
-    const service = new RemoteRunnerService(
-      {
-        registry: new RunnerRegistry(pool),
-        host: HOST,
-        endpointHost: HOST,
-      },
-      {
-        host: HOST,
-        port: (api.address() as AddressInfo).port,
-        tls: false,
-        validAgentToken: (token, agentId) => token === `agent-token:${agentId}`,
-        validJobToken: (token, runId, agentId) =>
-          token === `job-token:${runId}:${agentId}`,
-      }
-    );
+    const service = new RemoteRunnerService({
+      registry: new RunnerRegistry(pool),
+      listenerFactory,
+      host: HOST,
+      endpointHost: HOST,
+    });
     services.push(service);
     return service;
   };
@@ -442,7 +425,7 @@ describe("runner enrollment service", () => {
         code,
         publicKey: generateRunnerKey().publicKey,
       })
-    ).rejects.toThrow(/invalid, expired or already used/);
+    ).rejects.toThrow(/Pairing rejected/);
 
     expect((await service.list())[0]?.status).toBe("offline");
     runners.push(
@@ -760,87 +743,6 @@ describe("runner enrollment service", () => {
     });
   });
 
-  it("rejects an unknown certificate signed by the listener CA", async () => {
-    const service = makeService();
-    const a = await enroll(service, "alpha");
-    const authority = await new RunnerRegistry(pool).authority([HOST]);
-    const key = generateRunnerKey();
-    const cert = issueClient(
-      authority.ca,
-      a.id,
-      runnerPublicKey(key.publicKey)
-    );
-    const peer = await dialRunner({
-      endpoint: a.endpoint,
-      ca: a.ca,
-      cert,
-      key: key.key,
-      label: "unknown",
-    });
-    runners.push(peer);
-    await peer.closed;
-    expect(service.available(a.id)).toBe(false);
-    expect(peer.requests).toEqual([]);
-  });
-
-  it("rejects a revoked certificate while its registration remains stored", async () => {
-    const service = makeService();
-    const a = await enroll(service, "alpha");
-    await service.revoke(a.id);
-    const peer = await dialRunner({
-      endpoint: a.endpoint,
-      ca: a.ca,
-      cert: a.cert,
-      key: a.key,
-      label: "revoked",
-    });
-    runners.push(peer);
-    await peer.closed;
-    expect(service.available(a.id)).toBe(false);
-    expect(peer.requests).toEqual([]);
-  });
-
-  it("rejects a client certificate from another CA", async () => {
-    const service = makeService();
-    const a = await enroll(service, "alpha");
-    const rogueCa = issueAuthority("rogue");
-    const key = generateRunnerKey();
-    const cert = issueClient(rogueCa, a.id, runnerPublicKey(key.publicKey));
-    let accepted!: () => void;
-    const classified = new Promise<void>((resolve) => {
-      accepted = resolve;
-    });
-    const original = service["accept"].bind(service);
-    const accept = vi
-      .spyOn(
-        service as unknown as { accept(socket: TLSSocket): void },
-        "accept"
-      )
-      .mockImplementation((socket) => {
-        original(socket);
-        accepted();
-      });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const rogue = await dialRunner({
-        endpoint: a.endpoint,
-        ca: a.ca,
-        cert,
-        key: key.key,
-        label: "rogue",
-      });
-      runners.push(rogue);
-      await classified;
-      await vi.advanceTimersByTimeAsync(service["handshakeTimeout"]);
-      await rogue.closed;
-      expect(service.available(a.id)).toBe(false);
-      expect(rogue.requests).toEqual([]);
-    } finally {
-      accept.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
   it("never routes an old placement to a re-paired runner with the same name", async () => {
     const service = makeService();
     const old = await enroll(service, "lima");
@@ -903,15 +805,15 @@ describe("runner enrollment service", () => {
     expect(renewed.id).toBe(a.id);
     await before.closed;
 
-    const stale = await dialRunner({
-      endpoint: a.endpoint,
-      ca: a.ca,
-      cert: a.cert,
-      key: a.key,
-      label: "old",
-    });
-    runners.push(stale);
-    await stale.closed;
+    await expect(
+      dialRunner({
+        endpoint: a.endpoint,
+        ca: a.ca,
+        cert: a.cert,
+        key: a.key,
+        label: "old",
+      })
+    ).rejects.toThrow("unknown_runner");
     const after = await dialRunner({
       endpoint,
       ca: renewed.ca,
@@ -962,454 +864,6 @@ describe("runner enrollment service", () => {
       status: "offline",
     });
   });
-
-  it("proxies only session-scoped MCP routes with allow-listed headers", async () => {
-    const service = makeService();
-    const a = await enroll(service, "alpha");
-    const origin = new URL(a.endpoint);
-    const get = (
-      path: string,
-      headers: Record<string, string> = {},
-      method = "GET"
-    ) =>
-      new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const request = https.request(
-          {
-            host: origin.hostname,
-            port: origin.port,
-            path,
-            method,
-            headers,
-            ca: a.ca,
-          },
-          (response) => {
-            let body = "";
-            response.on("data", (chunk) => (body += chunk));
-            response.on("end", () =>
-              resolve({ status: response.statusCode ?? 0, body })
-            );
-          }
-        );
-        request.on("error", reject);
-        request.end();
-      });
-    expect(await get("/ping")).toEqual({ status: 200, body: "api:/ping" });
-    expect(
-      (await get("/api/v1/agents", { authorization: "Bearer x" })).status
-    ).toBe(404);
-    expect((await get("/api/mcp/agt_abc")).status).toBe(404);
-    // Non-agent credentials (e.g. the admin API token) never pass.
-    expect(
-      (await get("/api/mcp/agt_abc", { authorization: "Bearer admin" }, "POST"))
-        .status
-    ).toBe(404);
-    expect(
-      (
-        await get(
-          "/api/mcp/agt_abc",
-          { authorization: "Bearer agent-token:agt_other" },
-          "POST"
-        )
-      ).status
-    ).toBe(404);
-    apiRequests.length = 0;
-    expect(
-      await get(
-        "/api/mcp/agt_abc",
-        {
-          authorization: "Bearer agent-token:agt_abc",
-          cookie: "dispatch_session=secret",
-          "x-forwarded-for": "10.0.0.1",
-          "x-dispatch-admin": "1",
-          origin: "https://evil.example",
-          "mcp-session-id": "s1",
-        },
-        "POST"
-      )
-    ).toEqual({ status: 200, body: "api:/api/mcp/agt_abc" });
-    const forwarded = apiRequests[0]!.headers;
-    expect(forwarded.authorization).toBe("Bearer agent-token:agt_abc");
-    expect(forwarded["mcp-session-id"]).toBe("s1");
-    for (const name of [
-      "cookie",
-      "x-forwarded-for",
-      "x-dispatch-admin",
-      "origin",
-    ])
-      expect(forwarded[name], name).toBeUndefined();
-    apiRequests.length = 0;
-    for (const [method, path] of [
-      ["GET", `/api/v1/runners/${a.created.id}/github`],
-      ["POST", `/api/v1/runners/${a.created.id}/github/login`],
-      ["GET", `/api/v1/runners/${a.created.id}/repository-search?q=org/repo`],
-      ["GET", `/api/v1/runners/${a.created.id}/pull-request-head`],
-    ]) {
-      expect(
-        (
-          await get(
-            path,
-            { authorization: "Bearer agent-token:agt_abc" },
-            method
-          )
-        ).status
-      ).toBe(404);
-    }
-    expect(apiRequests).toHaveLength(0);
-    const runId = "50a552a3-9629-4bc5-8b16-d52351d6c9ab";
-    const jobRoute = `/api/mcp/jobs/${runId}/agt_abc`;
-    for (const token of ["agent-token:agt_abc", `job-token:${runId}:agt_other`])
-      expect(
-        (await get(jobRoute, { authorization: `Bearer ${token}` }, "POST"))
-          .status
-      ).toBe(404);
-    expect(
-      await get(
-        jobRoute,
-        { authorization: `Bearer job-token:${runId}:agt_abc` },
-        "POST"
-      )
-    ).toEqual({ status: 200, body: `api:${jobRoute}` });
-    // /ping carries no credentials upstream.
-    apiRequests.length = 0;
-    await get("/ping", { authorization: "Bearer agent-token:agt_abc" });
-    expect(apiRequests[0]?.headers.authorization).toBeUndefined();
-  });
-});
-
-it("relays on an anonymous socket with a simulated Bun authorization flag", async () => {
-  const authority = issueAuthority("relay-test");
-  const leaf = issueServer(authority, [HOST]);
-  const requests: string[] = [];
-  const api = http.createServer((request, response) => {
-    requests.push(request.method ?? "");
-    const status = request.method === "POST" ? 400 : 405;
-    const body = JSON.stringify({
-      error:
-        status === 400 ? "Unsupported protocol version" : "Method not allowed",
-    });
-    setTimeout(
-      () => {
-        response.writeHead(status, {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-          Connection: "close",
-        });
-        response.end(body);
-      },
-      status === 400 ? 0 : 150
-    );
-  });
-  api.listen(0, HOST);
-  await once(api, "listening");
-  const debug = vi.fn();
-  const service = new RemoteRunnerService(
-    undefined,
-    {
-      host: HOST,
-      port: (api.address() as AddressInfo).port,
-      tls: false,
-      validAgentToken: (token, id) =>
-        token === "agent-token" && id === "agt_probe",
-    },
-    { debug }
-  );
-  const listener = createServer(
-    {
-      cert: leaf.cert,
-      key: leaf.key,
-      requestCert: true,
-      rejectUnauthorized: false,
-    },
-    (socket) => {
-      // Bun reports an anonymous TLS resumption as authorized without a cert.
-      socket.authorized = true;
-      service["accept"](socket);
-    }
-  );
-  listener.listen(0, HOST);
-  await once(listener, "listening");
-  const agent = new https.Agent({ keepAlive: true, ca: authority.cert });
-  try {
-    expect(service["proxyIdleTimeout"]).toBeGreaterThan(60_000);
-    Object.defineProperty(service, "proxyIdleTimeout", { value: 100 });
-    const call = (method: string) =>
-      new Promise<{
-        socket: TLSSocket;
-        status: number | undefined;
-        body: string;
-      }>((resolve, reject) => {
-        const request = https.request(
-          {
-            host: HOST,
-            port: (listener.address() as AddressInfo).port,
-            path: "/api/mcp/agt_probe",
-            method,
-            headers: { Authorization: "Bearer agent-token" },
-            agent,
-          },
-          (response) => {
-            const socket = response.socket as TLSSocket;
-            let body = "";
-            response.setEncoding("utf8");
-            response.on("data", (chunk: string) => (body += chunk));
-            response.once("end", () =>
-              resolve({ socket, status: response.statusCode, body })
-            );
-            response.once("error", reject);
-          }
-        );
-        request.on("error", reject);
-        request.end();
-      });
-    const first = await call("POST");
-    expect(first.status).toBe(400);
-    expect(JSON.parse(first.body)).toEqual({
-      error: "Unsupported protocol version",
-    });
-    expect(service["unauthenticated"]).toBe(0);
-    const close = once(first.socket, "close");
-    const second = await call("GET");
-    expect(second.socket).toBe(first.socket);
-    expect(second.status).toBe(405);
-    expect(JSON.parse(second.body)).toEqual({ error: "Method not allowed" });
-    expect(requests).toEqual(["POST", "GET"]);
-    expect(await close).toEqual([false]);
-    await vi.waitFor(() =>
-      expect(debug).toHaveBeenCalledExactlyOnceWith(
-        { ageMs: expect.any(Number), requestsServed: 2, closedBy: "proxy" },
-        "Runner HTTP relay closed"
-      )
-    );
-  } finally {
-    agent.destroy();
-    service.close();
-    listener.close();
-    api.close();
-  }
-});
-
-describe("runner listener request prefixes", () => {
-  const authority = issueAuthority("prefix-test");
-  let api: http.Server;
-  let listener: ReturnType<typeof createServer>;
-  let service: RemoteRunnerService;
-  let bootstrapStarted = false;
-  let claimAuthorizedWithoutCertificate = false;
-
-  beforeAll(async () => {
-    api = http.createServer((request, response) => {
-      if (request.url === "/api/v1/runners/connect") bootstrapStarted = true;
-      request.resume();
-      request.once("end", () => response.end("ping ok"));
-    });
-    api.listen(0, HOST);
-    await once(api, "listening");
-    service = new RemoteRunnerService(undefined, {
-      host: HOST,
-      port: (api.address() as AddressInfo).port,
-      tls: false,
-      validAgentToken: () => false,
-    });
-    const leaf = issueServer(authority, [HOST]);
-    service["authority"] = {
-      caFingerprint: new X509Certificate(authority.cert).fingerprint256,
-      caPem: authority.cert,
-      serverCert: leaf.cert,
-    };
-    listener = createServer(
-      {
-        cert: leaf.cert,
-        key: leaf.key,
-        requestCert: true,
-        rejectUnauthorized: false,
-      },
-      (socket) => {
-        if (claimAuthorizedWithoutCertificate)
-          Object.defineProperty(socket, "authorized", { value: true });
-        service["accept"](socket);
-      }
-    );
-    listener.listen(0, HOST);
-    await once(listener, "listening");
-  });
-
-  afterAll(() => {
-    service.close();
-    listener.close();
-    api.close();
-  });
-
-  async function dial(session?: Buffer) {
-    const socket = connect({
-      host: HOST,
-      port: (listener.address() as AddressInfo).port,
-      ca: authority.cert,
-      maxVersion: "TLSv1.2",
-      session,
-    });
-    await once(socket, "secureConnect");
-    return socket;
-  }
-
-  async function exchange(chunks: string[], interval: number) {
-    const socket = await dial();
-    let response = "";
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string | Buffer) => (response += chunk));
-    const closed = once(socket, "close");
-    try {
-      for (const [index, chunk] of chunks.entries()) {
-        if (index > 0) await delay(interval);
-        if (socket.destroyed) break;
-        socket.write(chunk);
-      }
-      await closed;
-      return response;
-    } finally {
-      socket.destroy();
-    }
-  }
-
-  const rest = "ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-  it.each([false, true])(
-    "rejects cert-only RPC without a certificate (resumed=%s)",
-    async (resume) => {
-      const first = await dial();
-      const session = first.getSession();
-      const closed = once(first, "close");
-      first.end();
-      await closed;
-      claimAuthorizedWithoutCertificate = true;
-      const socket = await dial(resume ? session : undefined);
-      try {
-        if (resume) expect(socket.isSessionReused()).toBe(true);
-        const attached = vi.spyOn(
-          service as unknown as { gateFor(...args: unknown[]): unknown },
-          "gateFor"
-        );
-        let response = "";
-        socket.setEncoding("utf8");
-        socket.on("data", (chunk: string | Buffer) => (response += chunk));
-        const done = once(socket, "close");
-        socket.write(
-          JSON.stringify({ id: 1, op: "runner.describe", input: {} }) + "\n"
-        );
-        await done;
-        expect(attached).not.toHaveBeenCalled();
-        expect(response).not.toContain('"ok":true');
-        attached.mockRestore();
-      } finally {
-        claimAuthorizedWithoutCertificate = false;
-        socket.destroy();
-      }
-    }
-  );
-
-  it("relays HTTP after establishing a second TLS connection with a saved session", async () => {
-    const first = await dial();
-    const session = first.getSession();
-    const firstClosed = once(first, "close");
-    first.end();
-    await firstClosed;
-    expect(session).toBeDefined();
-
-    const resumed = await dial(session);
-    try {
-      expect(resumed.isSessionReused()).toBe(true);
-      let response = "";
-      resumed.setEncoding("utf8");
-      resumed.on("data", (chunk: string | Buffer) => (response += chunk));
-      const closed = once(resumed, "close");
-      resumed.write("GET /" + rest);
-      await closed;
-      expect(response).toContain("HTTP/1.1 200 OK");
-      expect(response).toContain("ping ok");
-    } finally {
-      resumed.destroy();
-    }
-  });
-
-  it.each([
-    { chunks: ["GE", "T /" + rest], interval: 150 },
-    { chunks: [..."GET /", rest], interval: 20 },
-  ])("relays a fragmented HTTP request (%j)", async ({ chunks, interval }) => {
-    expect(await exchange(chunks, interval)).toMatch(
-      /^HTTP\/1\.1 200 OK[\s\S]*\r\n\r\nping ok$/
-    );
-  });
-
-  it.each(["nope", "G ", "ABCDEFGH", "GET x"])(
-    "drops a prefix that cannot become an HTTP request (%s)",
-    async (prefix) => {
-      expect(await exchange([prefix], 0)).toBe("");
-    }
-  );
-
-  it("drops an idle incomplete prefix at the original deadline", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const socket = Object.assign(new PassThrough(), { authorized: false });
-    const deadline = service["handshakeTimeout"];
-    try {
-      service["accept"](socket as unknown as TLSSocket);
-      socket.write("G");
-      await vi.advanceTimersByTimeAsync(deadline - 1);
-      expect(socket.destroyed).toBe(false);
-      socket.write("E");
-      await vi.advanceTimersByTimeAsync(1);
-      expect(socket.destroyed).toBe(true);
-    } finally {
-      socket.destroy();
-      vi.useRealTimers();
-    }
-  });
-
-  it("reads a pairing frame split after its leading brace", async () => {
-    const reply = await exchange(
-      ["{", '"type":"ca_request","version":1}\n'],
-      50
-    );
-    expect(JSON.parse(reply)).toEqual({ type: "ca", ca: authority.cert });
-  });
-
-  it("keeps an unfinished bootstrap request in the handshake and relay budgets", async () => {
-    const socket = await dial();
-    const relayLimit = service["maxHttpRelays"];
-    Object.defineProperty(service, "maxHttpRelays", { value: 1 });
-    try {
-      socket.write(
-        "POST /api/v1/runners/connect HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{"
-      );
-      await vi.waitFor(() => expect(bootstrapStarted).toBe(true));
-      expect(service["proxyRelays"].size).toBe(1);
-      const release = service["proxyRelays"].values().next()
-        .value?.releaseHandshake;
-      expect(release).toBeTypeOf("function");
-      expect(service["unauthenticated"]).toBe(1);
-      expect(service["activeHttpRelays"]).toBe(1);
-      expect(await exchange(["GET /" + rest], 0)).toBe("");
-      const ca = await exchange(['{"type":"ca_request","version":1}\n'], 0);
-      expect(JSON.parse(ca)).toEqual({ type: "ca", ca: authority.cert });
-      const closed = once(socket, "close");
-      let response = "";
-      socket.setEncoding("utf8");
-      socket.on("data", (chunk: string | Buffer) => (response += chunk));
-      socket.write("}");
-      await closed;
-      expect(response).toContain("HTTP/1.1 200 OK");
-      expect(response).toMatch(/connection: close/i);
-      await vi.waitFor(() => {
-        expect(service["proxyRelays"].size).toBe(0);
-        expect(service["unauthenticated"]).toBe(0);
-        expect(service["activeHttpRelays"]).toBe(0);
-      });
-      // A buffered proxy request can arrive after the TLS close callback.
-      release?.();
-      expect(service["unauthenticated"]).toBe(0);
-    } finally {
-      socket.destroy();
-      Object.defineProperty(service, "maxHttpRelays", { value: relayLimit });
-    }
-  });
 });
 
 describe("advertised pairing host", () => {
@@ -1443,86 +897,5 @@ describe("advertised pairing host", () => {
     expect(
       advertisedHost("localhost", { lo0: [nic("127.0.0.1", true)] }, "studio")
     ).toBe("studio");
-  });
-});
-
-describe("pinned pairing bootstrap", () => {
-  it("sends the exact v1 bootstrap and enrollment request bytes", async () => {
-    const authority = issueAuthority("fixture");
-    const leaf = issueServer(authority, [HOST]);
-    const requests: Buffer[] = [];
-    const server = createServer(
-      { cert: leaf.cert + authority.cert, key: leaf.key },
-      (socket) => {
-        const chunks: Buffer[] = [];
-        socket.on("data", (chunk: Buffer) => {
-          chunks.push(chunk);
-          if (!chunk.includes(10)) return;
-          requests.push(Buffer.concat(chunks));
-          const reply =
-            requests.length === 1
-              ? { type: "ca", ca: authority.cert }
-              : { type: "enroll_error", error: "fixture refused" };
-          socket.end(JSON.stringify(reply) + "\n");
-        });
-      }
-    );
-    await new Promise<void>((resolve) => server.listen(0, HOST, resolve));
-    try {
-      await expect(
-        exchangeCode({
-          endpoint: `https://${HOST}:${(server.address() as AddressInfo).port}`,
-          pin: new X509Certificate(authority.cert).fingerprint256,
-          code: "fixture-code",
-          publicKey: "fixture\nkey",
-        })
-      ).rejects.toThrow("fixture refused");
-      expect(requests).toEqual([
-        Buffer.from('{"type":"ca_request","version":1}\n'),
-        Buffer.from(
-          '{"type":"enroll","version":1,"code":"fixture-code","publicKey":"fixture\\nkey"}\n'
-        ),
-      ]);
-    } finally {
-      server.close();
-    }
-  });
-
-  it("never sends the code to a peer that echoes the pinned CA but serves another chain", async () => {
-    const { createServer } = await import("node:tls");
-    const real = issueAuthority("real");
-    const rogue = issueAuthority("rogue");
-    const leaf = issueServer(rogue, [HOST]);
-    const received: unknown[] = [];
-    const server = createServer(
-      { cert: leaf.cert + rogue.cert, key: leaf.key },
-      (socket) => {
-        socket.on("error", () => {});
-        const send = wireFrames<EnrollmentRequest, EnrollmentReply>(
-          socket,
-          (frame) => {
-            received.push(frame);
-            send({ type: "ca", ca: real.cert });
-            socket.end();
-          }
-        );
-      }
-    );
-    await new Promise<void>((resolve) => server.listen(0, HOST, resolve));
-    const port = (server.address() as AddressInfo).port;
-    const pin = new X509Certificate(real.cert).fingerprint256;
-    try {
-      await expect(
-        exchangeCode({
-          endpoint: `https://${HOST}:${port}`,
-          pin,
-          code: "secret-code",
-          publicKey: generateRunnerKey().publicKey,
-        })
-      ).rejects.toThrow();
-      expect(received).toEqual([{ type: "ca_request", version: 1 }]);
-    } finally {
-      server.close();
-    }
   });
 });

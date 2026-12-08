@@ -8,7 +8,7 @@ import { operations } from "./operations.js";
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
 export const CONTRACT_VERSION = 7;
 
-/** Declared for future negotiation; wire-v1 peers remain accepted today. */
+/** Accepted contracts negotiated by the runner tunnel handshake. */
 export const SUPPORTED_CONTRACT_VERSIONS = {
   min: 6,
   max: CONTRACT_VERSION,

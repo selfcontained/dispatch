@@ -1,5 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { connect, type TLSSocket } from "node:tls";
+import type { Duplex } from "node:stream";
+import {
+  dialTunnel,
+  listenerFactory,
+} from "../../runner-conformance/test/helpers/tunnel.js";
 import type { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -35,7 +39,7 @@ async function waitFor(check: () => boolean | Promise<boolean>) {
   throw new Error("condition not reached");
 }
 
-function dialEngineRunner(input: {
+async function dialEngineRunner(input: {
   endpoint: string;
   ca: string;
   cert: string;
@@ -43,16 +47,8 @@ function dialEngineRunner(input: {
   onGitHub?: (op: string, input: unknown) => unknown;
   inventoryEntries?: unknown[];
 }) {
-  const endpoint = new URL(input.endpoint);
-  return new Promise<TLSSocket>((resolve, reject) => {
-    const socket = connect({
-      host: endpoint.hostname,
-      port: Number(endpoint.port),
-      ca: input.ca,
-      cert: input.cert,
-      key: input.key,
-      rejectUnauthorized: true,
-    });
+  const socket = await dialTunnel(input);
+  return new Promise<Duplex>((resolve, reject) => {
     socket.on("error", reject);
     const send = wireFrames<SocketRequest, unknown>(
       socket,
@@ -80,18 +76,19 @@ function dialEngineRunner(input: {
         else send({ id, ok: true, value });
       }
     );
-    socket.once("secureConnect", () => resolve(socket));
+    resolve(socket);
   });
 }
 
 describe("engine wire integration", () => {
   let pool: Pool;
   const services: RemoteRunnerService[] = [];
-  const sockets: TLSSocket[] = [];
+  const sockets: Duplex[] = [];
 
   const makeService = () => {
     const service = new RemoteRunnerService({
       registry: new RunnerRegistry(pool),
+      listenerFactory,
       host: HOST,
       endpointHost: HOST,
     });

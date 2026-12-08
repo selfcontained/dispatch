@@ -1,7 +1,6 @@
 import type { Duplex } from "node:stream";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import {
-  RUNNER_WIRE_VERSION,
   parseRunnerHealth,
   parseSelfUpdateAdvert,
   type RunnerHealth,
@@ -118,11 +117,7 @@ export function attachAuthenticatedRunner(
   void connection
     .call("runner.describe", {}, { timeoutMs: 5000 })
     .then((description) => {
-      if (
-        !registration.approved() ||
-        !connection.connected ||
-        description.protocol !== RUNNER_WIRE_VERSION
-      )
+      if (!registration.approved() || !connection.connected)
         return socket.destroy();
       const { selfUpdate: _unvalidatedSelfUpdate, ...capabilities } =
         description.capabilities;

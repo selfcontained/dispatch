@@ -90,6 +90,7 @@ export async function registerRunnerRoutes(
   app: FastifyInstance,
   deps: RunnerRouteDeps
 ): Promise<void> {
+  registerRunnerConnectBootstrap(app, deps);
   for (const base of ["/api/runners", "/api/v1/runners"]) {
     app.get(base, async (request) => {
       const { includeCleared } = request.query as { includeCleared?: string };
@@ -171,6 +172,9 @@ export async function registerRunnerRoutes(
             id: runner.id,
             name: runner.name,
             status: runner.status,
+            ...(runner.connectionRefusal && {
+              connectionRefusal: runner.connectionRefusal,
+            }),
             isDefault: Boolean("isDefault" in entry && entry.isDefault),
             builtIn: Boolean("builtIn" in entry && entry.builtIn),
             capabilities,
@@ -367,30 +371,6 @@ export async function registerRunnerRoutes(
     // are exempted from the global auth hook by `runnerConnectBootstrap`
     // (see server.ts) and rate-limited instead. Approve and deny are
     // ordinary authenticated control routes, like every route above.
-    app.post(
-      `${base}/connect`,
-      {
-        config: {
-          runnerConnectBootstrap: true,
-          rateLimit: { max: 20, timeWindow: "1 minute" },
-        },
-      },
-      async (request, reply) => {
-        if (!deps.runners)
-          return reply
-            .code(409)
-            .send({ error: "Runner enrollment is disabled." });
-        const body = (request.body ?? {}) as { publicKey?: unknown };
-        try {
-          return reply
-            .code(201)
-            .send(await deps.runners.createConnectRequest(body.publicKey));
-        } catch (error) {
-          return fail(reply, error);
-        }
-      }
-    );
-
     // The authenticated operator's copy of the invocation to run on a
     // runner — always reachable even when the ordinary API is loopback or
     // plain HTTP, since it targets the runner listener's own pinned CA.
@@ -407,28 +387,6 @@ export async function registerRunnerRoutes(
         return fail(reply, error);
       }
     });
-
-    app.get(
-      `${base}/connect/:id`,
-      {
-        config: {
-          runnerConnectBootstrap: true,
-          rateLimit: { max: 60, timeWindow: "1 minute" },
-        },
-      },
-      async (request, reply) => {
-        const { id } = request.params as { id: string };
-        if (!deps.runners)
-          return reply
-            .code(409)
-            .send({ error: "Runner enrollment is disabled." });
-        try {
-          return await deps.runners.pollConnectRequest(id);
-        } catch (error) {
-          return fail(reply, error);
-        }
-      }
-    );
 
     app.get(`${base}/connect`, async () => ({
       requests: (await deps.runners?.listConnectRequests()) ?? [],
@@ -507,4 +465,62 @@ export function softwareView(
     command,
     ...(blocked && { blocked }),
   };
+}
+
+export function registerRunnerConnectBootstrap(
+  app: FastifyInstance,
+  deps: {
+    runners?: Pick<
+      NonNullable<RunnerRouteDeps["runners"]>,
+      "createConnectRequest" | "pollConnectRequest"
+    >;
+  }
+) {
+  for (const base of ["/api/runners", "/api/v1/runners"]) {
+    app.post(
+      `${base}/connect`,
+      {
+        config: {
+          runnerConnectBootstrap: true,
+          rateLimit: { max: 20, timeWindow: "1 minute" },
+        },
+      },
+      async (request, reply) => {
+        if (!deps.runners)
+          return reply
+            .code(409)
+            .send({ error: "Runner enrollment is disabled." });
+        const body = (request.body ?? {}) as { publicKey?: unknown };
+        try {
+          return reply
+            .code(201)
+            .send(await deps.runners.createConnectRequest(body.publicKey));
+        } catch (error) {
+          return fail(reply, error);
+        }
+      }
+    );
+
+    app.get(
+      `${base}/connect/:id`,
+      {
+        config: {
+          runnerConnectBootstrap: true,
+          rateLimit: { max: 60, timeWindow: "1 minute" },
+        },
+      },
+      async (request, reply) => {
+        const { id } = request.params as { id: string };
+        if (!deps.runners)
+          return reply
+            .code(409)
+            .send({ error: "Runner enrollment is disabled." });
+        try {
+          return await deps.runners.pollConnectRequest(id);
+        } catch (error) {
+          return fail(reply, error);
+        }
+      }
+    );
+  }
 }

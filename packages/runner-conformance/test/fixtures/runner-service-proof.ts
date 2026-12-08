@@ -1,0 +1,279 @@
+import { createRunnerTunnel } from "../../../runner/src/workload/agents/remote/tunnel.js";
+import { issueServer } from "../../../runner-host/src/agents/remote/certificate-authority.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { artifactSource } from "../helpers/artifact-source.js";
+import assert from "node:assert/strict";
+import { Readable, Writable } from "node:stream";
+import { connect as connectTls } from "node:tls";
+import https from "node:https";
+import WebSocket from "ws";
+import { Carrier } from "@dispatch/runner-client/transport/websocket";
+import {
+  authenticateTunnelClient,
+  tunnelProtocol,
+} from "@dispatch/runner-client/transport/tunnel";
+import { serveOperationSocket } from "../../../runner/src/local/socket-server.js";
+import { RemoteRunnerService } from "../../../runner-host/src/runners/enrolled/service.js";
+import { runnerHttpsListener } from "../../../../apps/server/src/runners/https-listener.js";
+import {
+  runnerIdFromWire,
+  pathFromWire,
+} from "@dispatch/runner-protocol/contract";
+import { memoryEnrollment } from "../helpers/memory-enrollment.js";
+
+const enrolled = memoryEnrollment();
+const build = { revision: "a".repeat(40), version: "1.0.0", compiled: false };
+const directory = await mkdtemp(join(tmpdir(), "dispatch-route-payload-"));
+const { source, sha256 } = await artifactSource(directory, build);
+let instances = 0;
+let failNextBind = false;
+let bindRetries = 0;
+const service = new RemoteRunnerService({
+  registry: enrolled.registry,
+  host: "127.0.0.1",
+  endpointHost: "127.0.0.1",
+  log: { info() {}, warn() {} },
+  listenerFactory: runnerHttpsListener({
+    build,
+    artifacts: () => source,
+    clock: {
+      after(_ms, run) {
+        queueMicrotask(run);
+        return () => {};
+      },
+    },
+    log: {
+      warn() {
+        bindRetries++;
+      },
+    },
+    observe: (instance) => {
+      instances++;
+      if (failNextBind) {
+        failNextBind = false;
+        const listen = instance.listen.bind(instance);
+        instance.listen = ((..._args: unknown[]) => {
+          instance.listen = listen;
+          return Promise.reject(new Error("injected EADDRINUSE"));
+        }) as typeof instance.listen;
+      }
+    },
+  }),
+});
+const unhandled: unknown[] = [];
+process.on("unhandledRejection", (error) => unhandled.push(error));
+try {
+  await service.startEnrolled();
+  const origin = (await service.artifactEndpoint("127.0.0.1")).origin;
+  const request = (path: string, method = "GET", body?: unknown) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = https.request(
+        new URL(path, origin),
+        {
+          ca: enrolled.ca.cert,
+          method,
+          agent: false,
+          headers: body ? { "content-type": "application/json" } : {},
+        },
+        (reply) => {
+          let body = "";
+          reply.on("data", (bytes) => {
+            body += bytes;
+          });
+          reply.once("end", () => resolve({ status: reply.statusCode!, body }));
+        }
+      );
+      req.on("error", reject);
+      req.end(body ? JSON.stringify(body) : undefined);
+    });
+  const routes: Record<string, number> = {};
+  for (const path of [
+    "/ping",
+    "/install",
+    "/runner/v1/ca",
+    `/api/v1/runner-artifacts/${build.revision}/install-dispatch-runner-linux-x64.sh`,
+    `/api/v1/runner-artifacts/${build.revision}/descriptor-linux-x64.json`,
+    `/api/v1/runner-artifacts/${build.revision}/update/1.0.0/linux/x64/${sha256}/manifest.json`,
+    `/api/v1/runner-artifacts/${build.revision}/dispatch-runner-linux-x64.tar.gz`,
+    `/api/v1/runner-artifacts/${build.revision}/update/1.0.0/linux/x64/${sha256}/dispatch-runner`,
+    "/api/runners/connect/conn_test",
+  ]) {
+    const response = await request(path);
+    routes[path] = response.status;
+    assert.equal(response.status, 200, `${path}: ${response.body}`);
+  }
+  assert.equal(
+    JSON.parse((await request("/runner/v1/ca")).body).ca,
+    enrolled.ca.cert
+  );
+  const paired = await request("/runner/v1/pair", "POST", {
+    code: "test-code",
+    publicKey: enrolled.publicKey,
+  });
+  assert.equal(paired.status, 200);
+  routes.pair = paired.status;
+  enrolled.cert = JSON.parse(paired.body).cert;
+  routes.connect = (
+    await request("/api/runners/connect", "POST", { publicKey: "bad" })
+  ).status;
+  assert.equal((await request("/api/v1/agents")).status, 404);
+  assert.equal((await request("/api/mcp/agt_test", "POST", {})).status, 404);
+  let bytes = 0;
+  const connect = async () => {
+    const url = new URL("/runner/v1/tunnel", origin).href.replace(
+      /^https:/,
+      "wss:"
+    );
+    let carrier: Carrier;
+    let authenticated: Promise<import("node:stream").Duplex> | undefined;
+    if (typeof Bun !== "undefined") {
+      const transport = createRunnerTunnel({
+        endpoint: new URL(origin),
+        ca: Buffer.from(enrolled.ca.cert),
+        cert: Buffer.from(enrolled.cert),
+        key: Buffer.from(enrolled.key),
+        build: { version: "proof" },
+      });
+      carrier = transport.carrier;
+      authenticated = transport.ready;
+    } else {
+      const raw = new WebSocket(url, tunnelProtocol, { ca: enrolled.ca.cert });
+      carrier = new Carrier(
+        (bytes) => raw.send(bytes),
+        (code) => raw.close(code),
+        () => raw.terminate(),
+        () => raw.bufferedAmount
+      );
+      raw.on("message", (bytes) =>
+        carrier.deliver(Array.isArray(bytes) ? Buffer.concat(bytes) : bytes)
+      );
+      raw.on("close", () => carrier.emit("close"));
+      raw.on("error", () => carrier.emit("error"));
+    }
+    const ready = new Promise<void>((resolve) =>
+      service.onConnectionChange(() => {
+        if (service.available(enrolled.id)) resolve();
+      })
+    );
+    const io = await (authenticated ??
+      authenticateTunnelClient(carrier, {
+        origin,
+        cert: enrolled.cert,
+        key: enrolled.key,
+        build: { version: "test" },
+      }));
+    io.on("error", () => {});
+
+    serveOperationSocket(
+      io,
+      { kind: "enrolled" },
+      {
+        calls: {
+          "runner.describe": async () => ({
+            runnerId: runnerIdFromWire(enrolled.id),
+            displayName: "test",
+            build: { version: "" },
+            protocol: 1,
+            engines: [],
+            capabilities: {},
+          }),
+          "engine.list": async () => ({ entries: [] }),
+          "files.put": async ({ blob }, context) => {
+            await context.receiveBlob(
+              blob,
+              new Writable({
+                write(chunk: Buffer, _, done) {
+                  bytes += chunk.length;
+                  done();
+                },
+              })
+            );
+            return { path: pathFromWire("/tmp/proof") };
+          },
+        },
+      }
+    );
+    await ready;
+    return io;
+  };
+  let io = await connect();
+  const size = 100 * 1024 * 1024;
+  const transfer = service.putFile(enrolled.id, "agt_test", "proof", {
+    size,
+    read: async () => {
+      throw new Error("Streaming required");
+    },
+    open: () =>
+      Readable.from(
+        (function* () {
+          for (let remaining = size; remaining > 0; remaining -= 64 * 1024)
+            yield Buffer.alloc(64 * 1024, 0x5a);
+        })()
+      ),
+  });
+  await Promise.all([
+    transfer,
+    ...Array.from({ length: 32 }, () =>
+      service.call(enrolled.id, "engine.list", { refresh: false })
+    ),
+  ]);
+  assert.equal(bytes, size);
+  await service.artifactEndpoint("127.0.0.1");
+  assert.equal(instances, 1, "no-op refresh must not rebuild");
+  assert.equal(io.destroyed, false);
+  const rotated = new Promise<void>((resolve) => io.once("close", resolve));
+  Object.assign(enrolled.server, issueServer(enrolled.ca, ["127.0.0.1"]));
+  failNextBind = true;
+  await service.artifactEndpoint("127.0.0.1");
+  await rotated;
+  assert.equal(bindRetries, 1);
+  assert.equal(instances, 3);
+  assert.equal((await request("/ping")).status, 200);
+  const servedFingerprint = await new Promise<string | undefined>(
+    (resolve, reject) => {
+      const socket = connectTls(
+        {
+          host: "127.0.0.1",
+          port: Number(new URL(origin).port),
+          ca: enrolled.ca.cert,
+        },
+        () => {
+          const fingerprint = socket.getPeerCertificate().fingerprint256;
+          socket.destroy();
+          resolve(fingerprint);
+        }
+      );
+      socket.on("error", reject);
+    }
+  );
+  assert.equal(
+    servedFingerprint,
+    new (await import("node:crypto")).X509Certificate(enrolled.server.cert)
+      .fingerprint256
+  );
+  io = await connect();
+  const closed = new Promise<void>((resolve) => io.once("close", resolve));
+  await service.revoke(enrolled.id);
+  await closed;
+  assert.equal(io.destroyed, true);
+  assert.deepEqual(unhandled, []);
+  process.stdout.write(
+    JSON.stringify({
+      runtime: typeof Bun === "undefined" ? "Node" : "Bun",
+      routes,
+      signedEnrolledHandshake: true,
+      creditedBytes: bytes,
+      smallCalls: 32,
+      revokeClosed: true,
+      certificateRotated: true,
+      noOpPreserved: true,
+      bindRetried: true,
+    }) + "\n"
+  );
+} finally {
+  await service.close();
+  source.stopDownloadChecks();
+  await rm(directory, { recursive: true, force: true });
+}

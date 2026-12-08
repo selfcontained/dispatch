@@ -72,6 +72,7 @@ const { reportIdentity, dial, spawnChild, supervisorConfig, supervisor } =
         inspectHandoff: fn(),
         liveDirectories: fn(),
         close: fn(),
+        stopHostsUsingMcpOrigin: vi.fn(async () => {}),
       },
     };
   });
@@ -90,9 +91,26 @@ vi.mock("node:child_process", async (original) => ({
   execFile: reportIdentity,
   spawn: spawnChild,
 }));
-vi.mock("node:tls", async (original) => ({
-  ...(await original<typeof import("node:tls")>()),
-  connect: dial,
+vi.mock("../src/workload/agents/remote/tunnel.js", () => ({
+  createRunnerTunnel: (input: {
+    endpoint: URL;
+    ca: Buffer;
+    cert: Buffer;
+    key: Buffer;
+  }) => {
+    const socket = dial({
+      ...input,
+      host: input.endpoint.hostname,
+      port: Number(input.endpoint.port || 443),
+      rejectUnauthorized: true,
+    });
+    return {
+      carrier: socket,
+      ready: new Promise((resolve) =>
+        socket.once("secureConnect", () => resolve(socket))
+      ),
+    };
+  },
 }));
 vi.mock(
   "../src/workload/agents/remote/session-supervisor.js",
@@ -234,6 +252,7 @@ describe("runner update fence", () => {
     }).catch((error) => error);
     await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
     socket.emit("secureConnect");
+    await Promise.resolve();
     request("description", "runner.describe");
     await vi.waitFor(() => expect(resultFor("description")?.ok).toBe(true));
     return resultFor("description").value.capabilities;
@@ -445,7 +464,11 @@ describe("runner update fence", () => {
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
     for (const method of Object.values(supervisor))
-      if (method !== supervisor.close) expect(method).not.toHaveBeenCalled();
+      if (
+        method !== supervisor.close &&
+        method !== supervisor.stopHostsUsingMcpOrigin
+      )
+        expect(method).not.toHaveBeenCalled();
     expect(spawnChild).not.toHaveBeenCalled();
     expect(reportIdentity.mock.calls.length).toBe(startupCalls);
 

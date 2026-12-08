@@ -1,3 +1,5 @@
+import { dialTunnel, listenerFactory } from "./helpers/tunnel.js";
+import type { Duplex } from "node:stream";
 import { connectCliCommand } from "../../runner-host/src/agents/remote/enrollment-commands.js";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -41,28 +43,20 @@ import {
 const HOST = "127.0.0.1";
 
 type FakeRunner = {
-  socket: TLSSocket;
+  socket: Duplex;
   closed: Promise<void>;
   send: (frame: StreamFrame) => void;
 };
 
-function dialRunner(input: {
+async function dialRunner(input: {
   endpoint: string;
   ca: string;
   cert: string;
   key: string;
   onFrame?: (frame: StreamFrame) => void;
 }): Promise<FakeRunner> {
-  const url = new URL(input.endpoint);
+  const socket = await dialTunnel(input);
   return new Promise((resolve, reject) => {
-    const socket = connect({
-      host: url.hostname,
-      port: Number(url.port),
-      ca: input.ca,
-      cert: input.cert,
-      key: input.key,
-      rejectUnauthorized: true,
-    });
     const closed = new Promise<void>((done) => socket.on("close", done));
     socket.on("error", reject);
     const send = wireFrames<{ id: number; op?: string } | StreamFrame, unknown>(
@@ -91,7 +85,7 @@ function dialRunner(input: {
         } else input.onFrame?.(frame as StreamFrame);
       }
     );
-    socket.once("secureConnect", () => resolve({ socket, closed, send }));
+    resolve({ socket, closed, send });
   });
 }
 
@@ -112,19 +106,15 @@ describe("runner-initiated connect enrollment", () => {
   const runners: FakeRunner[] = [];
 
   const makeService = (approvalOrigin?: string) => {
-    const service = new RemoteRunnerService(
-      {
-        registry: new RunnerRegistry(pool),
-        host: HOST,
-        endpointHost: HOST,
-        approvalOrigin,
-      },
-      {
-        host: HOST,
-        port: (api.address() as AddressInfo).port,
-        tls: false,
-      }
-    );
+    const service = new RemoteRunnerService({
+      registry: new RunnerRegistry(pool),
+      listenerFactory,
+      host: HOST,
+      endpointHost: HOST,
+      approvalOrigin:
+        approvalOrigin ??
+        `http://${HOST}:${(api.address() as AddressInfo).port}`,
+    });
     services.push(service);
     activeService = service;
     return service;
@@ -271,6 +261,7 @@ describe("runner-initiated connect enrollment", () => {
       () =>
         new RemoteRunnerService({
           registry: new RunnerRegistry(pool),
+          listenerFactory,
           host: HOST,
           approvalOrigin: "https://example.com/settings",
         })
@@ -279,6 +270,7 @@ describe("runner-initiated connect enrollment", () => {
       () =>
         new RemoteRunnerService({
           registry: new RunnerRegistry(pool),
+          listenerFactory,
           host: HOST,
           approvalOrigin: "ftp://example.com",
         })
@@ -473,249 +465,6 @@ describe("runner-initiated connect enrollment", () => {
     }
   });
 
-  it("relays the install script under its pinned key and release downloads past the handshake bound", async () => {
-    const service = makeService();
-    Object.defineProperty(service, "handshakeTimeout", { value: 200 });
-    const { origin, pin } = await service.artifactEndpoint(HOST);
-    const get = (
-      url: string,
-      options: https.RequestOptions
-    ): Promise<{ status: number; body: string; pin?: string }> =>
-      new Promise((resolve, reject) => {
-        https
-          .request(url, { agent: false, ...options }, (response) => {
-            const peer = (response.socket as TLSSocket).getPeerCertificate();
-            let body = "";
-            response.on("data", (chunk) => (body += chunk));
-            response.on("end", () =>
-              resolve({
-                status: response.statusCode ?? 0,
-                body,
-                pin: peer.raw
-                  ? createHash("sha256")
-                      .update(
-                        new X509Certificate(peer.raw).publicKey.export({
-                          type: "spki",
-                          format: "der",
-                        })
-                      )
-                      .digest("base64")
-                  : undefined,
-              })
-            );
-          })
-          .on("error", reject)
-          .end();
-      });
-    // What curl --pinnedpubkey checks: the leaf's SubjectPublicKeyInfo.
-    const script = await get(`${origin}/install`, {
-      rejectUnauthorized: false,
-      headers: { "x-dispatch-runner-listener": "https://attacker.test:1" },
-    });
-    expect(script).toEqual({
-      status: 200,
-      body: `script for ${origin}`,
-      pin,
-    });
-    const via = await get(`${origin}/install`, {
-      rejectUnauthorized: false,
-      headers: { host: `other.test:${new URL(origin).port}` },
-    });
-    expect(via.body).toBe(
-      `script for https://other.test:${new URL(origin).port}`
-    );
-    const listener = service.listenerInstall()!;
-    expect(listener.pin).toBe(pin);
-    // The CA no longer has a route of its own; the pinned script carries it.
-    expect(
-      (
-        await get(`${origin}/api/v1/runner-artifacts/ca.pem`, {
-          rejectUnauthorized: false,
-        })
-      ).status
-    ).toBe(404);
-    expect(
-      (
-        await get(`${origin}/install`, {
-          rejectUnauthorized: false,
-          method: "POST",
-        })
-      ).status
-    ).toBe(404);
-
-    const pinned = { ca: listener.caPem, rejectUnauthorized: true };
-    const archive = `${origin}/api/v1/runner-artifacts/abc1234/dispatch-runner-linux-x64.tar.gz`;
-    for (const file of [
-      "install-dispatch-runner-linux-arm64.sh",
-      "install-dispatch-runner-linux-arm64.sh.sigstore.json",
-    ]) {
-      const bootstrap = `${origin}/api/v1/runner-artifacts/abc1234/${file}`;
-      expect((await get(bootstrap, pinned)).status).toBe(200);
-    }
-    expect(await get(archive, pinned)).toMatchObject({
-      status: 200,
-      body: "archive",
-    });
-    expect((await get(archive, { ...pinned, method: "HEAD" })).status).toBe(
-      200
-    );
-    const update = `/api/v1/runner-artifacts/abc1234/update/1.2.3/linux/arm64/${"a".repeat(64)}`;
-    for (const resource of [
-      ...["manifest.json", "dispatch-runner", "dispatch-runner.gz"].map(
-        (file) => `${origin}${update}/${file}`
-      ),
-      `${origin}${update.replace("/abc1234/", "/")}/dispatch-runner.gz`,
-    ]) {
-      expect((await get(resource, pinned)).status).toBe(200);
-      expect((await get(resource, { ...pinned, method: "HEAD" })).status).toBe(
-        200
-      );
-      expect(
-        (await get(resource, { ...pinned, method: "DELETE" })).status
-      ).toBe(404);
-    }
-    for (const path of [
-      "/api/v1/runner-artifacts/abc1234/package.json",
-      "/api/v1/runner-artifacts/abc1234/../../runners",
-      `${update}/package.json`,
-      `${update}/manifest%2ejson`,
-      `${update}/manifest.json?alias`,
-      `${update}/dispatch-runner.tgz`,
-      `${update.replace("/abc1234/", "//")}/dispatch-runner.gz`,
-      `${update.replace("/arm64/", "/amd64/")}/dispatch-runner`,
-      `${update.slice(0, -1)}/dispatch-runner`,
-    ])
-      expect((await get(`${origin}${path}`, pinned)).status).toBe(404);
-    expect((await get(archive, { ...pinned, method: "DELETE" })).status).toBe(
-      404
-    );
-  });
-
-  function artifactRequest(origin: string, revision: string) {
-    const options = { agent: false as const, rejectUnauthorized: false };
-    const request = https.get(
-      `${origin}/api/v1/runner-artifacts/${revision}/dispatch-runner-linux-x64.tar.gz`,
-      options
-    );
-    const response = new Promise<http.IncomingMessage>((resolve, reject) => {
-      request.once("response", resolve);
-      request.once("error", reject);
-    });
-    return { request, response };
-  }
-
-  it("limits stalled artifact downloads without using up runner enrollment slots", async () => {
-    const service = makeService();
-    // Long enough to hold the admitted readers while more than 64 try.
-    const { origin } = await service.artifactEndpoint(HOST);
-    const admitted = Array.from({ length: 8 }, () =>
-      artifactRequest(origin, "abc4321")
-    );
-    try {
-      for (const response of await Promise.all(
-        admitted.map(({ response }) => response)
-      )) {
-        expect(response.statusCode).toBe(200);
-        response.pause();
-      }
-      for (let attempt = 0; attempt < 65; attempt++) {
-        const { request, response } = artifactRequest(origin, "abc4321");
-        try {
-          const reply = await response;
-          expect(reply.statusCode).toBe(503);
-          expect(reply.headers["retry-after"]).toBeTruthy();
-          reply.resume();
-        } finally {
-          request.destroy();
-        }
-      }
-      expect(stalled.size).toBe(8);
-      // Check the shared budget directly as well: keeping eight slots for
-      // downloads would still let a single enrollment through.
-      expect(Reflect.get(service, "unauthenticated")).toBe(0);
-      const body = JSON.stringify({ publicKey: generateRunnerKey().publicKey });
-      const response = await new Promise<http.IncomingMessage>(
-        (resolve, reject) => {
-          https
-            .request(
-              `${origin}/api/runners/connect`,
-              {
-                method: "POST",
-                rejectUnauthorized: false,
-                agent: false,
-                headers: {
-                  "Content-Type": "application/json",
-                  "Content-Length": Buffer.byteLength(body),
-                },
-              },
-              resolve
-            )
-            .once("error", reject)
-            .end(body);
-        }
-      );
-      expect(response.statusCode).toBe(201);
-      response.resume();
-    } finally {
-      for (const { request } of admitted) request.destroy();
-      await waitFor(() => stalled.size === 0);
-    }
-  });
-
-  it("drops an artifact reader when writes stop making progress", async () => {
-    const service = makeService();
-    Object.defineProperty(service, "artifactIdleTimeout", { value: 100 });
-    const { origin } = await service.artifactEndpoint(HOST);
-    const { request, response } = artifactRequest(origin, "abc4321");
-    try {
-      const reply = await response;
-      expect(reply.statusCode).toBe(200);
-      reply.socket.pause();
-      expect(stalled.size).toBe(1);
-      await waitFor(() => stalled.size === 0);
-    } finally {
-      request.destroy();
-      await waitFor(() => stalled.size === 0);
-    }
-  });
-
-  it("refreshes the idle bound on writes but still caps a progressing download", async () => {
-    const service = makeService();
-    // Upstream writes every 20 ms. The idle bound leaves room for an event
-    // loop stall under a loaded full-suite run; surviving 2× that bound is
-    // only possible if writes refresh it, and the total cap still ends it.
-    Object.defineProperty(service, "artifactIdleTimeout", { value: 250 });
-    Object.defineProperty(service, "artifactDownloadTimeout", { value: 1000 });
-    const { origin } = await service.artifactEndpoint(HOST);
-    const { request, response } = artifactRequest(origin, "feed123");
-    try {
-      const reply = await response;
-      let received = 0;
-      reply.on("data", (chunk: Buffer) => (received += chunk.length));
-      await waitFor(() => reply.destroyed);
-      // 5-byte chunks every 20 ms: 125 bytes is 500 ms, twice the idle bound.
-      expect(received).toBeGreaterThanOrEqual(125);
-    } finally {
-      request.destroy();
-    }
-  });
-
-  it("keeps a nonexistent revision on the short timeout even after upstream headers", async () => {
-    const service = makeService();
-    Object.defineProperty(service, "handshakeTimeout", { value: 100 });
-    const { origin } = await service.artifactEndpoint(HOST);
-    const { request, response } = artifactRequest(origin, "deadbeef");
-    try {
-      const reply = await response;
-      expect(reply.statusCode).toBe(404);
-      expect(stalled.size).toBe(1);
-      await waitFor(() => stalled.size === 0);
-    } finally {
-      request.destroy();
-      await waitFor(() => stalled.size === 0);
-    }
-  });
-
   it("runs the real CLI end-to-end over the runner listener's own pinned HTTPS (no main API HTTPS needed)", async () => {
     const service = makeService();
     const { command } = await service.connectCommand(HOST);
@@ -772,67 +521,6 @@ describe("runner-initiated connect enrollment", () => {
     await waitFor(() => service.available(registrationId));
   }, 20_000);
 });
-
-describe("pinned connect bootstrap", () => {
-  it("rejects a leaf from another CA even though the peer echoes the real pinned CA", async () => {
-    const real = issueAuthority("real");
-    const rogue = issueAuthority("rogue");
-    const leaf = issueServer(rogue, [HOST]);
-    const received: unknown[] = [];
-    const server = connectServer(leaf, rogue, (frame, send, socket) => {
-      received.push(frame);
-      if (frame.type === "ca_request") {
-        send({ type: "ca", ca: real.cert });
-        socket.end();
-      } else socket.destroy();
-    });
-    await new Promise<void>((resolve) => server.listen(0, HOST, resolve));
-    const port = (server.address() as AddressInfo).port;
-    const pin = new X509Certificate(real.cert).fingerprint256
-      .replace(/:/g, "")
-      .toLowerCase();
-    try {
-      const dir = await mkdtemp(path.join(tmpdir(), "connect-rogue-"));
-      // The bootstrap step alone succeeds — the real CA is exactly what was
-      // pinned — so a failure here must come from the second, real request
-      // refusing the rogue leaf, not from the CA check itself.
-      await expect(
-        runRunnerConnect([
-          "--service",
-          `https://${HOST}:${port}`,
-          "--ca-sha256",
-          pin,
-          "--dir",
-          dir,
-        ])
-      ).rejects.toThrow();
-      expect(received).toEqual([{ type: "ca_request", version: 1 }]);
-    } finally {
-      server.close();
-    }
-  });
-});
-
-function connectServer(
-  leaf: { cert: string; key: string },
-  ca: { cert: string },
-  onFrame: (
-    frame: EnrollmentRequest,
-    send: (frame: EnrollmentReply) => void,
-    socket: TLSSocket
-  ) => void
-) {
-  return createServer(
-    { cert: leaf.cert + ca.cert, key: leaf.key },
-    (socket: TLSSocket) => {
-      socket.on("error", () => {});
-      const send = wireFrames<EnrollmentRequest, EnrollmentReply>(
-        socket,
-        (frame) => onFrame(frame, send, socket)
-      );
-    }
-  );
-}
 
 describe("connect command shell safety", () => {
   it("copies a single service URL with the private CA fingerprint", () => {
@@ -891,11 +579,14 @@ describe("connect HTTP response body", () => {
         let request = "";
         const receive = (chunk: Buffer) => {
           request += chunk.toString("utf8");
-          if (request.startsWith("{")) {
-            if (!request.includes("\n")) return;
+          if (
+            request.startsWith("GET /runner/v1/ca ") &&
+            request.includes("\r\n\r\n")
+          ) {
             socket.off("data", receive);
+            const body = JSON.stringify({ ca: authority.cert });
             socket.end(
-              JSON.stringify({ type: "ca", ca: authority.cert }) + "\n"
+              `HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
             );
           } else if (request.includes("\r\n\r\n")) {
             socket.off("data", receive);

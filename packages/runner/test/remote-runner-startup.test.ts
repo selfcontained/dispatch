@@ -68,9 +68,26 @@ vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
   execFile: reportIdentity,
 }));
-vi.mock("node:tls", async (original) => ({
-  ...(await original<typeof import("node:tls")>()),
-  connect: dial,
+vi.mock("../src/workload/agents/remote/tunnel.js", () => ({
+  createRunnerTunnel: (input: {
+    endpoint: URL;
+    ca: Buffer;
+    cert: Buffer;
+    key: Buffer;
+  }) => {
+    const socket = dial({
+      ...input,
+      host: input.endpoint.hostname,
+      port: Number(input.endpoint.port || 443),
+      rejectUnauthorized: true,
+    });
+    return {
+      carrier: socket,
+      ready: new Promise((resolve) =>
+        socket.once("secureConnect", () => resolve(socket))
+      ),
+    };
+  },
 }));
 
 vi.mock(

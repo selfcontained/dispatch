@@ -1,3 +1,4 @@
+import { runnerHttpsListener } from "./runners/https-listener.js";
 import { readHistoryProjects } from "./routes/activity/history-routes.js";
 import {
   readEngineInventory,
@@ -167,7 +168,11 @@ import {
   RunnerUpdateCoordinator,
   createRunnerUpdateCoordinator,
 } from "./runners/host.js";
-import type { RunnerArtifactSource } from "./server/runner-artifacts.js";
+import {
+  createRunnerArtifactSource,
+  type RunnerArtifactSource,
+} from "./server/runner-artifacts.js";
+import { createRunnerDownloadVerifier } from "./server/runner-download-verifier.js";
 import { registerRunnerRepositorySearch } from "./routes/runner-repositories.js";
 import { registerRunnerRoutes } from "./routes/runners.js";
 import { registerReleaseRoutes } from "./routes/release.js";
@@ -269,20 +274,32 @@ const runnerSnapshots = createRunnerSnapshots(pool, app.log);
 const serviceResourcesProbePool = createServiceResourcesProbePool(config);
 const routingSettings = new RoutingSettings(pool);
 const steeringDecisions = new SteeringDecisions(pool, routingSettings);
+const approvalHost = config.listenHosts?.[0] ?? config.host;
 const { directory: appRunners, management: runnerManagement } =
   createManagedRunnerDirectory(
     {
       pool,
       authorityKeyDirectory: statePath("tls", "runner"),
-      host: config.listenHosts?.[0] ?? config.host,
-      apiPort: config.port,
-      apiTls: Boolean(config.tls),
+      listenerFactory: runnerHttpsListener({
+        build: {
+          revision: gitSha,
+          version: packageVersion,
+          compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
+        },
+        artifacts: () => {
+          return (runnerUpdateArtifacts ??= createRunnerArtifactSource(
+            {
+              revision: gitSha ?? "",
+              version: packageVersion,
+              compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
+            },
+            undefined,
+            createRunnerDownloadVerifier({ log: app.log })
+          ));
+        },
+      }),
+      approvalOrigin: `${config.tls ? "https" : "http"}://${approvalHost.includes(":") ? `[${approvalHost}]` : approvalHost}:${config.port}`,
       logger: app.log,
-      // authToken is resolved at startup; read it per request.
-      validAgentToken: (token, agentId) =>
-        validateAgentMcpToken(config.authToken, token, agentId),
-      validJobToken: (token, runId, agentId) =>
-        validateJobMcpToken(config.authToken, token, runId, agentId),
     },
     {
       child: () => runnerLifecycle.connection(),
@@ -1755,11 +1772,17 @@ async function registerRoutes() {
   // --- Quick Phrases ---
 
   await registerQuickPhraseRoutes(app, { pool });
-  const runnerArtifacts = registerRunnerArtifacts(app, {
-    revision: gitSha,
-    version: packageVersion,
-    compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
-  });
+  const runnerArtifacts = registerRunnerArtifacts(
+    app,
+    {
+      revision: gitSha,
+      version: packageVersion,
+      compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
+    },
+    undefined,
+    runnerUpdateArtifacts
+  );
+  app.addHook("onClose", async () => runnerArtifacts.stopDownloadChecks());
   runnerUpdateArtifacts = runnerArtifacts;
   // Know before anyone pairs a runner whether this machine's gh can verify
   // its downloads; screens read this answer.
@@ -2087,7 +2110,7 @@ async function cleanupAppResources(): Promise<void> {
   shuttingDown = true;
   updateRecoveryRuntime.close();
   checkoutObservers.close();
-  runnerManagement?.close();
+  await runnerManagement?.close();
   runnerUpdates?.close();
   runnerHolds?.close();
   const stage = async (name: string, close: () => Promise<unknown>) => {

@@ -550,7 +550,6 @@ describe("runner artifact routes", () => {
           origin: "https://runner.test",
           pin: "A".repeat(43) + "=",
         }),
-        trustedListenerOrigin: () => undefined,
         listenerInstall: () => undefined,
       },
     });

@@ -111,7 +111,6 @@ export { RunnerRequestError } from "@dispatch/runner-host";
 export const unavailableEngineCalls = host.unavailableEngineCalls;
 export const RUNNER_INSTALL_PATH = host.RUNNER_INSTALL_PATH;
 export const RUNNER_LISTENER_INSTALL_PATH = host.RUNNER_LISTENER_INSTALL_PATH;
-export const RUNNER_LISTENER_ORIGIN_HEADER = host.RUNNER_LISTENER_ORIGIN_HEADER;
 export const RUNNER_PREPARATION_RETRY_MESSAGE =
   host.RUNNER_PREPARATION_RETRY_MESSAGE;
 export const HISTORY_IDENTITY_SQL = host.HISTORY_IDENTITY_SQL;

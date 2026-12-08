@@ -80,6 +80,7 @@ it("writes as the workload, in the directory its own binding names", async () =>
   try {
     await vi.waitFor(() => expect(dial).toHaveBeenCalledTimes(1));
     socket.emit("secureConnect");
+    await Promise.resolve();
 
     // Another session's target: nothing starts.
     socket.emit("data", write("someone-else", 1));

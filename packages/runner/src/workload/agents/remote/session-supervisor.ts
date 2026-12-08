@@ -1395,15 +1395,15 @@ export async function createSessionSupervisor(
         return core.alive(key);
       });
     },
-    async stopHostsUsingMcpOrigin(origin: string) {
+    async stopHostsUsingMcpOrigin(
+      origin: string,
+      reason = "Runner MCP port changed. Restart this agent to restore tools."
+    ) {
       for (const key of await trackedKeys()) {
         await serialize(key, async () => {
           if ((await readOptional(mcpOriginFile(key))) !== origin) return;
           if (!(await core.alive(key))) return;
-          await writePrivateState(
-            mcpErrorFile(key),
-            "Runner MCP port changed. Restart this agent to restore tools."
-          );
+          await writePrivateState(mcpErrorFile(key), reason);
           await core.stop(key, true);
         });
       }

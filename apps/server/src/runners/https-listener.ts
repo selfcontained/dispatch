@@ -1,0 +1,220 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import { SUPPORTED_CONTRACT_VERSIONS } from "@dispatch/runner-protocol/contract";
+import websocket from "@fastify/websocket";
+import rateLimit from "@fastify/rate-limit";
+import { RunnerTunnelCarrier as Carrier } from "@dispatch/runner-host";
+import type {
+  RunnerListenerFactory,
+  RunnerListenerContext,
+  RunnerTunnelClock,
+} from "@dispatch/runner-host";
+import { registerRunnerArtifacts } from "../routes/runner-artifacts.js";
+import { registerRunnerInstaller } from "../routes/runner-installer.js";
+import { registerRunnerConnectBootstrap } from "../routes/runners.js";
+
+/** Only these route registrars are used on the runner port. Tests enumerate
+ * Fastify's effective routes, including automatic HEAD, independently. */
+export const RUNNER_PORT_ROUTES = [
+  ["GET", "/ping"],
+  ["GET", "/install"],
+  ["GET", "/runner/v1/ca"],
+  ["POST", "/runner/v1/pair"],
+  ["GET", "/runner/v1/tunnel"],
+  ["POST", "/api/runners/connect"],
+  ["GET", "/api/runners/connect/:id"],
+  ["POST", "/api/v1/runners/connect"],
+  ["GET", "/api/v1/runners/connect/:id"],
+  ["GET", "/api/v1/runner-artifacts/:revision/:file"],
+  [
+    "GET",
+    "/api/v1/runner-artifacts/:revision/update/:version/linux/:arch/:sha256/:file",
+  ],
+  ["GET", "/api/v1/runner-artifacts/update/:version/linux/:arch/:sha256/:file"],
+] as const;
+
+export function runnerHttpsListener(deps: {
+  build: { revision: string | null; version: string; compiled: boolean };
+  artifacts(): ReturnType<typeof registerRunnerArtifacts>;
+  observe?: (app: FastifyInstance) => void;
+  clock?: RunnerTunnelClock;
+  log?: Pick<Console, "warn">;
+}): RunnerListenerFactory {
+  return async (context, service, tunnel) => {
+    let desired = context;
+    let served = context;
+    let address = 0;
+    let host = "";
+    let stopped = false;
+    let rebuilding: Promise<void> | undefined;
+    let releaseRetry: (() => void) | undefined;
+    const connections = new Set<{ destroy(): void }>();
+    const httpSockets = new WeakSet<object>();
+    const tunnels = new Set<{ terminate(): void }>();
+    const create = async (context: RunnerListenerContext) => {
+      const app = Fastify({
+        https: { cert: context.cert, key: context.key },
+        bodyLimit: 16 * 1024,
+        forceCloseConnections: true,
+        requestTimeout: 30_000,
+        connectionTimeout: 30_000,
+      });
+      app.addHook("onRequest", async (request) => {
+        httpSockets.add(request.raw.socket);
+      });
+      deps.observe?.(app as unknown as FastifyInstance);
+      await app.register(rateLimit, { global: false });
+      await app.register(websocket, {
+        options: {
+          maxPayload: 2 * 1024 * 1024,
+          handleProtocols: (protocols) => {
+            for (
+              let contract = SUPPORTED_CONTRACT_VERSIONS.max;
+              contract >= SUPPORTED_CONTRACT_VERSIONS.min;
+              contract--
+            ) {
+              const protocol = `dispatch-runner.${contract}`;
+              if (protocols.has(protocol)) return protocol;
+            }
+            return false;
+          },
+        },
+      });
+      app.get("/ping", async () => ({ status: "ok" }));
+      app.get(
+        "/runner/v1/ca",
+        { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+        async () => ({ ca: service.publicCa() })
+      );
+      app.post(
+        "/runner/v1/pair",
+        { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+        async (request, reply) => {
+          const { code, publicKey } = (request.body ?? {}) as {
+            code?: unknown;
+            publicKey?: unknown;
+          };
+          try {
+            return await service.pair(code, publicKey);
+          } catch {
+            return reply.code(400).send({ error: "Pairing rejected." });
+          }
+        }
+      );
+      registerRunnerArtifacts(
+        app as unknown as FastifyInstance,
+        deps.build,
+        undefined,
+        deps.artifacts()
+      );
+      registerRunnerInstaller(app as unknown as FastifyInstance, {
+        runners: service,
+        artifacts: deps.artifacts(),
+        build: deps.build,
+        runnerPort: true,
+      });
+      registerRunnerConnectBootstrap(app as unknown as FastifyInstance, {
+        runners: service,
+      });
+      app.get("/runner/v1/tunnel", { websocket: true }, (socket, request) => {
+        tunnels.add(socket);
+        socket.once("close", () => tunnels.delete(socket));
+        const carrier = new Carrier(
+          (bytes) => socket.send(bytes),
+          (code) => socket.close(code),
+          () => socket.terminate(),
+          () => socket.bufferedAmount
+        );
+        socket.on("message", (bytes) =>
+          carrier.deliver(Array.isArray(bytes) ? Buffer.concat(bytes) : bytes)
+        );
+        socket.on("close", () => carrier.emit("close"));
+        socket.on("error", (error) => carrier.emit("error", error));
+        tunnel(carrier, `https://${request.headers.host}`);
+      });
+      app.server.on("connection", (socket) => {
+        socket.once("timeout", () => {
+          if (!httpSockets.has(socket))
+            (deps.log ?? console).warn(
+              "A pre-tunnel runner or incomplete HTTPS client timed out; enrolled offline runners may need an update."
+            );
+        });
+        connections.add(socket);
+        socket.once("close", () => connections.delete(socket));
+      });
+      app.server.on("clientError", (_error, socket) => {
+        (deps.log ?? console).warn(
+          "Invalid or pre-tunnel runner HTTPS connection"
+        );
+        socket.destroy();
+      });
+      return app;
+    };
+    let app = await create(context);
+    const close = async () => {
+      for (const tunnel of tunnels) tunnel.terminate();
+      for (const socket of connections) socket.destroy();
+      await app.close();
+    };
+    const equal = (a: RunnerListenerContext, b: RunnerListenerContext) =>
+      a.cert === b.cert && a.key === b.key && a.ca === b.ca;
+    const rebuild = async () => {
+      while (!stopped && !equal(served, desired)) {
+        await close();
+        const next = desired;
+        try {
+          app = await create(next);
+          await app.listen({ port: address, host });
+          served = next;
+        } catch (error) {
+          (deps.log ?? console).warn(
+            "Runner HTTPS certificate refresh could not bind; retrying",
+            error
+          );
+          await new Promise<void>((resolve) => {
+            const cancel =
+              deps.clock?.after(1_000, resolve) ??
+              (() => {
+                const timer = setTimeout(resolve, 1_000);
+                return () => clearTimeout(timer);
+              })();
+            releaseRetry = () => {
+              cancel();
+              resolve();
+            };
+          });
+          releaseRetry = undefined;
+        }
+      }
+    };
+    return {
+      start: async (port, bindHost) => {
+        host = bindHost;
+        await app.listen({ port, host });
+        const value = app.server.address();
+        address = value && typeof value === "object" ? value.port : 0;
+      },
+      stop: async () => {
+        stopped = true;
+        releaseRetry?.();
+        await rebuilding;
+        await close();
+      },
+      address: () => address,
+      updateContext: async (next) => {
+        desired = next;
+        if (!rebuilding)
+          rebuilding = rebuild().finally(() => {
+            rebuilding = undefined;
+          });
+        await rebuilding;
+        while (!stopped && !equal(served, desired)) {
+          if (!rebuilding)
+            rebuilding = rebuild().finally(() => {
+              rebuilding = undefined;
+            });
+          await rebuilding;
+        }
+      },
+    };
+  };
+}

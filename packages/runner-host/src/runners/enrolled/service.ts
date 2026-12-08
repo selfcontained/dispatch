@@ -33,20 +33,16 @@ import {
   type EngineHostCallName,
 } from "@dispatch/runner-protocol/engine-management";
 import { projectRepositoryUrl } from "../../agents/remote/repository.js";
+import { X509Certificate } from "node:crypto";
+import { isIP } from "node:net";
+import type { Duplex } from "node:stream";
 import {
-  X509Certificate,
-  randomBytes,
-  createHmac,
-  timingSafeEqual,
-} from "node:crypto";
-import http from "node:http";
-import https from "node:https";
-import { connect as connectTcp, isIP, type Socket } from "node:net";
+  Carrier,
+  type Clock,
+} from "@dispatch/runner-client/transport/websocket";
+import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunnel";
 import { advertisedHost } from "../../agents/remote/advertised-host.js";
 export { advertisedHost } from "../../agents/remote/advertised-host.js";
-import { Writable } from "node:stream";
-import { createServer, type Server, type TLSSocket } from "node:tls";
-import { receiveEnrollmentRequest } from "./enrollment.js";
 import { RunnerUnavailable } from "../../agents/remote/errors.js";
 import type { Pool } from "pg";
 import type { FastifyBaseLogger } from "fastify";
@@ -81,7 +77,6 @@ import {
   RunnerRegistry,
   type Registration,
 } from "../registrations.js";
-import { resolveRunnerUpdatePath } from "@dispatch/runner-protocol/update-format";
 import { publicKeyPin } from "../../agents/remote/certificate-authority.js";
 export {
   RunnerUnavailable,
@@ -92,14 +87,14 @@ export {
 
 export type EnrollmentOptions = {
   registry: RunnerRegistry;
+  listenerFactory?: RunnerListenerFactory;
+  clock?: Clock;
   /** Bind address for the runner listener. */
   host: string;
   /** Fixed listener port; otherwise the persisted (or first free) port. */
   port?: number;
   /** Host written into pairing commands and the listener certificate. */
   endpointHost?: string;
-  /** External HTTPS MCP origin; defaults to the runner listener's proxy. */
-  mcpOrigin?: string;
   /** Public web origin when the operator UI has a separate listener or proxy. */
   approvalOrigin?: string;
   log?: Pick<Console, "info" | "warn">;
@@ -113,6 +108,7 @@ export type RunnerSummary = {
   automaticUpdates?: boolean;
   health?: RunnerHealth;
   healthReceivedAt?: string;
+  connectionRefusal?: { reason: string; contract: number };
   /** Whether this (online) peer advertised support for engine management. */
   engineManagement: boolean;
   engineCapabilities?: true;
@@ -157,45 +153,36 @@ export type RunnerUpdateEvent = {
 };
 
 type Peer = OperationPeer & {
-  socket: TLSSocket;
+  socket: Duplex;
   gate: Gate;
   health?: { sample: RunnerHealth; receivedAt: Date };
   healthStoredAt?: number;
   engines?: EngineInventoryEntry[];
 };
 const MAX_UNAUTHENTICATED = 64;
-const MAX_HTTP_RELAYS = 256;
-const UNAUTHENTICATED_TIMEOUT = 10_000;
-/** A runner release download may outlast the handshake bound on a slow link. */
-const ARTIFACT_DOWNLOAD_TIMEOUT = 30 * 60_000;
-const ARTIFACT_IDLE_TIMEOUT = 60_000;
-const ARTIFACT_PREPARATION_TIMEOUT = 60_000;
 export const RUNNER_PREPARATION_RETRY_MESSAGE =
   "Dispatch is still preparing the runner download. Try again in a minute.";
-const MAX_ARTIFACT_RELAYS = 8;
-/** Where the web origin serves the runner install script. */
 export const RUNNER_INSTALL_PATH = "/api/v1/runner-artifacts/install";
-/** The runner listener's short alias for that script. */
 export const RUNNER_LISTENER_INSTALL_PATH = "/install";
-/** Origin signed by this process; an unsigned request header is never trusted. */
-export const RUNNER_LISTENER_ORIGIN_HEADER = "x-dispatch-runner-listener";
-const RUNNER_LISTENER_PROOF_HEADER = "x-dispatch-runner-listener-proof";
-const RUNNER_ARTIFACT_PATH =
-  /^\/api\/v1\/runner-artifacts\/[a-f0-9]{7,40}\/(?:descriptor-linux-(?:x64|arm64)\.json|install-dispatch-runner-linux-(?:x64|arm64)\.sh(?:\.sigstore\.json)?|dispatch-runner-linux-(?:x64|arm64)\.tar\.gz(?:\.sigstore\.json)?)$/;
-const PROXY_KEEP_ALIVE_TIMEOUT = 75_000;
+
+export type RunnerListenerContext = { ca: string; cert: string; key: string };
+export type RunnerListener = {
+  start(port: number, host: string): Promise<void>;
+  stop(): Promise<void>;
+  address(): number;
+  updateContext(context: RunnerListenerContext): void | Promise<void>;
+};
+export type RunnerListenerFactory = (
+  context: RunnerListenerContext,
+  service: RemoteRunnerService,
+  tunnel: (carrier: Carrier, origin: string) => void
+) => Promise<RunnerListener>;
 
 function validHost(host: string) {
   return (
     isIP(host) > 0 ||
     /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/.test(host)
   );
-}
-
-function httpsOrigin(value: string | undefined, label: string) {
-  if (!value) return undefined;
-  if (new URL(value).protocol !== "https:")
-    throw new Error(`${label} must use HTTPS`);
-  return value.replace(/\/$/, "");
 }
 
 /**
@@ -217,17 +204,15 @@ export function configuredRunner(input?: {
   pool: Pool;
   /** Where the runner authority's private keys live (0600 files, never the DB). */
   authorityKeyDirectory: string;
-  host: string;
-  apiPort: number;
-  apiTls: boolean;
+  listenerFactory: RunnerListenerFactory;
+  approvalOrigin?: string;
   logger?: Pick<FastifyBaseLogger, "debug">;
-  validAgentToken?: (token: string, agentId: string) => boolean;
-  validJobToken?: (token: string, runId: string, agentId: string) => boolean;
 }) {
   const enrollment: EnrollmentOptions | undefined =
     input && process.env.DISPATCH_RUNNERS !== "0"
       ? {
           registry: new RunnerRegistry(input.pool, input.authorityKeyDirectory),
+          listenerFactory: input.listenerFactory,
           // Runners are remote by definition: a loopback-only API (the
           // desktop default) must not make the runner listener loopback-only.
           // The listener only opens once a registration exists.
@@ -236,37 +221,15 @@ export function configuredRunner(input?: {
             ? Number(process.env.DISPATCH_RUNNER_PORT)
             : undefined,
           endpointHost: process.env.DISPATCH_RUNNER_ENDPOINT_HOST,
-          mcpOrigin: process.env.DISPATCH_RUNNER_MCP_ORIGIN,
-          approvalOrigin: process.env.DISPATCH_RUNNER_APPROVAL_ORIGIN,
+          approvalOrigin:
+            process.env.DISPATCH_RUNNER_APPROVAL_ORIGIN ?? input.approvalOrigin,
           log: console,
         }
       : undefined;
   return enrollment
-    ? new RemoteRunnerService(
-        enrollment,
-        input && {
-          host: input.host,
-          port: input.apiPort,
-          tls: input.apiTls,
-          validAgentToken: input.validAgentToken,
-          validJobToken: input.validJobToken,
-        },
-        input?.logger
-      )
+    ? new RemoteRunnerService(enrollment, input?.logger)
     : undefined;
 }
-
-type ProxyRelay = {
-  releaseHandshake?: () => void;
-  reserveArtifact: (
-    request: http.IncomingMessage,
-    response: http.ServerResponse
-  ) => boolean;
-  prepared: () => void;
-  startDownload: () => void;
-  hasArtifact: () => boolean;
-  requestsServed: number;
-};
 
 export class RemoteRunnerService {
   /** Connected runners by placement name; each is an independent peer. */
@@ -301,12 +264,10 @@ export class RemoteRunnerService {
   >();
   /** Enrolled, unrevoked registrations by client certificate fingerprint. */
   private readonly enrolled = new Map<string, Registration>();
-  private readonly sockets = new Set<TLSSocket>();
-  private unauthenticated = 0;
-  private activeHttpRelays = 0;
-  private activeArtifactRelays = 0;
-  private readonly maxHttpRelays = MAX_HTTP_RELAYS;
-  private listener?: Server;
+  private readonly sockets = new Set<Duplex>();
+  private readonly handshakes = new Set<Carrier>();
+  private readonly authenticated = new Map<string, Set<Duplex>>();
+  private listener?: RunnerListener;
   private listening?: Promise<void>;
   private authority?: {
     caFingerprint: string;
@@ -314,92 +275,23 @@ export class RemoteRunnerService {
     serverCert: string;
   };
   private port?: number;
-  private readonly listenerSigningKey = randomBytes(32);
-
-  private listenerOriginProof(origin: string) {
-    return createHmac("sha256", this.listenerSigningKey)
-      .update(origin)
-      .digest();
-  }
-
-  /** Temporary authentication for the internal hop, bound to its exact origin. */
-  trustedListenerOrigin(headers: http.IncomingHttpHeaders): string | undefined {
-    const origin = headers[RUNNER_LISTENER_ORIGIN_HEADER];
-    const proof = headers[RUNNER_LISTENER_PROOF_HEADER];
-    if (
-      typeof origin !== "string" ||
-      typeof proof !== "string" ||
-      !/^[a-f0-9]{64}$/.test(proof)
-    )
-      return undefined;
-    return timingSafeEqual(
-      this.listenerOriginProof(origin),
-      Buffer.from(proof, "hex")
-    )
-      ? origin
-      : undefined;
-  }
-
-  private readonly proxy: http.Server;
-  private proxyPort?: Promise<number>;
-
+  private readonly refusals = new Map<
+    string,
+    { reason: string; contract: number; build: unknown }
+  >();
   constructor(
     private readonly enrollment?: EnrollmentOptions,
-    /** Local Dispatch API that the listeners proxy agent MCP requests to. */
-    private readonly api?: {
-      host: string;
-      port: number;
-      tls: boolean;
-      /** Accept only session-scoped MCP credentials through the proxy. */
-      validAgentToken?: (token: string, agentId: string) => boolean;
-      validJobToken?: (
-        token: string,
-        runId: string,
-        agentId: string
-      ) => boolean;
-    },
     private readonly logger?: Pick<FastifyBaseLogger, "debug">
   ) {
     if (enrollment) {
-      httpsOrigin(enrollment.mcpOrigin, "DISPATCH_RUNNER_MCP_ORIGIN");
       anyOrigin(enrollment.approvalOrigin, "DISPATCH_RUNNER_APPROVAL_ORIGIN");
       if (enrollment.endpointHost && !validHost(enrollment.endpointHost))
         throw new Error("DISPATCH_RUNNER_ENDPOINT_HOST is not a valid host");
     }
-    this.proxy = http.createServer(
-      {
-        // MCP tool calls may legitimately run for a long time.
-        requestTimeout: 0,
-        headersTimeout: 30_000,
-        // Manage keep-alive below because Bun ignores this option.
-        keepAliveTimeout: 0,
-      },
-      (request, response) => {
-        const relay = this.proxyRelays.get(request.socket.remotePort!);
-        if (relay) {
-          response.once("finish", () => relay.requestsServed++);
-        }
-        this.trackProxyRequest(request.socket, response);
-        this.forward(
-          request,
-          response,
-          () => {
-            relay?.releaseHandshake?.();
-            if (relay) relay.releaseHandshake = undefined;
-          },
-          relay
-        );
-      }
-    );
   }
 
   /** Origin for an agent's MCP URL as seen from the runner it is placed on. */
   originFor(id: string) {
-    const configured = httpsOrigin(
-      this.enrollment?.mcpOrigin,
-      "DISPATCH_RUNNER_MCP_ORIGIN"
-    );
-    if (configured) return configured;
     const registration = this.registrationById(id);
     if (!registration || !this.port)
       throw new RunnerUnavailable("The runner is not enrolled.");
@@ -461,21 +353,17 @@ export class RemoteRunnerService {
       for (const registration of await options.registry.active())
         this.enrolled.set(registration.fingerprint!, registration);
       if (this.listener) {
-        this.listener.setSecureContext(context);
+        await this.listener.updateContext(context);
         return;
       }
-      const listener = createServer(
-        { ...context, requestCert: true, rejectUnauthorized: false },
-        (socket) => this.accept(socket)
+      if (!options.listenerFactory)
+        throw new Error("Runner listener factory is required");
+      const listener = await options.listenerFactory(
+        context,
+        this,
+        (carrier, origin) => this.acceptTunnel(carrier, origin)
       );
-      const listen = (port: number) =>
-        new Promise<void>((resolve, reject) => {
-          listener.once("error", reject);
-          listener.listen(port, options.host, () => {
-            listener.off("error", reject);
-            resolve();
-          });
-        });
+      const listen = (port: number) => listener.start(port, options.host);
       const preferred = options.port ?? authority.port ?? 0;
       try {
         await listen(preferred);
@@ -492,8 +380,7 @@ export class RemoteRunnerService {
         await listen(0);
       }
       this.listener = listener;
-      const address = listener.address();
-      this.port = typeof address === "object" && address ? address.port : 0;
+      this.port = listener.address();
       if (this.port !== authority.port)
         await options.registry.savePort(this.port);
       options.log?.info(
@@ -511,310 +398,90 @@ export class RemoteRunnerService {
   // Connections
   // ---------------------------------------------------------------------------
 
-  private accept(socket: TLSSocket) {
-    socket.on("error", () => socket.destroy());
-    this.sockets.add(socket);
-    socket.on("close", () => this.sockets.delete(socket));
-    // Bun can mark a resumed TLS session authorized even when the client
-    // never presented a certificate. Only certificate peers use runner RPC.
-    if (socket.authorized && socket.getPeerCertificate()?.fingerprint256) {
-      const gate = this.gateFor(socket);
-      return gate ? this.attachPeer(socket, gate) : socket.destroy();
-    }
-    // Unauthenticated peers may pair once or reach the scoped MCP proxy.
-    if (this.unauthenticated >= MAX_UNAUTHENTICATED) return socket.destroy();
-    this.unauthenticated++;
-    let deadline: ReturnType<typeof setTimeout> | undefined = setTimeout(
-      () => socket.destroy(),
-      this.handshakeTimeout
-    );
-    let hasSlot = true;
-    const releaseSlot = () => {
-      if (!hasSlot) return;
-      hasSlot = false;
-      this.unauthenticated--;
-    };
-    const clearDeadline = () => {
-      clearTimeout(deadline);
-      deadline = undefined;
-    };
-    const release = () => {
-      releaseSlot();
-      clearDeadline();
-    };
-    const setDeadline = (ms: number) => {
-      clearDeadline();
-      deadline = setTimeout(() => socket.destroy(), ms);
-    };
-    socket.once("close", releaseSlot);
-    socket.once("close", clearDeadline);
-    let prefix = "";
-    const classify = (chunk: Buffer) => {
-      if (!prefix && chunk[0] === 0x7b) {
-        socket.off("data", classify);
-        socket.pause();
-        socket.unshift(chunk);
-        this.pair(socket);
-        socket.resume();
-        return;
-      }
-      // Inspect at most seven method letters, a space and a slash. Keep only
-      // a prefix that could become valid, with the original deadline running.
-      const candidate = prefix + chunk.toString("latin1", 0, 9 - prefix.length);
-      if (/^[A-Z]{3,7} \//.test(candidate)) {
-        socket.off("data", classify);
-        const head = prefix
-          ? Buffer.concat([Buffer.from(prefix, "latin1"), chunk])
-          : chunk;
-        void this.relay(socket, head, {
-          release,
-          releaseSlot,
-          clearDeadline,
-          setDeadline,
-        });
-      } else if (/^(?:[A-Z]{1,7}|[A-Z]{3,7} )$/.test(candidate)) {
-        prefix = candidate;
-      } else {
-        socket.destroy();
-      }
-    };
-    socket.on("data", classify);
-  }
-
-  /**
-   * Hand an HTTP connection to the loopback proxy server, which checks every
-   * request on it. Piping (rather than emitting the TLS socket into an
-   * http.Server) works the same under Node and Bun.
-   */
-  private async relay(
-    socket: TLSSocket,
-    head: Buffer,
-    handshake: {
-      release: () => void;
-      releaseSlot: () => void;
-      clearDeadline: () => void;
-      setDeadline: (ms: number) => void;
-    }
-  ) {
-    if (this.activeHttpRelays >= this.maxHttpRelays) {
-      socket.destroy();
-      return;
-    }
-    this.activeHttpRelays++;
-    const started = performance.now();
-    let servingArtifact = false;
-    let reservedArtifact = false;
-    let preparation: ReturnType<typeof setTimeout> | undefined;
-    let clearPreparation = () => {};
-    let downloadIdle: ReturnType<typeof setTimeout> | undefined;
-    let downloadCap: ReturnType<typeof setTimeout> | undefined;
-    const clearDownload = () => {
-      clearTimeout(downloadIdle);
-      clearTimeout(downloadCap);
-      downloadIdle = downloadCap = undefined;
-    };
-    const resetDownloadIdle = () => {
-      clearTimeout(downloadIdle);
-      downloadIdle = setTimeout(
-        () => socket.destroy(),
-        this.artifactIdleTimeout
-      );
-    };
-    const relay: ProxyRelay = {
-      releaseHandshake: handshake.release,
-      reserveArtifact: (request, response) => {
-        // An artifact request, including a refusal, no longer needs a
-        // pairing or scoped MCP handshake slot.
-        servingArtifact = true;
-        handshake.releaseSlot();
-        if (this.activeArtifactRelays >= MAX_ARTIFACT_RELAYS) return false;
-        // Keep the accept/body bound until the complete request is received.
-        // Only server-side preparation earns the longer response deadline.
-        const beginPreparation = () => {
+  private acceptTunnel(carrier: Carrier, origin: string) {
+    if (this.handshakes.size >= MAX_UNAUTHENTICATED) return carrier.close(4429);
+    this.handshakes.add(carrier);
+    carrier.once("close", () => this.handshakes.delete(carrier));
+    authenticateTunnelServer(
+      carrier,
+      {
+        origin,
+        epoch: this.peerEpoch + 1,
+        identify: (cert, id) =>
+          this.enrolled.get(cert.fingerprint256)?.id === id,
+        refused: (reason, hello) => {
           if (
-            response.headersSent ||
-            response.writableEnded ||
-            response.destroyed
+            hello &&
+            reason === "unsupported_contract" &&
+            this.registrationById(hello.registration)
           )
-            return;
-          handshake.clearDeadline();
-          preparation = setTimeout(() => {
-            (this.enrollment?.log ?? console).warn(
-              "Runner artifact preparation deadline exceeded"
-            );
-            if (!response.headersSent) {
-              response.writeHead(503, {
-                "Content-Type": "application/json",
-                "Retry-After": "60",
-                Connection: "close",
-              });
-              response.end(
-                JSON.stringify({ error: RUNNER_PREPARATION_RETRY_MESSAGE })
-              );
-            }
-          }, ARTIFACT_PREPARATION_TIMEOUT);
-        };
-        clearPreparation = () => {
-          clearTimeout(preparation);
-          request.off("end", beginPreparation);
-        };
-        response.once("finish", clearPreparation);
-        response.once("close", clearPreparation);
-        if (request.complete) beginPreparation();
-        else {
-          if (!relay.releaseHandshake)
-            handshake.setDeadline(this.handshakeTimeout);
-          request.once("end", beginPreparation);
-        }
-        reservedArtifact = true;
-        this.activeArtifactRelays++;
-        const proxySocket = response.socket;
-        response.once("finish", () => {
-          if (!downloadCap) handshake.setDeadline(this.handshakeTimeout);
-          // Deliver the loopback FIN after these bytes so the TLS writer can
-          // end the long deadline when the complete response reaches it.
-          proxySocket?.end();
-        });
-        return true;
-      },
-      hasArtifact: () => servingArtifact,
-      prepared: () => {
-        clearPreparation();
-        handshake.setDeadline(this.handshakeTimeout);
-      },
-      startDownload: () => {
-        clearPreparation();
-        handshake.clearDeadline();
-        downloadCap = setTimeout(
-          () => socket.destroy(),
-          this.artifactDownloadTimeout
-        );
-        resetDownloadIdle();
-      },
-      requestsServed: 0,
-    };
-    let closedBy: "client" | "proxy" | undefined;
-    socket.once("end", () => (closedBy ??= "client"));
-    socket.once("error", () => (closedBy ??= "client"));
-    socket.once("close", () => {
-      this.activeHttpRelays--;
-      if (reservedArtifact) this.activeArtifactRelays--;
-      clearDownload();
-      clearPreparation();
-      this.logger?.debug(
-        {
-          ageMs: Math.round(performance.now() - started),
-          requestsServed: relay.requestsServed,
-          closedBy: closedBy ?? "proxy",
-        },
-        "Runner HTTP relay closed"
-      );
-    });
-    socket.pause();
-    try {
-      const port = await this.ensureProxy();
-      if (socket.destroyed) return;
-      const upstream = connectTcp(port, "127.0.0.1");
-      upstream.once("end", () => (closedBy ??= "proxy"));
-      upstream.on("error", () => {
-        closedBy ??= "proxy";
-        socket.destroy();
-      });
-      socket.on("close", () => upstream.destroy());
-      upstream.on("close", () => {
-        if (!upstream.readableEnded && !socket.destroyed) {
-          closedBy ??= "proxy";
-          socket.destroy();
-        }
-      });
-      upstream.once("connect", () => {
-        const relayPort = upstream.localPort!;
-        this.proxyRelays.set(relayPort, relay);
-        upstream.once("close", () => this.proxyRelays.delete(relayPort));
-        upstream.write(head);
-        // Track writes to the client TLS stream, beyond the loopback proxy's
-        // buffers. Incoming bytes cannot renew a stalled download.
-        const client = new Writable({
-          write(chunk, _encoding, done) {
-            socket.write(chunk, (error) => {
-              if (!error && downloadIdle) resetDownloadIdle();
-              done(error);
+            this.refusals.set(hello.registration, {
+              reason,
+              contract: hello.contract,
+              build: hello.build,
             });
-          },
-          final: (done) => {
-            if (downloadCap) {
-              clearDownload();
-              handshake.setDeadline(this.handshakeTimeout);
-            }
-            socket.end(done);
-          },
-        });
-        client.on("error", () => socket.destroy());
-        socket.once("close", () => client.destroy());
-        socket.pipe(upstream).pipe(client);
-        socket.resume();
-      });
-    } catch {
-      socket.destroy();
-    }
-  }
-
-  private readonly proxyIdleTimeout = PROXY_KEEP_ALIVE_TIMEOUT;
-  private readonly handshakeTimeout = UNAUTHENTICATED_TIMEOUT;
-  private readonly artifactDownloadTimeout = ARTIFACT_DOWNLOAD_TIMEOUT;
-  private readonly artifactIdleTimeout = ARTIFACT_IDLE_TIMEOUT;
-  private readonly proxyRelays = new Map<number, ProxyRelay>();
-  private readonly proxyRequests = new WeakMap<
-    Socket,
-    { pending: number; idleTimer?: ReturnType<typeof setTimeout> }
-  >();
-
-  private trackProxyRequest(socket: Socket, response: http.ServerResponse) {
-    let entry = this.proxyRequests.get(socket);
-    if (!entry) {
-      const state: {
-        pending: number;
-        idleTimer?: ReturnType<typeof setTimeout>;
-      } = { pending: 0 };
-      socket.once("close", () => clearTimeout(state.idleTimer));
-      this.proxyRequests.set(socket, state);
-      entry = state;
-    }
-    clearTimeout(entry.idleTimer);
-    entry.pending++;
-    const state = entry;
-    response.once("finish", () => {
-      if (--state.pending === 0)
-        state.idleTimer = setTimeout(
-          () => socket.end(),
-          this.proxyIdleTimeout
-        ).unref();
-    });
-  }
-
-  private ensureProxy() {
-    this.proxyPort ??= new Promise<number>((resolve, reject) => {
-      this.proxy.once("error", reject);
-      this.proxy.listen(0, "127.0.0.1", () => {
-        const address = this.proxy.address();
-        resolve(typeof address === "object" && address ? address.port : 0);
-      });
-    });
-    return this.proxyPort;
-  }
-
-  private gateFor(socket: TLSSocket): Gate | undefined {
-    const fingerprint = socket.getPeerCertificate().fingerprint256;
-    const registration = this.enrolled.get(fingerprint);
-    if (!registration) return undefined;
-    const registry = this.enrollment!.registry;
-    return {
-      key: registration.id,
-      registrationId: registration.id,
-      approved: () => this.enrolled.get(fingerprint)?.id === registration.id,
-      ready: () => {
-        void registry.seen(registration.id).catch(() => {});
+          (this.enrollment?.log ?? console).warn(
+            `Runner tunnel refused: ${reason}${hello ? ` (${hello.registration}, contract ${hello.contract})` : ""}`
+          );
+        },
+        accepted: (io, hello) => {
+          this.handshakes.delete(carrier);
+          const fingerprint = new X509Certificate(hello.cert).fingerprint256;
+          const id = hello.registration;
+          const gate: Gate = {
+            key: id,
+            registrationId: id,
+            approved: () => this.enrolled.get(fingerprint)?.id === id,
+            ready: () => {
+              this.refusals.delete(id);
+              void this.enrollment!.registry.seen(id).catch(() => {});
+            },
+          };
+          io.on("error", () => io.destroy());
+          this.sockets.add(io);
+          const sockets = this.authenticated.get(id) ?? new Set<Duplex>();
+          sockets.add(io);
+          this.authenticated.set(id, sockets);
+          io.once("close", () => {
+            this.sockets.delete(io);
+            sockets.delete(io);
+            if (!sockets.size) this.authenticated.delete(id);
+          });
+          this.attachPeer(io, gate);
+        },
       },
+      this.enrollment?.clock
+    );
+  }
+
+  publicCa() {
+    return this.authority?.caPem ?? "";
+  }
+  lastRefusal(id: string) {
+    return this.refusals.get(id);
+  }
+  async pair(code: unknown, publicKey: unknown) {
+    if (
+      typeof code !== "string" ||
+      code.length > 128 ||
+      typeof publicKey !== "string" ||
+      publicKey.length > 8192
+    )
+      throw new RunnerRequestError(400, "Invalid pairing request.");
+    const { registration, cert, ca, previousFingerprint } =
+      await this.enrollment!.registry.redeem(code, publicKey);
+    if (previousFingerprint) {
+      this.enrolled.delete(previousFingerprint);
+      for (const io of this.authenticated.get(registration.id) ?? [])
+        io.destroy();
+    }
+    this.enrolled.set(registration.fingerprint!, registration);
+    return {
+      type: "enrolled" as const,
+      id: registration.id,
+      name: registration.name,
+      cert,
+      ca,
     };
   }
 
@@ -823,8 +490,7 @@ export class RemoteRunnerService {
     this.upcallHandler = handler;
   }
 
-  private attachPeer(socket: TLSSocket, gate: Gate) {
-    socket.setKeepAlive(true, 30_000);
+  private attachPeer(socket: Duplex, gate: Gate) {
     const epoch = ++this.peerEpoch;
     const connection = attachAuthenticatedRunner(
       socket,
@@ -932,218 +598,6 @@ export class RemoteRunnerService {
     });
   }
 
-  private pair(socket: TLSSocket) {
-    receiveEnrollmentRequest(socket, (request, reply) => {
-      // Public bootstrap: the CA certificate, which runners check against
-      // the fingerprint pinned in their pairing command.
-      if (request.type === "ca_request" && request.version === 1)
-        return reply({
-          type: "ca",
-          ca: this.authority?.caPem ?? "",
-        });
-      if (
-        request.type !== "enroll" ||
-        request.version !== 1 ||
-        typeof request.code !== "string" ||
-        request.code.length > 128 ||
-        typeof request.publicKey !== "string" ||
-        request.publicKey.length > 8192
-      )
-        return reply({
-          type: "enroll_error",
-          error: "Invalid pairing request.",
-        });
-      this.enrollment!.registry.redeem(request.code, request.publicKey).then(
-        ({ registration, cert, ca, previousFingerprint }) => {
-          // A re-key retires the old certificate and its live connection.
-          if (previousFingerprint) {
-            this.enrolled.delete(previousFingerprint);
-            this.peers.get(registration.id)?.socket.destroy();
-          }
-          this.enrolled.set(registration.fingerprint!, registration);
-          reply({
-            type: "enrolled",
-            id: registration.id,
-            name: registration.name,
-            cert,
-            ca,
-          });
-        },
-        (error) => {
-          // Slow down code guessing; codes carry 160 bits regardless.
-          setTimeout(
-            () =>
-              reply({
-                type: "enroll_error",
-                error:
-                  error instanceof PairingRejected
-                    ? error.message
-                    : "Pairing failed.",
-              }),
-            500
-          );
-        }
-      );
-    });
-  }
-
-  /**
-   * Forward bearer-authenticated session MCP calls, `/ping`, the two
-   * runner-initiated ("connect") bootstrap calls and the public runner
-   * release files to the local API. The bootstrap calls carry no Dispatch
-   * credentials — none exist yet — so they are allow-listed by path and
-   * method alone, exactly like `/ping`; this is what lets a clean runner
-   * reach them through this listener's own pinned CA even when the ordinary
-   * API is loopback-only or plain HTTP. `/install` relays the install
-   * script, which the copied command fetches with this listener's key pinned,
-   * and names the origin the client used so the script downloads from it.
-   */
-  private forward(
-    request: http.IncomingMessage,
-    response: http.ServerResponse,
-    onAuthenticated: () => void,
-    relay: ProxyRelay | undefined
-  ) {
-    const url = request.url ?? "";
-    const target = this.api;
-    const install =
-      url === RUNNER_LISTENER_INSTALL_PATH &&
-      (request.method === "GET" || request.method === "HEAD");
-    const artifact =
-      (RUNNER_ARTIFACT_PATH.test(url) ||
-        Boolean(resolveRunnerUpdatePath(url))) &&
-      (request.method === "GET" || request.method === "HEAD");
-    const ping = url === "/ping" && request.method === "GET";
-    const connectCreate =
-      /^\/api\/(?:v1\/)?runners\/connect$/.test(url) &&
-      request.method === "POST";
-    const connectPoll =
-      /^\/api\/(?:v1\/)?runners\/connect\/conn_[A-Za-z0-9_-]{24}$/.test(url) &&
-      request.method === "GET";
-    const agentId = /^\/api\/mcp\/(agt_[a-z0-9]+)$/.exec(url)?.[1];
-    const job = /^\/api\/mcp\/jobs\/([0-9a-f-]{36})\/(agt_[a-z0-9]+)$/.exec(
-      url
-    );
-    const token = /^Bearer (\S+)$/.exec(
-      request.headers.authorization ?? ""
-    )?.[1];
-    const mcp = Boolean(
-      token &&
-      ["GET", "POST", "DELETE"].includes(request.method ?? "") &&
-      ((agentId && target?.validAgentToken?.(token, agentId)) ||
-        (job && target?.validJobToken?.(token, job[1]!, job[2]!)))
-    );
-    if (relay?.hasArtifact()) {
-      response
-        .writeHead(503, { Connection: "close", "Retry-After": "10" })
-        .end();
-      return;
-    }
-    if (mcp) {
-      onAuthenticated();
-    } else {
-      // Public and rejected requests do not need a keep-alive connection.
-      response.setHeader("Connection", "close");
-      if (connectCreate && !request.complete) {
-        // Also bound the body on a previously authenticated keep-alive socket.
-        const timeout = setTimeout(
-          () => request.destroy(),
-          UNAUTHENTICATED_TIMEOUT
-        ).unref();
-        request.once("end", () => clearTimeout(timeout));
-        response.once("close", () => clearTimeout(timeout));
-      }
-    }
-    const allowed =
-      ping || mcp || connectCreate || connectPoll || artifact || install;
-    if (!allowed || !target) {
-      response.writeHead(allowed ? 503 : 404).end();
-      return;
-    }
-    if ((artifact || install) && !relay?.reserveArtifact(request, response)) {
-      response.writeHead(503, { "Retry-After": "10" }).end();
-      return;
-    }
-    const host =
-      target.host === "0.0.0.0"
-        ? "127.0.0.1"
-        : target.host === "::"
-          ? "::1"
-          : target.host;
-    // Allow-list: nothing ambient (cookies, forwarding, origin) crosses.
-    const headers: http.OutgoingHttpHeaders = {};
-    for (const name of [
-      "accept",
-      "content-type",
-      "content-length",
-      "transfer-encoding",
-      "user-agent",
-      "last-event-id",
-      "mcp-session-id",
-      "mcp-protocol-version",
-      ...(mcp ? ["authorization"] : []),
-    ])
-      if (request.headers[name] !== undefined)
-        headers[name] = request.headers[name];
-    if (install) {
-      const origin = this.listenerOrigin(request.headers.host);
-      headers[RUNNER_LISTENER_ORIGIN_HEADER] = origin;
-      headers[RUNNER_LISTENER_PROOF_HEADER] =
-        this.listenerOriginProof(origin).toString("hex");
-    }
-    const upstream = (target.tls ? https : http).request(
-      {
-        host,
-        port: target.port,
-        method: request.method,
-        path: install ? RUNNER_INSTALL_PATH : url,
-        headers: { ...headers, host: `${formatHost(host)}:${target.port}` },
-        // The API is on this machine; its certificate names its LAN hosts.
-        rejectUnauthorized: false,
-      },
-      (reply) => {
-        if (response.writableEnded || response.destroyed) {
-          reply.destroy();
-          return;
-        }
-        if (artifact || install) relay?.prepared();
-        if (
-          artifact &&
-          request.method === "GET" &&
-          reply.statusCode === 200 &&
-          reply.headers["content-disposition"]?.startsWith("attachment;")
-        )
-          relay?.startDownload();
-        const headers = { ...reply.headers };
-        delete headers.connection;
-        delete headers["keep-alive"];
-        response.writeHead(reply.statusCode ?? 502, headers);
-        reply.pipe(response);
-      }
-    );
-    upstream.on("error", (error) => {
-      if (response.writableEnded || response.destroyed) return;
-      if (artifact || install) {
-        (this.enrollment?.log ?? console).warn(
-          "Runner listener upstream request failed",
-          error
-        );
-        if (!response.headersSent) {
-          response.writeHead(502, { "Content-Type": "application/json" });
-          response.end(
-            JSON.stringify({ error: RUNNER_PREPARATION_RETRY_MESSAGE })
-          );
-        } else response.destroy(error);
-      } else {
-        if (!response.headersSent) response.writeHead(502);
-        response.end();
-      }
-    });
-    response.once("finish", () => upstream.destroy());
-    response.on("close", () => upstream.destroy());
-    request.pipe(upstream);
-  }
-
   // ---------------------------------------------------------------------------
   // Registration management (control API)
   // ---------------------------------------------------------------------------
@@ -1172,6 +626,9 @@ export class RemoteRunnerService {
             : online
               ? "online"
               : "offline",
+        ...(this.refusals.get(registration.id) && {
+          connectionRefusal: this.refusals.get(registration.id),
+        }),
         engineManagement: online,
         ...(online && { engineCapabilities: true as const }),
         ...(online && { repositoryPicker: true }),
@@ -1306,8 +763,7 @@ export class RemoteRunnerService {
       if (!registration) throw new RunnerRequestError(404, "Runner not found.");
       for (const [fingerprint, entry] of this.enrolled)
         if (entry.id === id) this.enrolled.delete(fingerprint);
-      for (const peer of this.peers.values())
-        if (peer.gate.registrationId === id) peer.socket.destroy();
+      for (const io of this.authenticated.get(id) ?? []) io.destroy();
     } finally {
       this.revoking.delete(id);
     }
@@ -1319,12 +775,6 @@ export class RemoteRunnerService {
 
   private approveUrl() {
     let origin = this.enrollment?.approvalOrigin;
-    if (!origin && this.api) {
-      const { host, port, tls } = this.api;
-      const webHost =
-        host === "0.0.0.0" || host === "::" ? advertisedHost(undefined) : host;
-      origin = `${tls ? "https" : "http"}://${formatHost(webHost)}:${port}`;
-    }
     return origin ? new URL("/settings/runners", origin).href : undefined;
   }
 
@@ -1343,7 +793,7 @@ export class RemoteRunnerService {
     };
   }
 
-  /** The running listener's CA and key pin, for the script it relays. */
+  /** The running listener's CA and key pin, for its install script. */
   listenerInstall() {
     if (!this.listener || !this.authority) return undefined;
     return {
@@ -1356,7 +806,7 @@ export class RemoteRunnerService {
    * The listener origin as its client addressed it, which the install
    * script then downloads from; the CA it embeds verifies that host name.
    */
-  private listenerOrigin(hostHeader: string | undefined) {
+  listenerOrigin(hostHeader: string | undefined) {
     const match = /^(?:\[([0-9A-Fa-f:.]+)\]|([^:[\]]+))(?::\d{1,5})?$/.exec(
       hostHeader ?? ""
     );
@@ -1934,7 +1384,7 @@ export class RemoteRunnerService {
 
   close() {
     for (const socket of this.sockets) socket.destroy();
-    this.listener?.close();
-    if (this.proxyPort) this.proxy.close();
+    for (const carrier of this.handshakes) carrier.terminate();
+    return this.listener?.stop();
   }
 }

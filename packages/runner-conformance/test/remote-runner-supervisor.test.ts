@@ -886,9 +886,13 @@ describe("runner session supervision", () => {
     }
   );
 
-  it.each([true, false])(
-    "stops only hosts configured with a replaced loopback MCP origin: local=%s",
-    async (local) => {
+  it.each(["port", "crossing"] as const)(
+    "stops only hosts configured with the retired MCP origin: %s",
+    async (kind) => {
+      const local = kind === "port";
+      const reason = local
+        ? "Runner MCP port changed. Restart this agent to restore tools."
+        : "Runner updated. Restart this agent to restore tools.";
       const origin = "http://127.0.0.1:12345";
       const runner = await start(undefined, { mcpOrigin: origin });
       if (!local)
@@ -908,15 +912,16 @@ describe("runner session supervision", () => {
         },
       });
       expect(await runner.alive(agentId)).toBe(true);
-      await runner.stopHostsUsingMcpOrigin(origin);
-      expect(processes.stop).toHaveBeenCalledTimes(local ? 1 : 0);
-      expect(await runner.alive(agentId)).toBe(!local);
-      if (local)
-        await expect(runner.attach(agentId)).rejects.toMatchObject({
-          code: "host_gone",
-          message:
-            "Runner MCP port changed. Restart this agent to restore tools.",
-        });
+      await runner.stopHostsUsingMcpOrigin(
+        local ? origin : "https://controller.invalid",
+        reason
+      );
+      expect(processes.stop).toHaveBeenCalledTimes(1);
+      expect(await runner.alive(agentId)).toBe(false);
+      await expect(runner.attach(agentId)).rejects.toMatchObject({
+        code: "host_gone",
+        message: reason,
+      });
     }
   );
 
