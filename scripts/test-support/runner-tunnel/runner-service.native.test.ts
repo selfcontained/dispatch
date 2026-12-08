@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 // Portable real-service proof, all three runtimes:
-// pnpm --filter @dispatch/runner-conformance exec vitest run --config test/service-native.vitest.ts
+// pnpm run test:runner-tunnel:native
 it("serves pinned runner HTTPS and credited operations in Node, Bun and compiled Bun", () => {
   const dir = mkdtempSync(join(tmpdir(), "dispatch-service-proof-"));
   const fixture = fileURLToPath(

@@ -48,7 +48,26 @@ async function harness() {
       },
       () => 0
     );
-    accept(carrier, "https://127.0.0.1:1234");
+    accept(
+      {
+        send: (bytes) => carrier.send(bytes),
+        close: carrier.close,
+        terminate: carrier.terminate,
+        get bufferedAmount() {
+          return carrier.bufferedAmount;
+        },
+        onMessage: (receive) => {
+          carrier.on("message", receive);
+        },
+        onClose: (receive) => {
+          carrier.on("close", receive);
+        },
+        onError: (receive) => {
+          carrier.on("error", receive);
+        },
+      },
+      "https://127.0.0.1:1234"
+    );
     const hello = (
       overrides: Record<string, unknown> = {},
       key = enrolled.key,

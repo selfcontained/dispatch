@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmod, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRunnerArtifactSource } from "../../../../apps/server/src/server/runner-artifacts.js";
-import type { RunnerUpdateManifest } from "@dispatch/runner-protocol/update-format";
+import type { RunnerUpdateManifest } from "../../../../packages/runner-protocol/src/update-format.js";
 
 /** Verified-source fixture beneath the real route/file-opening layer. */
 export async function artifactSource(

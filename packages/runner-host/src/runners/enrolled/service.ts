@@ -172,10 +172,28 @@ export type RunnerListener = {
   address(): number;
   updateContext(context: RunnerListenerContext): void | Promise<void>;
 };
+export type RunnerTunnelSocket = {
+  send(bytes: string | Buffer): void;
+  close(code?: number): void;
+  terminate(): void;
+  readonly bufferedAmount: number;
+  onMessage(receive: (bytes: string | Buffer | ArrayBuffer) => void): void;
+  onClose(receive: () => void): void;
+  onError(receive: () => void): void;
+};
 export type RunnerListenerFactory = (
   context: RunnerListenerContext,
-  service: RemoteRunnerService,
-  tunnel: (carrier: Carrier, origin: string) => void
+  service: Pick<
+    RemoteRunnerService,
+    | "publicCa"
+    | "pair"
+    | "listenerInstall"
+    | "listenerOrigin"
+    | "artifactEndpoint"
+    | "createConnectRequest"
+    | "pollConnectRequest"
+  >,
+  tunnel: (socket: RunnerTunnelSocket, origin: string) => void
 ) => Promise<RunnerListener>;
 
 function validHost(host: string) {
@@ -398,7 +416,16 @@ export class RemoteRunnerService {
   // Connections
   // ---------------------------------------------------------------------------
 
-  private acceptTunnel(carrier: Carrier, origin: string) {
+  private acceptTunnel(socket: RunnerTunnelSocket, origin: string) {
+    const carrier = new Carrier(
+      (bytes) => socket.send(bytes),
+      (code) => socket.close(code),
+      () => socket.terminate(),
+      () => socket.bufferedAmount
+    );
+    socket.onMessage((bytes) => carrier.deliver(bytes));
+    socket.onClose(() => carrier.emit("close"));
+    socket.onError(() => carrier.emit("error"));
     if (this.handshakes.size >= MAX_UNAUTHENTICATED) return carrier.close(4429);
     this.handshakes.add(carrier);
     carrier.once("close", () => this.handshakes.delete(carrier));

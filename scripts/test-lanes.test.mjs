@@ -64,6 +64,7 @@ test("DEFAULT_LANES partitions server into lane A and all other groups in order 
       {
         id: "laneB",
         steps: [
+          "runner-tunnel",
           "runner-update-keys",
           "runner-packages",
           "local-parity",

@@ -1,13 +1,13 @@
 import { expect, it } from "vitest";
 import https from "node:https";
 import type { FastifyInstance } from "fastify";
-import { RemoteRunnerService } from "../../runner-host/src/runners/enrolled/service.js";
+import { RemoteRunnerService } from "../../../packages/runner-host/src/runners/enrolled/service.js";
 import {
   runnerHttpsListener,
   RUNNER_PORT_ROUTES,
 } from "../../../apps/server/src/runners/https-listener.js";
 import { createRunnerArtifactSource } from "../../../apps/server/src/server/runner-artifacts.js";
-import { memoryEnrollment } from "./helpers/memory-enrollment.js";
+import { memoryEnrollment } from "../../../packages/runner-conformance/test/helpers/memory-enrollment.js";
 
 it("enumerates the complete runner exposure and rejects web and MCP routes", async () => {
   const enrolled = memoryEnrollment();
@@ -127,15 +127,16 @@ it("enumerates the complete runner exposure and rejects web and MCP routes", asy
 
 it("coalesces certificate rebuilds, preserves no-ops, and retries a failed bind", async () => {
   const { issueServer } =
-    await import("../../runner-host/src/agents/remote/certificate-authority.js");
-  const { dialTunnel } = await import("./helpers/tunnel.js");
+    await import("../../../packages/runner-host/src/agents/remote/certificate-authority.js");
+  const { dialTunnel } =
+    await import("../../../packages/runner-conformance/test/helpers/tunnel.js");
   const { ManualClock } =
-    await import("../../runner-client/test/fixtures/runner-tunnel-adapter.js");
+    await import("../../../packages/runner-client/test/fixtures/runner-tunnel-adapter.js");
   const clock = new ManualClock();
   const enrolled = memoryEnrollment();
   const build = { revision: null, version: "", compiled: false };
   const source = createRunnerArtifactSource({ ...build, revision: "" });
-  let listener!: import("../../runner-host/src/runners/enrolled/service.js").RunnerListener;
+  let listener!: import("../../../packages/runner-host/src/runners/enrolled/service.js").RunnerListener;
   let instances = 0;
   let failNext = false;
   let notifyFailure!: () => void;
@@ -218,7 +219,7 @@ it("coalesces certificate rebuilds, preserves no-ops, and retries a failed bind"
 it("checks the pinned CA before sending a pairing code and rejects an echoed CA behind the wrong leaf", async () => {
   const Fastify = (await import("fastify")).default;
   const { exchangeCode } =
-    await import("../../runner/src/workload/agents/remote/enrollment.js");
+    await import("../../../packages/runner/src/workload/agents/remote/enrollment.js");
   const { X509Certificate } = await import("node:crypto");
   const trusted = memoryEnrollment();
   const attacker = memoryEnrollment();

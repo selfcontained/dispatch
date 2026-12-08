@@ -18,6 +18,11 @@ export const DEFAULT_LANES = [
     name: "lane B (keys, runner, parity, web, extension)",
     commands: [
       {
+        name: "runner-tunnel",
+        command: "pnpm",
+        args: ["run", "test:runner-tunnel"],
+      },
+      {
         name: "runner-update-keys",
         command: "pnpm",
         args: ["run", "test:runner-update-keys"],

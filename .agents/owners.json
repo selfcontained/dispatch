@@ -2,6 +2,16 @@
   "version": 1,
   "rules": [
     {
+      "paths": [
+        "scripts/test-support/runner-tunnel/**",
+        "scripts/test-lanes.mjs",
+        "scripts/test-lanes.test.mjs",
+        "package.json",
+        ".agents/owners.json"
+      ],
+      "personas": ["agent-runtime-owner", "code-review"]
+    },
+    {
       "paths": ["README.md"],
       "personas": ["code-review"]
     },

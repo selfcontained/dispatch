@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../../..",
+    "types": ["node", "bun-types"]
+  },
+  "include": ["./**/*.ts", "../../../packages/runner/src/adapters.d.ts"]
+}

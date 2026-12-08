@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { RUNNER_TUNNEL_PROTOCOL } from "@dispatch/runner-protocol/distribution";
-import { createRunnerTunnel } from "../../../runner/src/workload/agents/remote/tunnel.js";
+import { RUNNER_TUNNEL_PROTOCOL } from "../../../../packages/runner-protocol/src/distribution.js";
+import { createRunnerTunnel } from "../../../../packages/runner/src/workload/agents/remote/tunnel.js";
 import {
   publicKeyPin,
   issueServer,
-} from "../../../runner-host/src/agents/remote/certificate-authority.js";
+} from "../../../../packages/runner-host/src/agents/remote/certificate-authority.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,18 +15,18 @@ import { Readable, Writable } from "node:stream";
 import { connect as connectTls } from "node:tls";
 import https from "node:https";
 import WebSocket from "ws";
-import { Carrier } from "@dispatch/runner-client/transport/websocket";
-import { authenticateTunnelClient } from "@dispatch/runner-client/transport/tunnel";
-import { serveOperationSocket } from "../../../runner/src/local/socket-server.js";
-import { RemoteRunnerService } from "../../../runner-host/src/runners/enrolled/service.js";
+import { Carrier } from "../../../../packages/runner-client/src/transport/websocket.js";
+import { authenticateTunnelClient } from "../../../../packages/runner-client/src/transport/tunnel.js";
+import { serveOperationSocket } from "../../../../packages/runner/src/local/socket-server.js";
+import { RemoteRunnerService } from "../../../../packages/runner-host/src/runners/enrolled/service.js";
 import { runnerHttpsListener } from "../../../../apps/server/src/runners/https-listener.js";
 import {
   CONTRACT_VERSION,
   sessionFromWire,
   runnerIdFromWire,
   pathFromWire,
-} from "@dispatch/runner-protocol/contract";
-import { memoryEnrollment } from "../helpers/memory-enrollment.js";
+} from "../../../../packages/runner-protocol/src/contract/index.js";
+import { memoryEnrollment } from "../../../../packages/runner-conformance/test/helpers/memory-enrollment.js";
 
 const enrolled = memoryEnrollment();
 const build = { revision: "a".repeat(40), version: "1.0.0", compiled: false };

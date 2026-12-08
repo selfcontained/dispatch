@@ -3,7 +3,6 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { SUPPORTED_CONTRACT_VERSIONS } from "@dispatch/runner-protocol/contract";
 import websocket from "@fastify/websocket";
 import rateLimit from "@fastify/rate-limit";
-import { RunnerTunnelCarrier as Carrier } from "@dispatch/runner-host";
 import type {
   RunnerListenerFactory,
   RunnerListenerContext,
@@ -144,18 +143,28 @@ export function runnerHttpsListener(deps: {
       app.get("/runner/v1/tunnel", { websocket: true }, (socket, request) => {
         tunnels.add(socket);
         socket.once("close", () => tunnels.delete(socket));
-        const carrier = new Carrier(
-          (bytes) => socket.send(bytes),
-          (code) => socket.close(code),
-          () => socket.terminate(),
-          () => socket.bufferedAmount
+        tunnel(
+          {
+            send: (bytes) => socket.send(bytes),
+            close: (code) => socket.close(code),
+            terminate: () => socket.terminate(),
+            get bufferedAmount() {
+              return socket.bufferedAmount;
+            },
+            onMessage: (receive) => {
+              socket.on("message", (bytes) =>
+                receive(Array.isArray(bytes) ? Buffer.concat(bytes) : bytes)
+              );
+            },
+            onClose: (receive) => {
+              socket.on("close", receive);
+            },
+            onError: (receive) => {
+              socket.on("error", receive);
+            },
+          },
+          `https://${request.headers.host}`
         );
-        socket.on("message", (bytes) =>
-          carrier.deliver(Array.isArray(bytes) ? Buffer.concat(bytes) : bytes)
-        );
-        socket.on("close", () => carrier.emit("close"));
-        socket.on("error", (error) => carrier.emit("error", error));
-        tunnel(carrier, `https://${request.headers.host}`);
       });
       app.server.on("connection", (socket) => {
         socket.prependOnceListener("timeout", () => {

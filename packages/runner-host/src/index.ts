@@ -287,9 +287,7 @@ export type {
   RunnerListenerFactory,
   RunnerListener,
   RunnerListenerContext,
+  RunnerTunnelSocket,
 } from "./runners/enrolled/service.js";
-
-export { Carrier as RunnerTunnelCarrier } from "@dispatch/runner-client/transport/websocket";
-export { tunnelProtocol as runnerTunnelProtocol } from "@dispatch/runner-client/transport/tunnel";
 
 export type { Clock as RunnerTunnelClock } from "@dispatch/runner-client/transport/websocket";
