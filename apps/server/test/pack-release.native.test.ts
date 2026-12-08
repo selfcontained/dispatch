@@ -105,3 +105,50 @@ it("refuses a missing build instead of publishing an archive", async () => {
   ).toThrow("missing build outputs");
   await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+it("packs runner maintenance bytes from its build snapshot despite later source drift", async () => {
+  const root = await fixture(true);
+  const binary = path.join(
+    root,
+    "dist/runner/dist/bun/dispatch-fixture-bun-linux-x64"
+  );
+  await mkdir(path.dirname(binary), { recursive: true });
+  await writeFile(binary, "compiled runner fixture");
+  await writeFile(path.join(root, "dist/bun/BUILD_IDENTITY.json"), "{}");
+  await mkdir(binary + ".tools/bin", { recursive: true });
+  for (const name of ["install-dispatch-runner.sh", "dispatch-runner"]) {
+    const bytes = await readFile(path.join(root, "bin", name));
+    await writeFile(path.join(binary + ".tools/bin", name), bytes, {
+      mode: 0o755,
+    });
+    await writeFile(path.join(root, "bin", name), "later checkout bytes");
+  }
+  const output = path.join(root, "runner.tar.gz");
+  execFileSync(
+    path.join(root, "bin/pack-release"),
+    ["--runner-arch", "x64", "--output", output],
+    { cwd: root }
+  );
+  for (const name of ["install-dispatch-runner.sh", "dispatch-runner"]) {
+    expect(execFileSync("tar", ["xOzf", output, "bin/" + name])).toEqual(
+      await readFile(path.join(binary + ".tools/bin", name))
+    );
+  }
+});
+
+it("refuses runner packaging without the build's embedded maintenance snapshot", async () => {
+  const root = await fixture(true);
+  await mkdir(path.join(root, "dist/runner/dist/bun"), { recursive: true });
+  await writeFile(
+    path.join(root, "dist/runner/dist/bun/dispatch-fixture-bun-linux-x64"),
+    "runner"
+  );
+  await writeFile(path.join(root, "dist/bun/BUILD_IDENTITY.json"), "{}");
+  expect(() =>
+    execFileSync(
+      path.join(root, "bin/pack-release"),
+      ["--runner-arch", "x64"],
+      { cwd: root }
+    )
+  ).toThrow("missing embedded maintenance snapshot");
+});

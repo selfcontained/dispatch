@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,7 +70,18 @@ try {
       throw new Error(`Unexpected standalone runner build input: ${file}`);
     }
   }
+  // Capture the same in-memory bytes used to generate runtime-assets.js.
+  // Packaging must use this build snapshot, never a later checkout state.
+  const tools = path.join(stage, "tools");
+  mkdirSync(path.join(tools, "bin"), { recursive: true });
+  for (const [name, text] of [
+    ["install-dispatch-runner.sh", runnerAssets.installerScript],
+    ["dispatch-runner", runnerAssets.commandWrapper],
+  ])
+    writeFileSync(path.join(tools, "bin", name), text, { mode: 0o755 });
+  rmSync(outfile + ".tools", { recursive: true, force: true });
   renameSync(binary, outfile);
+  renameSync(tools, outfile + ".tools");
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }
