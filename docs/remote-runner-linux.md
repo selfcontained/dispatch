@@ -347,7 +347,7 @@ Install, update and uninstall print a short line as each step starts, followed
 by the result and next action. Connect shows the machine name, confirmation code,
 approval destination and waiting status. After approval it prints `Approved.`,
 starts the service, and finishes with `Connected. This runner is online in Dispatch.`
-only after systemd reports that service active. A startup failure shows the error
+only after systemd reports that service active with a stable process. A startup failure shows the error
 and `sudo dispatch runner status` instead. Custom config/credential destinations
 print approval without starting the managed service. Output is plain text,
 including when piped. A verified release reports **Verified: official Dispatch release**.
