@@ -492,6 +492,7 @@ export type RunnerUpdateOptions = {
   createWorkspacePreparation?: WorkspacePreparationFactory;
   /** The runner's session core; the supervisor needs it to start. */
   createSessions?: SessionCoreFactory;
+  createMcpEndpoint?: typeof createMcpEndpoint;
 };
 
 /**
@@ -739,9 +740,13 @@ export async function runRemoteRunner(
   let workspacePreparation:
     | Awaited<ReturnType<WorkspacePreparationFactory>>
     | undefined;
-  let mcpEndpoint: Awaited<ReturnType<typeof createMcpEndpoint>>;
+  let mcpEndpoint: Awaited<ReturnType<typeof createMcpEndpoint>> | undefined;
+  let mcpState: "starting" | "ready" | "unavailable" = "starting";
+  let mcpClosed = false;
+  let currentUpcalls: ReturnType<typeof serveOperationSocket> | undefined;
+  let disconnectMcp: (() => void) | undefined;
   const supervisor = await createSessionSupervisor({
-    mcpOrigin: () => mcpEndpoint.origin,
+    mcpOrigin: () => mcpEndpoint?.origin,
     ...config,
     sessions:
       updateOptions.createSessions ??
@@ -813,18 +818,29 @@ export async function runRemoteRunner(
     bindingWritten: (agentId) =>
       workspacePreparation?.bindingWritten(agentId) ?? Promise.resolve(),
   });
-  // Acquire the supervisor state lock before publishing or changing its port.
-  try {
-    mcpEndpoint = await createMcpEndpoint({
-      stateFile: path.join(config.state, "mcp-port"),
-      log: console.warn,
-      onPortChanged: (oldOrigin) =>
-        supervisor.stopHostsUsingMcpOrigin(oldOrigin),
+  // Tools must never prevent control traffic or self-update from connecting.
+  void (updateOptions.createMcpEndpoint ?? createMcpEndpoint)({
+    stateFile: path.join(config.state, "mcp-port"),
+    log: console.warn,
+    onPortChanged: (oldOrigin) => supervisor.stopHostsUsingMcpOrigin(oldOrigin),
+  })
+    .then(async (endpoint) => {
+      if (mcpClosed) {
+        await endpoint.close();
+        return;
+      }
+      mcpEndpoint = endpoint;
+      mcpState = "ready";
+      if (currentUpcalls)
+        disconnectMcp = endpoint.relay.connect(currentUpcalls);
+    })
+    .catch((error) => {
+      mcpState = "unavailable";
+      console.error(
+        "Runner-local agent tools unavailable:",
+        (error as NodeJS.ErrnoException).code ?? "startup_failed"
+      );
     });
-  } catch (error) {
-    supervisor.close();
-    throw error;
-  }
   const receipts = new RetainedRequests(supervisor.stateDirectory, {
     write: () => admission.admit(5000)?.release ?? null,
   });
@@ -1014,8 +1030,10 @@ export async function runRemoteRunner(
                     active
                   )
               ),
-              "runner.health": async () =>
-                sampleHealth(await supervisor.liveDirectories()),
+              "runner.health": async () => ({
+                ...(await sampleHealth(await supervisor.liveDirectories())),
+                agentTools: mcpState,
+              }),
               "runner.describe": () => {
                 const advert = updates.advert();
                 if (!ready)
@@ -1063,12 +1081,20 @@ export async function runRemoteRunner(
           enrolledAdmission(admission),
           receipts
         );
-        const disconnectMcp = mcpEndpoint.relay.connect(upcalls);
-        socket.once("close", disconnectMcp);
+        currentUpcalls = upcalls;
+        disconnectMcp = mcpEndpoint?.relay.connect(upcalls);
+        socket.once("close", () => {
+          if (currentUpcalls === upcalls) {
+            currentUpcalls = undefined;
+            disconnectMcp?.();
+            disconnectMcp = undefined;
+          }
+        });
       });
     }).catch(async (error) => {
       supervisor.close();
-      await mcpEndpoint.close();
+      mcpClosed = true;
+      await mcpEndpoint?.close();
       process.removeListener("exit", closeEngines);
       removeProbeShutdown();
       await closeEngines();

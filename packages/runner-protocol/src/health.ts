@@ -39,6 +39,7 @@ export type RunnerHealth = {
   version: string;
   revision?: string;
   maintenanceFailure?: RunnerMaintenanceFailure;
+  agentTools?: "starting" | "ready" | "unavailable";
   sessions: number;
   working: number;
   cpuPercent: number | null;
@@ -52,6 +53,7 @@ export function parseRunnerHealth(input: unknown): RunnerHealth | null {
     version,
     revision,
     maintenanceFailure,
+    agentTools,
     sessions,
     working,
     cpuPercent,
@@ -88,5 +90,10 @@ export function parseRunnerHealth(input: unknown): RunnerHealth | null {
       ? { revision }
       : {}),
     ...(failure ? { maintenanceFailure: failure } : {}),
+    ...(agentTools === "starting" ||
+    agentTools === "ready" ||
+    agentTools === "unavailable"
+      ? { agentTools }
+      : {}),
   };
 }

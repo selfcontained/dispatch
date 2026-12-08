@@ -1,3 +1,7 @@
+import {
+  RUNNER_PRODUCT,
+  RUNNER_COMMAND,
+} from "@dispatch/runner-protocol/distribution";
 /** Tool-agnostic loopback relay. Authorization and placement belong to the controller. */
 import { createServer, type ServerResponse } from "node:http";
 import { Writable } from "node:stream";
@@ -48,7 +52,7 @@ export class McpRelay {
         cleanup();
         reject(
           new Error(
-            "Dispatch is not reachable from this runner. Retry shortly."
+            `${RUNNER_PRODUCT} is not reachable from this runner. Retry shortly.`
           )
         );
       }, 60_000);
@@ -87,7 +91,7 @@ export class McpRelay {
     if (this.active >= MAX_UPCALLS) {
       error(
         503,
-        "dispatch_unreachable",
+        `${RUNNER_COMMAND}_unreachable`,
         "Runner tool queue is full. Retry shortly."
       );
       return;
@@ -140,7 +144,7 @@ export class McpRelay {
             error(
               502,
               "outcome_unknown",
-              "The connection to Dispatch dropped while this call ran. It may have completed; check before retrying."
+              `The connection to ${RUNNER_PRODUCT} dropped while this call ran. It may have completed; check before retrying.`
             );
           } else if (failure instanceof UpcallFailure) {
             const status =
@@ -164,10 +168,10 @@ export class McpRelay {
     } catch (failure) {
       error(
         503,
-        "dispatch_unreachable",
+        `${RUNNER_COMMAND}_unreachable`,
         failure instanceof Error
           ? failure.message
-          : "Dispatch is unreachable. Retry shortly."
+          : `${RUNNER_PRODUCT} is unreachable. Retry shortly.`
       );
     } finally {
       this.active--;

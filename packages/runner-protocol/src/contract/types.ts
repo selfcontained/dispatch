@@ -91,6 +91,7 @@ export const healthSample = object({
   version: string,
   revision: optional(string),
   maintenanceFailure: optional(maintenanceFailure),
+  agentTools: optional(literal("starting", "ready", "unavailable")),
   sessions: integer,
   working: integer,
   cpuPercent: nullable(number),

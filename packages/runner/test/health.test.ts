@@ -48,3 +48,21 @@ it("samples macOS through portable OS readings with the enrolled health shape", 
     expect.anything()
   );
 });
+it.each(["starting", "ready", "unavailable"])(
+  "retains agent tools health status %s for the controller",
+  (agentTools) => {
+    const sample = {
+      version: "test",
+      sessions: 0,
+      working: 0,
+      cpuPercent: null,
+      memoryUsed: 0,
+      memoryTotal: 0,
+      agentTools,
+    };
+    expect(parseRunnerHealth(sample)).toEqual(sample);
+    expect(
+      parseRunnerHealth({ ...sample, agentTools: "invalid" })
+    ).not.toHaveProperty("agentTools");
+  }
+);

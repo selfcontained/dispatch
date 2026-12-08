@@ -943,6 +943,11 @@
               }
             }
           },
+          "agentTools": {
+            "optional": {
+              "literal": ["starting", "ready", "unavailable"]
+            }
+          },
           "sessions": "integer",
           "working": "integer",
           "cpuPercent": {
@@ -971,6 +976,11 @@
                 "exitCode": "integer",
                 "at": "string"
               }
+            }
+          },
+          "agentTools": {
+            "optional": {
+              "literal": ["starting", "ready", "unavailable"]
             }
           },
           "sessions": "integer",

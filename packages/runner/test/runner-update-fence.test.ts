@@ -102,6 +102,10 @@ vi.mock(
     >()),
     createSessionSupervisor: async (config: unknown) => {
       supervisorConfig(config);
+      await mkdir((config as { state: string }).state, {
+        recursive: true,
+        mode: 0o700,
+      });
       return {
         ...supervisor,
         stateDirectory: (config as { state: string }).state,
@@ -290,6 +294,35 @@ describe("runner update fence", () => {
     if (running) await running;
     await rm(root, { recursive: true, force: true });
   });
+
+  it.each(["failed", "stalled"])(
+    "connects, reports health and accepts updates with a %s tools endpoint",
+    async (mode) => {
+      const createMcpEndpoint = vi.fn(() =>
+        mode === "failed"
+          ? Promise.reject(
+              Object.assign(new Error("endpoint failed"), { code: "EACCES" })
+            )
+          : new Promise<never>(() => {})
+      );
+      const caps = await start({
+        createMcpEndpoint,
+        updateIdentity: identity,
+        updater: mockUpdater(),
+        fenceStore: memoryStore(),
+      });
+      expect(caps.selfUpdate).toBeDefined();
+      request("tools-health", "runner.health");
+      await vi.waitFor(() => expect(resultFor("tools-health")?.ok).toBe(true));
+      expect(resultFor("tools-health").value.agentTools).toBe(
+        mode === "failed" ? "unavailable" : "starting"
+      );
+      update("offer", { attempt: attemptId, target, retry: false });
+      await vi.waitFor(() =>
+        expect(statuses().at(-1)).toMatchObject({ reason: "ready" })
+      );
+    }
+  );
 
   it("advertises nothing new to a controller unless the updater is installed", async () => {
     const legacy = await start({

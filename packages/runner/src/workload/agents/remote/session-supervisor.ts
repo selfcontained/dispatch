@@ -128,7 +128,7 @@ type SupervisorOptions = {
   uid: number;
   gid: number;
   ca: string;
-  mcpOrigin?: string | (() => string);
+  mcpOrigin?: string | (() => string | undefined);
   bins: HostLaunch["bins"];
   resolveBins?: (engine: RunnerEngine) => Promise<HostLaunch["bins"]>;
   env: NodeJS.ProcessEnv;
@@ -552,6 +552,8 @@ export async function createSessionSupervisor(
       borrowedFile(key),
       borrowedFromFile(key),
       launchFile(key),
+      mcpOriginFile(key),
+      mcpErrorFile(key),
       path.join(bindings, key),
     ])
       await rm(file, { force: true });
@@ -1129,8 +1131,9 @@ export async function createSessionSupervisor(
       const [mcp] = request.mcp;
       if (mcp && "local" in mcp && !localMcpOrigin())
         throw new RunnerCallError({
-          code: "unsupported",
-          message: "Runner-local MCP is unavailable",
+          code: "unavailable",
+          message:
+            "Agent tools are unavailable on this runner. Retry shortly or restart the runner.",
         });
       const key = runnerStorageKey(agentId);
       // Preparation records the immutable checkout owner. Only lock and use
