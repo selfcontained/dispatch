@@ -55,13 +55,14 @@ final class UpdateNotifierTests: XCTestCase {
         let driver = UpdateUserDriver(hostBundle: Bundle.main, delegate: nil)
         var activations = 0
         driver.activateApp = { activations += 1 }
-        for code in ["ACTIVITY_UNVERIFIED", "ATTEMPT_CHANGED"] + Array(RecoveryDeferral.codes).sorted() {
+        let codes = ["ACTIVITY_UNVERIFIED", "ATTEMPT_CHANGED"] + Array(RecoveryDeferral.codes).sorted()
+        for code in codes {
             driver.preparing()
             driver.postponed(RecoveryDeferral(code: code, reasons: []).errorDescription!)
             XCTAssertNil(driver.progress)
         }
         driver.retryExhausted("Agents stayed busy")
-        XCTAssertEqual(messages.count, 8)
+        XCTAssertEqual(messages.count, codes.count + 1)
         XCTAssertEqual(activations, 0)
         XCTAssertNil(driver.progress)
     }
