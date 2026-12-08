@@ -49,6 +49,22 @@ it("enumerates the complete runner exposure and rejects web and MCP routes", asy
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain("192.0.2.1");
     expect(warnings[1]).toContain("192.0.2.2");
+    for (let index = 0; index < 256; index++)
+      app.server.emit("clientError", new Error("invalid HTTP"), {
+        remoteAddress: `2001:db8::${index}`,
+        destroy() {},
+      });
+    const boundedCount = warnings.length;
+    app.server.emit("clientError", new Error("duplicate"), {
+      remoteAddress: "2001:db8::255",
+      destroy() {},
+    });
+    expect(warnings).toHaveLength(boundedCount);
+    app.server.emit("clientError", new Error("evicted peer"), {
+      remoteAddress: "192.0.2.1",
+      destroy() {},
+    });
+    expect(warnings).toHaveLength(boundedCount + 1);
     const expected = RUNNER_PORT_ROUTES.flatMap(([method, path]) => [
       `${method} ${path}`,
       ...(method === "GET" ? [`HEAD ${path}`] : []),

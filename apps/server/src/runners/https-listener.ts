@@ -61,6 +61,10 @@ export function runnerHttpsListener(deps: {
     const legacyAttempt = (peerAddress: string | undefined) => {
       const peer = peerAddress ?? "unknown";
       if (legacyPeers.has(peer)) return;
+      if (legacyPeers.size >= 256) {
+        const oldest = legacyPeers.values().next().value;
+        if (oldest !== undefined) legacyPeers.delete(oldest);
+      }
       legacyPeers.add(peer);
       (deps.log ?? console).warn(
         `Runner port rejected a pre-tunnel or invalid TLS/HTTP connection from ${peer}; enrolled offline runners may need an update.`
