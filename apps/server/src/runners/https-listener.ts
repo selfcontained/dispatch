@@ -54,6 +54,10 @@ export function runnerHttpsListener(deps: {
     // No registration identity is available before HTTP and the signed hello.
     // Deduplicate those anonymous attempts by peer address across rebuilds.
     const legacyPeers = new Set<string>();
+    const peerAddress = (socket: object) =>
+      "remoteAddress" in socket && typeof socket.remoteAddress === "string"
+        ? socket.remoteAddress
+        : undefined;
     const legacyAttempt = (peerAddress: string | undefined) => {
       const peer = peerAddress ?? "unknown";
       if (legacyPeers.has(peer)) return;
@@ -151,17 +155,17 @@ export function runnerHttpsListener(deps: {
       });
       app.server.on("connection", (socket) => {
         socket.prependOnceListener("timeout", () => {
-          if (!httpSockets.has(socket)) legacyAttempt(socket.remoteAddress);
+          if (!httpSockets.has(socket)) legacyAttempt(peerAddress(socket));
         });
         connections.add(socket);
         socket.once("close", () => connections.delete(socket));
       });
       app.server.prependListener("clientError", (_error, socket) => {
-        legacyAttempt(socket.remoteAddress);
+        legacyAttempt(peerAddress(socket));
         socket.destroy();
       });
       app.server.prependListener("tlsClientError", (_error, socket) =>
-        legacyAttempt(socket.remoteAddress)
+        legacyAttempt(peerAddress(socket))
       );
       return app;
     };

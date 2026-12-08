@@ -270,7 +270,7 @@ try {
   for (const size of [4 * 1024 * 1024, 20 * 1024 * 1024]) {
     const reply = await service.call(enrolled.id, "checkout.read", {
       target: { session: sessionFromWire("agt_test"), checkout: "current" },
-      path: pathFromWire("/tmp/proof"),
+      path: "/tmp/proof",
       mode: "native",
       encoding: "utf8",
       maxBytes: size,
