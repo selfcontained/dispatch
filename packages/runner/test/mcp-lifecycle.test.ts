@@ -1,4 +1,11 @@
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
@@ -7,7 +14,12 @@ import {
   persistMcpPort,
   McpRelay,
 } from "../src/local/mcp-endpoint.js";
-import { startMcpEndpoint } from "../src/local/mcp-lifecycle.js";
+import {
+  fencedMcpEndpoint,
+  startMcpEndpoint,
+} from "../src/local/mcp-lifecycle.js";
+
+import { WriteFence } from "../src/local/fence.js";
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -163,3 +175,121 @@ it.each(["failed", "timeout", "stop"] as const)(
     }
   }
 );
+
+it("frozen startup, restart and shutdown never enter the endpoint or change state bytes", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "mcp-frozen-"));
+  const stateFile = path.join(root, "mcp-port");
+  await writeFile(path.join(root, "receipt"), "rollback bytes\n");
+  const factory = vi.fn(createMcpEndpoint);
+  const fence = new WriteFence(true);
+  const snapshot = async () =>
+    Promise.all(
+      (await readdir(root))
+        .sort()
+        .map(async (name) => [
+          name,
+          await readFile(path.join(root, name), "utf8"),
+        ])
+    );
+  const before = await snapshot();
+  try {
+    for (const _generation of [0, 1]) {
+      const hooks = { ready: vi.fn(), failed: vi.fn() };
+      const lifecycle = fencedMcpEndpoint(fence, { stateFile }, hooks, factory);
+      lifecycle.start();
+      await expect(lifecycle.origin()).rejects.toMatchObject({
+        code: "fenced",
+      });
+      expect(await snapshot()).toEqual(before);
+      await lifecycle.stop();
+      expect(await snapshot()).toEqual(before);
+      expect(hooks.failed).not.toHaveBeenCalled();
+    }
+    // No factory call means no transient atomic temp file or conflict callback.
+    expect(factory).not.toHaveBeenCalled();
+  } finally {
+    fence.thaw();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("thaw starts tools, persists the port and reuses it after an ordinary restart", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "mcp-thaw-"));
+  const stateFile = path.join(root, "mcp-port");
+  const fence = new WriteFence(true);
+  const hooks = { ready: vi.fn(), failed: vi.fn() };
+  let lifecycle = fencedMcpEndpoint(fence, { stateFile }, hooks);
+  try {
+    lifecycle.start();
+    fence.thaw();
+    lifecycle.start();
+    const origin = await lifecycle.origin();
+    expect(origin).toBe(
+      `http://127.0.0.1:${await readFile(stateFile, "utf8")}`
+    );
+    lifecycle.start();
+    expect(hooks.ready).toHaveBeenCalledTimes(1);
+    await lifecycle.stop();
+    lifecycle = fencedMcpEndpoint(fence, { stateFile }, hooks);
+    lifecycle.start();
+    expect(await lifecycle.origin()).toBe(origin);
+    expect(await readdir(root)).toEqual(["mcp-port"]);
+  } finally {
+    await lifecycle.stop();
+    fence.thaw();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("freeze drains admitted endpoint publication before confirming the fence", async () => {
+  const fence = new WriteFence();
+  const entered = deferred();
+  const release = deferred();
+  const lifecycle = fencedMcpEndpoint(
+    fence,
+    {},
+    { ready() {}, failed() {} },
+    async (options) => {
+      entered.resolve();
+      await release.promise;
+      return createMcpEndpoint(options);
+    }
+  );
+  lifecycle.start();
+  await entered.promise;
+  let frozen = false;
+  const freezing = fence.freeze().then(() => {
+    frozen = true;
+  });
+  try {
+    await Promise.resolve();
+    expect(frozen).toBe(false);
+    release.resolve();
+    await freezing;
+    expect(frozen).toBe(true);
+    await expect(lifecycle.origin()).rejects.toMatchObject({ code: "fenced" });
+  } finally {
+    release.resolve();
+    await lifecycle.stop();
+    fence.thaw();
+  }
+});
+
+it("shutdown before thaw cannot start tools and rejects origin with a typed error", async () => {
+  const fence = new WriteFence(true);
+  const factory = vi.fn(createMcpEndpoint);
+  const lifecycle = fencedMcpEndpoint(
+    fence,
+    {},
+    { ready() {}, failed() {} },
+    factory
+  );
+  lifecycle.start();
+  await lifecycle.stop();
+  fence.thaw();
+  lifecycle.start();
+  await expect(lifecycle.origin()).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  expect(factory).not.toHaveBeenCalled();
+});

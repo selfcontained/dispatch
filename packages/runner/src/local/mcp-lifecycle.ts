@@ -1,3 +1,4 @@
+import { fencedError, type WriteFence } from "./fence.js";
 import { createMcpEndpoint } from "./mcp-endpoint.js";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 
@@ -67,6 +68,66 @@ export function startMcpEndpoint(
         await startup;
         await endpoint?.close();
       })());
+    },
+  };
+}
+
+/** Built-in probation starts no endpoint. Startup is a fenced write, so an
+ * update waits for port publication and conflict recovery before backing up. */
+export function fencedMcpEndpoint(
+  fence: WriteFence,
+  options: Parameters<typeof startMcpEndpoint>[0],
+  hooks: Parameters<typeof startMcpEndpoint>[1],
+  factory: typeof createMcpEndpoint = createMcpEndpoint
+) {
+  let lifecycle: ReturnType<typeof startMcpEndpoint> | undefined;
+  let release: (() => void) | undefined;
+  let stopped = false;
+  return {
+    start() {
+      if (stopped || lifecycle) return;
+      const admitted = fence.enter("mcp.start");
+      if (!admitted) return;
+      release = admitted;
+      lifecycle = startMcpEndpoint(
+        options,
+        {
+          ready(endpoint) {
+            try {
+              hooks.ready(endpoint);
+            } finally {
+              admitted();
+            }
+          },
+          failed(error) {
+            try {
+              hooks.failed(error);
+            } finally {
+              admitted();
+            }
+          },
+        },
+        factory
+      );
+    },
+    origin(timeoutMs?: number) {
+      if (fence.frozen) return Promise.reject(fencedError());
+      if (!lifecycle)
+        return Promise.reject(
+          new RunnerCallError({
+            code: "unavailable",
+            message: "Runner-local agent tools are not running. Retry shortly.",
+          })
+        );
+      return lifecycle.origin(timeoutMs);
+    },
+    async stop() {
+      stopped = true;
+      try {
+        await lifecycle?.stop();
+      } finally {
+        release?.();
+      }
     },
   };
 }

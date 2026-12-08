@@ -1,4 +1,4 @@
-import { startMcpEndpoint } from "./mcp-lifecycle.js";
+import { fencedMcpEndpoint } from "./mcp-lifecycle.js";
 import type { createMcpEndpoint } from "./mcp-endpoint.js";
 import { readFile } from "node:fs/promises";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
@@ -213,7 +213,11 @@ export async function runLocalRunner(
         const { seq } = message;
         fencing = fencing.then(async () => {
           if (message.type === "freeze") await fence!.freeze();
-          else fence!.thaw();
+          else {
+            await serving;
+            fence!.thaw();
+            toolsEndpoint.start();
+          }
           answerFence(seq);
         });
       }
@@ -320,7 +324,8 @@ export async function runLocalRunner(
     | import("@dispatch/runner-client/transport/local-socket").UpcallSender
     | undefined;
   let disconnectMcp: (() => void) | undefined;
-  const toolsEndpoint = startMcpEndpoint(
+  const toolsEndpoint = fencedMcpEndpoint(
+    fence!,
     {
       stateFile: join(root, "mcp-port"),
       log,
@@ -349,6 +354,7 @@ export async function runLocalRunner(
       },
     }
   );
+  toolsEndpoint.start();
   const socket = await serveSocket(
     socketPath,
     message.nonce,
@@ -364,7 +370,9 @@ export async function runLocalRunner(
         // `sessions` counts the live hosts this runner tracks.
         "runner.health": async () => ({
           ...(await health((await sessions?.liveDirectories()) ?? [])),
-          agentTools: mcpState,
+          // A frozen runner intentionally starts no tool service. This optional
+          // field describes readiness only when launches are admitted.
+          ...(!fence!.frozen && { agentTools: mcpState }),
         }),
       },
       opens: {

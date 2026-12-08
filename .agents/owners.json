@@ -3,6 +3,14 @@
   "rules": [
     {
       "paths": [
+        "packages/runner/src/local/child.ts",
+        "packages/runner/src/local/mcp-lifecycle.ts",
+        "packages/runner/test/mcp-lifecycle.test.ts"
+      ],
+      "personas": ["release-update-owner"]
+    },
+    {
+      "paths": [
         "scripts/test-support/runner-tunnel/**",
         "scripts/test-lanes.mjs",
         "scripts/test-lanes.test.mjs",
