@@ -29,7 +29,7 @@ it("manages goals over the agent MCP transport and the board/detail routes agree
   const bearer = ctx.auth.createAgentMcpToken(token, "agt_goal_transport");
   let requestId = 0;
   const call = async (name: string, args: object) => {
-    const response = await fetch(`${base}/api/mcp/agt_goal_transport`, {
+    const response = await ctx.mcpFetch(`/mcp/agt_goal_transport`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${bearer}`,

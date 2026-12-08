@@ -19,7 +19,6 @@ it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
     try {
       for (const localMcp of [true, false]) {
         const remote = {
-          originFor: () => "https://controller.invalid",
           runnerDescriptions: () => [
             {
               runnerId: runnerIdFromWire("remote"),
@@ -31,10 +30,7 @@ it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
             },
           ],
         } as unknown as RemoteRunnerService;
-        const directory = runnerDirectory({
-          remote,
-          controllerMcpUrl: (id) => `http://controller/api/mcp/${id}`,
-        });
+        const directory = runnerDirectory({ remote });
         const run =
           kind === "job" ? "11111111-1111-1111-1111-111111111111" : undefined;
         const path = run ? `/mcp/jobs/${run}/agt_test` : "/mcp/agt_test";
@@ -44,11 +40,7 @@ it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
             "agt_test",
             run
           )
-        ).toEqual(
-          localMcp
-            ? { local: { path } }
-            : `https://controller.invalid/api${path}`
-        );
+        ).toEqual({ local: { path } });
         expect(
           directory.mcpUrl(placementOf(runnerIdFromWire("builtin")), "agt_test")
         ).toEqual({ local: { path: "/mcp/agt_test" } });

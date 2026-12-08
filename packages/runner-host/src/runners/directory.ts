@@ -45,7 +45,6 @@ import { createEnrolledCheckoutRunner } from "./enrolled/checkout.js";
 import type { RunnerSnapshots } from "./snapshots.js";
 
 export type RunnerDirectoryPorts = {
-  controllerMcpUrl?: (agentId: string, jobRunId?: string) => string;
   remote?: RemoteRunnerService;
   /** The local runner child, once the app has started it. */
   child?: () => Runner | undefined;
@@ -74,7 +73,7 @@ export interface CheckoutDirectory extends Runners {
     placement: Placement,
     agentId: string,
     jobRunId?: string
-  ): string | { local: { path: string } } | undefined;
+  ): { local: { path: string } };
   selfUpdate(runnerId: string): ReturnType<RemoteRunnerService["selfUpdate"]>;
   readyRunnerIds(): Promise<string[]>;
   engines(runnerId: string, liveInventory?: boolean): RunnerEngineCalls;
@@ -141,7 +140,7 @@ export function runnerDirectory(
   agent?: CheckoutSession
 ): CheckoutDirectory {
   if ("for" in input) return agent ? input.bind(agent) : input;
-  const { remote, child: suppliedChild, snapshots, controllerMcpUrl } = input;
+  const { remote, child: suppliedChild, snapshots } = input;
   const child = suppliedChild && (() => lifecycleCarrier(suppliedChild()));
   const healthCache = new Map<
     string,
@@ -226,27 +225,14 @@ export function runnerDirectory(
       if (identity?.revoked) return false;
       return identity?.builtIn ? true : (remote?.permitsAgentMcp(id) ?? false);
     },
-    mcpUrl(placement, agentId, jobRunId) {
-      const id = runnerIdToWire(placementRunner(placement));
-
-      if (
-        runnerIdentities.builtIn()?.id === id ||
-        this.for(placement).describe().capabilities.localMcp
-      )
-        return {
-          local: {
-            path: jobRunId
-              ? `/mcp/jobs/${jobRunId}/${agentId}`
-              : `/mcp/${agentId}`,
-          },
-        };
-      const origin = remote?.originFor(id);
-      return (
-        origin &&
-        (jobRunId
-          ? `${origin}/api/mcp/jobs/${jobRunId}/${agentId}`
-          : `${origin}/api/mcp/${agentId}`)
-      );
+    mcpUrl(_placement, agentId, jobRunId) {
+      return {
+        local: {
+          path: jobRunId
+            ? `/mcp/jobs/${jobRunId}/${agentId}`
+            : `/mcp/${agentId}`,
+        },
+      };
     },
     selfUpdate(id) {
       return remote?.selfUpdate(id);

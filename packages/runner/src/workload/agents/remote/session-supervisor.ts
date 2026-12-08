@@ -808,13 +808,10 @@ export async function createSessionSupervisor(
   ) {
     const { mcp } = host;
     const mcpUrl = mcp === undefined ? undefined : new URL(mcp.url);
-    const localMcp = mcpUrl?.origin === localMcpOrigin();
-    if (
-      mcpUrl &&
-      ((!localMcp && mcpUrl.protocol !== "https:") || !mcp?.token)
-    ) {
-      throw new Error("Remote service MCP requires HTTPS and a scoped token.");
-    }
+    if (mcpUrl && (mcpUrl.origin !== localMcpOrigin() || !mcp?.token))
+      throw new Error(
+        "Agent MCP requires this runner's loopback endpoint and a scoped token."
+      );
     if ((await readOptional(retireFile(key))) !== null)
       throw new Error("This runner session has been archived.");
 
@@ -916,10 +913,6 @@ export async function createSessionSupervisor(
     const cwd = await selectedDirectory(key, await initialDirectory(key));
     const dir = path.join(hostRoot, key);
     const files = path.join(dir, "files");
-    const mcpCaPath = hostFile(dir, "serviceMcpCa");
-    // The enrollment CA may live under a root-only directory. Publish just
-    // the certificate into the private workload state before starting the host.
-    const mcpCa = mcp && !localMcp ? await readFile(config.ca) : undefined;
     const {
       owner: _sessionOwner,
       launchId: _launchId,
@@ -945,15 +938,12 @@ export async function createSessionSupervisor(
           ? await config.resolveBins(launchOptions.engine)
           : config.bins,
         hostInstanceId: hostIdentity.hostInstanceId,
-        // Agents reach the service MCP with the enrollment CA.
-        ...(mcpCa && { trustCaFile: mcpCaPath }),
       },
       {
         filesDir: files,
         helperBin: "",
         home: env.HOME,
         mcpOrigin: mcpUrl?.origin,
-        mcpCaFile: mcpCa ? mcpCaPath : undefined,
         env: callerEnv,
       }
     );
@@ -961,10 +951,6 @@ export async function createSessionSupervisor(
       await chown(hostFile(dir, "firstText"), config.uid, config.gid).catch(
         missingPath
       );
-    if (mcpCa) {
-      await writeFile(mcpCaPath, mcpCa, { mode: 0o600, flag: "wx" });
-      await chown(mcpCaPath, config.uid, config.gid);
-    }
     await writePrivateState(mcpOriginFile(key), mcpUrl?.origin ?? "");
     await rm(mcpErrorFile(key), { force: true });
     await writeHostLaunch(dir, launch, "wx");
@@ -982,9 +968,7 @@ export async function createSessionSupervisor(
       key,
       () => config.hostCommand(dir, cwd),
       "/",
-      mcpCa && env.NODE_EXTRA_CA_CERTS === config.ca
-        ? { ...env, NODE_EXTRA_CA_CERTS: undefined }
-        : env,
+      env,
       hostIdentity
     );
   }
@@ -1129,7 +1113,7 @@ export async function createSessionSupervisor(
         });
       validateLocalMcpPaths(request);
       const [mcp] = request.mcp;
-      if (mcp && "local" in mcp && !localMcpOrigin())
+      if (mcp && !localMcpOrigin())
         throw new RunnerCallError({
           code: "unavailable",
           message:
@@ -1164,8 +1148,7 @@ export async function createSessionSupervisor(
         ...(mcp && {
           mcp: {
             name: mcp.name,
-            url:
-              "local" in mcp ? `${localMcpOrigin()}${mcp.local.path}` : mcp.url,
+            url: `${localMcpOrigin()}${mcp.local.path}`,
             token: mcp.token,
           },
         }),

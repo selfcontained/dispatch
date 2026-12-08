@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   mkdtemp,
   rm,
@@ -14,7 +12,7 @@ import { tmpdir } from "node:os";
 import Fastify from "fastify";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { createAgentMcpToken, validateAgentMcpToken } from "../src/auth.js";
-import { registerMcpRoutes } from "../src/routes/mcp.js";
+import { registerMcpFixture } from "./helpers/mcp-fixture.js";
 import { assertAccessCeiling } from "../src/shared/access-ceiling.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { readSessionFile } from "../src/files/session-file-io.js";
@@ -50,18 +48,8 @@ it("preserves the bounded reader for startup file delivery", async () => {
   await expect(readSessionFile(dir, "large.txt")).rejects.toThrow("20 MiB");
 });
 
-it("authorizes the session-bound TLS tool and denies escalation and revocation", async () => {
-  const { ca, leaf } = {
-    ca: {
-      cert: "-----BEGIN CERTIFICATE-----\nMIIBjTCCATOgAwIBAgIQYcSE821YKsC5oOTiL6yeyTAKBggqhkjOPQQDAjAWMRQw\nEgYDVQQDDAtBcHAgZml4dHVyZTAeFw0yNjEyMDQyMDEzMTlaFw0zNjEyMDEyMDE4\nMTlaMBYxFDASBgNVBAMMC0FwcCBmaXh0dXJlMFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAEilPpIHawj8QUgyfbRg8LGfIjMQPsD7i0WUC12r4c6/Zb+yu+1QGa4RAr\n4tjsi6rPjBrhEDGo3wdfa1QSgsCuS6NjMGEwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\nHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFKuhLC741LHPASHAuasOx70f0s7BMB8GA1Ud\nIwQYMBaAFKuhLC741LHPASHAuasOx70f0s7BMAoGCCqGSM49BAMCA0gAMEUCIQCp\nL31ScLszHlGifLpnvJWu8DF/NfQbHbPE/8c+v9HK2gIgIrpUHuUkiK675/lxwZrb\nzlK/67T9eXPduW0+3l5XtKU=\n-----END CERTIFICATE-----\n",
-      key: "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgDY+QB6Fi9Ml4+66R\ntwi8kONmTaml9pchYNPSm7//Rj6hRANCAASKU+kgdrCPxBSDJ9tGDwsZ8iMxA+wP\nuLRZQLXavhzr9lv7K77VAZrhECvi2OyLqs+MGuEQMajfB19rVBKCwK5L\n-----END PRIVATE KEY-----\n",
-    },
-    leaf: {
-      cert: "-----BEGIN CERTIFICATE-----\nMIIBrzCCAVagAwIBAgIQF70HwPT+5CeSqKFCNTAcrTAKBggqhkjOPQQDAjAWMRQw\nEgYDVQQDDAtBcHAgZml4dHVyZTAeFw0yNjEyMDQyMDEzMTlaFw0yODAxMDUyMDE4\nMTlaMBQxEjAQBgNVBAMMCTEyNy4wLjAuMTBZMBMGByqGSM49AgEGCCqGSM49AwEH\nA0IABIgW71saD83YtnJ3r/KGWxY2Mj7Qsohg4OP9JbyV6uGFJgvdRLtYO5/GAssi\nK9aMNxfdAszWM0segz6seTBYUNCjgYcwgYQwDAYDVR0TAQH/BAIwADAOBgNVHQ8B\nAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAwEwDwYDVR0RBAgwBocEfwAAATAd\nBgNVHQ4EFgQURanVcfRsPD9hoFFxH8OISaHFOEwwHwYDVR0jBBgwFoAUq6EsLvjU\nsc8BIcC5qw7HvR/SzsEwCgYIKoZIzj0EAwIDRwAwRAIgcQa7GgFsVPDt3NAQtQlR\nbh9Mbt+WZ01rG4OJ538ReN4CIBuvHePQ4tAghTtQ2ov0Sc6WjuJ/RitXLCFjNfW6\nv1vy\n-----END CERTIFICATE-----\n",
-      key: "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOhfvOqd65PmIpMJt\n8F6T5zepHPL8FZI032WFNZwisMihRANCAASIFu9bGg/N2LZyd6/yhlsWNjI+0LKI\nYODj/SW8lerhhSYL3US7WDufxgLLIivWjDcX3QLM1jNLHoM+rHkwWFDQ\n-----END PRIVATE KEY-----\n",
-    },
-  };
-  const app = Fastify({ https: { cert: leaf.cert, key: leaf.key } });
+it("authorizes the session-bound loopback tool and denies escalation and revocation", async () => {
+  const app = Fastify();
   const secret = "isolated first launch fixture";
   const token = createAgentMcpToken(secret, reviewerId);
   let active = true;
@@ -74,7 +62,7 @@ it("authorizes the session-bound TLS tool and denies escalation and revocation",
       return { id: "fixture-template", name: input.name };
     }
   );
-  await registerMcpRoutes(app, {
+  await registerMcpFixture(app, {
     config: { authToken: secret },
     // The fixture session records no repository and has no project.
     pool: { query: async () => ({ rows: [] }) },
@@ -95,54 +83,35 @@ it("authorizes the session-bound TLS tool and denies escalation and revocation",
     jobService: { getActiveRunForAgent: async () => null },
     templateService: { addTemplate },
     mcpMethodNotAllowed: () => ({}),
-  } as Parameters<typeof registerMcpRoutes>[1]);
+  } as Parameters<typeof registerMcpFixture>[1]);
   const origin = await app.listen({ host: "127.0.0.1", port: 0 });
-  const mcp = { url: origin + "/api/mcp/" + reviewerId };
-  const caPath = path.join(root, "fixture-ca.pem");
-  await writeFile(caPath, ca.cert, { mode: 0o600 });
-  const env = {
-    ...process.env,
-    NODE_EXTRA_CA_CERTS: caPath,
-    DISPATCH_API_URL: origin,
-  };
+  const mcp = { url: origin + "/mcp/" + reviewerId };
   try {
     const request = async (url: string, fullAccess: boolean) => {
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `
-              const [url, fullAccess] = process.argv.slice(1);
-              const response = await fetch(url, {
-                method: "POST",
-                headers: {
-                  authorization: "Bearer " + process.env.FIXTURE_TOKEN,
-                  accept: "application/json, text/event-stream",
-                  "content-type": "application/json",
-                },
-                body: JSON.stringify({
-                  jsonrpc: "2.0", id: 1, method: "tools/call",
-                  params: { name: "create_template", arguments: {
-                    name: "first launch", fullAccess: fullAccess === "true"
-                  }},
-                }),
-              });
-              console.log(response.status, await response.text());
-            `,
-          url,
-          String(fullAccess),
-        ],
-        { env: { ...env, FIXTURE_TOKEN: token }, timeout: 5000 }
-      );
-      expect(stdout).not.toContain(token);
-      return stdout;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "create_template",
+            arguments: { name: "first launch", fullAccess },
+          },
+        }),
+      });
+      const result = `${response.status} ${await response.text()}`;
+      expect(result).not.toContain(token);
+      return result;
     };
     expect(await request(mcp.url, false)).toContain("fixture-template");
     expect(await request(mcp.url, true)).toContain("restricted agent");
-    expect(await request(origin + "/api/mcp/" + agentId, false)).toMatch(
-      /^403 /
-    );
+    expect(await request(origin + "/mcp/" + agentId, false)).toMatch(/^403 /);
     active = false;
     expect(await request(mcp.url, false)).toMatch(/^403 /);
     expect(addTemplate).toHaveBeenCalledWith(

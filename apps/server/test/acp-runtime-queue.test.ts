@@ -179,6 +179,29 @@ async function fastFailingHost(
 }
 
 describe("AcpRuntime prompt queue", () => {
+  it("holds new work on a retained legacy built-in host until its MCP migration", async () => {
+    const fixture = await fastFailingHost();
+    const runtime = createAcpRuntime({
+      localRunner: scriptedSessionRunner(fixture.stateRoot, agentId, true),
+      config: {
+        agentStateRoot: fixture.stateRoot,
+        agentRuntime: "acp",
+        dispatchBinDir: "/nonexistent",
+      } as Parameters<typeof createAcpRuntime>[0]["config"],
+      logger,
+      hostSeq: async () => ({ seq: 0, journalId: null }),
+      syncJournal: async () => {},
+    });
+    const migrate = vi.fn(async () => {});
+    runtime.onLegacyMcpIdle?.(migrate);
+    expect(await runtime.attach(agentId)).toBe(true);
+    await vi.waitFor(() => expect(migrate).toHaveBeenCalledWith(agentId));
+    const queued = runtime.prompt(agentId, "after recovery");
+    queued.accepted.catch(() => {});
+    expect(fixture.prompts).toEqual([]);
+    runtime.disownRunnerHost?.(agentId);
+  });
+
   it.each([false, true])(
     "queues input before the host welcome, preserving order (disconnect=%s)",
     async (dropFirstHello) => {

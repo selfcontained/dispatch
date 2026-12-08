@@ -10,18 +10,18 @@ import {
 } from "../src/contract/index.js";
 import { RUNNER_WIRE_VERSION } from "../src/execution.js";
 it("declares semantic compatibility independently of the unchanged wire format", () => {
-  expect(CONTRACT_VERSION).toBe(7);
-  expect(SUPPORTED_CONTRACT_VERSIONS).toEqual({ min: 6, max: 7 });
+  expect(CONTRACT_VERSION).toBe(8);
+  expect(SUPPORTED_CONTRACT_VERSIONS).toEqual({ min: 8, max: 8 });
   expect(RUNNER_WIRE_VERSION).toBe(1);
 });
-it("declares the local MCP variant without withdrawing URL launches", () => {
+it("accepts only runner-local MCP and rejects controller URL launches", () => {
   expect(
     mcpServer.check({
       name: "dispatch",
       url: "https://server/mcp/agent",
       token: "token",
     })
-  ).toBe(true);
+  ).toBe(false);
   expect(
     mcpServer.check({
       name: "dispatch",

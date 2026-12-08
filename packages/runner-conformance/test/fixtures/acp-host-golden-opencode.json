@@ -9,18 +9,7 @@
       "RECORD_DIR": "<record>",
       "OPENCODE_CONFIG_CONTENT": "{\"instructions\":[\"/etc/existing-instructions.md\",\"<state>/engine-instructions.md\"]}"
     },
-    "ca": {
-      "NODE_EXTRA_CA_CERTS": {
-        "file": "<state>/node-ca.pem",
-        "withPublicRoots": true,
-        "endsWithLocalCa": true
-      },
-      "CURL_CA_BUNDLE": {
-        "file": "<state>/curl-ca.pem",
-        "withPublicRoots": true,
-        "endsWithLocalCa": true
-      }
-    },
+    "ca": {},
     "pathHead": ["/opt/golden/prefix-bin"],
     "pathHasEngineDir": true
   },
@@ -53,7 +42,7 @@
           {
             "type": "http",
             "name": "dispatch",
-            "url": "http://127.0.0.1:1/api/mcp/agt_golden",
+            "url": "http://127.0.0.1:12345/mcp/agt_golden_opencode",
             "headers": [
               {
                 "name": "Authorization",
@@ -82,7 +71,7 @@
           },
           {
             "type": "text",
-            "text": "first prompt \u2713"
+            "text": "first prompt ✓"
           }
         ]
       }
@@ -117,7 +106,7 @@
   ],
   "turnStarts": [
     {
-      "text": "first prompt \u2713",
+      "text": "first prompt ✓",
       "source": {
         "source": "chat",
         "chatMessageId": "msg_first",
@@ -134,13 +123,11 @@
     }
   ],
   "files": [
-    "curl-ca.pem",
     "engine-instructions.md",
     "host.log",
     "journal.id",
     "journal.jsonl",
     "launch.json",
-    "node-ca.pem",
     "prompt-receipts.jsonl",
     "session.json"
   ],
@@ -161,22 +148,17 @@
       "model": null,
       "effort": null,
       "fullAccess": true,
-      "systemPrompt": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed.",
+      "systemPrompt": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed.",
       "firstText": "Persona: review only the parent's diff.",
       "mcp": {
         "name": "dispatch",
-        "url": "http://127.0.0.1:1/api/mcp/agt_golden",
+        "url": "http://127.0.0.1:12345/mcp/agt_golden_opencode",
         "token": "tok"
       },
       "resumeSessionId": null,
-      "trustCaFile": "<ca>",
       "env": {
         "DISPATCH_AGENT_ID": "agt_golden_opencode",
         "DISPATCH_FILES_DIR": "<record>/files/agt_golden_opencode",
-        "DISPATCH_API_URL": "http://127.0.0.1:1",
-        "DISPATCH_API_BASE": "http://127.0.0.1:1",
-        "DISPATCH_PORT": "1",
-        "DISPATCH_SCHEME": "http",
         "RECORD_DIR": "<record>",
         "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
         "FAKE_ACP_ENGINE": "opencode",
@@ -184,6 +166,6 @@
       },
       "pathPrefix": ["/opt/golden/prefix-bin"]
     },
-    "engine-instructions.md": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed."
+    "engine-instructions.md": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed."
   }
 }

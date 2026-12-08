@@ -119,7 +119,6 @@ export function managerEnrolledRunner(
     connectionEpoch: () => (online() ? 1 : undefined),
     lastConnectionEpoch: vi.fn(() => (seen() ? 1 : undefined)),
     permitsAgentMcp: () => seen(),
-    originFor: () => "https://example.test",
     call,
     putFile: async (runner: string, session: string, name: string) =>
       applied(

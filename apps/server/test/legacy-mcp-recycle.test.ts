@@ -34,6 +34,7 @@ function fixture() {
     stoppingOrArchiving: new Set(),
     getAgent: async () => ({ ...row }),
     runtime: {
+      runnerTurn: async () => ({ open: busy }),
       runnerHosts: () => [{ agentId: row.id, legacyControllerMcp: legacy }],
       holdForRecycle: () => hold,
     },

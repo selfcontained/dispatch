@@ -25,7 +25,7 @@ import {
 import type { AgentManager } from "./helpers/agent-manager.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { JobService } from "../src/jobs/service.js";
-import { registerMcpRoutes } from "../src/routes/mcp.js";
+import { registerMcpFixture } from "./helpers/mcp-fixture.js";
 import { TemplateService } from "../src/templates/service.js";
 import { runTestMigrations, setupTestDb, teardownTestDb } from "./db/setup.js";
 
@@ -121,9 +121,7 @@ async function call(
   route: (typeof routes)[number] = "agent"
 ) {
   inRun = route === "job";
-  const endpoint = inRun
-    ? "/api/mcp/jobs/run_1/agt_caller"
-    : "/api/mcp/agt_caller";
+  const endpoint = inRun ? "/mcp/jobs/run_1/agt_caller" : "/mcp/agt_caller";
   // A real socket: the transport's close timer needs one after the response.
   const response = await fetch(origin + endpoint, {
     method: "POST",
@@ -228,7 +226,7 @@ beforeAll(async () => {
   );
   templateService = new TemplateService(pool, manager as never, logger);
   app = Fastify();
-  await registerMcpRoutes(app, {
+  await registerMcpFixture(app, {
     pool,
     config: { authToken: "test" },
     getBearerToken: (request) =>
@@ -239,7 +237,7 @@ beforeAll(async () => {
     jobService,
     templateService,
     mcpMethodNotAllowed: () => ({}),
-  } as unknown as Parameters<typeof registerMcpRoutes>[1]);
+  } as unknown as Parameters<typeof registerMcpFixture>[1]);
   origin = await app.listen({ host: "127.0.0.1", port: 0 });
 });
 

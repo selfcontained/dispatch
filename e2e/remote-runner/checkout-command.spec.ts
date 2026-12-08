@@ -1,3 +1,4 @@
+import { agentMcpRequest } from "../helpers";
 import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import {
@@ -80,15 +81,12 @@ async function mcp(
   method: string,
   params?: unknown
 ) {
-  return request.post("/api/mcp/" + id, {
-    headers: {
-      Accept: "application/json, text/event-stream",
-      ...(token
-        ? { Authorization: `Bearer ${token}` }
-        : await agentMcpHeaders(id)),
-    },
-    data: { jsonrpc: "2.0", id: 1, method, params },
-  });
+  return agentMcpRequest(
+    request,
+    id,
+    { jsonrpc: "2.0", id: 1, method, params },
+    token ? `Bearer ${token}` : undefined
+  );
 }
 
 async function result(response: Awaited<ReturnType<typeof mcp>>) {

@@ -1687,7 +1687,7 @@ describe("AgentManager", () => {
             agentId: run.agentId,
             placement: testRunner,
             mcp: expect.objectContaining({
-              url: `https://example.test/api/mcp/jobs/${run.runId}/${run.agentId}`,
+              local: { path: `/mcp/jobs/${run.runId}/${run.agentId}` },
             }),
           })
         );
@@ -1913,7 +1913,7 @@ describe("AgentManager", () => {
         cwd: "/tmp",
         engine: "claude",
         mcp: {
-          url: `http://127.0.0.1:6767/api/mcp/${agent.id}`,
+          local: { path: `/mcp/${agent.id}` },
           token: createAgentMcpToken("test-token", agent.id),
         },
         resumeSessionId: null,
@@ -1929,9 +1929,7 @@ describe("AgentManager", () => {
         useWorktree: false,
         jobRunId: "run_1",
       });
-      expect(lastLaunch().mcp?.url).toBe(
-        `http://127.0.0.1:6767/api/mcp/jobs/run_1/${agent.id}`
-      );
+      expect(lastLaunch().mcp?.local.path).toBe(`/mcp/jobs/run_1/${agent.id}`);
       expect(lastLaunch().mcp?.token).toEqual(expect.any(String));
       expect(lastLaunch().mcp?.token).not.toBe(
         createAgentMcpToken("test-token", agent.id)
@@ -4663,8 +4661,8 @@ describe("AgentManager", () => {
       );
       runtime.prompt.mockClear();
       await manager.startAgent(agent.id);
-      expect(lastLaunch().mcp?.url).toBe(
-        `http://127.0.0.1:6767/api/mcp/jobs/run_resume/${agent.id}`
+      expect(lastLaunch().mcp?.local.path).toBe(
+        `/mcp/jobs/run_resume/${agent.id}`
       );
       expect(lastLaunch().mcp?.token).toEqual(expect.any(String));
       expect(lastLaunch().mcp?.token).not.toBe(
@@ -4706,9 +4704,7 @@ describe("AgentManager", () => {
         );
         runtime.prompt.mockClear();
         await manager.startAgent(agent.id);
-        expect(lastLaunch().mcp?.url).toBe(
-          `http://127.0.0.1:6767/api/mcp/${agent.id}`
-        );
+        expect(lastLaunch().mcp?.local.path).toBe(`/mcp/${agent.id}`);
         expect(lastLaunch().mcp?.token).toBe(
           createAgentMcpToken("test-token", agent.id)
         );

@@ -229,7 +229,6 @@ async function fixture({ periodicRescan = false } = {}) {
       },
     ],
     available: () => true,
-    originFor: () => "https://example.test",
     connectionEpoch: () => (online ? 1 : undefined),
     lastConnectionEpoch: () => 1,
     permitsAgentMcp: () => true,

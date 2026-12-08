@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { type Page, type APIRequestContext } from "@playwright/test";
@@ -292,6 +295,91 @@ export async function agentMcpHeaders(
   }
 }
 
+/** A probe runs on the same machine as its agent's loopback endpoint. */
+export async function agentMcpRequest(
+  request: APIRequestContext,
+  agentId: string,
+  body: unknown,
+  authorization?: string
+): Promise<{
+  status(): number;
+  ok(): boolean;
+  text(): Promise<string>;
+  json(): Promise<any>;
+}> {
+  if (!/^agt_[a-z0-9_]+$/.test(agentId)) throw new Error("Invalid agent ID");
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    Authorization:
+      authorization ?? (await agentMcpHeaders(agentId)).Authorization!,
+  };
+  const root = process.env.DISPATCH_AGENT_STATE_ROOT;
+  if (root) {
+    try {
+      const launch = JSON.parse(
+        await readFile(join(root, agentId, "launch.json"), "utf8")
+      );
+      const url = new URL(launch.mcp.url);
+      if (
+        url.protocol !== "http:" ||
+        url.hostname !== "127.0.0.1" ||
+        !url.pathname.endsWith(`/${agentId}`)
+      )
+        throw new Error("Agent must resume onto runner-local MCP first");
+      return request.post(url.href, { headers, data: body });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  const stateFile = process.env.REMOTE_E2E_STATE;
+  if (!stateFile)
+    throw new Error(
+      "Agent launch was not found in the isolated runner state root"
+    );
+  const state = JSON.parse(await readFile(stateFile, "utf8"));
+  const script = `
+    const fs = require('node:fs');
+    const [id, payload, headers] = process.argv.slice(1);
+    const file = '/var/lib/runner/hosts/' + id + '/launch.json';
+    if (!fs.existsSync(file)) { process.stdout.write(JSON.stringify({missing:true})); process.exit(0); }
+    const launch = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const url = new URL(launch.mcp.url);
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.pathname.endsWith('/' + id)) throw new Error('Legacy MCP launch');
+    fetch(url, {method:'POST', headers:JSON.parse(headers), body:payload}).then(async response => {
+      process.stdout.write(JSON.stringify({status:response.status, body:await response.text()}));
+    }).catch(error => { console.error(error.message); process.exitCode=1; });
+  `;
+  for (const runner of Object.values(state.runners) as {
+    container: string;
+  }[]) {
+    const result = JSON.parse(
+      execFileSync(
+        "docker",
+        [
+          "exec",
+          runner.container,
+          "node",
+          "-e",
+          script,
+          agentId,
+          JSON.stringify(body),
+          JSON.stringify(headers),
+        ],
+        { encoding: "utf8" }
+      )
+    );
+    if (result.missing) continue;
+    return {
+      status: () => result.status,
+      ok: () => result.status >= 200 && result.status < 300,
+      text: async () => result.body,
+      json: async () => JSON.parse(result.body),
+    };
+  }
+  throw new Error("Agent launch was not found on any isolated runner");
+}
+
 /** Calls an MCP tool the way an agent would, through its per-agent endpoint. */
 export async function callMcpToolViaAPI(
   request: APIRequestContext,
@@ -299,19 +387,11 @@ export async function callMcpToolViaAPI(
   toolName: string,
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  const res = await request.fetch(`/api/mcp/${agentId}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      ...(await agentMcpHeaders(agentId)),
-    },
-    data: {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: toolName, arguments: args },
-    },
+  const res = await agentMcpRequest(request, agentId, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: toolName, arguments: args },
   });
   const text = await res.text();
   const dataLine = text.split("\n").find((l) => l.startsWith("data: "));

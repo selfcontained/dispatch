@@ -469,7 +469,6 @@ export async function forceWorld(pool: Pool) {
       connectionEpoch: () => (dead ? undefined : epoch),
       lastConnectionEpoch: () => 1,
       permitsAgentMcp: () => true,
-      originFor: () => "https://example.test",
       selfUpdate: () => service.selfUpdate(),
       putFile: async () => {
         guard();

@@ -54,7 +54,7 @@ export async function runMcpSettlement(
     finished: (req) => maintenance.requestFinished(req),
   });
   app.post(
-    "/api/mcp",
+    "/mcp",
     { config: { retireLostAfterHandler: true } },
     async (request, reply) => {
       reply.hijack();
@@ -92,7 +92,7 @@ export async function runMcpSettlement(
     host: "127.0.0.1",
     port: address.port,
     method: "POST",
-    path: "/api/mcp",
+    path: "/mcp",
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",

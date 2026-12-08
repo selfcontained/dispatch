@@ -2,10 +2,7 @@ import { launchedBin } from "./engine-spec.js";
 import type { Req } from "@dispatch/runner-protocol/contract";
 import { MAX_INLINE_FIRST_TEXT_BYTES } from "@dispatch/runner-protocol";
 import { writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { rootCertificates } from "node:tls";
 import type { AcpEngineId, EngineBins } from "@dispatch/runner-protocol/host";
 import type { RemoteLaunch } from "@dispatch/runner-protocol";
 import {
@@ -23,14 +20,12 @@ export function buildLaunchEnv(input: {
   helperBin: string;
   env?: Req<"session.launch">["env"];
   mcpOrigin?: string;
-  mcpCaFile?: string;
   home?: string;
 }): Pick<HostLaunch, "env" | "pathPrefix"> {
   const bindings = {
     "session.id": input.agentId,
     "session.filesDir": input.filesDir,
     "mcp.origin": input.mcpOrigin,
-    "mcp.caFile": input.mcpCaFile,
   };
   const env: Record<string, string> = {
     ...(input.engine === "claude" && {
@@ -104,7 +99,7 @@ export async function prepareFirstText(
 /** Called in the host, after the login shell and the profile files are loaded. */
 export function buildHostEnv(
   launch: Pick<HostLaunch, "env" | "engine" | "pathPrefix"> &
-    Partial<Pick<HostLaunch, "bins" | "effort" | "trustCaFile">>,
+    Partial<Pick<HostLaunch, "bins" | "effort">>,
   stateDir: string,
   searchPath: HostSearchPath,
   shellEnv: NodeJS.ProcessEnv = process.env
@@ -115,57 +110,9 @@ export function buildHostEnv(
     delete env.CLAUDE_EFFORT;
     delete env.CLAUDE_CODE_EFFORT_LEVEL;
   }
-  const ca = launch.trustCaFile;
-  if (ca) {
-    // Each host and consumer owns its bundle: corporate roots for one agent
-    // or tool must never replace another agent's or tool's trust configuration.
-    env.NODE_EXTRA_CA_CERTS = localAgentCaBundle(
-      ca,
-      env.NODE_EXTRA_CA_CERTS || env.SSL_CERT_FILE,
-      hostFile(stateDir, "nodeCa")
-    );
-    if (launch.engine === "codex") {
-      env.CODEX_CA_CERTIFICATE = localAgentCaBundle(
-        ca,
-        env.CODEX_CA_CERTIFICATE || env.SSL_CERT_FILE,
-        hostFile(stateDir, "codexCa")
-      );
-    }
-    env.CURL_CA_BUNDLE = localAgentCaBundle(
-      ca,
-      env.CURL_CA_BUNDLE || env.SSL_CERT_FILE,
-      hostFile(stateDir, "curlCa")
-    );
-  }
   env.PATH = searchPath.withEngineBinDir(
     [...launch.pathPrefix, shellEnv.PATH ?? ""].join(path.delimiter),
     launch.bins && launchedBin(launch.engine, launch.bins)
   );
   return searchPath.withToolSearchPath(env);
-}
-
-function atomicWrite(file: string, data: string) {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, data, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-/**
- * A trust bundle for one consumer: the public roots, an existing custom
- * bundle, then the caller's CA. The caller names the CA by its file.
- */
-export function localAgentCaBundle(
-  caPath: string,
-  existingBundle: string | undefined,
-  output: string
-): string {
-  const certificates = [...rootCertificates];
-  if (existingBundle) certificates.push(readFileSync(existingBundle, "utf8"));
-  certificates.push(readFileSync(caPath, "utf8"));
-  atomicWrite(output, certificates.join("\n"));
-  return output;
 }

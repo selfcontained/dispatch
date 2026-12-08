@@ -8,7 +8,6 @@ import {
 export function validateLocalMcpPaths(request: Req<"session.launch">): void {
   const session = sessionToWire(request.session);
   for (const entry of request.mcp) {
-    if (!("local" in entry)) continue;
     const path = entry.local.path;
     const job =
       /^\/mcp\/jobs\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/([^/]+)$/.exec(

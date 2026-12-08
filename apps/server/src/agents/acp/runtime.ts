@@ -390,7 +390,7 @@ function launchRequest(
     systemText: input.systemPrompt,
     firstText: input.firstText ?? null,
     overflowNotice: FIRST_TEXT_OVERFLOW_NOTICE,
-    env: { ...agentEnvironment(input.mcp), ...input.env },
+    env: { ...agentEnvironment(), ...input.env },
     mcp: input.mcp ? [input.mcp] : [],
     owner: null,
     directory: pathFromWire(input.cwd),

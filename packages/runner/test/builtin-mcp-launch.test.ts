@@ -69,3 +69,40 @@ it.each(["new", "resumed", "job", "reviewer", "child"])(
     }
   }
 );
+
+it("recognizes pre-change Mac HTTPS and Linux HTTP launch records without opening an engine", async () => {
+  const { localSessionHandlers } = await import("../src/local/sessions.js");
+  const { localHostEntry } = await import("../src/host/local-host-entry.js");
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "legacy-mcp-"));
+  const sessions = localSessionHandlers({
+    root,
+    entry: localHostEntry(),
+    sweepMs: null,
+  });
+  try {
+    await mkdir(join(root, "agt_test"), { mode: 0o700 });
+    for (const [url, legacy] of [
+      ["https://localhost:6767/api/mcp/agt_test", true],
+      [
+        "http://127.0.0.1:6767/api/mcp/jobs/11111111-1111-4111-8111-111111111111/agt_test",
+        true,
+      ],
+      ["http://127.0.0.1:12345/mcp/agt_test", false],
+    ] as const) {
+      await writeFile(
+        join(root, "agt_test", "launch.json"),
+        JSON.stringify({ mcp: { url } }),
+        { mode: 0o600 }
+      );
+      const observed = await sessions.calls["session.alive"]!(
+        { session: sessionFromWire("agt_test") },
+        {} as never
+      );
+      expect(observed.legacyControllerMcp === true).toBe(legacy);
+    }
+  } finally {
+    await sessions.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});

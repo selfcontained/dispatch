@@ -118,7 +118,10 @@ export async function runTestLocalRunner(installTimeoutMs?: number) {
         },
       },
     },
-    sessions: { entry: localHostEntry(), createSessions: createSessionCore },
+    sessions: {
+      entry: (origin) => localHostEntry(undefined, origin),
+      createSessions: createSessionCore,
+    },
     handlers: () => localTerminalHandlers(),
   });
 }

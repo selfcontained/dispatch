@@ -60,7 +60,7 @@ function launch(
     systemPromptAppend: engine === "claude" ? "Be brief." : null,
     mcp: {
       name: "dispatch",
-      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      url: "http://127.0.0.1:1/mcp/agt_1",
       token: "tok",
     },
     sessionId: null,
@@ -684,7 +684,7 @@ describe("AcpDriver", () => {
       {
         type: "http",
         name: "dispatch",
-        url: "http://127.0.0.1:1/api/mcp/agt_1",
+        url: "http://127.0.0.1:1/mcp/agt_1",
         headers: [{ name: "Authorization", value: "Bearer tok" }],
       },
     ]);
@@ -1042,7 +1042,7 @@ describe("AcpDriver", () => {
           {
             type: "http",
             name: "dispatch",
-            url: "http://127.0.0.1:1/api/mcp/agt_1",
+            url: "http://127.0.0.1:1/mcp/agt_1",
             headers: [{ name: "Authorization", value: "Bearer tok" }],
           },
         ]);

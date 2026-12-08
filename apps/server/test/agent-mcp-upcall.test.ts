@@ -3,7 +3,8 @@ import Fastify from "fastify";
 import { getBearerToken } from "../src/server/http-helpers.js";
 import { createInProcessUpcallLane as upcallLane } from "@dispatch/runner-host/testing";
 import { agentMcpUpcall } from "../src/routes/agent-mcp-upcall.js";
-import { registerMcpRoutes, type McpRouteDeps } from "../src/routes/mcp.js";
+import { registerMcpFixture } from "./helpers/mcp-fixture.js";
+import type { McpRouteDeps } from "../src/routes/mcp.js";
 import {
   createAgentMcpToken,
   createJobMcpToken,
@@ -37,7 +38,6 @@ function dependencies() {
   };
   const deps = {
     config: { authToken: secret },
-    getBearerToken,
     validateAgentMcpToken,
     validateJobMcpToken,
     pool: { query: async () => ({ rows: [] }) },
@@ -99,7 +99,7 @@ for (const lane of ["local", "remote"] as const)
             id: runId,
           });
         const app = Fastify();
-        await registerMcpRoutes(app, deps);
+        await registerMcpFixture(app, deps);
         closers.push(() => app.close());
         const origin = await app.listen({ host: "127.0.0.1", port: 0 });
         for (const body of [
@@ -109,7 +109,7 @@ for (const lane of ["local", "remote"] as const)
             arguments: { name: "Same agent" },
           }),
         ]) {
-          const http = await fetch(`${origin}/api${path}`, {
+          const http = await fetch(`${origin}${path}`, {
             method: "POST",
             headers: {
               authorization: `Bearer ${token}`,
@@ -133,12 +133,12 @@ for (const lane of ["local", "remote"] as const)
       async (authorization) => {
         const { deps, link } = await fixture();
         const app = Fastify();
-        await registerMcpRoutes(app, deps);
+        await registerMcpFixture(app, deps);
         closers.push(() => app.close());
         const body = rpc("tools/list");
         const http = await app.inject({
           method: "POST",
-          url: `/api/mcp/${agentId}`,
+          url: `/mcp/${agentId}`,
           headers: { authorization },
           payload: body,
         });

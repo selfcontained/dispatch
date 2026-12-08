@@ -14,7 +14,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 
 import { RunnerCapabilityUnavailable } from "@dispatch/runner-host";
 import { personaScopeFor } from "./helpers/persona-scope.js";
-import { registerMcpRoutes } from "../src/routes/mcp.js";
+import { registerMcpFixture } from "./helpers/mcp-fixture.js";
 import { handleMcpRequest } from "../src/shared/mcp/server.js";
 
 // The routes hijack the reply and hand the raw socket to the MCP transport,
@@ -132,9 +132,9 @@ let deps: ReturnType<typeof createMockDeps>;
 beforeAll(async () => {
   app = Fastify();
   deps = createMockDeps();
-  await registerMcpRoutes(
+  await registerMcpFixture(
     app,
-    deps as unknown as Parameters<typeof registerMcpRoutes>[1]
+    deps as unknown as Parameters<typeof registerMcpFixture>[1]
   );
   await app.ready();
 });
@@ -178,28 +178,28 @@ it("returns 404 for bare MCP requests with and without credentials", async () =>
       { authorization: "Bearer bearer-token" },
       { cookie: "session=test" },
     ]) {
-      const res = await app.inject({ method, url: "/api/mcp", headers });
+      const res = await app.inject({ method, url: "/mcp", headers });
       expect(res.statusCode).toBe(404);
     }
   }
 });
 
-describe("GET /api/mcp/:agentId", () => {
+describe("GET /mcp/:agentId", () => {
   it("returns 405", async () => {
     const res = await app.inject({
       method: "GET",
-      url: "/api/mcp/agt_test1",
+      url: "/mcp/agt_test1",
     });
     expect(res.statusCode).toBe(405);
     expect(res.json().error).toMatch(/method not allowed/i);
   });
 });
 
-describe("DELETE /api/mcp/:agentId", () => {
+describe("DELETE /mcp/:agentId", () => {
   it("returns 405", async () => {
     const res = await app.inject({
       method: "DELETE",
-      url: "/api/mcp/agt_test1",
+      url: "/mcp/agt_test1",
     });
     expect(res.statusCode).toBe(405);
     expect(res.json().error).toMatch(/method not allowed/i);
@@ -207,16 +207,16 @@ describe("DELETE /api/mcp/:agentId", () => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/mcp/jobs/:runId/:agentId — auth and lookup branches
+// POST /mcp/jobs/:runId/:agentId — auth and lookup branches
 // ---------------------------------------------------------------------------
 
-describe("POST /api/mcp/jobs/:runId/:agentId", () => {
+describe("POST /mcp/jobs/:runId/:agentId", () => {
   it("returns 403 when job MCP token is invalid", async () => {
     deps.validateJobMcpToken.mockReturnValue(false);
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/jobs/run_1/agt_test1",
+      url: "/mcp/jobs/run_1/agt_test1",
       payload: {},
     });
     expect(res.statusCode).toBe(403);
@@ -228,7 +228,7 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/jobs/run_1/agt_missing",
+      url: "/mcp/jobs/run_1/agt_missing",
       payload: {},
     });
     expect(res.statusCode).toBe(404);
@@ -242,7 +242,7 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/jobs/run_1/agt_test1",
+      url: "/mcp/jobs/run_1/agt_test1",
       payload: {},
     });
     expect(res.statusCode).toBe(403);
@@ -255,7 +255,7 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/jobs/run_1/agt_test1",
+      url: "/mcp/jobs/run_1/agt_test1",
       payload: {},
     });
     expect(deps.validateJobMcpToken).not.toHaveBeenCalled();
@@ -264,16 +264,16 @@ describe("POST /api/mcp/jobs/:runId/:agentId", () => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/mcp/:agentId — auth and lookup branches
+// POST /mcp/:agentId — auth and lookup branches
 // ---------------------------------------------------------------------------
 
-describe("POST /api/mcp/:agentId", () => {
+describe("POST /mcp/:agentId", () => {
   it("returns 403 when agent MCP token is invalid", async () => {
     deps.validateAgentMcpToken.mockReturnValue(false);
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/agt_test1",
+      url: "/mcp/agt_test1",
       payload: {},
     });
     expect(res.statusCode).toBe(403);
@@ -285,7 +285,7 @@ describe("POST /api/mcp/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/agt_missing",
+      url: "/mcp/agt_missing",
       payload: {},
     });
     expect(res.statusCode).toBe(404);
@@ -299,7 +299,7 @@ describe("POST /api/mcp/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/agt_test1",
+      url: "/mcp/agt_test1",
       payload: {},
     });
     expect(res.statusCode).toBe(403);
@@ -312,7 +312,7 @@ describe("POST /api/mcp/:agentId", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/api/mcp/agt_test1",
+      url: "/mcp/agt_test1",
       payload: {},
     });
     expect(deps.validateAgentMcpToken).not.toHaveBeenCalled();
@@ -321,7 +321,7 @@ describe("POST /api/mcp/:agentId", () => {
 });
 
 describe("usage callback wiring", () => {
-  it.each(["/api/mcp/agt_test1", "/api/mcp/jobs/run_1/agt_test1"])(
+  it.each(["/mcp/agt_test1", "/mcp/jobs/run_1/agt_test1"])(
     "provides the shared reporter to %s",
     async (url) => {
       const res = await app.inject({ method: "POST", url, payload: {} });
@@ -371,7 +371,7 @@ describe("runner-scoped manifests", () => {
       );
       const result = await app.inject({
         method: "POST",
-        url: "/api/mcp/agt_test1",
+        url: "/mcp/agt_test1",
         payload: {},
       });
       expect(result.statusCode).toBe(200);
@@ -424,7 +424,7 @@ describe("runner-scoped manifests", () => {
       });
       const res = await app.inject({
         method: "POST",
-        url: "/api/mcp/agt_test1",
+        url: "/mcp/agt_test1",
         payload: {},
       });
       expect(res.statusCode).toBe(200);
@@ -448,7 +448,7 @@ describe("runner-scoped manifests", () => {
 });
 
 describe("owner review checkout boundary", () => {
-  it.each(["/api/mcp/agt_test1", "/api/mcp/jobs/run_1/agt_test1"])(
+  it.each(["/mcp/agt_test1", "/mcp/jobs/run_1/agt_test1"])(
     "skips host checkout discovery for owner calls on %s",
     async (url) => {
       const call = {
@@ -487,14 +487,12 @@ describe("owner review checkout boundary", () => {
 
 describe("job access ceiling wiring", () => {
   it.each([
-    ...["/api/mcp/agt_test1", "/api/mcp/jobs/run_1/agt_test1"].flatMap(
-      (url) => [
-        { url, role: null, fullAccess: false, callerAccess: false },
-        { url, role: null, fullAccess: true, callerAccess: true },
-        { url, role: "review", fullAccess: true, callerAccess: true },
-        { url, role: "review", fullAccess: false, callerAccess: false },
-      ]
-    ),
+    ...["/mcp/agt_test1", "/mcp/jobs/run_1/agt_test1"].flatMap((url) => [
+      { url, role: null, fullAccess: false, callerAccess: false },
+      { url, role: null, fullAccess: true, callerAccess: true },
+      { url, role: "review", fullAccess: true, callerAccess: true },
+      { url, role: "review", fullAccess: false, callerAccess: false },
+    ]),
   ])(
     "passes caller access for $url with role $role and engine access $fullAccess",
     async ({ url, role, fullAccess, callerAccess }) => {
@@ -563,9 +561,7 @@ describe("Codex reset dependency forwarding", () => {
   it.each([false, true])(
     "forwards reset only with scoped bearer (job=%s)",
     async (job) => {
-      const url = job
-        ? "/api/mcp/jobs/run_test/agt_test1"
-        : "/api/mcp/agt_test1";
+      const url = job ? "/mcp/jobs/run_test/agt_test1" : "/mcp/agt_test1";
       await app.inject({
         method: "POST",
         url,
@@ -593,9 +589,7 @@ describe("Codex reset dependency forwarding", () => {
     async (job) => {
       deps.validateAgentMcpToken.mockReturnValue(false);
       deps.validateJobMcpToken.mockReturnValue(false);
-      const url = job
-        ? "/api/mcp/jobs/run_test/agt_test1"
-        : "/api/mcp/agt_test1";
+      const url = job ? "/mcp/jobs/run_test/agt_test1" : "/mcp/agt_test1";
       const response = await app.inject({
         method: "POST",
         url,
@@ -618,7 +612,7 @@ it("denies agent MCP after the agent's runner registration is revoked", async ()
   deps.agentManager.permitsRunnerAgentMcp.mockReturnValue(false);
   const response = await app.inject({
     method: "POST",
-    url: "/api/mcp/agt_test1",
+    url: "/mcp/agt_test1",
     payload: {},
   });
   expect(response.statusCode).toBe(403);
@@ -643,11 +637,11 @@ describe("repository-only Local MCP scope", () => {
         rows: [{ repoRoot: null, repository: "https://github.com/o/r" }],
       } as never);
       const app = Fastify();
-      await registerMcpRoutes(app, deps as never);
+      await registerMcpFixture(app, deps as never);
       try {
         const result = await app.inject({
           method: "POST",
-          url: "/api/mcp/agt_test1",
+          url: "/mcp/agt_test1",
           payload: {},
         });
         expect(result.statusCode).toBe(200);
@@ -709,13 +703,13 @@ describe("implicit MCP saved-project defaults", () => {
         own,
       ] as never);
       const app = Fastify();
-      await registerMcpRoutes(app, deps as never);
+      await registerMcpFixture(app, deps as never);
       try {
         expect(
           (
             await app.inject({
               method: "POST",
-              url: "/api/mcp/agt_test1",
+              url: "/mcp/agt_test1",
               payload: {},
             })
           ).statusCode
@@ -795,11 +789,11 @@ describe("implicit MCP saved-project defaults", () => {
         ],
       } as never);
       const app = Fastify();
-      await registerMcpRoutes(app, deps as never);
+      await registerMcpFixture(app, deps as never);
       try {
         await app.inject({
           method: "POST",
-          url: "/api/mcp/agt_test1",
+          url: "/mcp/agt_test1",
           payload: {},
         });
         const callbacks = vi

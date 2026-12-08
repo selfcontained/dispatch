@@ -64,7 +64,11 @@ try {
           {
             env: { [namespace]: name },
             mcp: [
-              { name, url: "https://example.invalid/mcp", token: "fixture" },
+              {
+                name,
+                local: { path: `/mcp/reference-${name}` },
+                token: "fixture",
+              },
             ],
             prompt: `proof-conformance-env:${namespace}`,
           }

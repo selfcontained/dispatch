@@ -321,9 +321,9 @@ async function request(
   params: Args,
   auth: "agent" | "session" = "agent"
 ): Promise<Reply> {
-  const response = await ctx.app.inject({
+  const response = await ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${id}`,
+    url: `/mcp/${id}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, id)}`,
       ...(auth === "session" ? { cookie } : {}),

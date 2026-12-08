@@ -44,6 +44,9 @@ line out again before running the server unit suite from that worktree:
 ```sh
 S=scripts/stream-stress
 API=http://127.0.0.1:<api-port>
+# Use only this isolated stack's secret and agent state directory.
+export AUTH_TOKEN=<isolated-stack-auth-token>
+export DISPATCH_AGENT_STATE_ROOT=<isolated-stack-agent-state-root>
 
 # Workload: one root stream, printed ids go to measure/wk-probe.
 node $S/drive.mjs setup --api $API --scale 3 > /tmp/stress-setup.json
@@ -60,6 +63,8 @@ node $S/measure.mjs --web http://127.0.0.1:61010 --api $API \
 swiftc -O $S/wkhost.swift -o /tmp/wkhost
 node $S/wk-probe.mjs --web http://127.0.0.1:61010 --setup /tmp/stress-setup.json --label a --older 6
 ```
+
+Tool probes discover each agent's loopback MCP URL from its host launch file. Run the driver on that runner; the web port has no agent MCP route. `--agent-state-root` can override the exported directory for a direct driver invocation.
 
 `measure.mjs --live N` runs `drive.mjs live` itself. Run it by hand with
 `--root <id> --finding <id> --seconds N` for traffic while you use the app.

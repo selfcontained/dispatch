@@ -10,18 +10,7 @@
       "CLAUDE_CODE_EXECUTABLE": "/opt/golden/claude",
       "CLAUDE_CODE_ARTIFACT": "1"
     },
-    "ca": {
-      "NODE_EXTRA_CA_CERTS": {
-        "file": "<state>/node-ca.pem",
-        "withPublicRoots": true,
-        "endsWithLocalCa": true
-      },
-      "CURL_CA_BUNDLE": {
-        "file": "<state>/curl-ca.pem",
-        "withPublicRoots": true,
-        "endsWithLocalCa": true
-      }
-    },
+    "ca": {},
     "pathHead": ["/opt/golden/prefix-bin"],
     "pathHasEngineDir": true
   },
@@ -63,7 +52,7 @@
           {
             "type": "http",
             "name": "dispatch",
-            "url": "http://127.0.0.1:1/api/mcp/agt_golden",
+            "url": "http://127.0.0.1:12345/mcp/agt_golden_claude",
             "headers": [
               {
                 "name": "Authorization",
@@ -74,7 +63,7 @@
         ],
         "_meta": {
           "systemPrompt": {
-            "append": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed."
+            "append": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed."
           }
         }
       }
@@ -97,7 +86,7 @@
           },
           {
             "type": "text",
-            "text": "first prompt \u2713"
+            "text": "first prompt ✓"
           }
         ]
       }
@@ -132,7 +121,7 @@
   ],
   "turnStarts": [
     {
-      "text": "first prompt \u2713",
+      "text": "first prompt ✓",
       "source": {
         "source": "chat",
         "chatMessageId": "msg_first",
@@ -149,12 +138,10 @@
     }
   ],
   "files": [
-    "curl-ca.pem",
     "host.log",
     "journal.id",
     "journal.jsonl",
     "launch.json",
-    "node-ca.pem",
     "prompt-receipts.jsonl",
     "session.json"
   ],
@@ -175,23 +162,18 @@
       "model": null,
       "effort": null,
       "fullAccess": true,
-      "systemPrompt": "Be brief.\n\u00dcn\u00efcode \u2713 \u2014 \"quoted\" and\ttabbed.",
+      "systemPrompt": "Be brief.\nÜnïcode ✓ — \"quoted\" and\ttabbed.",
       "firstText": "Persona: review only the parent's diff.",
       "mcp": {
         "name": "dispatch",
-        "url": "http://127.0.0.1:1/api/mcp/agt_golden",
+        "url": "http://127.0.0.1:12345/mcp/agt_golden_claude",
         "token": "tok"
       },
       "resumeSessionId": null,
-      "trustCaFile": "<ca>",
       "env": {
         "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
         "DISPATCH_AGENT_ID": "agt_golden_claude",
         "DISPATCH_FILES_DIR": "<record>/files/agt_golden_claude",
-        "DISPATCH_API_URL": "http://127.0.0.1:1",
-        "DISPATCH_API_BASE": "http://127.0.0.1:1",
-        "DISPATCH_PORT": "1",
-        "DISPATCH_SCHEME": "http",
         "RECORD_DIR": "<record>",
         "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
         "FAKE_ACP_ENGINE": "claude"

@@ -4,7 +4,6 @@ import {
   readEngineInventory,
   executeEngineOperation,
 } from "./routes/engine-management.js";
-import { dispatchMcpUrl } from "./agents/acp/mcp-url.js";
 import {
   sameRunner,
   sessionFromWire,
@@ -82,7 +81,6 @@ import {
   getOrCreateAuthToken,
   getOrCreateCookieSecret,
   sessionCookieName,
-  isScopedMcpRoute,
   LoginLinkStore,
   shouldAcceptApiBearerToken,
   validateAgentMcpToken,
@@ -151,7 +149,7 @@ import {
   createRunnerUpdateHolds,
 } from "./runners/host.js";
 import { agentMcpUpcall } from "./routes/agent-mcp-upcall.js";
-import { registerMcpRoutes, type McpRouteDeps } from "./routes/mcp.js";
+import { type McpRouteDeps } from "./routes/mcp.js";
 import { backfillProjectRepositories } from "./projects/repository-backfill.js";
 import { ProjectStore } from "./projects/store.js";
 import { registerPersonaRoutes } from "./routes/personas.js";
@@ -221,12 +219,9 @@ import { createAgentLifecycleRuntime } from "./server/agent-lifecycle-runtime.js
 import { startRetentionSweep } from "./agents/retention.js";
 import { createPromptInjector } from "./server/agent-prompts.js";
 import { createAuthRuntime } from "./server/auth-runtime.js";
-import { getBearerToken, handleAgentError } from "./server/http-helpers.js";
+import { handleAgentError } from "./server/http-helpers.js";
 import { createReleaseRuntime } from "./server/release-runtime.js";
-import {
-  createMcpHandlers,
-  mcpMethodNotAllowed,
-} from "./server/mcp-handlers.js";
+import { createMcpHandlers } from "./server/mcp-handlers.js";
 import { createNotificationRuntime } from "./server/notification-runtime.js";
 import {
   createStaticThemeRuntime,
@@ -310,7 +305,6 @@ const { directory: appRunners, management: runnerManagement } =
     },
     {
       child: () => runnerLifecycle.connection(),
-      controllerMcpUrl: (id, runId) => dispatchMcpUrl(config, id, runId),
       snapshots: runnerSnapshots,
     }
   );
@@ -1144,9 +1138,6 @@ async function registerRoutes() {
       if (shouldAcceptApiBearerToken(token, config.authToken)) {
         return;
       }
-      if (isScopedMcpRoute(url)) {
-        return;
-      }
     }
 
     // Session cookie
@@ -1363,7 +1354,6 @@ async function registerRoutes() {
       uiEventBroker.publish({ type: "brain.changed", repoRoot }),
     taskService,
     publishUiEvent: (event) => uiEventBroker.publish(event),
-    getBearerToken,
     validateJobMcpToken,
     validateAgentMcpToken,
     mcpSendNotify: mcpHandlers.sendNotify,
@@ -1393,11 +1383,9 @@ async function registerRoutes() {
     mcpJobFailed: mcpHandlers.jobFailed,
     mcpJobNeedsInput: mcpHandlers.jobNeedsInput,
     mcpJobLog: mcpHandlers.jobLog,
-    mcpMethodNotAllowed,
     chat: streamService,
     scheduledMessages,
   };
-  await registerMcpRoutes(app, mcpDeps);
   const upcalls = (runnerId: string) => agentMcpUpcall(mcpDeps, runnerId);
   runnerManagement?.onUpcall(upcalls);
   runnerLifecycle.onUpcall(upcalls);

@@ -1,3 +1,4 @@
+import { agentMcpRequest } from "../helpers";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -147,12 +148,10 @@ function copyCheckoutToRunner(directory: string, agentId: string) {
 }
 
 async function listTools(request: APIRequestContext, id: string) {
-  const res = await request.post("/api/mcp/" + id, {
-    headers: {
-      Accept: "application/json, text/event-stream",
-      ...(await agentMcpHeaders(id)),
-    },
-    data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+  const res = await agentMcpRequest(request, id, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
   });
   const text = await res.text();
   const line = text.split("\n").find((line) => line.startsWith("data: "));

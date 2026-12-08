@@ -1,8 +1,8 @@
 {
-  "version": 7,
+  "version": 8,
   "supportedVersions": {
-    "min": 6,
-    "max": 7
+    "min": 8,
+    "max": 8
   },
   "upcalls": {
     "agent.mcp": {
@@ -1034,8 +1034,7 @@
                       "literal": [
                         "session.id",
                         "session.filesDir",
-                        "mcp.origin",
-                        "mcp.caFile"
+                        "mcp.origin"
                       ]
                     }
                   }
@@ -1045,29 +1044,15 @@
           },
           "mcp": {
             "array": {
-              "union": [
-                {
+              "object": {
+                "name": "string",
+                "local": {
                   "object": {
-                    "name": "string",
-                    "url": "string",
-                    "token": "string",
-                    "caPem": {
-                      "optional": "string"
-                    }
+                    "path": "string"
                   }
                 },
-                {
-                  "object": {
-                    "name": "string",
-                    "local": {
-                      "object": {
-                        "path": "string"
-                      }
-                    },
-                    "token": "string"
-                  }
-                }
-              ]
+                "token": "string"
+              }
             }
           },
           "owner": {

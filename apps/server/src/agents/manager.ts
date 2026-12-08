@@ -3968,7 +3968,7 @@ export class AgentManager {
         mcp: mcpUrl
           ? {
               name: "dispatch",
-              ...(typeof mcpUrl === "string" ? { url: mcpUrl } : mcpUrl),
+              ...mcpUrl,
               token: opts.jobRunId
                 ? createJobMcpToken(
                     this.config.authToken,
@@ -4592,7 +4592,10 @@ export class AgentManager {
     try {
       if (!hold)
         throw new Error("The legacy host could not be held for migration.");
-      if (!(await hold.quiesce())) return;
+      if (!(await hold.quiesce())) {
+        if ((await this.runtime.runnerTurn?.(id))?.open) return;
+        throw new Error("The legacy host did not reach a safe idle boundary.");
+      }
       await this.serializeLifecycle(id, async () => {
         const current = await this.getAgent(id);
         if (!eligible() || current?.status !== "running" || !hold.current())

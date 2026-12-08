@@ -196,13 +196,6 @@ export async function getOrCreateAuthToken(pool: Pool): Promise<string> {
   return token;
 }
 
-export function isScopedMcpRoute(url: string): boolean {
-  return (
-    /^\/api\/mcp\/[^/]+$/.test(url) ||
-    /^\/api\/mcp\/jobs\/[^/]+\/[^/]+$/.test(url)
-  );
-}
-
 export function shouldAcceptApiBearerToken(
   token: string,
   serverAuthToken: string

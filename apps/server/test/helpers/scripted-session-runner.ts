@@ -36,7 +36,11 @@ export function attachedContractHost(channel: Duplex) {
   return { info: {}, channel };
 }
 /** Lifecycle observations are fixture inputs; this peer does not inspect host records. */
-export function scriptedSessionRunner(root: string, session: string) {
+export function scriptedSessionRunner(
+  root: string,
+  session: string,
+  legacyControllerMcp = false
+) {
   const expected = (request: unknown) => {
     if (
       !request ||
@@ -54,7 +58,11 @@ export function scriptedSessionRunner(root: string, session: string) {
     async call(op, request) {
       expected(request);
       return operationOutcome(op as OpName, async () => {
-        if (op === "session.alive") return { state: "live" };
+        if (op === "session.alive")
+          return {
+            state: "live",
+            ...(legacyControllerMcp && { legacyControllerMcp }),
+          };
         if (
           [
             "session.launch",

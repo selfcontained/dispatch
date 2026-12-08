@@ -117,7 +117,7 @@ export function startInProcessRunner(
   const workspaceCalls = workspaceHandlers(stateRoot, store, workspace);
   const sessions = localSessionHandlers({
     root: stateRoot,
-    entry: localHostEntry(),
+    entry: localHostEntry(undefined, () => "http://127.0.0.1:12345"),
     sweepMs: null,
     retireBinding: (key) => store.retire(key),
     discardWorkspace: repositoryWorkspaceDisposer(stateRoot, workspaceCalls),
@@ -142,7 +142,8 @@ export function startInProcessRunner(
             request,
             _options.env?.RUNNER_LOCAL_LAUNCH
               ? JSON.parse(_options.env.RUNNER_LOCAL_LAUNCH)
-              : undefined
+              : undefined,
+            "http://127.0.0.1:12345"
           );
           writeFileSync(join(dir, "host.log"), "", { flag: "a" });
           hosts.set(

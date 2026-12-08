@@ -2,7 +2,7 @@
 
 ## Conventions
 
-- Base path: `/api/v1` (except MCP endpoints which use `/api/mcp`)
+- Operator API base path: `/api/v1`
 - Auth: cookie-based session after password login
 - Response format: JSON unless noted otherwise
 - Real-time: Server-Sent Events (SSE) for live updates
@@ -617,14 +617,16 @@ Passing both, neither, or a blank `collection` returns `400` — a dropped `coll
 
 ## MCP (Model Context Protocol)
 
-These endpoints use the `/api/mcp` base path (not `/api/v1`).
+Agent tools use the agent's runner-local HTTP endpoint. Both built-in and remote runners relay tool requests over their authenticated command channel; the server verifies the scoped token and runner placement. The web and runner listeners expose no agent MCP routes.
 
-| Method | Path                            | Description                                               |
-| ------ | ------------------------------- | --------------------------------------------------------- |
-| POST   | `/api/mcp/:agentId`             | Handle agent-scoped MCP requests with repo context        |
-| POST   | `/api/mcp/jobs/:runId/:agentId` | Handle job-scoped MCP requests (adds job lifecycle tools) |
+| Method | Runner-local path           | Scope                         |
+| ------ | --------------------------- | ----------------------------- |
+| POST   | `/mcp/:agentId`             | Agent tools                   |
+| POST   | `/mcp/jobs/:runId/:agentId` | Job lifecycle and agent tools |
 
-Agent-scoped and job-scoped MCP both load repo tools from `.dispatch/tools.json` at the root of the agent's checkout — the worktree root when the agent has one, otherwise the repo root — resolved from `agent.cwd`. A tool's optional `scope` array decides which of the two routes exposes it (`agent` or `job`). Bare `/api/mcp` requests return 404.
+Each launch records the full `http://127.0.0.1:<port>/mcp/...` URL in its private host `launch.json`. Operator probes run on that runner, use that URL and the agent's scoped bearer token, and name the runner's agent state root explicitly. `scripts/mcp-token.mjs` exports `agentMcpEndpoint` for local discovery and `agentMcpToken` for operator-only scoped-token creation with `AUTH_TOKEN`. Remote probes must execute on the remote runner; its loopback URL is not reachable from the controller.
+
+Both scopes load repo tools from `.dispatch/tools.json` at the agent's checkout root. A tool's optional `scope` array selects `agent` or `job` exposure. GET and DELETE on the loopback endpoint return 405.
 
 ## Error Codes
 

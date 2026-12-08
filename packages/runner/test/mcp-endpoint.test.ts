@@ -154,7 +154,12 @@ for (const lane of ["local", "remote"] as const)
           ...init,
           headers: { connection: "close", ...init?.headers },
         });
-      expect((await request(input.path)).status).toBe(405);
+      for (const path of [
+        input.path,
+        "/mcp/jobs/11111111-1111-4111-8111-111111111111/agt_one",
+      ])
+        for (const method of ["GET", "DELETE"])
+          expect((await request(path, { method })).status).toBe(405);
       expect((await request("/unknown", { method: "POST" })).status).toBe(404);
       expect((await request(input.path, { method: "POST" })).status).toBe(401);
       const oversized = await request(input.path, {

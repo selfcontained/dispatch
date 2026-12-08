@@ -17,14 +17,6 @@
       "DISPATCH_FILES_DIR": {
         "from": "session.filesDir"
       },
-      "DISPATCH_API_URL": {
-        "from": "mcp.origin"
-      },
-      "DISPATCH_API_BASE": {
-        "from": "mcp.origin"
-      },
-      "DISPATCH_PORT": "1",
-      "DISPATCH_SCHEME": "http",
       "RECORD_DIR": "<record>",
       "DISPATCH_GOLDEN_LAUNCH_VALUE": "kept",
       "FAKE_ACP_ENGINE": "opencode",
@@ -33,8 +25,10 @@
     "mcp": [
       {
         "name": "dispatch",
-        "url": "http://127.0.0.1:1/api/mcp/agt_golden",
-        "token": "tok"
+        "token": "tok",
+        "local": {
+          "path": "/mcp/agt_golden_opencode"
+        }
       }
     ],
     "owner": null,
@@ -60,7 +54,6 @@
     "filesRoot": "<record>/files",
     "helperBin": "",
     "env": {},
-    "trustCaFile": "<ca>",
     "bins": {}
   }
 }

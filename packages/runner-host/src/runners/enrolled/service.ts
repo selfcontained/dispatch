@@ -204,7 +204,7 @@ function validHost(host: string) {
 }
 
 /**
- * Unlike the MCP origin, the approval link may legitimately be plain HTTP
+ * The approval link may legitimately be plain HTTP
  * (a Vite dev server) as well as HTTPS (production), so only its shape —
  * a bare http(s) origin, no path — is checked here.
  */
@@ -306,21 +306,6 @@ export class RemoteRunnerService {
       if (enrollment.endpointHost && !validHost(enrollment.endpointHost))
         throw new Error("DISPATCH_RUNNER_ENDPOINT_HOST is not a valid host");
     }
-  }
-
-  /** Origin for an agent's MCP URL as seen from the runner it is placed on. */
-  originFor(id: string) {
-    const registration = this.registrationById(id);
-    if (!registration || !this.port)
-      throw new RunnerUnavailable("The runner is not enrolled.");
-    return `https://${formatHost(registration.endpointHost)}:${this.port}`;
-  }
-
-  /** @deprecated Single-runner origin; prefer {@link originFor}. */
-  get origin() {
-    const first = [...this.enrolled.values()][0];
-    if (!first) throw new RunnerUnavailable("No runner is enrolled.");
-    return this.originFor(first.id);
   }
 
   /**

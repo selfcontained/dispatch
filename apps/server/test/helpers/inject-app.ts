@@ -1,3 +1,5 @@
+import { createInProcessUpcallLane } from "@dispatch/runner-host/testing";
+import type { UpcallHandler } from "@dispatch/runner-protocol/contract";
 import { runnerRuntimeDirectory } from "@dispatch/runner-utils/shared/process/runner-runtime";
 /**
  * Shared harness for integration tests that boot a full Fastify app against an
@@ -40,6 +42,14 @@ export interface InjectAppContext {
   pool: Pool;
   app: FastifyInstance;
   auth: typeof import("../../src/auth.js");
+  mcpFetch(path: string, init?: RequestInit): Promise<Response>;
+  mcpInject(input: {
+    method?: string;
+    url: string;
+    headers?: Record<string, string>;
+    payload?: unknown;
+  }): Promise<{ statusCode: number; body: string; json(): any }>;
+
   /** Create a fresh session and return a signed cookie string ready for inject(). */
   sessionCookie: () => Promise<string>;
   /**
@@ -76,12 +86,67 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
       DISPATCH_RUNNER_ENDPOINT_HOST: "127.0.0.1",
     }),
   };
+  let upcalls: ((runnerId: string) => UpcallHandler) | undefined;
+  const mcpLanes = new Map<
+    string,
+    Awaited<ReturnType<typeof createInProcessUpcallLane>>
+  >();
   let closeRunner: (() => Promise<void>) | undefined;
   // Each file owns its app state and checkout receipts. Set the path before
   // the server module reads config; the runner itself stays in process.
   let agentStateRoot: string | undefined;
 
   const ctx = {} as InjectAppContext;
+  ctx.mcpFetch = async (path, init = {}) => {
+    if (!upcalls) throw new Error("MCP upcall handler is not initialized");
+    const match = /^\/mcp\/(?:jobs\/[^/]+\/)?(agt_[^/]+)$/.exec(path);
+    if (!match) return Response.json({ error: "Not found" }, { status: 404 });
+    const runnerId =
+      (
+        await ctx.pool.query("SELECT runner_id FROM agents WHERE id = $1", [
+          match[1],
+        ])
+      ).rows[0]?.runner_id ??
+      (await import("../../src/runners/host.js")).defaultRunnerId();
+    let lane = mcpLanes.get(runnerId);
+    if (!lane) {
+      lane = await createInProcessUpcallLane("local", upcalls(runnerId));
+      mcpLanes.set(runnerId, lane);
+    }
+    const headers = new Headers(init.headers);
+    try {
+      const response = await lane.request({
+        path,
+        authorization: headers.get("authorization") ?? "",
+        body: String(init.body ?? "{}"),
+        contentType: headers.get("content-type") ?? "application/json",
+        accept: headers.get("accept") ?? "application/json, text/event-stream",
+      });
+      return new Response(response.body || null, {
+        status: response.head.status,
+        headers: { "content-type": response.head.contentType },
+      });
+    } catch (error) {
+      const status =
+        (
+          {
+            unauthenticated: 401,
+            forbidden: 403,
+            not_found: 404,
+            too_large: 413,
+          } as Record<string, number>
+        )[(error as { code: string }).code] ?? 503;
+      return Response.json({ error: (error as Error).message }, { status });
+    }
+  };
+  ctx.mcpInject = async ({ url, headers, payload }) => {
+    const response = await ctx.mcpFetch(url, {
+      headers,
+      body: JSON.stringify(payload ?? {}),
+    });
+    const body = await response.text();
+    return { statusCode: response.status, body, json: () => JSON.parse(body) };
+  };
   const launches = new Map<string, Promise<unknown>>();
   let restoreLaunchObserver: (() => void) | undefined;
   ctx.awaitLaunched = async (agentId) => {
@@ -194,7 +259,9 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
     let started = false;
     let readiness = Promise.resolve();
     const lifecycle: ReturnType<typeof composition.createRunnerLifecycle> = {
-      onUpcall: () => {}, // This fixture has no command-channel carrier.
+      onUpcall: (factory) => {
+        upcalls = factory;
+      },
       connection: () => (started ? checkout.session : undefined),
       status: () => (started ? { state: "ready" } : { state: "starting" }),
       writers: {
@@ -320,6 +387,8 @@ export function useInjectApp(opts?: InjectAppOptions): InjectAppContext {
   });
 
   afterAll(async () => {
+    for (const lane of mcpLanes.values()) lane.close();
+    mcpLanes.clear();
     const serverModule = await import("../../src/server.js");
     await Promise.allSettled(launches.values());
     restoreLaunchObserver?.();

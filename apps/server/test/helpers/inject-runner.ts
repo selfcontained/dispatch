@@ -52,8 +52,6 @@ export function createInjectedRunner(options: EnrolledRunnerOptions) {
   const remote = {
     available: (selected: string) => selected === id,
     permitsAgentMcp: (selected: string) => selected === id,
-    originFor: (selected: string) =>
-      selected === id ? "https://runner.fixture.invalid" : undefined,
     connectionEpoch: (selected: string) => (selected === id ? 1 : undefined),
     lastConnectionEpoch: (selected: string) =>
       selected === id ? 1 : undefined,

@@ -9,15 +9,15 @@ describe("passwordless scoped MCP authentication", () => {
       )
     ).rows[0]!.value;
     const id = "agt_authmatrix";
-    const run = "run_authmatrix";
+    const run = "11111111-1111-4111-8111-000000000001";
     const agent = ctx.auth.createAgentMcpToken(secret, id);
     const job = ctx.auth.createJobMcpToken(secret, run, id);
     for (const [url, right, wrong] of [
-      [`/api/mcp/${id}`, agent, job],
-      [`/api/mcp/jobs/${run}/${id}`, job, agent],
+      [`/mcp/${id}`, agent, job],
+      [`/mcp/jobs/${run}/${id}`, job, agent],
     ]) {
       for (const headers of [{}, { cookie: await ctx.sessionCookie() }]) {
-        const res = await ctx.app.inject({
+        const res = await ctx.mcpInject({
           method: "POST",
           url,
           headers,
@@ -30,7 +30,7 @@ describe("passwordless scoped MCP authentication", () => {
         wrong,
         ctx.auth.createAgentMcpToken(secret, "agt_other"),
       ]) {
-        const res = await ctx.app.inject({
+        const res = await ctx.mcpInject({
           method: "POST",
           url,
           headers: {
@@ -42,7 +42,7 @@ describe("passwordless scoped MCP authentication", () => {
         expect(res.statusCode).toBe(403);
       }
       // Correct credentials pass authentication and reach the missing-agent lookup.
-      const res = await ctx.app.inject({
+      const res = await ctx.mcpInject({
         method: "POST",
         url,
         headers: { authorization: `Bearer ${right}` },

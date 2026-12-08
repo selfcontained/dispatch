@@ -24,10 +24,6 @@ export const HOST_FILES = {
   log: "host.log",
   receipts: "prompt-receipts.jsonl",
   turnActive: "turn-active",
-  serviceMcpCa: "service-mcp-ca.pem",
-  nodeCa: "node-ca.pem",
-  codexCa: "codex-ca.pem",
-  curlCa: "curl-ca.pem",
   instructions: "engine-instructions.md",
   firstText: "first-text.md",
 } as const;

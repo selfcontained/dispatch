@@ -20,7 +20,6 @@ import os from "node:os";
 import net from "node:net";
 import { once } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
-import { rootCertificates } from "node:tls";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +58,7 @@ function launchFor(agentId: string, cwd: string): HostLaunch {
     systemPrompt: "Be brief.",
     mcp: {
       name: "dispatch",
-      url: "http://127.0.0.1:1/api/mcp/agt_1",
+      url: "http://127.0.0.1:1/mcp/agt_1",
       token: "tok",
     },
     env: {},
@@ -163,8 +162,6 @@ it.each([false, true])(
 );
 
 it("lists every file a host writes into its directory", async () => {
-  const ca = path.join(cwd, "host-files-ca.pem");
-  writeFileSync(ca, rootCertificates[0]!);
   const written = new Set<string>();
   // Between them the two engines reach every writer.
   for (const engine of ["codex", "opencode"] as const) {
@@ -176,7 +173,6 @@ it("lists every file a host writes into its directory", async () => {
         engine,
         reportTurnActivity: true,
         env: {},
-        trustCaFile: ca,
         firstText: await prepareFirstText(dir, "Persona rule\n".repeat(6000)),
       })
     );
@@ -222,8 +218,8 @@ it("lists every file a host writes into its directory", async () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }
-  // The launcher writes the log and the service CA; no host run does.
-  const { log, serviceMcpCa, ...byHost } = HOST_FILES;
+  // The launcher writes the log; no host run does.
+  const { log, ...byHost } = HOST_FILES;
   expect([...written].sort()).toEqual(Object.values(byHost).sort());
 }, 30_000);
 it("keeps a runner attachment across a passive inventory connection", async () => {

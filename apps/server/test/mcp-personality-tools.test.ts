@@ -20,9 +20,9 @@ beforeEach(async () => {
 });
 
 async function mcpToolsList(agentId: string) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${agentId}`,
+    url: `/mcp/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -37,9 +37,9 @@ async function mcpToolCall(
   name: string,
   args: Record<string, unknown>
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${agentId}`,
+    url: `/mcp/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -97,13 +97,13 @@ describe("MCP personality tools", () => {
     );
     await ctx.pool.query(
       `INSERT INTO job_runs (id, job_id, status, started_at, status_updated_at, agent_id)
-       VALUES ('run_personality_tools', 'job_personality_tools', 'running', NOW(), NOW(), 'agt_personality_job')`
+       VALUES ('11111111-1111-4111-8111-000000000001', 'job_personality_tools', 'running', NOW(), NOW(), 'agt_personality_job')`
     );
-    const jobResponse = await ctx.app.inject({
+    const jobResponse = await ctx.mcpInject({
       method: "POST",
-      url: "/api/mcp/jobs/run_personality_tools/agt_personality_job",
+      url: "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_personality_job",
       headers: {
-        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "run_personality_tools", "agt_personality_job")}`,
+        authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, "11111111-1111-4111-8111-000000000001", "agt_personality_job")}`,
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
       },

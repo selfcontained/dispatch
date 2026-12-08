@@ -63,14 +63,15 @@ export type ListingTarget = Infer<typeof checkoutListingTarget>;
 export const envValue = union(
   string,
   object({
-    from: literal("session.id", "session.filesDir", "mcp.origin", "mcp.caFile"),
+    from: literal("session.id", "session.filesDir", "mcp.origin"),
   })
 );
 
-export const mcpServer = union(
-  object({ name: string, url: string, token: string, caPem: optional(string) }),
-  object({ name: string, local: object({ path: string }), token: string })
-);
+export const mcpServer = object({
+  name: string,
+  local: object({ path: string }),
+  token: string,
+});
 
 /** Opaque bytes. Wire v1 carries base64 text; other transports resolve it themselves. */
 export const blob = {

@@ -30,7 +30,7 @@ beforeEach(async () => {
 });
 
 async function mcpToolsList(url: string, token: string) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
     url,
     headers: {
@@ -47,9 +47,9 @@ async function mcpToolCall(
   toolName: string,
   args: Record<string, unknown>
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/${agentId}`,
+    url: `/mcp/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createAgentMcpToken(authToken, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -70,9 +70,9 @@ async function mcpJobToolCall(
   toolName: string,
   args: Record<string, unknown>
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
-    url: `/api/mcp/jobs/${runId}/${agentId}`,
+    url: `/mcp/jobs/${runId}/${agentId}`,
     headers: {
       authorization: `Bearer ${ctx.auth.createJobMcpToken(authToken, runId, agentId)}`,
       accept: "application/json, text/event-stream",
@@ -131,7 +131,7 @@ describe("MCP CRUD tools", () => {
       );
 
       const response = await mcpToolsList(
-        "/api/mcp/agt_crud_agent",
+        "/mcp/agt_crud_agent",
         ctx.auth.createAgentMcpToken(authToken, "agt_crud_agent")
       );
 
@@ -152,12 +152,16 @@ describe("MCP CRUD tools", () => {
       );
       await ctx.pool.query(
         `INSERT INTO job_runs (id, job_id, status, started_at, status_updated_at, agent_id)
-         VALUES ('run_crud', 'job_crud', 'running', NOW(), NOW(), 'agt_crud_job')`
+         VALUES ('11111111-1111-4111-8111-000000000001', 'job_crud', 'running', NOW(), NOW(), 'agt_crud_job')`
       );
 
       const response = await mcpToolsList(
-        "/api/mcp/jobs/run_crud/agt_crud_job",
-        ctx.auth.createJobMcpToken(authToken, "run_crud", "agt_crud_job")
+        "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_crud_job",
+        ctx.auth.createJobMcpToken(
+          authToken,
+          "11111111-1111-4111-8111-000000000001",
+          "agt_crud_job"
+        )
       );
 
       expect(response.statusCode).toBe(200);
@@ -170,7 +174,7 @@ describe("MCP CRUD tools", () => {
   // ── Job-scoped route CRUD ────────────────────────────────────────
   describe("job-scoped route CRUD", () => {
     const agentId = "agt_jobscope_crud";
-    const runId = "run_jobscope";
+    const runId = "11111111-1111-4111-8111-000000000003";
 
     beforeEach(async () => {
       await ctx.pool.query(
@@ -216,9 +220,9 @@ describe("MCP CRUD tools", () => {
     });
 
     it("rejects job-scoped CRUD calls with an invalid token", async () => {
-      const res = await ctx.app.inject({
+      const res = await ctx.mcpInject({
         method: "POST",
-        url: `/api/mcp/jobs/${runId}/${agentId}`,
+        url: `/mcp/jobs/${runId}/${agentId}`,
         headers: {
           authorization: `Bearer bad-token`,
           accept: "application/json, text/event-stream",

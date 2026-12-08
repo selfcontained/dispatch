@@ -56,7 +56,14 @@ async function launchRequest(
     }),
   });
   try {
-    await runtime.launch(input);
+    await runtime.launch({
+      ...input,
+      mcp: input.mcp && {
+        name: input.mcp.name,
+        local: { path: `/mcp/${input.agentId}` },
+        token: input.mcp.token,
+      },
+    });
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes(stopped))
       throw error;

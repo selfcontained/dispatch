@@ -156,21 +156,6 @@ function normalizePersonalityDuplicateName(error: unknown): never {
   throw error;
 }
 
-export function mcpMethodNotAllowed(): {
-  jsonrpc: "2.0";
-  error: { code: number; message: string };
-  id: null;
-} {
-  return {
-    jsonrpc: "2.0",
-    error: {
-      code: -32000,
-      message: "Method not allowed.",
-    },
-    id: null,
-  };
-}
-
 /**
  * The set of agents a sender may address with post and
  * list_agents: every other agent (self excluded), scoped to the sender's git

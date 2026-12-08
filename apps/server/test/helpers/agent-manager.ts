@@ -5,7 +5,6 @@ import {
   runnerDirectory,
   type RunnerDirectoryPorts,
 } from "./runner-host-public.js";
-import { dispatchMcpUrl } from "../../src/agents/acp/mcp-url.js";
 import type { Runner } from "@dispatch/runner-protocol/contract";
 export * from "../../src/agents/manager.js";
 type Args = ConstructorParameters<typeof ActualAgentManager>;
@@ -29,7 +28,6 @@ export const AgentManager = new Proxy(ActualAgentManager, {
       runnerDirectory({
         remote: options.remote,
         child: () => child(),
-        controllerMcpUrl: (id, runId) => dispatchMcpUrl(config, id, runId),
       });
     const manager = Reflect.construct(
       Target,

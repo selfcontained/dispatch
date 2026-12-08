@@ -12,7 +12,6 @@ import { createRunnerUsage } from "../agents/codex-reset.js";
 import type { RedeemCodexReset } from "../agents/codex-reset.js";
 import type { ScheduledMessageService } from "../scheduled-messages/service.js";
 
-import type { FastifyInstance } from "fastify";
 import { isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { Pool } from "pg";
 import type { SharedUiEvent } from "@dispatch/shared";
@@ -57,22 +56,6 @@ import type { CrudToolCallbacks } from "../shared/mcp/crud-tools.js";
 import { handleMcpRequest } from "../shared/mcp/server.js";
 import type { StreamService } from "../chat/service.js";
 import type { TaskService } from "../tasks/service.js";
-
-/**
- * Resolves once the response has left the server — `finish` when it was
- * written, `close` when the socket went away first. Attached before the MCP
- * transport writes anything so no event can be missed.
- */
-function onceResponseFinished(res: {
-  writableEnded?: boolean;
-  once(event: string, listener: () => void): unknown;
-}): Promise<void> {
-  if (res.writableEnded) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    res.once("finish", () => resolve());
-    res.once("close", () => resolve());
-  });
-}
 
 function isOwnerReviewRequest(body: unknown): boolean {
   const messages: unknown[] = Array.isArray(body) ? body : [body];
@@ -177,9 +160,6 @@ export type McpRouteDeps = {
   taskService?: TaskService;
   /** Fans `agent.tool_invoked` out to the SSE stream (presence strip). */
   publishUiEvent: (event: SharedUiEvent) => void;
-  getBearerToken: (request: {
-    headers: { authorization?: string };
-  }) => string | null;
   validateJobMcpToken: (
     authToken: string,
     bearerToken: string,
@@ -213,7 +193,6 @@ export type McpRouteDeps = {
   mcpJobNeedsInput: unknown;
   mcpJobLog: unknown;
   mcpListAgentsForAgent: unknown;
-  mcpMethodNotAllowed: () => unknown;
   scheduledMessages?: ScheduledMessageService;
   chat: Pick<
     StreamService,
@@ -560,48 +539,4 @@ export async function serveAgentMcp(
     scheduledMessages: deps.scheduledMessages,
     chat: deps.chat,
   } as Parameters<typeof handleMcpRequest>[3]);
-}
-
-export async function registerMcpRoutes(
-  app: FastifyInstance,
-  deps: McpRouteDeps
-): Promise<void> {
-  for (const path of ["/api/mcp/jobs/:runId/:agentId", "/api/mcp/:agentId"]) {
-    app.post(
-      path,
-      { config: { retireLostAfterHandler: true } },
-      async (request, reply) => {
-        const params = request.params as { agentId: string; runId?: string };
-        let responseFinished: Promise<void>;
-        const response = await serveAgentMcp(
-          deps,
-          params,
-          request.body,
-          {
-            token: deps.getBearerToken(request),
-            whenResponseFinished: () => responseFinished,
-          },
-          async (context) => {
-            reply.hijack();
-            responseFinished = onceResponseFinished(reply.raw);
-            await handleMcpRequest(
-              request.raw,
-              reply.raw,
-              request.body,
-              context
-            );
-          }
-        );
-        if (response)
-          return reply.code(response.status).send(await response.json());
-      }
-    );
-  }
-  app.get("/api/mcp/:agentId", async (_, reply) => {
-    return reply.code(405).send(deps.mcpMethodNotAllowed());
-  });
-
-  app.delete("/api/mcp/:agentId", async (_, reply) => {
-    return reply.code(405).send(deps.mcpMethodNotAllowed());
-  });
 }

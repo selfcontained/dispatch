@@ -9,19 +9,19 @@ it("resolves an IPv6 controller origin without introducing IPv4 loopback", () =>
     env: {
       DISPATCH_AGENT_ID: { from: "session.id" },
       DISPATCH_FILES_DIR: { from: "session.filesDir" },
-      DISPATCH_API_URL: { from: "mcp.origin" },
-      DISPATCH_API_BASE: { from: "mcp.origin" },
-      DISPATCH_PORT: "7000",
-      DISPATCH_SCHEME: "http",
+      FIXTURE_MCP_ORIGIN: { from: "mcp.origin" },
+      FIXTURE_MCP_BASE: { from: "mcp.origin" },
+      FIXTURE_PORT: "7000",
+      FIXTURE_SCHEME: "http",
     },
     mcpOrigin: "http://[::1]:7000",
   });
   expect(env).toEqual({
     DISPATCH_AGENT_ID: "agt_test",
     DISPATCH_FILES_DIR: "/files/agt_test",
-    DISPATCH_API_URL: "http://[::1]:7000",
-    DISPATCH_API_BASE: "http://[::1]:7000",
-    DISPATCH_PORT: "7000",
-    DISPATCH_SCHEME: "http",
+    FIXTURE_MCP_ORIGIN: "http://[::1]:7000",
+    FIXTURE_MCP_BASE: "http://[::1]:7000",
+    FIXTURE_PORT: "7000",
+    FIXTURE_SCHEME: "http",
   });
 });

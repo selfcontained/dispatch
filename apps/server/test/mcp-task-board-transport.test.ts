@@ -37,14 +37,14 @@ it("enforces board watch identity and project contracts over real agent/job/admi
     VALUES ('job_board', '/tmp', 'Board', true, 'codex', false, false, null, 1800000, 1800000, true)`);
   await ctx.pool
     .query(`INSERT INTO job_runs (id, job_id, status, started_at, status_updated_at, agent_id)
-    VALUES ('run_board', 'job_board', 'running', now(), now(), 'agt_board_job')`);
+    VALUES ('11111111-1111-4111-8111-000000000001', 'job_board', 'running', now(), now(), 'agt_board_job')`);
   const token = (
     await ctx.pool.query(`SELECT value FROM settings WHERE key = 'auth_token'`)
   ).rows[0].value;
   const agentToken = (id: string) => ctx.auth.createAgentMcpToken(token, id);
   const jobToken = ctx.auth.createJobMcpToken(
     token,
-    "run_board",
+    "11111111-1111-4111-8111-000000000001",
     "agt_board_job"
   );
   // Stopped synthetic agents keep inbox inspection deterministic; delivery and
@@ -57,7 +57,7 @@ it("enforces board watch identity and project contracts over real agent/job/admi
     method: string,
     params: object
   ) => {
-    const response = await fetch(`${base}${route}`, {
+    const response = await ctx.mcpFetch(route, {
       method: "POST",
       headers: {
         authorization: `Bearer ${bearer}`,
@@ -73,7 +73,7 @@ it("enforces board watch identity and project contracts over real agent/job/admi
     evidence.push({
       surface: route.includes("/jobs/")
         ? "job"
-        : route === "/api/mcp"
+        : route === "/mcp"
           ? "public/admin"
           : "agent",
       method:
@@ -93,8 +93,8 @@ it("enforces board watch identity and project contracts over real agent/job/admi
     return { status: response.status, body };
   };
   for (const [route, bearer] of [
-    ["/api/mcp/agt_board_transport", agentToken("agt_board_transport")],
-    ["/api/mcp/jobs/run_board/agt_board_job", jobToken],
+    ["/mcp/agt_board_transport", agentToken("agt_board_transport")],
+    ["/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_board_job", jobToken],
   ]) {
     const inventory = await rpc(route, bearer, "tools/list", {});
     expect(inventory.status).toBe(200);
@@ -125,8 +125,8 @@ it("enforces board watch identity and project contracts over real agent/job/admi
       : "agt_board_transport";
     const creatorRoute =
       subscriber === "agt_board_job"
-        ? "/api/mcp/agt_board_transport"
-        : "/api/mcp/jobs/run_board/agt_board_job";
+        ? "/mcp/agt_board_transport"
+        : "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_board_job";
     const creatorToken =
       subscriber === "agt_board_job"
         ? agentToken("agt_board_transport")
@@ -199,7 +199,7 @@ it("enforces board watch identity and project contracts over real agent/job/admi
   expect(
     (
       await rpc(
-        "/api/mcp/agt_board_transport",
+        "/mcp/agt_board_transport",
         agentToken("agt_board_job"),
         "tools/list",
         {}
@@ -209,7 +209,7 @@ it("enforces board watch identity and project contracts over real agent/job/admi
   expect(
     (
       await rpc(
-        "/api/mcp/agt_unknown_board",
+        "/mcp/agt_unknown_board",
         agentToken("agt_unknown_board"),
         "tools/list",
         {}
@@ -217,7 +217,7 @@ it("enforces board watch identity and project contracts over real agent/job/admi
     ).status
   ).toBe(404);
   const noProject = await rpc(
-    "/api/mcp/agt_board_no_project",
+    "/mcp/agt_board_no_project",
     agentToken("agt_board_no_project"),
     "tools/call",
     { name: "task_board_watch", arguments: {} }
@@ -262,7 +262,7 @@ it("filters task_list by columns and batch-reads selected fields over the real a
   const bearer = ctx.auth.createAgentMcpToken(token, "agt_list_reader");
   let requestId = 0;
   const call = async (name: string, args: object = {}) => {
-    const response = await fetch(`${base}/api/mcp/agt_list_reader`, {
+    const response = await ctx.mcpFetch(`/mcp/agt_list_reader`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${bearer}`,

@@ -90,8 +90,6 @@ type LocalLaunchEnvironment = {
   filesRoot: string;
   helperBin: string;
   env: Record<string, string>;
-  /** A CA every agent trusts, as `HostLaunch.trustCaFile`. */
-  trustCaFile?: string;
   bins: EngineBins;
 };
 
@@ -138,20 +136,16 @@ export async function writeLocalHostLaunch(
   const agentId = sessionToWire(request.session);
   validateLocalMcpPaths(request);
   const [entry] = request.mcp;
-  if (entry && "local" in entry && !mcpOrigin)
+  if (entry && !mcpOrigin)
     throw new RunnerCallError({
       code: "unavailable",
       message: "Runner-local agent tools are unavailable. Retry shortly.",
     });
-  const mcp =
-    entry &&
-    ("local" in entry
-      ? {
-          name: entry.name,
-          url: `${mcpOrigin}${entry.local.path}`,
-          token: entry.token,
-        }
-      : entry);
+  const mcp = entry && {
+    name: entry.name,
+    url: `${mcpOrigin}${entry.local.path}`,
+    token: entry.token,
+  };
   if (!request.directory) throw new Error("A local launch names its directory");
   const engine = request.engine;
   if (!isAcpEngine(engine))
@@ -180,14 +174,12 @@ export async function writeLocalHostLaunch(
       overflowNotice: request.overflowNotice,
       mcp: mcp && { name: mcp.name, url: mcp.url, token: mcp.token },
       resumeSessionId: request.resume,
-      ...(local?.trustCaFile && { trustCaFile: local.trustCaFile }),
     },
     {
       filesDir,
       helperBin: local?.helperBin ?? "",
       home: local && process.env.HOME,
       mcpOrigin: mcp && new URL(mcp.url).origin,
-      mcpCaFile: local?.trustCaFile,
       env: { ...local?.env, ...request.env },
     }
   );

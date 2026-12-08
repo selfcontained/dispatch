@@ -113,10 +113,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-import {
-  createMcpHandlers,
-  mcpMethodNotAllowed,
-} from "../src/server/mcp-handlers.js";
+import { createMcpHandlers } from "../src/server/mcp-handlers.js";
 import {
   assemblePersonaPrompt,
   loadPersonaBySlug,
@@ -282,17 +279,6 @@ function createMockDeps() {
     })),
   };
 }
-
-describe("mcpMethodNotAllowed", () => {
-  it("returns a JSON-RPC error with code -32000", () => {
-    const result = mcpMethodNotAllowed();
-    expect(result).toEqual({
-      jsonrpc: "2.0",
-      error: { code: -32000, message: "Method not allowed." },
-      id: null,
-    });
-  });
-});
 
 describe("createMcpHandlers", () => {
   let deps: ReturnType<typeof createMockDeps>;

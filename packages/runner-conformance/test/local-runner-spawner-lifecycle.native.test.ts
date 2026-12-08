@@ -158,7 +158,9 @@ function requestFor(agentId: string, launchId: string): Req<"session.launch"> {
     firstText: null,
     overflowNotice: null,
     env: {},
-    mcp: [{ name: "dispatch", url: "http://127.0.0.1:1/x", token: "tok" }],
+    mcp: [
+      { name: "dispatch", local: { path: `/mcp/${agentId}` }, token: "tok" },
+    ],
     owner: null,
     directory: pathFromWire(cwd),
     programs: {

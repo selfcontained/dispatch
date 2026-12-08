@@ -843,7 +843,7 @@ describe("runner enrollment service", () => {
 
     const second = makeService();
     await second.startEnrolled();
-    expect(second.originFor(a.id)).toBe(`https://127.0.0.1:${port}`);
+    expect(Number(new URL(a.endpoint).port)).toBe(port);
     runners.push(
       await dialRunner({
         endpoint: a.endpoint,

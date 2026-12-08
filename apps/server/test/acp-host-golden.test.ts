@@ -108,7 +108,7 @@ describe("app host launch contract", () => {
         firstText: testCase.personaContext,
         mcp: {
           name: "dispatch",
-          url: "http://127.0.0.1:1/api/mcp/agt_golden",
+          local: { path: `/mcp/${agentId}` },
           token: "tok",
         },
         env: {

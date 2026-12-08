@@ -1,3 +1,4 @@
+import { agentMcpRequest } from "../helpers";
 /*
  * launch_agent from a runner agent into another folder on its runner (D7):
  * the folder is resolved and used as the workload account, the child stays
@@ -19,18 +20,17 @@ async function mcpCall(
   name: string,
   args: Record<string, unknown>
 ) {
-  const response = await request.post("/api/mcp/" + id, {
-    headers: {
-      Accept: "application/json, text/event-stream",
-      Authorization: "Bearer " + token,
-    },
-    data: {
+  const response = await agentMcpRequest(
+    request,
+    id,
+    {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
       params: { name, arguments: args },
     },
-  });
+    "Bearer " + token
+  );
   const body = await response.text();
   expect(response.ok(), body).toBe(true);
   const line = body.split("\n").find((line) => line.startsWith("data: "));

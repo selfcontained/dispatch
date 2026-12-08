@@ -65,7 +65,7 @@ it("launches and stops an app host through the public session lifecycle", async 
       systemPrompt: "Be brief.",
       mcp: {
         name: "dispatch",
-        url: "http://127.0.0.1:1/api/mcp/agt_1",
+        url: "http://127.0.0.1:1/mcp/agt_1",
         token: "tok",
       },
       env: {},

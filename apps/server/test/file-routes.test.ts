@@ -34,7 +34,7 @@ async function authedInject(
   method: string,
   url: string,
   opts?: { payload?: unknown; headers?: Record<string, string> }
-): Promise<ReturnType<typeof ctx.app.inject>> {
+): Promise<Awaited<ReturnType<typeof ctx.mcpInject>>> {
   const cookie = await ctx.sessionCookie();
   const headers: Record<string, string> = { cookie, ...opts?.headers };
   if (opts?.payload !== undefined && !headers["content-type"]) {
@@ -135,9 +135,9 @@ describe("native MCP path attachments", () => {
       "SELECT value FROM settings WHERE key = 'auth_token'"
     );
     const post = async (file: string) => {
-      const response = await ctx.app.inject({
+      const response = await ctx.mcpInject({
         method: "POST",
-        url: `/api/mcp/${agentId}`,
+        url: `/mcp/${agentId}`,
         headers: {
           authorization: `Bearer ${ctx.auth.createAgentMcpToken(token, agentId)}`,
           accept: "application/json, text/event-stream",

@@ -29,7 +29,7 @@ function mcpRequest(
   method: "tools/list" | "tools/call",
   params: Record<string, unknown> = {}
 ) {
-  return ctx.app.inject({
+  return ctx.mcpInject({
     method: "POST",
     url,
     headers: {
@@ -64,7 +64,7 @@ describe("MCP login-link tool", () => {
 
     const agentToken = ctx.auth.createAgentMcpToken(authToken, agentId);
     const listed = await mcpRequest(
-      `/api/mcp/${agentId}`,
+      `/mcp/${agentId}`,
       agentToken,
       "tools/list"
     );
@@ -72,7 +72,7 @@ describe("MCP login-link tool", () => {
     expect(listed.body).toContain('"name":"login_link"');
 
     const issued = await mcpRequest(
-      `/api/mcp/${agentId}`,
+      `/mcp/${agentId}`,
       agentToken,
       "tools/call",
       { name: "login_link", arguments: {} }
@@ -125,11 +125,11 @@ describe("MCP login-link tool", () => {
     );
     await ctx.pool.query(
       `INSERT INTO job_runs (id, job_id, status, started_at, status_updated_at, agent_id)
-       VALUES ('run_login_link', 'job_login_link', 'running', NOW(), NOW(), 'agt_login_link_job')`
+       VALUES ('11111111-1111-4111-8111-000000000001', 'job_login_link', 'running', NOW(), NOW(), 'agt_login_link_job')`
     );
 
     const review = await mcpRequest(
-      "/api/mcp/agt_login_link_review",
+      "/mcp/agt_login_link_review",
       ctx.auth.createAgentMcpToken(authToken, "agt_login_link_review"),
       "tools/list"
     );
@@ -137,10 +137,10 @@ describe("MCP login-link tool", () => {
     expect(review.body).toContain('"name":"login_link"');
 
     const job = await mcpRequest(
-      "/api/mcp/jobs/run_login_link/agt_login_link_job",
+      "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_login_link_job",
       ctx.auth.createJobMcpToken(
         authToken,
-        "run_login_link",
+        "11111111-1111-4111-8111-000000000001",
         "agt_login_link_job"
       ),
       "tools/list"
@@ -149,13 +149,13 @@ describe("MCP login-link tool", () => {
     expect(job.body).not.toContain('"name":"login_link"');
 
     await ctx.pool.query(
-      "UPDATE job_runs SET status = 'timed_out' WHERE id = 'run_login_link'"
+      "UPDATE job_runs SET status = 'timed_out' WHERE id = '11111111-1111-4111-8111-000000000001'"
     );
     const completedJob = await mcpRequest(
-      "/api/mcp/jobs/run_login_link/agt_login_link_job",
+      "/mcp/jobs/11111111-1111-4111-8111-000000000001/agt_login_link_job",
       ctx.auth.createJobMcpToken(
         authToken,
-        "run_login_link",
+        "11111111-1111-4111-8111-000000000001",
         "agt_login_link_job"
       ),
       "tools/list"

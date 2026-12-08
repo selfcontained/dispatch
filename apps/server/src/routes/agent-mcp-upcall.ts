@@ -2,6 +2,7 @@ import {
   RunnerCallError,
   type UpcallHandler,
 } from "@dispatch/runner-protocol/contract";
+import { getBearerToken } from "../server/http-helpers.js";
 import { serveAgentMcp, type McpRouteDeps } from "./mcp.js";
 import { handleWebMcpRequest } from "../shared/mcp/server.js";
 
@@ -36,7 +37,7 @@ export function agentMcpUpcall(
       { agentId: path[2], ...(path[1] && { runId: path[1] }) },
       body,
       {
-        token: deps.getBearerToken({
+        token: getBearerToken({
           headers: { authorization: input.authorization },
         }),
         runnerId,

@@ -254,6 +254,7 @@ describe("runner session supervision", () => {
         ca: path.join(state, "runner-ca.pem"),
         bins: { claudeBin: "", codexBin: "" },
         env: {},
+        mcpOrigin: () => "http://127.0.0.1:12345",
         // The host enters its folder itself, after dropping privilege.
         hostCommand: (dir, cwd) => ["/test-host", "--state", dir, "--cwd", cwd],
         sessions: createSessionCore,
@@ -326,7 +327,15 @@ describe("runner session supervision", () => {
       overflowNotice: null,
       // The controller's own variables, as its runtime sends them.
       env: agentEnvironment(host.mcp),
-      mcp: host.mcp ? [{ ...host.mcp, name: host.mcp.name ?? "dispatch" }] : [],
+      mcp: host.mcp
+        ? [
+            {
+              name: host.mcp.name ?? "dispatch",
+              local: { path: `/mcp/${id}` },
+              token: host.mcp.token,
+            },
+          ]
+        : [],
     });
   }
 
@@ -769,80 +778,6 @@ describe("runner session supervision", () => {
     }
   });
 
-  it("takes MCP credentials from a single enrolled launch and the CA from enrollment", async () => {
-    const runner = await start();
-    const server = {
-      name: "dispatch",
-      url: "https://controller.invalid/mcp",
-      token: "fixture",
-      caPem: "frame CA",
-    };
-    const request: Req<"session.launch"> = {
-      session: sessionFromWire(agentId),
-      launchId: instanceId,
-      engine: "codex",
-      access: "default",
-      model: null,
-      effort: null,
-      resume: null,
-      systemText: null,
-      firstText: null,
-      overflowNotice: null,
-      mcp: [server],
-      env: {
-        ...agentEnvironment(server),
-        CONFORMANCE_LITERAL: "literal ; $HOME",
-        CONFORMANCE_UNICODE: "café",
-      },
-      owner: null,
-    };
-    await expect(
-      runner.launchSession({ ...request, mcp: [server, server] })
-    ).rejects.toMatchObject({
-      code: "invalid",
-      message: "v1 carries one MCP server.",
-    });
-    for (const invalid of [
-      { ...server, url: "http://controller.invalid/mcp" },
-      { ...server, token: "" },
-    ]) {
-      await expect(
-        runner.launchSession({ ...request, mcp: [invalid] })
-      ).rejects.toThrow(
-        "Remote service MCP requires HTTPS and a scoped token."
-      );
-    }
-    expect(processes.spawn).not.toHaveBeenCalled();
-    await expect(
-      stat(path.join(state, "bindings", agentId))
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    await writeFile(path.join(state, "runner-ca.pem"), "enrolled CA");
-    await runner.launchSession(request);
-    const dir = path.join(state, "hosts", agentId);
-    const payload: HostLaunch = JSON.parse(
-      await readFile(path.join(dir, "launch.json"), "utf8")
-    );
-    // The engine gets the controller's variables exactly as an enrolled
-    // runner set them itself before the controller sent them.
-    expect(payload.env).toEqual({
-      DISPATCH_AGENT_ID: agentId,
-      DISPATCH_FILES_DIR: path.join(dir, "files"),
-      DISPATCH_API_URL: "https://controller.invalid",
-      DISPATCH_API_BASE: "https://controller.invalid",
-      DISPATCH_PORT: "443",
-      DISPATCH_SCHEME: "https",
-      CONFORMANCE_LITERAL: "literal ; $HOME",
-      CONFORMANCE_UNICODE: "café",
-    });
-    expect(payload.mcp).toEqual({
-      name: server.name,
-      url: server.url,
-      token: server.token,
-    });
-    expect(await readFile(payload.trustCaFile!, "utf8")).toBe("enrolled CA");
-    expect(processes.spawn).toHaveBeenCalledOnce();
-  });
-
   it.each(["ordinary", "resumed", "job", "reviewer", "child"])(
     "resolves a local MCP launch for %s without a controller CA or API environment",
     async (kind) => {
@@ -880,7 +815,7 @@ describe("runner session supervision", () => {
         url: origin + localPath,
         token: "scoped",
       });
-      expect(payload.trustCaFile).toBeUndefined();
+      expect(payload).not.toHaveProperty("trustCaFile");
       expect(payload.env).not.toHaveProperty("DISPATCH_API_URL");
       expect(payload.env).not.toHaveProperty("NODE_EXTRA_CA_CERTS");
     }
@@ -911,6 +846,18 @@ describe("runner session supervision", () => {
           },
         },
       });
+      // A retained pre-contract-8 host was launched with the old origin.
+      // Simulate its persisted record; new launches can no longer send URLs.
+      if (!local)
+        await writeFile(
+          path.join(
+            state,
+            "bindings",
+            `${runnerStorageKey(agentId)}.mcp-origin`
+          ),
+          "https://controller.invalid",
+          { mode: 0o600 }
+        );
       expect(await runner.alive(agentId)).toBe(true);
       await runner.stopHostsUsingMcpOrigin(
         local ? origin : "https://controller.invalid",
@@ -1590,11 +1537,12 @@ describe("runner session supervision", () => {
         },
       };
     }
-    const running = await start(undefined, workload);
-    const ca = issueAuthority("First launch fixture");
-    const leaf = issueServer(ca, ["127.0.0.1"]);
-    await writeFile(path.join(state, "runner-ca.pem"), ca.cert);
-    const app = Fastify({ https: { cert: leaf.cert, key: leaf.key } });
+    let origin = "";
+    const running = await start(undefined, {
+      ...workload,
+      mcpOrigin: () => origin,
+    });
+    const app = Fastify();
     const secret = "isolated first launch fixture";
     const token = createAgentMcpToken(secret, reviewerId);
     let active = true;
@@ -1629,7 +1577,7 @@ describe("runner session supervision", () => {
       templateService: { addTemplate },
       mcpMethodNotAllowed: () => ({}),
     } as Parameters<typeof registerMcpRoutes>[1]);
-    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    origin = await app.listen({ host: "127.0.0.1", port: 0 });
     let host: ReturnType<typeof spawn> | undefined;
     try {
       // The author starts with MCP omitted. The restricted child gets its own
@@ -1652,7 +1600,7 @@ describe("runner session supervision", () => {
       const child = sharedLaunch();
       const mcp = {
         name: "service",
-        url: origin + "/api/mcp/" + reviewerId,
+        url: origin + "/mcp/" + reviewerId,
         token,
       };
       await startHost(running, {
@@ -1665,10 +1613,8 @@ describe("runner session supervision", () => {
       );
       expect(payload.mcp).toEqual(mcp);
       expect(payload.fullAccess).toBe(false);
-      expect(payload.env.DISPATCH_API_URL).toBe(origin);
-      const caPath = payload.trustCaFile!;
-      expect(await readFile(caPath, "utf8")).toBe(ca.cert);
-      expect((await stat(caPath)).mode & 0o777).toBe(0o600);
+      expect(payload.env).not.toHaveProperty("DISPATCH_API_URL");
+      expect(payload).not.toHaveProperty("trustCaFile");
       if (codex) {
         // Check that the tool returned and the real host completed its
         // session/new handoff with the adapter.
@@ -1728,7 +1674,7 @@ describe("runner session supervision", () => {
         };
         expect(await request(mcp.url, false)).toContain("fixture-template");
         expect(await request(mcp.url, true)).toContain("restricted agent");
-        expect(await request(origin + "/api/mcp/" + agentId, false)).toMatch(
+        expect(await request(origin + "/mcp/" + agentId, false)).toMatch(
           /^403 /
         );
         active = false;
@@ -2939,18 +2885,10 @@ describe("runner session supervision", () => {
 });
 
 // Recorded controller launch bindings; the runner interprets these contract fields.
-function agentEnvironment(mcp?: { url: string }): Req<"session.launch">["env"] {
+function agentEnvironment(_mcp?: unknown): Req<"session.launch">["env"] {
   return {
     DISPATCH_AGENT_ID: { from: "session.id" },
     DISPATCH_FILES_DIR: { from: "session.filesDir" },
-    ...(mcp
-      ? {
-          DISPATCH_API_URL: { from: "mcp.origin" },
-          DISPATCH_API_BASE: { from: "mcp.origin" },
-          DISPATCH_PORT: new URL(mcp.url).port || "443",
-          DISPATCH_SCHEME: "https",
-        }
-      : {}),
   };
 }
 // The transport fixture models an MCP peer. Server authorization is exercised in the app suite.
@@ -2965,7 +2903,7 @@ function assertAccessCeiling(requested: boolean, full: boolean) {
 }
 async function registerMcpRoutes(app: ReturnType<typeof Fastify>, ports: any) {
   app.post(
-    "/api/mcp/:agent",
+    "/mcp/:agent",
     async (request: any, reply: import("fastify").FastifyReply) => {
       if (
         request.params.agent !== "agt_reviewer" ||

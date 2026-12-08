@@ -21,7 +21,7 @@ import {
 } from "../src/routes/plugin.js";
 import { registerSystemRoutes } from "../src/routes/system.js";
 import { createCodexResetCoordinator } from "../src/agents/codex-reset.js";
-import { registerMcpRoutes } from "../src/routes/mcp.js";
+import { registerMcpFixture } from "./helpers/mcp-fixture.js";
 import { registerAgentUsageRoutes } from "../src/routes/agents/usage-routes.js";
 import { registerUsageTools } from "../src/shared/mcp/usage-tools.js";
 
@@ -219,7 +219,7 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
         publishBrainChanged: () => {},
         mcpMethodNotAllowed: () => ({}),
       };
-      await registerMcpRoutes(app, deps as never);
+      await registerMcpFixture(app, deps as never);
       await registerAgentUsageRoutes(app, {
         ...deps,
         appLog: app.log,
@@ -273,9 +273,9 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
         status: { installed: true, currentVersion: "1.2.3" },
       });
       for (const [route, token] of [
-        ["/api/mcp/agent-test", createAgentMcpToken(secret, "agent-test")],
+        ["/mcp/agent-test", createAgentMcpToken(secret, "agent-test")],
         [
-          "/api/mcp/jobs/run-test/job-agent",
+          "/mcp/jobs/run-test/job-agent",
           createJobMcpToken(secret, "run-test", "job-agent"),
         ],
       ]) {
@@ -361,15 +361,12 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
       });
       expect(invalidUi.statusCode).toBe(400);
       for (const [route, token] of [
-        ["/api/mcp/agent-test", createAgentMcpToken(secret, "other-agent")],
+        ["/mcp/agent-test", createAgentMcpToken(secret, "other-agent")],
         [
-          "/api/mcp/jobs/run-test/job-agent",
+          "/mcp/jobs/run-test/job-agent",
           createJobMcpToken(secret, "wrong-run", "job-agent"),
         ],
-        [
-          "/api/mcp/agent-test",
-          createJobMcpToken(secret, "run-test", "job-agent"),
-        ],
+        ["/mcp/agent-test", createJobMcpToken(secret, "run-test", "job-agent")],
       ]) {
         const response = await app.inject({
           method: "POST",
@@ -384,7 +381,7 @@ describe("authenticated Codex reset MCP HTTP transport (mock provider only)", ()
         (
           await app.inject({
             method: "POST",
-            url: "/api/mcp/agent-test",
+            url: "/mcp/agent-test",
             payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
           })
         ).statusCode

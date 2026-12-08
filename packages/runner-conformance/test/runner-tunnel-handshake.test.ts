@@ -132,19 +132,22 @@ it("refuses replay, wrong key, unknown identity and wrong origin", async () => {
   h.service.close();
 });
 
-it("records unsupported contract refusal and bounds unauthenticated lifetime", async () => {
-  const h = await harness();
-  const peer = h.open();
-  peer.carrier.deliver(JSON.stringify(peer.hello({ contract: 999 })));
-  expect(peer.frames.at(-1).reason).toBe("unsupported_contract");
-  expect(h.service.lastRefusal(h.id)?.reason).toBe("unsupported_contract");
-  const stalled = h.open();
-  h.clock.advance(10_000);
-  expect(stalled.frames.at(-1).reason).toBe("handshake_timeout");
-  expect(stalled.closed).toBe(true);
-  h.service.close();
-  expect(h.clock.pending).toBe(0);
-});
+it.each([7, 999])(
+  "records unsupported contract %s refusal and bounds unauthenticated lifetime",
+  async (contract) => {
+    const h = await harness();
+    const peer = h.open();
+    peer.carrier.deliver(JSON.stringify(peer.hello({ contract })));
+    expect(peer.frames.at(-1).reason).toBe("unsupported_contract");
+    expect(h.service.lastRefusal(h.id)?.reason).toBe("unsupported_contract");
+    const stalled = h.open();
+    h.clock.advance(10_000);
+    expect(stalled.frames.at(-1).reason).toBe("handshake_timeout");
+    expect(stalled.closed).toBe(true);
+    h.service.close();
+    expect(h.clock.pending).toBe(0);
+  }
+);
 
 it("revocation and re-key destroy a live tunnel immediately", async () => {
   for (const action of ["revoke", "rekey"]) {

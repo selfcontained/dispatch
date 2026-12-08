@@ -147,8 +147,6 @@ export type HostLaunch = Omit<RemoteLaunch, "overflowNotice"> & {
   env: Record<string, string>;
   /** Directories prepended to the engine child's PATH. */
   pathPrefix: string[];
-  /** A CA the engine child and its tools trust, added to each one's bundle. */
-  trustCaFile?: string;
 };
 
 /** One journal line: an event with its position in the host's stream. */

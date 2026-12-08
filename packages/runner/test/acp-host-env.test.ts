@@ -86,102 +86,6 @@ it("keeps the configured PATH behind the workload profile PATH", () => {
   ).toBe("/profile/bin:/fallback with spaces/bin:/usr/bin:/bin");
 });
 
-it("merges shell-provided trust after ~/.dispatch/env and isolates agents and consumers", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dispatch-host-trust-"));
-  roots.push(root);
-  const local = path.join(root, "local.pem");
-  writeFileSync(local, "local installation root");
-  // Recorded app launch-trust input; app emission is tested separately.
-  const trust = { env: {}, trustCaFile: local };
-  expect(trust.trustCaFile).toBe(local);
-  const launch = {
-    ...buildLaunchEnv({
-      agentId: "test",
-      engine: "codex",
-      filesDir: root,
-      helperBin: "",
-      env: trust.env,
-    }),
-    trustCaFile: trust.trustCaFile,
-  };
-  expect(launch.env.CODEX_CA_CERTIFICATE).toBeUndefined();
-  const results: NodeJS.ProcessEnv[] = [];
-  for (const agent of ["one", "two"]) {
-    const home = path.join(root, agent);
-    mkdirSync(path.join(home, ".dispatch"), { recursive: true });
-    const overrides: string[] = [];
-    for (const variable of [
-      "CODEX_CA_CERTIFICATE",
-      "CURL_CA_BUNDLE",
-      "NODE_EXTRA_CA_CERTS",
-      "SSL_CERT_FILE",
-    ]) {
-      const file = path.join(home, `${variable}.pem`);
-      writeFileSync(file, `${agent} ${variable} corporate root`);
-      overrides.push(`export ${variable}='${file}'`);
-    }
-    writeFileSync(path.join(home, ".dispatch/env"), overrides.join("\n"));
-    const command = loginShellCommand(["/usr/bin/env"], "/bin/sh");
-    const shellEnv = Object.fromEntries(
-      execFileSync(command.bin, command.args, {
-        env: { HOME: home, PATH: "/usr/bin:/bin" },
-        encoding: "utf8",
-      })
-        .trim()
-        .split("\n")
-        .map((line) => {
-          const at = line.indexOf("=");
-          return [line.slice(0, at), line.slice(at + 1)];
-        })
-    );
-    const env = buildHostEnv(
-      { ...launch, engine: "codex" },
-      home,
-      hostSearchPath,
-      shellEnv
-    );
-    results.push(env);
-    expect(env.DISPATCH_LOCAL_CA_CERTIFICATE).toBeUndefined();
-    for (const variable of [
-      "CODEX_CA_CERTIFICATE",
-      "CURL_CA_BUNDLE",
-      "NODE_EXTRA_CA_CERTS",
-    ]) {
-      const bundle = readFileSync(env[variable]!, "utf8");
-      expect(bundle).toContain("local installation root");
-      expect(bundle).toContain(`${agent} ${variable} corporate root`);
-      expect(bundle).not.toContain(`${agent} SSL_CERT_FILE corporate root`);
-      expect(bundle.match(/BEGIN CERTIFICATE/g)!.length).toBeGreaterThan(10);
-    }
-    const fallback = buildHostEnv(
-      { ...launch, engine: "codex" },
-      home,
-      hostSearchPath,
-      {
-        ...shellEnv,
-        CODEX_CA_CERTIFICATE: undefined,
-        CURL_CA_BUNDLE: undefined,
-        NODE_EXTRA_CA_CERTS: undefined,
-      }
-    );
-    expect(readFileSync(fallback.CODEX_CA_CERTIFICATE!, "utf8")).toContain(
-      `${agent} SSL_CERT_FILE corporate root`
-    );
-    expect(readFileSync(fallback.CURL_CA_BUNDLE!, "utf8")).toContain(
-      `${agent} SSL_CERT_FILE corporate root`
-    );
-    expect(readFileSync(fallback.NODE_EXTRA_CA_CERTS!, "utf8")).toContain(
-      `${agent} SSL_CERT_FILE corporate root`
-    );
-  }
-  expect(results[0].CODEX_CA_CERTIFICATE).not.toBe(
-    results[1].CODEX_CA_CERTIFICATE
-  );
-  expect(readFileSync(results[0].NODE_EXTRA_CA_CERTS!, "utf8")).not.toContain(
-    "two NODE_EXTRA_CA_CERTS corporate root"
-  );
-});
-
 it("preserves the shell trust configuration without managed local TLS", () => {
   const env = buildHostEnv(
     { env: {}, engine: "claude", pathPrefix: [] },
@@ -354,7 +258,7 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
       CUSTOM_SHELL_SETTING: "kept",
     };
     vi.stubEnv("HOME", shellEnv.HOME);
-    const mcp = { url: "http://127.0.0.1:6767/api/mcp/agt_golden" };
+    const mcp = { local: { path: "/mcp/agt_golden" } };
     vi.stubEnv(
       "RUNNER_LOCAL_LAUNCH",
       JSON.stringify({
@@ -365,29 +269,30 @@ for (const engine of ["claude", "codex", "opencode"] as const) {
       })
     );
     try {
-      await writeLocalHostLaunch(root, {
-        session: sessionFromWire("agt_golden"),
-        launchId: "golden",
-        directory: pathFromWire(root),
-        engine,
-        model: null,
-        effort: "medium",
-        access: "full",
-        resume: null,
-        systemText: null,
-        firstText: null,
-        overflowNotice: null,
-        env: {
-          DISPATCH_AGENT_ID: { from: "session.id" },
-          DISPATCH_FILES_DIR: { from: "session.filesDir" },
-          DISPATCH_API_URL: { from: "mcp.origin" },
-          DISPATCH_API_BASE: { from: "mcp.origin" },
-          DISPATCH_PORT: "6767",
-          DISPATCH_SCHEME: "http",
+      await writeLocalHostLaunch(
+        root,
+        {
+          session: sessionFromWire("agt_golden"),
+          launchId: "golden",
+          directory: pathFromWire(root),
+          engine,
+          model: null,
+          effort: "medium",
+          access: "full",
+          resume: null,
+          systemText: null,
+          firstText: null,
+          overflowNotice: null,
+          env: {
+            DISPATCH_AGENT_ID: { from: "session.id" },
+            DISPATCH_FILES_DIR: { from: "session.filesDir" },
+          },
+          mcp: [{ name: "dispatch", ...mcp, token: "token" }],
+          owner: null,
         },
-        mcp: [{ name: "dispatch", ...mcp, token: "token" }],
-        owner: null,
-      });
+        undefined,
+        "http://127.0.0.1:12345"
+      );
       const launch: HostLaunch = JSON.parse(
         readFileSync(path.join(root, "launch.json"), "utf8")
       );
@@ -416,18 +321,18 @@ it("resolves recorded IPv6 launch bindings without selecting a loopback origin",
     env: {
       DISPATCH_AGENT_ID: { from: "session.id" },
       DISPATCH_FILES_DIR: { from: "session.filesDir" },
-      DISPATCH_API_URL: { from: "mcp.origin" },
-      DISPATCH_API_BASE: { from: "mcp.origin" },
-      DISPATCH_PORT: "7000",
-      DISPATCH_SCHEME: "http",
+      FIXTURE_MCP_ORIGIN: { from: "mcp.origin" },
+      FIXTURE_MCP_BASE: { from: "mcp.origin" },
+      FIXTURE_PORT: "7000",
+      FIXTURE_SCHEME: "http",
     },
   });
   expect(env).toEqual({
     DISPATCH_AGENT_ID: "agt_test",
     DISPATCH_FILES_DIR: "/files/agt_test",
-    DISPATCH_API_URL: "http://[::1]:7000",
-    DISPATCH_API_BASE: "http://[::1]:7000",
-    DISPATCH_PORT: "7000",
-    DISPATCH_SCHEME: "http",
+    FIXTURE_MCP_ORIGIN: "http://[::1]:7000",
+    FIXTURE_MCP_BASE: "http://[::1]:7000",
+    FIXTURE_PORT: "7000",
+    FIXTURE_SCHEME: "http",
   });
 });

@@ -6,11 +6,11 @@ import type { OperationSpec } from "./operation.js";
 import { operations } from "./operations.js";
 
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
-export const CONTRACT_VERSION = 7;
+export const CONTRACT_VERSION = 8;
 
 /** Accepted contracts negotiated by the runner tunnel handshake. */
 export const SUPPORTED_CONTRACT_VERSIONS = {
-  min: 6,
+  min: 8,
   max: CONTRACT_VERSION,
 } as const;
 
