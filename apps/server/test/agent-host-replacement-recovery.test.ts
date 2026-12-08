@@ -54,6 +54,7 @@ function fixture(type: "claude" | "codex") {
       logger,
       updateRecoveryClaims: claims,
       lifecycleOperations: new Map(),
+      deferredLegacyMcp: new Set(),
       stoppingOrArchiving: stopping,
       hasRunnerDrainReceipt: () => false,
       getAgent: async () => ({ ...row }),

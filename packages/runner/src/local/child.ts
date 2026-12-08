@@ -130,7 +130,7 @@ export async function runLocalRunner(
     sessions?: {
       entry:
         | PosixHostEntry
-        | ((origin: () => string | undefined) => PosixHostEntry);
+        | ((origin: () => Promise<string>) => PosixHostEntry);
       createSessions?: SessionCoreFactory;
     };
   } = {}
@@ -283,7 +283,7 @@ export async function runLocalRunner(
         root: message.roots.state,
         entry:
           typeof options.sessions.entry === "function"
-            ? options.sessions.entry(() => mcpEndpoint?.origin)
+            ? options.sessions.entry(() => toolsEndpoint.origin())
             : options.sessions.entry,
         command: message.config.hostCommand,
         createSessions: options.sessions.createSessions,

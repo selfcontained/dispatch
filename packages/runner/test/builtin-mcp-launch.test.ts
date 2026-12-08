@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,10 @@ import {
   sessionFromWire,
   type Req,
 } from "@dispatch/runner-protocol/contract";
-import { writeLocalHostLaunch } from "../src/host/local-host-entry.js";
+import {
+  localHostEntry,
+  writeLocalHostLaunch,
+} from "../src/host/local-host-entry.js";
 
 it.each(["new", "resumed", "job", "reviewer", "child"])(
   "writes a loopback MCP entry for a built-in %s session",
@@ -69,6 +72,52 @@ it.each(["new", "resumed", "job", "reviewer", "child"])(
     }
   }
 );
+
+it("a built-in resume waits for the startup origin before writing its host entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "builtin-mcp-ready-"));
+  let ready!: (origin: string) => void;
+  const origin = new Promise<string>((resolve) => {
+    ready = resolve;
+  });
+  const provide = vi.fn(() => origin);
+  const entry = localHostEntry(undefined, provide);
+  const request: Req<"session.launch"> = {
+    session: sessionFromWire("agt_test"),
+    launchId: "test",
+    directory: pathFromWire(root),
+    engine: "claude",
+    model: null,
+    effort: null,
+    access: "full",
+    resume: "saved-session",
+    systemText: null,
+    firstText: null,
+    overflowNotice: null,
+    owner: null,
+    env: {},
+    mcp: [
+      { name: "dispatch", local: { path: "/mcp/agt_test" }, token: "scoped" },
+    ],
+  };
+  const writing = entry.prepare(root, request);
+  try {
+    expect(provide).toHaveBeenCalledTimes(1);
+    await expect(readFile(join(root, "launch.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    ready("http://127.0.0.1:12345");
+    await writing;
+    const launch = JSON.parse(
+      await readFile(join(root, "launch.json"), "utf8")
+    );
+    expect(launch.mcp.url).toBe("http://127.0.0.1:12345/mcp/agt_test");
+    expect(launch.resumeSessionId).toBe("saved-session");
+  } finally {
+    ready("http://127.0.0.1:12345");
+    await writing;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("recognizes pre-change Mac HTTPS and Linux HTTP launch records without opening an engine", async () => {
   const { localSessionHandlers } = await import("../src/local/sessions.js");

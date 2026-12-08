@@ -524,6 +524,7 @@ export class AgentManager {
       const remaining = this.stoppingOrArchiving.get(id)! - 1;
       if (remaining) this.stoppingOrArchiving.set(id, remaining);
       else this.stoppingOrArchiving.delete(id);
+      this.retryLegacyMcpHost(id);
     }
   }
 
@@ -546,6 +547,7 @@ export class AgentManager {
       release();
       if (this.lifecycleOperations.get(id) === tail)
         this.lifecycleOperations.delete(id);
+      this.retryLegacyMcpHost(id);
     }
   }
 
@@ -3490,6 +3492,7 @@ export class AgentManager {
         `UPDATE agents SET status = 'running', cli_session_id = $2, setup_phase = NULL, updated_at = NOW() WHERE id = $1`,
         [id, sessionId]
       );
+      this.retryLegacyMcpHost(id);
       await this.recordStartup(() =>
         this.launchContextRecorder?.recordStartupDone?.({
           agentId: id,
@@ -4160,6 +4163,7 @@ export class AgentManager {
         `UPDATE agents SET status = 'running', cli_session_id = $2, last_error = NULL, setup_phase = NULL, runner_resume_attempt_id = $3, updated_at = NOW() WHERE id = $1`,
         [id, sessionId, recycle?.drain ? launchId : null]
       );
+      this.retryLegacyMcpHost(id);
       // Re-populate gitContext on every restart so drift from external git
       // activity gets picked up at start time.
       await this.populateGitContext(id);
@@ -4572,15 +4576,47 @@ export class AgentManager {
 
   /** Crossing the old web MCP launch record never interrupts a running turn.
    * The runtime holds new input before announcing an idle legacy host. */
-  private async recycleLegacyMcpHost(id: string): Promise<void> {
+  private readonly deferredLegacyMcp = new Set<string>();
+
+  private retryLegacyMcpHost(id: string): void {
     if (
+      !this.deferredLegacyMcp.has(id) ||
       this.recyclingHosts.has(id) ||
       this.stoppingOrArchiving.has(id) ||
       this.lifecycleOperations.has(id)
     )
       return;
+    this.deferredLegacyMcp.delete(id);
+    void this.recycleLegacyMcpHost(id).catch((error) =>
+      this.logger.error({ error, agentId: id }, "Legacy tools retry failed")
+    );
+  }
+
+  private async recycleLegacyMcpHost(id: string): Promise<void> {
+    if (
+      this.recyclingHosts.has(id) ||
+      this.stoppingOrArchiving.has(id) ||
+      this.lifecycleOperations.has(id)
+    ) {
+      this.deferredLegacyMcp.add(id);
+      return;
+    }
+    this.deferredLegacyMcp.delete(id);
     const agent = await this.getAgent(id);
-    if (!agent || agent.status !== "running") return;
+    if (!agent || agent.status !== "running") {
+      if (agent?.status === "creating" || agent?.status === "stopping")
+        this.deferredLegacyMcp.add(id);
+      return;
+    }
+    // A lifecycle operation can begin while the row lookup is in flight.
+    if (
+      this.recyclingHosts.has(id) ||
+      this.stoppingOrArchiving.has(id) ||
+      this.lifecycleOperations.has(id)
+    ) {
+      this.deferredLegacyMcp.add(id);
+      return;
+    }
     const runnerId = runnerIdForPlacement(agent.placement);
     const host = this.runtime
       .runnerHosts?.(runnerId)
@@ -4588,21 +4624,41 @@ export class AgentManager {
     if (!host || this.recyclingHosts.has(id)) return;
     this.recyclingHosts.add(id);
     const eligible = () => !this.stoppingOrArchiving.has(id);
-    const hold = this.runtime.holdForRecycle?.(runnerId, host);
+    let refusal = "host_hold_unavailable";
+    const hold = this.runtime.holdForRecycle?.(
+      runnerId,
+      host,
+      undefined,
+      (reason) => {
+        refusal = reason;
+      }
+    );
     try {
-      if (!hold)
+      if (!hold) {
+        if (
+          [
+            "delivery_in_progress",
+            "interrupt_in_progress",
+            "runner_update_hold",
+            "host_already_held",
+          ].includes(refusal)
+        )
+          return;
         throw new Error("The legacy host could not be held for migration.");
+      }
       if (!(await hold.quiesce())) {
         if ((await this.runtime.runnerTurn?.(id))?.open) return;
         throw new Error("The legacy host did not reach a safe idle boundary.");
       }
       await this.serializeLifecycle(id, async () => {
         const current = await this.getAgent(id);
-        if (!eligible() || current?.status !== "running" || !hold.current())
-          return;
+        if (!eligible() || current?.status !== "running") return;
+        if (!hold.current())
+          throw new Error("The legacy host migration lease was lost.");
         if (!current.cliSessionId)
           throw new Error("The saved agent session is missing.");
-        if (!(await hold.shutdown())) return;
+        if (!(await hold.shutdown()))
+          throw new Error("The legacy host could not be shut down safely.");
         const resumed = await this.restartHostLocked(current, {
           mayStart: eligible,
           requireResume: true,
@@ -4627,6 +4683,7 @@ export class AgentManager {
     } finally {
       hold?.release();
       this.recyclingHosts.delete(id);
+      this.retryLegacyMcpHost(id);
     }
   }
 
@@ -4730,6 +4787,7 @@ export class AgentManager {
     } finally {
       this.recyclingHosts.delete(id);
       hold.release();
+      this.retryLegacyMcpHost(id);
     }
   }
 
@@ -5267,6 +5325,9 @@ export class AgentManager {
     } else {
       onUpdated?.(result.rows[0].updated_at);
       this.eventBus.publish(await this.getRequiredAgent(id));
+      if (status === "running") this.retryLegacyMcpHost(id);
+      else if (status !== "creating" && status !== "stopping")
+        this.deferredLegacyMcp.delete(id);
     }
     return true;
   }

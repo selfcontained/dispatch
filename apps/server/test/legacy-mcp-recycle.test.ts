@@ -6,7 +6,8 @@ import { defaultRunnerPlacement } from "../src/runners/host.js";
 function fixture() {
   let legacy = true,
     busy = false,
-    failed = false;
+    failed = false,
+    refusal: string | undefined;
   const row = {
     id: "agt_legacy",
     status: "running",
@@ -31,21 +32,33 @@ function fixture() {
   const manager = Object.assign(Object.create(AgentManager.prototype), {
     recyclingHosts: new Set(),
     lifecycleOperations: new Map(),
+    deferredLegacyMcp: new Set(),
     stoppingOrArchiving: new Set(),
     getAgent: async () => ({ ...row }),
     runtime: {
       runnerTurn: async () => ({ open: busy }),
       runnerHosts: () => [{ agentId: row.id, legacyControllerMcp: legacy }],
-      holdForRecycle: () => hold,
+      holdForRecycle: (
+        _runner: string,
+        _host: unknown,
+        _epoch: unknown,
+        refused: (reason: string) => void
+      ) => {
+        if (refusal) {
+          refused(refusal);
+          return null;
+        }
+        return hold;
+      },
     },
-    serializeLifecycle: async (_id: string, work: () => Promise<unknown>) =>
-      work(),
     restartHostLocked: restart,
     setAgentStatus: status,
     logger: { error: vi.fn() },
   });
   return {
     migrate: () => manager.recycleLegacyMcpHost(row.id),
+    lifecycle: (work: () => Promise<void>) =>
+      manager.serializeLifecycle(row.id, work),
     hold,
     restart,
     status,
@@ -57,6 +70,9 @@ function fixture() {
     },
     local: () => {
       legacy = false;
+    },
+    refuse: (reason?: string) => {
+      refusal = reason;
     },
   };
 }
@@ -94,4 +110,35 @@ it("reports a failed migration with a restart message", async () => {
     "error",
     expect.stringContaining("Start it to resume")
   );
+});
+
+it("retries an idle legacy migration when a concurrent lifecycle operation drains", async () => {
+  const f = fixture();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const changing = f.lifecycle(() => gate);
+  await f.migrate();
+  expect(f.restart).not.toHaveBeenCalled();
+  release();
+  await changing;
+  await vi.waitFor(() => expect(f.restart).toHaveBeenCalledTimes(1));
+  expect(f.status).not.toHaveBeenCalled();
+});
+
+it.each([
+  "delivery_in_progress",
+  "interrupt_in_progress",
+  "runner_update_hold",
+  "host_already_held",
+])("defers %s without declaring the saved session lost", async (reason) => {
+  const f = fixture();
+  f.refuse(reason);
+  await f.migrate();
+  expect(f.status).not.toHaveBeenCalled();
+  expect(f.restart).not.toHaveBeenCalled();
+  f.refuse();
+  await f.migrate();
+  expect(f.restart).toHaveBeenCalledTimes(1);
 });

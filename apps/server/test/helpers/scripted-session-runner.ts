@@ -39,7 +39,7 @@ export function attachedContractHost(channel: Duplex) {
 export function scriptedSessionRunner(
   root: string,
   session: string,
-  legacyControllerMcp = false
+  legacyControllerMcp: boolean | (() => boolean) = false
 ) {
   const expected = (request: unknown) => {
     if (
@@ -58,11 +58,16 @@ export function scriptedSessionRunner(
     async call(op, request) {
       expected(request);
       return operationOutcome(op as OpName, async () => {
-        if (op === "session.alive")
+        if (op === "session.alive") {
+          const legacy =
+            typeof legacyControllerMcp === "function"
+              ? legacyControllerMcp()
+              : legacyControllerMcp;
           return {
             state: "live",
-            ...(legacyControllerMcp && { legacyControllerMcp }),
+            ...(legacy && { legacyControllerMcp: true }),
           };
+        }
         if (
           [
             "session.launch",

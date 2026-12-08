@@ -465,7 +465,16 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
   const listeners = new Set<RuntimeEventListener>();
   let legacyMcpIdle: ((agentId: string) => Promise<void>) | undefined;
   const migrateLegacy = (agentId: string, entry: Live) => {
-    if (entry.legacyControllerMcp && !entry.turnOpen && entry.client.isReady())
+    if (
+      live.get(agentId) === entry &&
+      entry.legacyControllerMcp &&
+      !entry.turnOpen &&
+      !entry.pumping &&
+      !entry.deliveryInterrupts.size &&
+      !recycleHolds.has(agentId) &&
+      !deps.holds?.isHeld(entry.runnerId) &&
+      entry.client.isReady()
+    )
       void legacyMcpIdle?.(agentId).catch((error) =>
         logger.error({ error, agentId }, "Could not migrate legacy agent tools")
       );
@@ -694,7 +703,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       live.get(agentId) !== entry
     )
       return;
-    if (entry.legacyControllerMcp && !entry.turnOpen) return;
+    if (entry.legacyControllerMcp && !entry.turnOpen) {
+      migrateLegacy(agentId, entry);
+      return;
+    }
     entry.pumping = true;
     try {
       while (
@@ -913,10 +925,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
                   : "default"
               );
           } else {
-            if (
-              !continuation &&
-              deps.holds?.current(entry.runnerId)?.draining
-            ) {
+            if (!continuation && held(entry)) {
               await requeue();
               continue;
             }
@@ -986,6 +995,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       }
     } finally {
       entry.pumping = false;
+      migrateLegacy(agentId, entry);
     }
   }
 
@@ -2086,6 +2096,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
             })
             .finally(() => {
               entry.deliveryInterrupts.delete(seq);
+              migrateLegacy(agentId, entry);
               void pump(agentId, entry);
             });
           entry.deliveryInterrupts.set(seq, request);

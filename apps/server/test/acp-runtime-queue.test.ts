@@ -954,10 +954,11 @@ async function attached(
   classifySteering?: Parameters<typeof createAcpRuntime>[0]["classifySteering"],
   preparePromptFiles?: Parameters<
     typeof createAcpRuntime
-  >[0]["preparePromptFiles"]
+  >[0]["preparePromptFiles"],
+  legacyControllerMcp: boolean | (() => boolean) = false
 ) {
   const runtime = createAcpRuntime({
-    localRunner: scriptedSessionRunner(stateRoot, agentId),
+    localRunner: scriptedSessionRunner(stateRoot, agentId, legacyControllerMcp),
     classifySteering,
     preparePromptFiles,
     config: {
@@ -2151,6 +2152,85 @@ describe("conversation-authoritative delivery", () => {
 });
 
 describe("AcpRuntime explicit interruption", () => {
+  it("retries migration after an in-flight file preparation discovers a legacy host", async () => {
+    const host = await heldTurnHost();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let legacy = false;
+    const prepare = vi.fn(
+      async (_agentId: string, images: PromptImage[], text: string) => {
+        await gate;
+        return { images, text };
+      }
+    );
+    const runtime = await attached(
+      host.stateRoot,
+      undefined,
+      prepare,
+      () => legacy
+    );
+    const migrate = vi.fn(async () => {});
+    runtime.onLegacyMcpIdle?.(migrate);
+    const delivery = runtime.prompt(agentId, "queued file", undefined, {
+      images: [
+        {
+          path: "/tmp/fixture.txt",
+          mimeType: "text/plain",
+          runnerName: "fixture.txt",
+        },
+      ],
+    });
+    delivery.accepted.catch(() => {});
+    try {
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+      legacy = true;
+      host.disconnect();
+      await vi.waitFor(() =>
+        expect(runtime.runnerHosts?.("local")).toContainEqual(
+          expect.objectContaining({
+            legacyControllerMcp: true,
+            attachedEpoch: expect.any(Number),
+          })
+        )
+      );
+      expect(migrate).not.toHaveBeenCalled();
+      release();
+      await vi.waitFor(() => expect(migrate).toHaveBeenCalledWith(agentId));
+      expect(host.prompts).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+  it("notifies legacy migration only after a turn's pending interrupt clears", async () => {
+    const host = await heldTurnHost("injected", "deferred");
+    const runtime = await attached(host.stateRoot, undefined, undefined, true);
+    const migrate = vi.fn(async () => {});
+    runtime.onLegacyMcpIdle?.(migrate);
+    host.startEngine();
+    await vi.waitFor(() => expect(runtime.hasOpenTurn?.(agentId)).toBe(true));
+    const interrupted = runtime.interruptDelivery?.(
+      [agentId],
+      "unrelated-block"
+    );
+    await vi.waitFor(() => expect(host.cancels()).toBe(1));
+    const settled = new Promise<void>((resolve) => {
+      const off = runtime.onEvent((_id, event) => {
+        if (event.type === "turn" && event.state === "settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    host.settle();
+    await settled;
+    expect(migrate).not.toHaveBeenCalled();
+    host.finishInterrupt();
+    await interrupted;
+    expect(migrate).toHaveBeenCalledWith(agentId);
+  });
   it("keeps interrupts ahead of declined steering without cancelling a later turn", async () => {
     const host = await heldTurnHost("promptRequired", "supported");
     const runtime = await attached(host.stateRoot);

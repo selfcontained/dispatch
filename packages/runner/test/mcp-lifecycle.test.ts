@@ -107,3 +107,59 @@ it("stop awaits a late startup result and its asynchronous close", async () => {
   expect(ready).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
 });
+
+it("launch readiness waits for publication and returns the endpoint origin", async () => {
+  const startup = deferred<Awaited<ReturnType<typeof createMcpEndpoint>>>();
+  const lifecycle = startMcpEndpoint(
+    {},
+    { ready() {}, failed() {} },
+    () => startup.promise
+  );
+  let completed = false;
+  const waiting = lifecycle.origin().then((origin) => {
+    completed = true;
+    return origin;
+  });
+  await Promise.resolve();
+  expect(completed).toBe(false);
+  startup.resolve({
+    origin: "http://127.0.0.1:12345",
+    relay: new McpRelay(),
+    close: async () => {},
+  });
+  try {
+    await expect(waiting).resolves.toBe("http://127.0.0.1:12345");
+  } finally {
+    await lifecycle.stop();
+  }
+});
+
+it.each(["failed", "timeout", "stop"] as const)(
+  "launch readiness rejects %s without hanging",
+  async (reason) => {
+    vi.useFakeTimers();
+    const startup = deferred<Awaited<ReturnType<typeof createMcpEndpoint>>>();
+    const lifecycle = startMcpEndpoint({}, { ready() {}, failed() {} }, () =>
+      reason === "failed"
+        ? Promise.reject(new Error("listen failed"))
+        : startup.promise
+    );
+    try {
+      const rejected = expect(lifecycle.origin(50)).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      if (reason === "timeout") await vi.advanceTimersByTimeAsync(50);
+      if (reason === "stop") void lifecycle.stop();
+      await rejected;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      startup.resolve({
+        origin: "http://127.0.0.1:12345",
+        relay: new McpRelay(),
+        close: async () => {},
+      });
+      await lifecycle.stop();
+      vi.useRealTimers();
+    }
+  }
+);

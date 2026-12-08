@@ -45,14 +45,20 @@ import {
  */
 export function localHostEntry(
   settings = configuredLaunchEnvironment(),
-  mcpOrigin: () => string | undefined = () => undefined
+  mcpOrigin: () => string | undefined | Promise<string | undefined> = () =>
+    undefined
 ) {
   return {
     command: () => hostCommand(),
     wrap: (command: string[]) => loginShellCommand(command),
     env: () => childProcessEnv(),
-    prepare: (dir: string, request: Req<"session.launch">) =>
-      writeLocalHostLaunch(dir, request, settings, mcpOrigin()),
+    prepare: async (dir: string, request: Req<"session.launch">) =>
+      writeLocalHostLaunch(
+        dir,
+        request,
+        settings,
+        request.mcp.length ? await mcpOrigin() : undefined
+      ),
     ownership: {
       create: (env: NodeJS.ProcessEnv) => ownedEnvironment(env),
       cleanup: (marker: string) => killOwnedProcesses(marker),
