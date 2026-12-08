@@ -77,9 +77,13 @@ export async function stopEngineProbes(): Promise<void> {
   await Promise.allSettled([...pending]);
 }
 
-/** A handled stop drains its owner cleanup, then bounded probe cleanup. */
+/** Signals allow owner cleanup to drain, while retaining a bounded process exit. */
 export function installEngineProbeShutdown(
-  close: () => void | Promise<void>
+  close: () => void | Promise<void>,
+  options: {
+    ownerCleanupMs?: number;
+    after?: (ms: number, run: () => void) => () => void;
+  } = {}
 ): () => void {
   const handlers = (
     [
@@ -92,10 +96,39 @@ export function installEngineProbeShutdown(
       [
         signal,
         () => {
-          void Promise.resolve()
-            .then(close)
-            .then(() => stopEngineProbes())
-            .catch((error) => console.error("Runner shutdown failed:", error))
+          let owner: Promise<void>;
+          try {
+            owner = Promise.resolve(close());
+          } catch (error) {
+            owner = Promise.reject(error);
+          }
+          // Probe cancellation must not wait for an unabortable owner callback.
+          const probes = stopEngineProbes();
+          let cancel = () => {};
+          const deadline = new Promise<void>((resolve) => {
+            const after =
+              options.after ??
+              ((ms, run) => {
+                const timer = setTimeout(run, ms);
+                return () => clearTimeout(timer);
+              });
+            cancel = after(options.ownerCleanupMs ?? 5_000, () => {
+              console.warn(
+                "Runner shutdown cleanup exceeded its deadline; exiting."
+              );
+              resolve();
+            });
+          });
+          void Promise.race([
+            owner.catch((error) =>
+              console.error("Runner shutdown failed:", error)
+            ),
+            deadline,
+          ])
+            .then(() => {
+              cancel();
+              return probes;
+            })
             .finally(() => process.exit(code));
         },
       ] as const
