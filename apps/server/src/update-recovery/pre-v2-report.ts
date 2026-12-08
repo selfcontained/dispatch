@@ -66,8 +66,8 @@ export async function macPreV2History(
   try {
     names = await readdir(archive);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") names = [];
+    else throw error;
   }
   const history: PreV2RecoveryPoint[] = [];
   for (const name of names.sort()) {
@@ -106,7 +106,10 @@ export async function macPreV2History(
       continue;
     }
     if (!present) {
-      const reason = await readFile(path.join(directory, "reason"), "utf8")
+      const reason = await readFile(
+        path.join(`${stateDir}-recovery`, name, "preservation-error.txt"),
+        "utf8"
+      )
         .then((text) => text.trim().slice(0, 1000))
         .catch(() => null);
       entry.reason =
@@ -121,6 +124,56 @@ export async function macPreV2History(
       () => null
     );
     entry.sizeBytes = await treeSize(point).catch(() => null);
+  }
+  // A committed native journal may still be outside retention when the menu
+  // could not read versions or write/move the backup. Surface it for retry.
+  const recovery = `${stateDir}-recovery`;
+  for (const id of await readdir(recovery).catch(() => [] as string[])) {
+    if (
+      !z.string().uuid().safeParse(id).success ||
+      history.some((entry) => entry.transactionId === id)
+    )
+      continue;
+    const manifest = path.join(recovery, id, "manifest.json");
+    const journal = await readFile(manifest, "utf8")
+      .then((text) => JSON.parse(text) as Record<string, unknown>)
+      .catch(() => null);
+    if (!journal || journal.id !== id || journal.phase !== "committed")
+      continue;
+    const failure = await readFile(
+      path.join(recovery, id, "preservation-error.txt"),
+      "utf8"
+    )
+      .then((text) => text.trim().slice(0, 1000))
+      .catch(() => null);
+    const legacy = await lstat(path.join(recovery, id, "pre-v2-until.json"))
+      .then((stat) => stat.isFile())
+      .catch(() => false);
+    // Ordinary commits have no retention failure. When versions were unreadable,
+    // report uncertainty rather than asserting that a pre-v2 backup is missing.
+    if (!failure && !legacy) continue;
+    const createdAt = await lstat(manifest).then(
+      (stat) => stat.mtime.toISOString(),
+      () => null
+    );
+    if (!createdAt) continue;
+    history.push({
+      transactionId: id,
+      platform: "macos",
+      status: legacy ? "missing" : "unverified",
+      previousVersion: null,
+      targetVersion: null,
+      path: null,
+      restoreGuide: null,
+      sizeBytes: null,
+      createdAt,
+      expiresAt: new Date(
+        Date.parse(createdAt) + 30 * 24 * 60 * 60 * 1000
+      ).toISOString(),
+      reason:
+        failure ?? "The menu app has not preserved this pre-v2 backup yet.",
+      notIncluded: macNotIncluded(stateDir),
+    });
   }
   return history;
 }

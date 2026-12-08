@@ -728,7 +728,8 @@
         "packages/runner-host/src/agents/remote/certificate-authority.ts",
         "packages/runner-host/src/agents/remote/enrollment-commands.ts",
         "packages/runner-host/src/agents/remote/registry.ts",
-        "packages/runner-host/src/agents/remote/service.ts"
+        "packages/runner-host/src/agents/remote/service.ts",
+        "scripts/mcp-token.mjs"
       ],
       "personas": ["auth-trust-owner"]
     },

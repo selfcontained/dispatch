@@ -400,7 +400,7 @@ final class NativeRecoveryTests: XCTestCase {
         XCTAssertEqual(try store.beginHandoff(journal, opened: true).requestID, pinned.requestID)
         XCTAssertEqual(ServiceRequest(id: pinned.requestID, start: pinned.start).id, pinned.requestID)
         XCTAssertTrue(pinned.start)
-        try store.markHandoffHandled(journal)
+        try store.markHandoffHandled(journal, preserve: { _ in false })
         XCTAssertEqual(try store.terminalStep(journal), .retire)
         XCTAssertEqual(try store.beginHandoff(journal).requestID, pinned.requestID)
     }

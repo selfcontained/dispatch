@@ -11,6 +11,8 @@ public struct RecoveryDeferral: LocalizedError, Equatable {
     public let reasons: [String]
     public init(code: String, reasons: [String]) { self.code = code; self.reasons = reasons }
     public var errorDescription: String? {
+        if code == "HEALTH_UNAVAILABLE" { return "Dispatch could not reach the readiness server. Retry the update after the server starts." }
+        if code == "RUNNER_STARTING" { return "Dispatch postponed the update because the local runner is still starting. Retry the update after it starts." }
         if code == "ACTIVITY_UNVERIFIED" {
             return "Dispatch could not verify agent activity. Choose Check for Updates to try again."
         }

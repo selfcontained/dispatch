@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { authHeaders, deleteAgentViaAPI } from "../helpers";
+import { agentMcpHeaders, authHeaders, deleteAgentViaAPI } from "../helpers";
 import {
   enrollViaUi,
   repositoryProject,
@@ -83,7 +83,9 @@ async function mcp(
   return request.post("/api/mcp/" + id, {
     headers: {
       Accept: "application/json, text/event-stream",
-      ...(token && { Authorization: "Bearer " + token }),
+      ...(token
+        ? { Authorization: `Bearer ${token}` }
+        : await agentMcpHeaders(id)),
     },
     data: { jsonrpc: "2.0", id: 1, method, params },
   });
@@ -195,8 +197,7 @@ test("dispatches authenticated repo tools and stop hooks to the bound checkout",
     expect(
       (await mcp(request, managedId, alphaToken, "tools/call", call)).status()
     ).toBe(403);
-    // Main permits the loopback owner route without an agent bearer token;
-    // runner callers use the same rule. The cross-agent token above is refused.
+    // Operator-driven probes derive the matching scoped token for local calls.
     await verify(managedId, undefined, "managed", managed, "1500:1500");
 
     const moved = "/tmp/checkout-command-moved";

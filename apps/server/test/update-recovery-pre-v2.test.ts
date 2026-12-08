@@ -571,6 +571,40 @@ describe("Mac pre-v2 report", () => {
     ).toBe("expired");
   });
 
+  it("reports a committed backup when preservation failed before retention was written", async () => {
+    const { stateDir, kept, id } = await macFixture({});
+    await rm(path.dirname(kept), { recursive: true });
+    const tx = path.join(`${stateDir}-recovery`, id);
+    await mkdir(tx, { recursive: true });
+    await writeFile(
+      path.join(tx, "manifest.json"),
+      JSON.stringify({ id, phase: "committed" })
+    );
+    await writeFile(
+      path.join(tx, "preservation-error.txt"),
+      "Cannot read app version"
+    );
+    expect(await macPreV2History(stateDir)).toMatchObject([
+      {
+        transactionId: id,
+        status: "unverified",
+        reason: "Cannot read app version",
+      },
+    ]);
+  });
+
+  it("does not report ordinary committed updates as missing pre-v2 backups", async () => {
+    const { stateDir, kept, id } = await macFixture({});
+    await rm(path.dirname(kept), { recursive: true });
+    const tx = path.join(`${stateDir}-recovery`, id);
+    await mkdir(tx, { recursive: true });
+    await writeFile(
+      path.join(tx, "manifest.json"),
+      JSON.stringify({ id, phase: "committed" })
+    );
+    expect(await macPreV2History(stateDir)).toEqual([]);
+  });
+
   it("says why when the point is not there", async () => {
     const { stateDir } = await macFixture({}, false);
     const [report] = await macPreV2History(

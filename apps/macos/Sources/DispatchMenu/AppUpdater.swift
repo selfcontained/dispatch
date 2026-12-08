@@ -634,11 +634,20 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                 worker.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin", "DISPATCH_UPDATE_RECOVERY_ID": journal.id, "DISPATCH_UPDATE_RECOVERY_NONCE": journal.nonce]
                 try worker.run(); preparationWorker = worker
                 let readyDeadline = RecoveryClock.awake() + 120
-                while RecoveryClock.awake() < readyDeadline {
-                    if await LocalServerTrust.isHealthy(configuration: config, root: root) { break }
-                    guard worker.isRunning else { throw ConfigurationError("The private readiness server failed to start.") }
-                    try await Task.sleep(for: .milliseconds(250))
+                var lastHealth: [String: Any]?
+                func readinessTimeout() -> RecoveryDeferral {
+                    let starting = (lastHealth?["localRunner"] as? [String: Any])?["state"] as? String == "starting"
+                    return RecoveryDeferral(code: starting ? "RUNNER_STARTING" : "HEALTH_UNAVAILABLE", reasons: [])
                 }
+                let health = try await LocalServerTrust.settledHealth(maxResponses: 480, health: {
+                    lastHealth = await LocalServerTrust.health(configuration: config, root: self.root)
+                    return lastHealth
+                }, pause: {
+                    guard worker.isRunning else { throw ConfigurationError("The private readiness server failed to start.") }
+                    guard RecoveryClock.awake() < readyDeadline else { throw readinessTimeout() }
+                    try await Task.sleep(for: .milliseconds(250))
+                })
+                guard health != nil else { throw readinessTimeout() }
             }
             try await RecoveryProtocol.prepare(journal, root: root)
             fenced = true
@@ -738,7 +747,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                 var healthy = !recovery.wasRunning
                 var runner: LocalRunnerPresentation?
                 if recovery.wasRunning, let config = runtime?.configuration {
-                    let health = await LocalServerTrust.health(configuration: config, root: root)
+                    let health = try await LocalServerTrust.settledHealth(maxResponses: 20, allowStartingAfterBudget: true, health: {
+                        await LocalServerTrust.health(configuration: config, root: self.root)
+                    }, pause: { try await Task.sleep(for: .milliseconds(100)) })
                     healthy = health != nil
                     runner = health.flatMap { LocalRunnerPresentation(body: $0) }
                 }

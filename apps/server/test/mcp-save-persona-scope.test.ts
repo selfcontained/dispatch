@@ -1,3 +1,9 @@
+import {
+  createAgentMcpToken,
+  createJobMcpToken,
+  validateAgentMcpToken,
+  validateJobMcpToken,
+} from "../src/auth.js";
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
 import { testCheckoutRunners } from "./helpers/public-checkout-runner.js";
 import { randomUUID } from "node:crypto";
@@ -122,6 +128,7 @@ async function call(
   const response = await fetch(origin + endpoint, {
     method: "POST",
     headers: {
+      authorization: `Bearer ${inRun ? createJobMcpToken("test", "run_1", "agt_caller") : createAgentMcpToken("test", "agt_caller")}`,
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
     },
@@ -224,7 +231,10 @@ beforeAll(async () => {
   await registerMcpRoutes(app, {
     pool,
     config: { authToken: "test" },
-    getBearerToken: () => null,
+    getBearerToken: (request) =>
+      request.headers.authorization?.slice(7) ?? null,
+    validateAgentMcpToken,
+    validateJobMcpToken,
     agentManager: manager,
     jobService,
     templateService,
