@@ -2070,67 +2070,84 @@ describe("saving", () => {
   });
 });
 
-describe("contract-7 update-only remote lane", () => {
+describe("skewed-contract recovery", () => {
+  it("preserves restricted retained-session proof during an explicit retry", async () => {
+    world = await updateWorld({ contract: 7, automaticUpdates: false });
+    world.runner.suppressed.add(target.sha256);
+    await world.start();
+    await world.connect();
+    await world.until(() => world.result()?.reason === "suppressed");
+    await update("retry");
+    await world.until(() => world.runner.trial?.phase === "prepared");
+    await expect(
+      world.service.openStream(RUNNER, "session.attach", {
+        session: sessionFromWire("agt_not_retained"),
+      })
+    ).rejects.toMatchObject({
+      code: "fenced",
+      details: { reason: "runner_update_required" },
+    });
+    for (const frame of [
+      { type: "prompt", id: "probe", text: "must not run" },
+      {
+        type: "set_config",
+        id: "probe",
+        configId: "model",
+        value: "must not run",
+      },
+    ]) {
+      const { channel } = await world.service.openStream(
+        RUNNER,
+        "session.attach",
+        { session: sessionFromWire(AGENT) }
+      );
+      channel.on("error", () => {});
+      const error = await new Promise<Error | null | undefined>((resolve) =>
+        channel.write(JSON.stringify(frame) + "\n", resolve)
+      );
+      expect(error).toMatchObject({
+        code: "fenced",
+        details: { reason: "runner_update_required" },
+      });
+    }
+    expect(world.hosts.work).toEqual([]);
+    expect(world.hosts.observed).toBeGreaterThan(0);
+    await world.swap();
+    await world.until(() => world.result()?.state === "updated");
+    expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);
+    expect(
+      await world.service.call(RUNNER, "engine.list", {
+        refresh: false,
+        background: true,
+      })
+    ).toEqual({ entries: [] });
+    expect(world.sent("update_offer").length).toBeGreaterThan(0);
+    expect(world.runner.decisions).toContain("confirm");
+    const { channel } = await world.service.openStream(
+      RUNNER,
+      "session.attach",
+      { session: sessionFromWire(AGENT) }
+    );
+    channel.on("error", () => {});
+    channel.write(
+      JSON.stringify({
+        type: "prompt",
+        id: "after-update",
+        text: "full service",
+      }) + "\n"
+    );
+    await vi.waitFor(() => expect(world.hosts.work).toContain("prompt"));
+    channel.destroy();
+  });
+
   it.each([false, true])(
-    "preserves update policy and restores full service after updating (automatic=%s)",
+    "automatically recovers an idle runner despite preference=%s",
     async (automaticUpdates) => {
-      await online({ contract: 7, automaticUpdates });
-      expect(world.service.selfUpdate(RUNNER)?.updateRequired).toBe(true);
-      await expect(
-        world.service.call(RUNNER, "engine.list", {
-          refresh: false,
-          background: true,
-        })
-      ).rejects.toMatchObject({
-        code: "fenced",
-        details: { reason: "runner_update_required" },
-      });
-      if (automaticUpdates) {
-        // No clock advance or normal automatic settle delay is needed.
-        await vi.waitFor(() =>
-          expect(world.sent("update_offer").length).toBeGreaterThan(0)
-        );
-      } else {
-        expect(world.sent("update_offer")).toEqual([]);
-        expect(world.coordinator.view(RUNNER)?.available?.version).toBe(
-          build.version
-        );
-        await update();
-      }
+      await online({ contract: 7, automaticUpdates, agents: 0 });
       await world.until(() => world.runner.trial?.phase === "prepared");
-      await expect(
-        world.service.openStream(RUNNER, "session.attach", {
-          session: sessionFromWire("agt_not_retained"),
-        })
-      ).rejects.toMatchObject({
-        code: "fenced",
-        details: { reason: "runner_update_required" },
+      expect(world.sent("update_fence")[0]).toMatchObject({
+        retainSessions: false,
       });
-      for (const frame of [
-        { type: "prompt", id: "probe", text: "must not run" },
-        {
-          type: "set_config",
-          id: "probe",
-          configId: "model",
-          value: "must not run",
-        },
-      ]) {
-        const { channel } = await world.service.openStream(
-          RUNNER,
-          "session.attach",
-          { session: sessionFromWire(AGENT) }
-        );
-        channel.on("error", () => {});
-        const error = await new Promise<Error | null | undefined>((resolve) =>
-          channel.write(JSON.stringify(frame) + "\n", resolve)
-        );
-        expect(error).toMatchObject({
-          code: "fenced",
-          details: { reason: "runner_update_required" },
-        });
-      }
-      expect(world.hosts.work).toEqual([]);
-      expect(world.hosts.observed).toBeGreaterThan(0);
       await world.swap();
       await world.until(() => world.result()?.state === "updated");
       expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);
@@ -2140,23 +2157,27 @@ describe("contract-7 update-only remote lane", () => {
           background: true,
         })
       ).toEqual({ entries: [] });
-      expect(world.sent("update_offer").length).toBeGreaterThan(0);
-      expect(world.runner.decisions).toContain("confirm");
-      const { channel } = await world.service.openStream(
-        RUNNER,
-        "session.attach",
-        { session: sessionFromWire(AGENT) }
-      );
-      channel.on("error", () => {});
-      channel.write(
-        JSON.stringify({
-          type: "prompt",
-          id: "after-update",
-          text: "full service",
-        }) + "\n"
-      );
-      await vi.waitFor(() => expect(world.hosts.work).toContain("prompt"));
-      channel.destroy();
     }
   );
+
+  it("does not activate recovery with a live session", async () => {
+    await online({ contract: 7, automaticUpdates: false, agents: 1 });
+    await world.until(() => world.result()?.reason === "operations_pending");
+    expect(world.runner.trial).toBeNull();
+    expect(world.hosts.work).toEqual([]);
+  });
+
+  it("keeps a newer runner connected and explains why it cannot downgrade", async () => {
+    await online({
+      contract: 999,
+      automaticUpdates: false,
+      identity: { ...identity, version: "99.0.0" },
+    });
+    expect(world.service.selfUpdate(RUNNER)?.updateRequired).toBe(true);
+    expect(world.coordinator.view(RUNNER)).toMatchObject({
+      result: { state: "deferred", reason: "runner_newer" },
+    });
+    expect(world.sent("update_offer")).toEqual([]);
+    await expect(update()).rejects.toMatchObject({ code: "runner_newer" });
+  });
 });

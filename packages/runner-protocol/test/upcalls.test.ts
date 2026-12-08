@@ -98,7 +98,9 @@ it("declares nonretrying cancellable upcalls and validates both reply forms", ()
 it("negotiates one full contract and an explicit update-only compatibility floor", () => {
   expect(runnerContractMode(8)).toBe("full");
   expect(runnerContractMode(7)).toBe("update-only");
-  for (const version of [6, 9, 7.5, NaN])
+  expect(runnerContractMode(9)).toBe("update-only");
+  expect(runnerContractMode(999)).toBe("update-only");
+  for (const version of [6, 7.5, NaN, Infinity])
     expect(runnerContractMode(version)).toBeUndefined();
 });
 

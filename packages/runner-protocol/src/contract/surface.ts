@@ -8,21 +8,26 @@ import { operations } from "./operations.js";
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
 export const CONTRACT_VERSION = 8;
 
+/**
+ * First tunnel contract. This recovery floor is independent of CONTRACT_VERSION;
+ * moving it requires an explicit migration decision in update-compatibility.md.
+ */
+export const RUNNER_UPDATE_CONTRACT_FLOOR = 7;
+
 /** Accepted contracts negotiated by the runner tunnel handshake. */
 export const SUPPORTED_CONTRACT_VERSIONS = {
   min: CONTRACT_VERSION,
-  updateOnlyMin: 7,
+  updateOnlyMin: RUNNER_UPDATE_CONTRACT_FLOOR,
   max: CONTRACT_VERSION,
 } as const;
 
 export type RunnerContractMode = "full" | "update-only";
-/** Older peers retain only the unchanged update protocol, never agent service. */
+/** Skewed peers retain only the frozen update protocol, never agent service. */
 export function runnerContractMode(
   contract: number
 ): RunnerContractMode | undefined {
-  if (!Number.isInteger(contract) || contract > SUPPORTED_CONTRACT_VERSIONS.max)
-    return;
-  if (contract >= SUPPORTED_CONTRACT_VERSIONS.min) return "full";
+  if (!Number.isSafeInteger(contract)) return;
+  if (contract === CONTRACT_VERSION) return "full";
   if (contract >= SUPPORTED_CONTRACT_VERSIONS.updateOnlyMin)
     return "update-only";
 }

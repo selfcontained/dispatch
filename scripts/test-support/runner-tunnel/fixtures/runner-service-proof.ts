@@ -304,7 +304,7 @@ try {
     await ready;
     return io;
   };
-  await assert.rejects(connect(999), /unsupported_contract/);
+  await assert.rejects(connect(6), /unsupported_contract/);
   assert.equal(
     service.lastRefusal(enrolled.id)?.reason,
     "unsupported_contract"

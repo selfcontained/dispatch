@@ -636,6 +636,15 @@ export class RunnerUpdateCoordinator {
         version: build.version,
         action: this.suppressed(runnerId) ? "retry" : "update",
       };
+    // The existing result vocabulary explains rollback skew without offering
+    // a downgrade. Admission still reports online/updateRequired independently.
+    if (
+      !view.result &&
+      service.selfUpdate(runnerId)?.updateRequired &&
+      advert &&
+      versionOrder(build.version, advert.version) === -1
+    )
+      view.result = { state: "deferred", reason: "runner_newer" };
     const oldBuild = agents.runnerHostRecycleProgress(runnerId)?.oldBuild;
     if (oldBuild) view.previousBuildAgents = oldBuild;
     return Object.keys(view).length ? view : undefined;
@@ -713,6 +722,14 @@ export class RunnerUpdateCoordinator {
     }
   }
 
+  /** Compatibility recovery is mandatory; ordinary updates retain the preference. */
+  private automaticAllowed(runnerId: string): boolean {
+    return Boolean(
+      this.options.service.selfUpdate(runnerId)?.updateRequired ||
+      this.options.service.automaticUpdates(runnerId)
+    );
+  }
+
   /** Before activation, abandon automatic work that is no longer wanted. */
   private async recheckAutomatic(
     runnerId: string,
@@ -727,7 +744,7 @@ export class RunnerUpdateCoordinator {
       return true;
     const reason = !this.isOwnBuild(attempt.target)
       ? "dispatch_changed"
-      : !this.options.service.automaticUpdates(runnerId)
+      : !this.automaticAllowed(runnerId)
         ? "automatic_disabled"
         : undefined;
     if (!reason) return true;
@@ -829,7 +846,7 @@ export class RunnerUpdateCoordinator {
     const blocked = this.records.get(runnerId)?.automaticBlocked;
     if (
       action === "automatic" &&
-      (!service.automaticUpdates(runnerId) ||
+      (!this.automaticAllowed(runnerId) ||
         (blocked &&
           this.isOwnBuild(blocked) &&
           (blocked.retryAt === undefined || this.now() < blocked.retryAt)))
@@ -1149,7 +1166,16 @@ export class RunnerUpdateCoordinator {
         // Staged: work waits from here, before anything can be refused.
         if (!(await this.holdOrCancel(runnerId, attempt))) return;
         this.send(runnerId, () =>
-          service.fenceUpdate(runnerId, attempt.id, !attempt.drain, epoch)
+          service.fenceUpdate(
+            runnerId,
+            attempt.id,
+            !attempt.drain &&
+              !(
+                attempt.automatic &&
+                service.selfUpdate(runnerId)?.updateRequired
+              ),
+            epoch
+          )
         );
         return;
       }

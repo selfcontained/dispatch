@@ -1,0 +1,14 @@
+{
+  "contract-7/conversation.json": "d92c2c1e7e173c4656be670c21684bdcb63555648011fe6277f70ba85c97f025",
+  "contract-7/placement.ts": "774d59a244f7cfbd4067c3a23da8b4bfe519a3f630369e5f0f9b005291e9435a",
+  "contract-7/surface.json": "8b00578866a4ae3fdb026c37c43da1afa9980826fdc22734c6c196a4d2c85e45",
+  "contract-7/update-format.ts": "40f2fc506c66c47ac155d7f2daddce306318fc7c661ef72526e05f2080f442ca",
+  "contract-7/update.ts": "dccd5f03fad076f7acccaf70abd265ed1697c9276b15be53bdee7b01026b3bec",
+  "contract-7/validation.ts": "0901a29191733ac08fd512bc906bea96810b1a8e8d40949cec9b7983cb3943e2",
+  "contract-8/conversation.json": "5a4767c09458c888bcc190087ebf72076b721d4ef3281076a50af6b84032fcdb",
+  "contract-8/placement.ts": "774d59a244f7cfbd4067c3a23da8b4bfe519a3f630369e5f0f9b005291e9435a",
+  "contract-8/surface.json": "7e7ca495b46126b4c5abe49b6021382c73b596220453fe8f4c39847deeebc01f",
+  "contract-8/update-format.ts": "40f2fc506c66c47ac155d7f2daddce306318fc7c661ef72526e05f2080f442ca",
+  "contract-8/update.ts": "dccd5f03fad076f7acccaf70abd265ed1697c9276b15be53bdee7b01026b3bec",
+  "contract-8/validation.ts": "0901a29191733ac08fd512bc906bea96810b1a8e8d40949cec9b7983cb3943e2"
+}

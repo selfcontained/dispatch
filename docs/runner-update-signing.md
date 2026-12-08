@@ -239,3 +239,18 @@ size; the updater checks the signed digest of the decompressed bytes. The signed
 the UTF-8 JSON representation of the manifest object, with `version`, `os`,
 `arch`, and `sha256` in that order, without whitespace or a trailing newline.
 The signature is standard padded Base64 over the 64-byte Ed25519 signature.
+
+## Preserve recovery for runners that skipped releases
+
+Contract-7 and later tunnel runners may have missed every intervening release.
+Before retiring a key, check the oldest supported runner's embedded trust set.
+The current update envelope must include a signature trusted by that runner;
+receiving a new standby requires an update first. Replacing both original public
+keys over successive releases does not prove offline runners received either.
+Keep an overlap signature or retain a bridge artifact signed by an original
+trusted key and an explicit bridge-selection path before retiring the overlap.
+The current release signer emits one signature and the controller serves its
+current artifact directly: it does not automatically discover a bridge chain.
+A rotation that removes all original trusted signatures therefore needs a
+separate migration before release. Never bypass signature verification or reset
+`floor.json` to recover an offline runner automatically.

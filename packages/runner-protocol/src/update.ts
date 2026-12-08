@@ -8,6 +8,11 @@ import { isRecord } from "./validation.js";
  * The local socket does not carry this connection-scoped notification.
  */
 
+/**
+ * Frozen tunnel recovery sub-protocol. Preserve contract-7+ wire compatibility;
+ * record a new fixture generation for changes, never edit an old generation.
+ * See ../update-compatibility.md and test/update-compatibility.test.ts.
+ */
 export const RUNNER_SELF_UPDATE_PROTOCOL = 1;
 /** Caps the retained inventory carried in one status frame. */
 export const MAX_UPDATE_RETAINED = 1024;
