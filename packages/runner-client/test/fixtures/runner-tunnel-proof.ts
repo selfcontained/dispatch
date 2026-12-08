@@ -25,17 +25,14 @@ import {
   ManualClock,
   idleDeadline,
 } from "./runner-tunnel-adapter.js";
-import { LocalSocketConnection } from "../../../../packages/runner-client/src/transport/local-socket.js";
-import {
-  frameWriter,
-  wireFrames,
-} from "../../../../packages/runner-client/src/v1/node.js";
+import { LocalSocketConnection } from "../../src/transport/local-socket.js";
+import { frameWriter, wireFrames } from "../../src/v1/node.js";
 import {
   FlowStreams,
   CONNECTION_WINDOW,
   STREAM_WINDOW,
   STREAM_CHUNK,
-} from "../../../../packages/runner-client/src/v1/streams.js";
+} from "../../src/v1/streams.js";
 
 const dir = process.argv[2];
 const serverKind = process.argv[3] ?? "fastify";

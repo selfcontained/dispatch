@@ -9,10 +9,20 @@ import * as testing from "./testing.js";
 import * as runnerTesting from "@dispatch/runner/testing";
 
 it("exports a factory and contract errors, with no implementation entry paths", () => {
-  expect(Object.keys(testing)).toEqual(["createInProcessCheckout"]);
-  expect(Object.keys(runnerTesting)).toEqual(["createInProcessCheckout"]);
+  expect(Object.keys(testing).sort()).toEqual([
+    "createInProcessCheckout",
+    "createInProcessUpcallLane",
+  ]);
+  expect(Object.keys(runnerTesting).sort()).toEqual([
+    "createInProcessCheckout",
+    "createInProcessUpcallLane",
+  ]);
   expect(testing.createInProcessCheckout).toBe(
     runnerTesting.createInProcessCheckout
+  );
+  // Server tests share the real in-memory carrier through the test-only facade.
+  expect(testing.createInProcessUpcallLane).toBe(
+    runnerTesting.createInProcessUpcallLane
   );
   const hostRequire = createRequire(import.meta.url);
   expect(hostRequire.resolve("@dispatch/runner/testing")).toContain(

@@ -56,8 +56,9 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   const root = JSON.parse(readFileSync("package.json"));
   assert.doesNotMatch(root.scripts.test, /test:native/);
   assert.doesNotMatch(root.scripts.ci, /test:native/);
-  assert.equal(root.scripts["test:native"].split(" && ").length, 3);
+  assert.equal(root.scripts["test:native"].split(" && ").length, 4);
   for (const pkg of [
+    "packages/runner-client",
     "packages/runner",
     "packages/runner-conformance",
     "apps/server",

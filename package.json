@@ -41,7 +41,7 @@
     "test:e2e:live": "pnpm run test:e2e e2e/agent-live.spec.ts",
     "prepare": "husky",
     "test:unit": "pnpm --filter @dispatch/server test:unit && pnpm --filter @dispatch/web test && pnpm --filter @dispatch/browser-extension test",
-    "test:native": "pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native"
+    "test:native": "pnpm --filter @dispatch/runner-client test:native && pnpm --filter @dispatch/runner test:native && pnpm --filter @dispatch/runner-conformance test:native && pnpm --filter @dispatch/server test:native"
   },
   "pnpm": {
     "patchedDependencies": {

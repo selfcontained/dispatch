@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 
 // One portable command (all three runtimes, no DB/dev stack):
-// pnpm --filter @dispatch/server exec vitest run --config test/fixtures/runner-tunnel.vitest.ts
+// pnpm --filter @dispatch/runner-client exec vitest run --config test/fixtures/runner-tunnel.vitest.ts
 it("proves all carrier items for native Bun clients on Fastify and Bun servers", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dispatch-tunnel-proof-"));
   const fixture = fileURLToPath(
