@@ -66,17 +66,33 @@ printf 'curl %s\\n' "$*" >> "$LOG"
 prev=
 for arg; do
   [ "$prev" = --cacert ] && cp "$arg" "$SERVED/../trusted-ca.pem"
+  [ "$prev" = -D ] && headers=$arg
+  [ "$prev" = -o ] && destination=$arg
+  case "$arg" in http://*|https://*) url=$arg ;; esac
   prev=$arg
 done
-eval "url=\\\${$(($# - 2))}"
+arg=$destination
 name=\${url##*/}
 case "$name" in
   install-dispatch-runner-linux-*.sh*) name=install-dispatch-runner.sh\${name#*.sh} ;;
 esac
 case " $* " in *" -w "*) ;; *) [ -z "\${STUB_BODY:-}" ] || { printf '%s\\n' "$STUB_BODY"; exit 0; } ;; esac
+if [ -n "\${STUB_PREPARING_COUNT:-}" ]; then
+  count=$(cat "$SERVED/count" 2>/dev/null || echo 0); count=$((count + 1)); echo "$count" > "$SERVED/count"
+  if [ "$count" -le "$STUB_PREPARING_COUNT" ]; then
+    echo 'Retry-After: 10' > "$headers"
+    printf '{"error":"Dispatch is still preparing the runner download. Try again in a minute.","code":"%s"}' "\${STUB_PREPARING_CODE:-runner_preparing}" > "$arg"
+    now=$(cat "$SERVED/clock" 2>/dev/null || echo 0); echo $((now + 20)) > "$SERVED/clock"
+    printf 503; exit 0
+  fi
+fi
 if [ -n "\${STUB_HTTP:-}" ]; then printf %s "\${STUB_BODY:-}" > "$arg"; printf %s "$STUB_HTTP"; exit 0; fi
 printf 200
 cp "$SERVED/$name" "$arg"`,
+    date: `#!/bin/sh
+if [ -n "\${STUB_PREPARING_COUNT:-}" ]; then cat "$SERVED/clock" 2>/dev/null || echo 0; else exec /bin/date "$@"; fi`,
+    sleep: `#!/bin/sh
+printf 'sleep %s\\n' "$*" >> "$LOG"; now=$(cat "$SERVED/clock"); echo $((now + $1)) > "$SERVED/clock"`,
     // The version check is answered, not logged.
     gh: `#!/bin/sh
 if [ "$*" = "--version" ]; then
@@ -167,6 +183,61 @@ beforeEach(async () => {
 const leftovers = async () =>
   (await import("node:fs/promises")).readdir(path.join(temp, "tmp"));
 
+describe("standalone installer artifact retry", () => {
+  for (const [count, responseCode, expectedStatus, requests] of [
+    [2, "runner_preparing", 0, 3],
+    [99, "runner_preparing", 1, 4],
+    [99, "runner_downloads_unverifiable", 22, 1],
+  ] as const) {
+    it(`handles ${count} responses with code ${responseCode}`, async () => {
+      await writeFile(path.join(temp, "served", "payload"), "verified later");
+      const installer = path.resolve(
+        import.meta.dirname,
+        "../../../bin/install-dispatch-runner.sh"
+      );
+      // Source definitions only. Exercise fetch_asset with curl/date/sleep
+      // stand-ins; no installer entrypoint, service, runner or engine is run.
+      const result = await pipe(
+        `source '${installer}'
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+source_url='${base}'
+source_ca=
+DISPATCH_RUNNER_INSTALL_COMMAND='${pinned.replaceAll("'", "'\\''")}'
+fetch_asset payload
+`,
+        [],
+        {
+          env: {
+            STUB_PREPARING_COUNT: String(count),
+            STUB_PREPARING_CODE: responseCode,
+          },
+        }
+      );
+      expect(result.code).toBe(expectedStatus);
+      expect(
+        result.log.filter((line) => line.startsWith("curl "))
+      ).toHaveLength(requests);
+      if (responseCode === "runner_preparing") {
+        expect(
+          result.stderr.match(/Dispatch is preparing the runner download…/g)
+        ).toHaveLength(1);
+        if (expectedStatus) {
+          expect(result.stderr).toContain(
+            "Dispatch is still preparing the runner download. Try again in a minute."
+          );
+          expect(result.stderr).toContain(`Run again: ${pinned}`);
+        }
+      } else {
+        expect(result.log.some((line) => line.startsWith("sleep "))).toBe(
+          false
+        );
+      }
+      expect(await leftovers()).toEqual([]);
+    });
+  }
+});
+
 describe("runner install command", () => {
   it("pins the runner listener's key, or uses the web origin without one", () => {
     expect(pinned).toBe(
@@ -204,7 +275,7 @@ describe.each(["sh", "bash", "dash"])(
       expect(stderr).toBe("");
       for (const line of log.slice(0, 2))
         expect(line).toMatch(
-          /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem -w %\{http_code\} https:\/\//
+          /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem --max-time 120 -D \S+ -w %\{http_code\} https:\/\//
         );
       expect(await readFile(path.join(temp, "trusted-ca.pem"), "utf8")).toBe(
         caPem.trim() + "\n"
@@ -379,6 +450,70 @@ describe.each(["sh", "bash", "dash"])(
       expect(await leftovers()).toEqual([]);
     });
 
+    it("waits for preparation, then verifies and installs without changing trust", async () => {
+      const result = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: { STUB_PREPARING_COUNT: "2" },
+      });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe(
+        "Dispatch is preparing the runner download…\n"
+      );
+      expect(result.log.filter((line) => line.startsWith("sleep "))).toEqual([
+        "sleep 10",
+        "sleep 10",
+      ]);
+      expect(
+        result.log.filter((line) => line.startsWith("curl "))
+      ).toHaveLength(4);
+      expect(
+        result.log.some((line) => line.startsWith("gh attestation verify"))
+      ).toBe(true);
+      expect(
+        result.log.some((line) => line.startsWith("installer install"))
+      ).toBe(true);
+    });
+
+    it("bounds preparation retries and prints the server message and copied command", async () => {
+      const result = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: { STUB_PREPARING_COUNT: "99" },
+      });
+      expect(result.code).toBe(1);
+      expect(
+        result.stderr.match(/Dispatch is preparing the runner download…/g)
+      ).toHaveLength(1);
+      expect(result.stderr).toContain(
+        "Dispatch is still preparing the runner download. Try again in a minute."
+      );
+      expect(result.stderr).toContain(`Run again: ${pinned}`);
+      expect(
+        result.log.filter((line) => line.startsWith("curl "))
+      ).toHaveLength(4);
+      expect(result.log.some((line) => /^(gh|installer) /.test(line))).toBe(
+        false
+      );
+      expect(await leftovers()).toEqual([]);
+    });
+
+    it("does not retry a different 503 code", async () => {
+      const result = await pipe(runnerInstallScript(release), [], {
+        shell,
+        env: {
+          STUB_PREPARING_COUNT: "99",
+          STUB_PREPARING_CODE: "runner_downloads_unverifiable",
+        },
+      });
+      expect(result.code).toBe(1);
+      expect(
+        result.log.filter((line) => line.startsWith("curl "))
+      ).toHaveLength(1);
+      expect(result.log.some((line) => line.startsWith("sleep "))).toBe(false);
+      expect(result.stderr).not.toContain(
+        "Dispatch is preparing the runner download…"
+      );
+    });
+
     it("exits with the installer's status, including 75 for a deferred update", async () => {
       for (const status of [0, 1, 75]) {
         const { code } = await pipe(runnerInstallScript(release), [], {
@@ -415,7 +550,7 @@ describe.each(["sh", "bash", "dash"])(
       const { code, log } = await pipe(script, [], { shell });
       expect(code).toBe(0);
       expect(log[0]).toContain(
-        "--proto =http --proto-redir =http -w %{http_code} http://"
+        "--proto =http --proto-redir =http --max-time 120 -D "
       );
       expect(log[2]).toMatch(/^gh attestation verify /);
       expect(log[3]).toBe(

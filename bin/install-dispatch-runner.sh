@@ -52,6 +52,37 @@ Add --verbose to show command diagnostics.
 USAGE
 }
 
+# BEGIN RUNNER DOWNLOAD RETRY
+dispatch_fetch() {
+  _df_deadline=$(($(date +%s) + 120))
+  _df_attempt=0
+  while :; do
+    _df_remaining=$((_df_deadline - $(date +%s)))
+    [ "$_df_remaining" -gt 0 ] || break
+    _df_attempt=$((_df_attempt + 1))
+    http=$(dispatch_curl "$1" "$2" "$3" "$_df_remaining") || return
+    case "$http" in 2??) return 0 ;; esac
+    [ "$http" = 503 ] || return 22
+    _df_code=$(sed -n 's/.*"code"[[:space:]]*:[[:space:]]*"\([a-z_]*\)".*/\1/p' "$2")
+    [ "$_df_code" = runner_preparing ] || return 22
+    if [ "${DISPATCH_RUNNER_PREPARING_ANNOUNCED:-0}" != 1 ]; then
+      echo 'Dispatch is preparing the runner download…' >&2
+      export DISPATCH_RUNNER_PREPARING_ANNOUNCED=1
+    fi
+    _df_delay=$(sed -n 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]:[[:space:]]*\([0-9][0-9]*\)[[:space:]\r]*$/\1/p' "$3" | tail -n 1)
+    case "$_df_delay" in ''|*[!0-9]*|?????????*) break ;; esac
+    # Strip leading zeroes before shell arithmetic (which may interpret octal).
+    _df_delay=$(printf '%s' "$_df_delay" | sed 's/^0*//'); _df_delay=${_df_delay:-0}
+    _df_remaining=$((_df_deadline - $(date +%s)))
+    [ "$_df_attempt" -lt 12 ] && [ "$_df_delay" -lt "$_df_remaining" ] || break
+    sleep "$_df_delay"
+  done
+  _df_reason=$(sed -n 's/^{"error":"\([^"\\]*\)".*$/\1/p' "$2")
+  dispatch_preparation_failed "${_df_reason:-Dispatch is still preparing the runner download. Try again in a minute.}"
+  return 22
+}
+# END RUNNER DOWNLOAD RETRY
+
 # A controller source serves the same release files under its own revision.
 # Its bytes are verified exactly like GitHub's before anything uses them.
 fetch_asset() {
@@ -62,10 +93,17 @@ fetch_asset() {
     if [[ -n "${source_ca:-}" ]]; then
       tls=(--cacert "$stage/ca.pem")
     fi
-    curl -qfsSL --proto "=$scheme" --proto-redir "=$scheme" ${tls[@]+"${tls[@]}"} \
-      "$source_url/$name" -o "$stage/$name"
+    dispatch_curl() {
+      curl -qsSL --proto "=$scheme" --proto-redir "=$scheme" ${tls[@]+"${tls[@]}"} \
+        --max-time "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" 2> "$stage/failed-command.log"
+    }
+    dispatch_preparation_failed() {
+      printf 'Run again: %s\n' "${DISPATCH_RUNNER_INSTALL_COMMAND:-${runner_retry_command:-sudo dispatch runner update}}" >&2
+      error "$1"
+    }
+    dispatch_fetch "$source_url/$name" "$stage/$name" "$stage/response-headers"
   else
-    curl -qfsSL --proto '=https' --proto-redir '=https' \
+    quiet curl -qfsSL --proto '=https' --proto-redir '=https' \
       "https://github.com/selfcontained/dispatch/releases/download/$tag/$name" -o "$stage/$name"
   fi
 }
@@ -73,7 +111,7 @@ fetch_asset() {
 release_fetch() {
   local asset="$1" digest
   step "Downloading runner…"
-  quiet fetch_asset "$asset" || error "Could not download $asset for $tag. Releases without native runner payloads are unsupported"
+  fetch_asset "$asset" || error "Could not download $asset for $tag. Releases without native runner payloads are unsupported"
   if [[ "${allow_dev:-0}" == 1 ]]; then
     step "Verifying download…"
     digest=$(sha256sum "$stage/$asset")
@@ -82,7 +120,7 @@ release_fetch() {
     step "Verified: development build download"
     return
   fi
-  quiet fetch_asset "$asset.sigstore.json" || error "Could not download the attestation for $asset ($tag)"
+  fetch_asset "$asset.sigstore.json" || error "Could not download the attestation for $asset ($tag)"
   step "Verifying download…"
   quiet run_release_gh attestation verify "$stage/$asset" --hostname github.com \
     --bundle "$stage/$asset.sigstore.json" --repo selfcontained/dispatch \
@@ -1206,5 +1244,6 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  printf -v runner_retry_command '%q ' sudo bash "$0" "$@"
   main "$@"
 fi

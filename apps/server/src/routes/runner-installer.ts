@@ -18,6 +18,8 @@ import {
   MIN_GH_ATTESTATION_VERSION,
 } from "../server/gh-version-check.js";
 
+import { RUNNER_DOWNLOAD_RETRY_SH } from "../server/runner-download-retry.js";
+
 const BOOTSTRAP = "install-dispatch-runner.sh";
 const DEV_FLAG = "--allow-unverified-dev-build";
 const ORIGIN =
@@ -173,7 +175,18 @@ export function runnerInstallScript(input: RunnerInstallScript) {
             .join(" ")} > "$dir/ca.pem"`,
         ]
       : []),
-    `  fetch() { http=$(curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} -w '%{http_code}' "$base/$1" -o "$dir/\${2:-$1}" < /dev/null 2> "$dir/failed-command.log") || return; case "$http" in 2??) return 0 ;; *) return 22 ;; esac; }`,
+    `  dispatch_curl() { curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} --max-time "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" < /dev/null 2> "$dir/failed-command.log"; }`,
+    RUNNER_DOWNLOAD_RETRY_SH,
+    `  dispatch_preparation_failed() { printf 'Run again: %s\\n' "$DISPATCH_RUNNER_INSTALL_COMMAND" >&2; failed "$1"; }`,
+    `  retry_command=${quote(command)}`,
+    '  if [ "$#" -gt 0 ]; then',
+    '    retry_command="$retry_command -s --"',
+    "    for arg do",
+    `      retry_command="$retry_command '$(printf '%s' "$arg" | sed "s/'/'\\\\\\\\''/g")'"`,
+    "    done",
+    "  fi",
+    '  export DISPATCH_RUNNER_INSTALL_COMMAND="$retry_command"',
+    '  fetch() { dispatch_fetch "$base/$1" "$dir/${2:-$1}" "$dir/response-headers"; }',
     `  reason() { sed -n 's/^{"error":"\\([^"\\\\]*\\)".*$/\\1/p' "$dir/${BOOTSTRAP}" 2>/dev/null; }`,
     "  step='Downloading installer'",
     "  echo 'Downloading installer…'",

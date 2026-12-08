@@ -567,6 +567,8 @@
         "apps/server/src/routes/runner-artifacts.ts",
         "apps/server/src/routes/runner-installer.ts",
         "apps/server/src/server/runner-artifacts.ts",
+        "apps/server/src/server/runner-preparation.ts",
+        "apps/server/src/server/runner-download-retry.ts",
         "apps/server/src/server/runner-download-verifier.ts",
         "apps/server/src/server/gh-version-check.ts",
         "apps/server/src/server/update-trust.ts",

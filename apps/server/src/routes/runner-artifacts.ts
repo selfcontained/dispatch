@@ -1,4 +1,9 @@
 import { Readable } from "node:stream";
+import {
+  runnerPreparation,
+  RunnerPreparing,
+  type PreparationClock,
+} from "../server/runner-preparation.js";
 import { RUNNER_PREPARATION_RETRY_MESSAGE } from "../runners/host.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -62,7 +67,8 @@ export function registerRunnerArtifacts(
   app: FastifyInstance,
   build: { revision: string | null; version: string; compiled: boolean },
   now?: () => number,
-  sharedSource?: ReturnType<typeof createRunnerArtifactSource>
+  sharedSource?: ReturnType<typeof createRunnerArtifactSource>,
+  clock?: PreparationClock
 ) {
   const { revision, version } = build;
   const source =
@@ -77,6 +83,7 @@ export function registerRunnerArtifacts(
     );
   if (!sharedSource)
     app.addHook("onClose", async () => source.stopDownloadChecks());
+  const prepare = runnerPreparation(source, clock);
   app.get<{ Params: { revision: string; file: string } }>(
     `${PREFIX}/:revision/:file`,
     { config: { publicRunnerArtifact: true } },
@@ -102,7 +109,14 @@ export function registerRunnerArtifacts(
 
       try {
         const { arch, asset } = artifactRoute;
-        const artifacts = await source.get(arch);
+        const artifacts = await prepare(
+          `archive:${arch ?? "bootstrap"}`,
+          () => source.get(arch),
+          () =>
+            request.log.warn(
+              "Runner download is still preparing; returning retry response"
+            )
+        );
         if (!asset)
           return describeRunnerArtifacts(revision, version, artifacts, arch);
         const artifact = artifacts.files.find((file) => file.name === asset);
@@ -112,6 +126,7 @@ export function registerRunnerArtifacts(
             .send({ error: "Runner artifact is unavailable for this build." });
         return await streamArtifact(reply, artifact, name, request.method);
       } catch (err) {
+        if (err instanceof RunnerPreparing) return err.respond(reply);
         if (err instanceof RunnerPayloadUnavailable)
           return reply.code(404).send({ error: err.message });
         if (err instanceof RunnerDownloadsUnverifiable) {
@@ -146,7 +161,21 @@ export function registerRunnerArtifacts(
       });
 
     try {
-      const artifacts = await source.getUpdate(update.arch);
+      const { artifacts, compressed } = await prepare(
+        `update:${update.arch}:${update.file}`,
+        async () => {
+          const artifacts = await source.getUpdate(update.arch);
+          const compressed =
+            update.file === "dispatch-runner.gz"
+              ? await source.getCompressedUpdate(artifacts)
+              : undefined;
+          return { artifacts, compressed };
+        },
+        () =>
+          request.log.warn(
+            "Runner download is still preparing; returning retry response"
+          )
+      );
       const { manifest, envelope, executable } = artifacts;
       if (manifest.sha256 !== update.sha256)
         return reply
@@ -161,13 +190,12 @@ export function registerRunnerArtifacts(
       }
       return await streamArtifact(
         reply,
-        update.file === "dispatch-runner.gz"
-          ? await source.getCompressedUpdate(artifacts)
-          : executable,
+        update.file === "dispatch-runner.gz" ? compressed! : executable,
         update.file,
         request.method
       );
     } catch (err) {
+      if (err instanceof RunnerPreparing) return err.respond(reply);
       if (err instanceof RunnerPayloadUnavailable)
         return reply.code(404).send({ error: err.message });
       if (err instanceof RunnerDownloadsUnverifiable) {

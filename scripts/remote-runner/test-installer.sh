@@ -45,7 +45,8 @@ fi
 install_cleanup_traps
 
 curl() {
-  local destination="${@: -1}" url="${@: -3:1}"
+  local destination="${@: -1}" url= arg
+  for arg; do case "$arg" in http://*|https://*) url=$arg ;; esac; done
   printf '%s\n' "$*" >> "$root/curl"
   case "$url" in
     https://github.com/selfcontained/dispatch/releases/download/*)
@@ -59,6 +60,7 @@ curl() {
       fi
       [[ -f "$root/served/${url##*/}" ]] || return 22
       cp "$root/served/${url##*/}" "$destination"
+      [[ " $* " != *" -w "* ]] || printf 200
       ;;
     *) return 6 ;;
   esac
