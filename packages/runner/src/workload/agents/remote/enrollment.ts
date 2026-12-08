@@ -576,7 +576,9 @@ function verifyIssuedConnectCredentials(
 /** `<runner> connect …`: ask an operator to approve this runner. */
 export async function runRunnerConnect(argv: string[]) {
   const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  const retry = `sudo ${RUNNER_COMMAND} runner connect ${argv.map(quote).join(" ")}`;
+  const retry = argv.length
+    ? `sudo ${RUNNER_COMMAND} runner connect ${argv.map(quote).join(" ")}`
+    : `copy the connect command from ${RUNNER_PRODUCT} → Settings → Runners.`;
   try {
     await connectRunner(argv);
   } catch (error) {

@@ -27,7 +27,14 @@ export async function runRunnerMode(
     await runRunnerPairing(argv.slice(1));
   } else if (argv[0] === "connect") {
     const { runRunnerConnect } = await workers.loadEnrollment();
-    await runRunnerConnect(argv.slice(1));
+    try {
+      await runRunnerConnect(argv.slice(1));
+    } catch (error) {
+      process.stderr.write(
+        `${error instanceof Error ? error.message : String(error)}\n`
+      );
+      process.exitCode = 1;
+    }
   } else if (argv[0] === "runner-terminal") {
     const { runTerminalWorker, runTypedTerminalWorker } =
       await workers.loadRunnerWorker();
