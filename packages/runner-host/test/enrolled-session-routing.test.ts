@@ -254,6 +254,12 @@ it("retained proof stays read-only after cancellation, and new proof requires a 
     retained: [{ sessionId: session }],
   } as never);
   admission.require("session.attach", { session });
+  admission.require("session.alive", { session });
+  expect(() =>
+    admission.require("session.alive", {
+      session: sessionFromWire("agt_foreign"),
+    })
+  ).toThrow(RunnerUpdateRequired);
   admission.sending("update.cancel", { attempt: "another-attempt" });
   admission.require("session.attach", { session });
   const raw = new PassThrough();

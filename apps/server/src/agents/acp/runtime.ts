@@ -1122,18 +1122,18 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
       agentId,
       openSocket: async () => {
         await entry.events;
-        // No await before the request: it goes over exactly this connection.
-        const epoch = sessionRunnerAt(placement).connection.epoch;
-        if (
-          deps.runners.for(placementForRunner(entry.runnerId)).describe()
-            .builtIn === true
-        ) {
-          const observation = await sessionRunnerAt(placement).call(
-            "session.alive",
-            { session: sessionFromWire(agentId) }
+        const inspectedEpoch = sessionRunnerAt(placement).connection.epoch;
+        const observation = await sessionRunnerAt(placement).call(
+          "session.alive",
+          { session: sessionFromWire(agentId) }
+        );
+        entry.legacyControllerMcp = observation.legacyControllerMcp === true;
+        // Inspection and attach must describe the same authenticated connection.
+        if (sessionRunnerAt(placement).connection.epoch !== inspectedEpoch)
+          throw new RunnerUnavailable(
+            "The runner connection changed during session inspection."
           );
-          entry.legacyControllerMcp = observation.legacyControllerMcp === true;
-        }
+        const epoch = inspectedEpoch;
         const { channel } = await requestSession(placement, {
           kind: "attach",
           agentId,

@@ -133,6 +133,7 @@ export async function updateWorld(
     instance: INSTANCE,
     attaches: 0,
     work: [] as string[],
+    observed: 0,
   };
 
   // --- The runner, surviving restarts of either side ---
@@ -328,12 +329,16 @@ export async function updateWorld(
       journalId: () => null,
       openSocket: async () => {
         attachedEpoch = service.connectionEpoch(RUNNER);
-        if (options.contract !== undefined)
+        if (options.contract !== undefined) {
+          await service.call(RUNNER, "session.alive", {
+            session: sessionFromWire(AGENT),
+          });
           return (
             await service.openStream(RUNNER, "session.attach", {
               session: sessionFromWire(AGENT),
             })
           ).channel;
+        }
         return openRetainedHost();
       },
       onEvent() {},
@@ -536,6 +541,10 @@ export async function updateWorld(
         {
           calls: {
             ...(runner.capable && updates.calls),
+            "session.alive": () => {
+              hosts.observed++;
+              return { state: "live" };
+            },
             "engine.list": () => ({ entries: [] }),
             "runner.health": () => ({
               version: runner.identity.version,

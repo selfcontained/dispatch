@@ -351,7 +351,13 @@ describe("AcpRuntime prompt queue", () => {
       logger,
       hostSeq: async () => ({ seq: 0, journalId: null }),
       placement: async () => placement,
-      remote: { openStream, call: vi.fn(), available: () => true },
+      remote: {
+        openStream,
+        call: vi.fn(async (_target, op) =>
+          op === "session.alive" ? { state: "live" } : undefined
+        ),
+        available: () => true,
+      },
     });
     const delivery = runtime.prompt(agentId, "during service recovery");
     await Promise.all([delivery.accepted, delivery.settled]);

@@ -2130,6 +2130,7 @@ describe("contract-7 update-only remote lane", () => {
         });
       }
       expect(world.hosts.work).toEqual([]);
+      expect(world.hosts.observed).toBeGreaterThan(0);
       await world.swap();
       await world.until(() => world.result()?.state === "updated");
       expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);

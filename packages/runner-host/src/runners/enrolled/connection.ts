@@ -53,7 +53,7 @@ export class RunnerAdmission {
         ? input.session
         : undefined;
     if (
-      operation === "session.attach" &&
+      (operation === "session.attach" || operation === "session.alive") &&
       typeof session === "string" &&
       this.retained.has(session)
     )
