@@ -1,5 +1,6 @@
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { hostPrivateState } from "../../runner-host/test/helpers/private-state.js";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -2169,14 +2170,35 @@ describe("skewed-contract recovery", () => {
     world.hosts.working = 1;
     await world.start();
     await world.connect();
-    await world.until(() => world.attempt()?.retained?.length === 1);
     await world.coordinator.tick();
+    expect(world.sent("update_offer")).toEqual([]);
+    expect(world.attempt()).toBeUndefined();
+    // Normal long turns must not consume the attach budget or retry count.
+    world.advance(UPDATE_TIMING.attachMs + UPDATE_TIMING.settlingMs + 1);
+    await world.coordinator.tick();
+    expect(world.sent("update_offer")).toEqual([]);
+    expect(world.attempt()).toBeUndefined();
     expect(world.runner.trial).toBeNull();
     world.hosts.working = 0;
     await world.until(() => world.runner.trial?.phase === "prepared");
     expect(world.runner.trial?.fence.retained).toMatchObject([
       { sessionId: AGENT, instanceId: INSTANCE },
     ]);
+    const recorded = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../runner-protocol/test/fixtures/update-compatibility/retained-v1/contract-7/conversation.json",
+          import.meta.url
+        ),
+        "utf8"
+      )
+    );
+    expect(
+      world.runner.statuses.find((status) => status.reason === "fence_ready")
+    ).toEqual({ ...recorded.fenceReady, attemptId: world.attempt()!.id });
+    expect(world.hosts.proofToHost).toContain(recorded.toHost[0]);
+    for (const frame of recorded.fromHost)
+      expect(world.hosts.proofFromHost).toContain(frame);
     await world.swap();
     await world.until(() => world.result()?.state === "updated");
     expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);

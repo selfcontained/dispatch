@@ -1,0 +1,173 @@
+{
+  "contract": 8,
+  "fence": {
+    "type": "update_fence",
+    "attemptId": "00000000-0000-4000-8000-000000000001",
+    "retainSessions": true
+  },
+  "fenceReady": {
+    "type": "update_status",
+    "attemptId": "00000000-0000-4000-8000-000000000001",
+    "phase": "deferred",
+    "reason": "fence_ready",
+    "installed": {
+      "version": "1.7.28",
+      "revision": "1111111111111111111111111111111111111111",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "retained": [
+      {
+        "sessionId": "agt_retained",
+        "instanceId": "00000000-0000-4000-8000-000000000001"
+      }
+    ],
+    "requiresQuiescence": false
+  },
+  "trial": {
+    "type": "update_status",
+    "attemptId": "00000000-0000-4000-8000-000000000001",
+    "phase": "activating",
+    "reason": "trial",
+    "installed": {
+      "version": "1.7.29",
+      "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "retained": [
+      {
+        "sessionId": "agt_retained",
+        "instanceId": "00000000-0000-4000-8000-000000000001"
+      }
+    ]
+  },
+  "toHost": [
+    "{\"type\":\"hello\",\"events\":{\"version\":1},\"fromSeq\":0,\"journalId\":null,\"replayComplete\":true}\n"
+  ],
+  "fromHost": [
+    "{\"session\":{\"eventsVersion\":1,\"adapter\":null,\"engineProtocol\":null},\"commands\":[],\"settings\":[],\"type\":\"welcome\",\"sessionProtocolVersion\":2,\"replayCompleteSupported\":true,\"agentId\":\"agt_retained\",\"engine\":\"claude\",\"sessionId\":\"session\",\"resumed\":true,\"running\":true,\"turn\":null,\"journalSeq\":0,\"journalId\":\"journal\",\"hostInstanceId\":\"00000000-0000-4000-8000-000000000001\"}\n",
+    "{\"type\":\"replay_complete\"}\n"
+  ],
+  "service": [
+    {
+      "type": "update_offer",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "target": {
+        "version": "1.7.29",
+        "os": "linux",
+        "arch": "x64",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "retry": false
+    },
+    {
+      "type": "update_fence",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "retainSessions": true
+    },
+    {
+      "type": "update_activate",
+      "attemptId": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "type": "update_confirm",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "type": "update_cancel",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "reason": "policy_changed"
+    }
+  ],
+  "runner": [
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "staging",
+      "installed": {
+        "version": "1.7.28",
+        "revision": "1111111111111111111111111111111111111111",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "retained": [
+        {
+          "sessionId": "agt_retained",
+          "instanceId": "00000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "requiresQuiescence": false
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "ready",
+      "installed": {
+        "version": "1.7.28",
+        "revision": "1111111111111111111111111111111111111111",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "retained": [
+        {
+          "sessionId": "agt_retained",
+          "instanceId": "00000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "requiresQuiescence": false
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "deferred",
+      "reason": "fence_ready",
+      "installed": {
+        "version": "1.7.28",
+        "revision": "1111111111111111111111111111111111111111",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "retained": [
+        {
+          "sessionId": "agt_retained",
+          "instanceId": "00000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "requiresQuiescence": false
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "activating",
+      "reason": "trial",
+      "installed": {
+        "version": "1.7.29",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "retained": [
+        {
+          "sessionId": "agt_retained",
+          "instanceId": "00000000-0000-4000-8000-000000000001"
+        }
+      ]
+    },
+    {
+      "type": "update_status",
+      "attemptId": "00000000-0000-4000-8000-000000000001",
+      "phase": "confirmed",
+      "installed": {
+        "version": "1.7.29",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ],
+  "manifest": {
+    "version": "1.7.29",
+    "os": "linux",
+    "arch": "x64",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

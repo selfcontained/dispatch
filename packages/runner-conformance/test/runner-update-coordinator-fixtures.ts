@@ -135,6 +135,8 @@ export async function updateWorld(
     work: [] as string[],
     observed: 0,
     working: 0,
+    proofToHost: [] as string[],
+    proofFromHost: [] as string[],
   };
 
   // --- The runner, surviving restarts of either side ---
@@ -295,6 +297,7 @@ export async function updateWorld(
             continue;
           }
           if (hosts.reply === "socket") continue;
+          hosts.proofToHost.push(encodeMessage(message));
           const welcome = {
             session: {
               eventsVersion: 1,
@@ -316,9 +319,13 @@ export async function updateWorld(
             journalId: "journal",
             hostInstanceId: hosts.instance,
           } satisfies HostMessage;
+          hosts.proofFromHost.push(encodeMessage(welcome));
           theirs.write(encodeMessage(welcome));
-          if (hosts.reply === "ready")
-            theirs.write(encodeMessage({ type: "replay_complete" }));
+          if (hosts.reply === "ready") {
+            const replay = encodeMessage({ type: "replay_complete" });
+            hosts.proofFromHost.push(replay);
+            theirs.write(replay);
+          }
         }
       });
       return ours;

@@ -40,7 +40,9 @@ a compatible bridge that keeps the old generations passing, not fixture edits.
 
 Ordinary automatic updates honor the saved preference (new registrations default
 to enabled). An update-only runner cannot serve new work, so recovery overrides
-the preference. The recovery fence retains compatible sessions. With the hold and restricted
+the preference. Recovery waits for a fresh idle health sample before creating any attempt,
+hold or fence, so long turns consume neither a deadline nor retry budget.
+The recovery fence retains compatible sessions. With the hold and restricted
 admission blocking new prompts, the coordinator reads fresh runner health and
 waits for existing turns to finish before activation. Parked sessions survive
 through retained attach/replay proof. It retries with existing backoff,
@@ -60,3 +62,13 @@ artificially high persisted floor may require explicit trusted reinstall with
 `--allow-downgrade`; the server must not erase that protection automatically.
 Artifact availability, intact enrollment credentials and reachability remain
 prerequisites. Native helper/service-manager behavior needs real-runner validation.
+
+`retained-v1` is a supplemental fixture generation; the original generations
+and their hashes remain unchanged. It adds a retaining fence and non-empty
+retained inventory plus NDJSON hello/welcome/replay_complete bytes observed by
+the in-process conformance session client. Archived contract-7/8 host schemas
+validate the proof frames both ways. The conformance test compares the actual
+fence_ready inventory and proof-channel bytes against this tape, then confirms
+the session still accepts a prompt after update. Coordinator replay also consumes
+these retaining replies. This is a protocol replay, not execution of a historical
+native runner binary or a service-manager swap.

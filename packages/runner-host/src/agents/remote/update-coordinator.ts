@@ -700,7 +700,14 @@ export class RunnerUpdateCoordinator {
         if (this.requests.has(runnerId) || this.active(runnerId)) continue;
         if (now < (this.checkAutomaticAfter.get(runnerId) ?? 0)) continue;
         try {
-          this.eligible(runnerId, "automatic");
+          const live = this.eligible(runnerId, "automatic");
+          // Waiting for a running turn is not an update failure. Do it before
+          // creating an attempt, hold, fence or bounded attach deadline.
+          if (
+            live.updateRequired &&
+            !(await this.options.service.updateIdle(runnerId, live.epoch))
+          )
+            continue;
           await this.open(runnerId, "automatic");
           this.nextAutomaticAt = this.now() + UPDATE_TIMING.automaticSpacingMs;
           return;

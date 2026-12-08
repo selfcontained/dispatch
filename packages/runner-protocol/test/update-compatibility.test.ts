@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 import {
   CONTRACT_VERSION,
   RUNNER_UPDATE_CONTRACT_FLOOR,
+  hostMessage,
+  clientMessage,
   runnerError,
   upcallError,
   object,
@@ -13,6 +15,8 @@ import {
 } from "../src/contract/index.js";
 import { parseUpdateServiceFrame, parseUpdateStatus } from "../src/update.js";
 import { canonicalManifestBytes } from "../src/update-format.js";
+import * as proof7 from "./fixtures/update-compatibility/retained-v1/contract-7/host.js";
+import * as proof8 from "./fixtures/update-compatibility/retained-v1/contract-8/host.js";
 import * as old7 from "./fixtures/update-compatibility/contract-7/update.js";
 import * as old8 from "./fixtures/update-compatibility/contract-8/update.js";
 import { canonicalManifestBytes as manifest7 } from "./fixtures/update-compatibility/contract-7/update-format.js";
@@ -112,5 +116,50 @@ for (const [contract, decoder, canonical] of [
     expect(Buffer.from(canonical(manifest)).toString()).toBe(
       conversation.signedBytes
     );
+  });
+}
+
+it("pins the supplemental retained-proof generation without changing original hashes", () => {
+  const hashes = JSON.parse(read("retained-v1/sha256.json")) as Record<
+    string,
+    string
+  >;
+  for (const [path, digest] of Object.entries(hashes)) {
+    expect(
+      createHash("sha256")
+        .update(read(`retained-v1/${path}`))
+        .digest("hex"),
+      path
+    ).toBe(digest);
+  }
+});
+
+for (const [contract, decoder, proof] of [
+  [7, old7, proof7],
+  [8, old8, proof8],
+] as const) {
+  it(`decodes contract-${contract} retained fence and NDJSON attach proof both ways`, () => {
+    const tape = JSON.parse(
+      read(`retained-v1/contract-${contract}/conversation.json`)
+    );
+    expect(decoder.parseUpdateServiceFrame(tape.fence)).toEqual(
+      parseUpdateServiceFrame(tape.fence)
+    );
+    for (const status of [tape.fenceReady, tape.trial]) {
+      expect(decoder.parseUpdateStatus(status)).toEqual(
+        parseUpdateStatus(status)
+      );
+      expect(decoder.parseUpdateStatus(status)?.retained).toHaveLength(1);
+    }
+    for (const bytes of tape.toHost) {
+      expect(bytes.endsWith("\n")).toBe(true);
+      expect(proof.clientMessage.check(JSON.parse(bytes))).toBe(true);
+      expect(clientMessage.check(JSON.parse(bytes))).toBe(true);
+    }
+    for (const bytes of tape.fromHost) {
+      expect(bytes.endsWith("\n")).toBe(true);
+      expect(proof.hostMessage.check(JSON.parse(bytes))).toBe(true);
+      expect(hostMessage.check(JSON.parse(bytes))).toBe(true);
+    }
   });
 }

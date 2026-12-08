@@ -1,0 +1,16 @@
+{
+  "contract-7/conversation.json": "93191b29caa7794453b80b9a099999cbeea88ef1cf01da865e2f7520c3b65cf5",
+  "contract-7/events.ts": "086a8a9df906b2eea5bbe0be6604ab0590be6e9a4f2f178e2964af8bc8c224d6",
+  "contract-7/host.ts": "34f5e3e9cda094037e56cef02baf21a11a858a86c55f8b1a7cdf551289eb3c95",
+  "contract-7/opaque.ts": "97695fcb114206325af8b97917181ab280de15f3b4f9e353400177288e374eb5",
+  "contract-7/permissions.ts": "7ccf86d80c798ee91005931a3ae5c729c95398bd762509491a31be4ea12cd726",
+  "contract-7/schema.ts": "3004c804283d9d2eaf9c47c71954bd20d43ca85af9969ded5121d13d92e784c6",
+  "contract-7/session-events.ts": "85674431549b1c15178ac49ed4934d9e2eb92d5ca20ed7d4af60c16ff2c66610",
+  "contract-8/conversation.json": "0703daa753748b67114131d32f0b10f536b69d0bf97d4d53e610ad146addd772",
+  "contract-8/events.ts": "086a8a9df906b2eea5bbe0be6604ab0590be6e9a4f2f178e2964af8bc8c224d6",
+  "contract-8/host.ts": "34f5e3e9cda094037e56cef02baf21a11a858a86c55f8b1a7cdf551289eb3c95",
+  "contract-8/opaque.ts": "97695fcb114206325af8b97917181ab280de15f3b4f9e353400177288e374eb5",
+  "contract-8/permissions.ts": "7ccf86d80c798ee91005931a3ae5c729c95398bd762509491a31be4ea12cd726",
+  "contract-8/schema.ts": "3004c804283d9d2eaf9c47c71954bd20d43ca85af9969ded5121d13d92e784c6",
+  "contract-8/session-events.ts": "85674431549b1c15178ac49ed4934d9e2eb92d5ca20ed7d4af60c16ff2c66610"
+}

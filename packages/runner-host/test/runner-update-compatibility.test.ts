@@ -5,12 +5,17 @@ import * as old8 from "../../runner-protocol/test/fixtures/update-compatibility/
 import { RunnerUpdateCoordinator } from "../src/agents/remote/update-coordinator.js";
 import type { RunnerUpdateEvent } from "../src/runners/enrolled/service.js";
 
-for (const contract of [7, 8]) {
-  it(`replays the recorded contract-${contract} runner through current coordination to updated/reconnected`, async () => {
+for (const [contract, variant] of [
+  [7, ""],
+  [8, ""],
+  [7, "retained-v1/"],
+  [8, "retained-v1/"],
+] as const) {
+  it(`replays the recorded ${variant}contract-${contract} runner through current coordination to updated/reconnected`, async () => {
     const tape = JSON.parse(
       readFileSync(
         new URL(
-          `../../runner-protocol/test/fixtures/update-compatibility/contract-${contract}/conversation.json`,
+          `../../runner-protocol/test/fixtures/update-compatibility/${variant}contract-${contract}/conversation.json`,
           import.meta.url
         ),
         "utf8"
@@ -119,6 +124,8 @@ for (const contract of [7, 8]) {
         },
       } as never,
       agents: {
+        isRunnerSessionAttached: () => true,
+        attachRunnerSession: async () => {},
         settleRunnerHostRecycling: async () => {},
         onRunnerResumeEnded: () => () => {},
         runnerHostRecycleProgress: () => null,
