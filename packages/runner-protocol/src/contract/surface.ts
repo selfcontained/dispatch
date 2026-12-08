@@ -10,9 +10,22 @@ export const CONTRACT_VERSION = 8;
 
 /** Accepted contracts negotiated by the runner tunnel handshake. */
 export const SUPPORTED_CONTRACT_VERSIONS = {
-  min: 8,
+  min: CONTRACT_VERSION,
+  updateOnlyMin: 7,
   max: CONTRACT_VERSION,
 } as const;
+
+export type RunnerContractMode = "full" | "update-only";
+/** Older peers retain only the unchanged update protocol, never agent service. */
+export function runnerContractMode(
+  contract: number
+): RunnerContractMode | undefined {
+  if (!Number.isInteger(contract) || contract > SUPPORTED_CONTRACT_VERSIONS.max)
+    return;
+  if (contract >= SUPPORTED_CONTRACT_VERSIONS.min) return "full";
+  if (contract >= SUPPORTED_CONTRACT_VERSIONS.updateOnlyMin)
+    return "update-only";
+}
 
 function describeOperation(spec: OperationSpec) {
   const channel = spec.channel && {

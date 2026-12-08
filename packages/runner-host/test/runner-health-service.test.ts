@@ -56,6 +56,7 @@ describe("a runner's health reports", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       (service as any).attachPeer(socket, {
+        mode: "full",
         key: registration.id,
         registrationId: registration.id,
         approved: () => true,

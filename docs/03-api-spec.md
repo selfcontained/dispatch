@@ -626,6 +626,8 @@ Agent tools use the agent's runner-local HTTP endpoint. Both built-in and remote
 
 Each launch records the full `http://127.0.0.1:<port>/mcp/...` URL in its private host `launch.json`. Operator probes run on that runner, use that URL and the agent's scoped bearer token, and name the runner's agent state root explicitly. `scripts/mcp-token.mjs` exports `agentMcpEndpoint` for local discovery and `agentMcpToken` for operator-only scoped-token creation with `AUTH_TOKEN`. Remote probes must execute on the remote runner; its loopback URL is not reachable from the controller.
 
+Contract 8 provides full runner service. Contract 7 connects in update-only mode over the same authenticated tunnel: description, health, and the existing self-update lifecycle remain available; agent operations and MCP upcalls are fenced until it reconnects on 8. The current update fence admits read-only `session.attach` proof for its retained sessions, preserving the existing pre-activation welcome and event-replay guard. Those channels admit no prompt or engine-control messages and remain restricted through cancellation. Automatic-update policy and version eligibility are unchanged. With automatic updates off, Settings shows the newer release as available with its existing Update action. Runners below the update-only floor must use the install command once.
+
 Both scopes load repo tools from `.dispatch/tools.json` at the agent's checkout root. A tool's optional `scope` array selects `agent` or `job` exposure. GET and DELETE on the loopback endpoint return 405.
 
 ## Error Codes

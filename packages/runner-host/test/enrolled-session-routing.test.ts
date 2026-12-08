@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { sessionFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  operationNames,
+  sessionFromWire,
+} from "@dispatch/runner-protocol/contract";
 import type { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
-import { withSessionPeer } from "../src/runners/enrolled/connection.js";
+import {
+  withSessionPeer,
+  requireRunnerOperation,
+  RunnerUpdateRequired,
+  RunnerAdmission,
+} from "../src/runners/enrolled/connection.js";
 
 function peer(epoch: number) {
   return {
     epoch,
+    mode: "full" as const,
+    admission: new RunnerAdmission("full"),
     approved: () => true,
     connection: {
       connected: true,
@@ -78,7 +88,7 @@ describe("authenticated runner placement", () => {
       owns,
       write
     );
-    expect(write.mock.calls).toEqual([[a.connection]]);
+    expect(write.mock.calls).toEqual([[a.connection, a.admission]]);
   });
 
   it("rejects replacement of a peer during the placement lookup without writing or retrying", async () => {
@@ -147,7 +157,12 @@ it("takes identity from the authenticated registration and samples after the des
     inventory = Promise.withResolvers<unknown>();
   const connection = attachAuthenticatedRunner(
     controller,
-    { id: "authenticated", name: "Registration", approved: () => true },
+    {
+      id: "authenticated",
+      name: "Registration",
+      mode: "full",
+      approved: () => true,
+    },
     17,
     {
       connected,
@@ -182,4 +197,132 @@ it("takes identity from the authenticated registration and samples after the des
     runner.end();
     await closed;
   }
+});
+
+it("the update-only boundary rejects every other operation before validation, placement lookup or sending", async () => {
+  const updateOnly = {
+    ...peer(1),
+    mode: "update-only" as const,
+    admission: new RunnerAdmission("update-only"),
+  };
+  const allowed = new Set([
+    "runner.describe",
+    "runner.health",
+    "update.offer",
+    "update.fence",
+    "update.activate",
+    "update.confirm",
+    "update.cancel",
+  ]);
+  const owns = vi.fn(async () => true),
+    send = vi.fn();
+  for (const op of operationNames) {
+    if (allowed.has(op)) {
+      expect(() => requireRunnerOperation(updateOnly.mode, op)).not.toThrow();
+      continue;
+    }
+    await expect(
+      withSessionPeer("a", op, {} as never, () => updateOnly, owns, send)
+    ).rejects.toMatchObject({
+      code: "fenced",
+      details: { reason: "runner_update_required" },
+      message: expect.stringContaining("must update"),
+    });
+  }
+  for (const op of ["upcall:agent.mcp", "upcall:future"])
+    expect(() => requireRunnerOperation(updateOnly.mode, op)).toThrow(
+      RunnerUpdateRequired
+    );
+  expect(owns).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  for (const op of operationNames)
+    expect(() => requireRunnerOperation("full", op)).not.toThrow();
+});
+
+it("retained proof stays read-only after cancellation, and new proof requires a current fence", async () => {
+  const { PassThrough } = await import("node:stream");
+  const admission = new RunnerAdmission("update-only");
+  const session = sessionFromWire("agt_retained");
+  expect(() => admission.require("session.attach", { session })).toThrow(
+    RunnerUpdateRequired
+  );
+  admission.sending("update.fence", { attempt: "a", retained: true });
+  admission.observe({
+    attemptId: "a",
+    reason: "fence_ready",
+    phase: "deferred",
+    retained: [{ sessionId: session }],
+  } as never);
+  admission.require("session.attach", { session });
+  admission.sending("update.cancel", { attempt: "another-attempt" });
+  admission.require("session.attach", { session });
+  const raw = new PassThrough();
+  const forwarded: Buffer[] = [];
+  raw.on("data", (chunk) => forwarded.push(chunk));
+  const proof = admission.channel("session.attach", { session }, raw);
+  proof.on("error", () => {});
+  await new Promise<void>((resolve, reject) =>
+    proof.write(
+      JSON.stringify({
+        type: "hello",
+        fromSeq: 0,
+        events: { version: 1 },
+        replayComplete: true,
+      }) + "\n",
+      (error) => (error ? reject(error) : resolve())
+    )
+  );
+  admission.sending("update.cancel", { attempt: "a" });
+  expect(() => admission.require("session.attach", { session })).toThrow(
+    RunnerUpdateRequired
+  );
+  admission.observe({
+    attemptId: "a",
+    reason: "fence_ready",
+    phase: "deferred",
+    retained: [{ sessionId: session }],
+  } as never);
+  expect(() => admission.require("session.attach", { session })).toThrow(
+    RunnerUpdateRequired
+  );
+  const error = await new Promise<Error | null | undefined>((resolve) =>
+    proof.write(
+      JSON.stringify({ type: "prompt", id: "x", text: "blocked" }) + "\n",
+      resolve
+    )
+  );
+  expect(error).toMatchObject({
+    code: "fenced",
+    details: { reason: "runner_update_required" },
+  });
+  expect(Buffer.concat(forwarded).toString()).not.toContain("blocked");
+  proof.destroy();
+  raw.destroy();
+});
+
+it("rechecks retained proof admission after the placement lookup", async () => {
+  const admission = new RunnerAdmission("update-only");
+  const session = sessionFromWire("agt_retained");
+  admission.sending("update.fence", { attempt: "a", retained: true });
+  admission.observe({
+    attemptId: "a",
+    reason: "fence_ready",
+    phase: "deferred",
+    retained: [{ sessionId: session }],
+  } as never);
+  const lookup = Promise.withResolvers<boolean>();
+  const current = { ...peer(1), admission };
+  const sent = vi.fn();
+  const pending = withSessionPeer(
+    "a",
+    "session.attach",
+    { session },
+    () => current,
+    () => lookup.promise,
+    sent
+  );
+  admission.sending("update.cancel", { attempt: "a" });
+  lookup.resolve(true);
+  await expect(pending).rejects.toMatchObject({ code: "fenced" });
+  expect(sent).not.toHaveBeenCalled();
 });

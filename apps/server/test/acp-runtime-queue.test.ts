@@ -1,3 +1,4 @@
+import { RunnerCallError } from "@dispatch/runner-protocol/contract";
 import {
   attachedContractHost as attachedHost,
   fixtureSessionSocket,
@@ -31,6 +32,7 @@ import {
   COMBINE_MAX_CHARS,
   COMBINE_MAX_PROMPTS,
   createAcpRuntime,
+  hostReconnectDisposition,
 } from "./helpers/acp-runtime.js";
 
 const logger = {
@@ -2543,4 +2545,16 @@ describe("intent-aware steering", () => {
     expect(classify).not.toHaveBeenCalled();
     host.settle();
   });
+});
+
+it("keeps retained hosts reconnecting while the server requires a runner update", () => {
+  expect(
+    hostReconnectDisposition(
+      new RunnerCallError({
+        code: "fenced",
+        message: "This runner must update",
+        details: { reason: "runner_update_required" },
+      })
+    )
+  ).toBe("retry");
 });

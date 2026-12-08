@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { sign } from "node:crypto";
 import { Carrier } from "@dispatch/runner-client/transport/websocket";
 import { tunnelSignature } from "@dispatch/runner-client/transport/tunnel";
@@ -132,7 +132,7 @@ it("refuses replay, wrong key, unknown identity and wrong origin", async () => {
   h.service.close();
 });
 
-it.each([7, 999])(
+it.each([6, 999])(
   "records unsupported contract %s refusal and bounds unauthenticated lifetime",
   async (contract) => {
     const h = await harness();
@@ -208,4 +208,75 @@ it("heartbeats keep idle tunnels live and a dead peer fails in-flight calls", as
   clock.advance(60_000);
   expect(io.destroyed).toBe(true);
   await failed;
+});
+
+it("accepts a signed contract-7 hello only for updating and rejects its MCP upcall", async () => {
+  const h = await harness();
+  try {
+    const peer = h.open();
+    peer.carrier.deliver(JSON.stringify(peer.hello({ contract: 7 })));
+    expect(peer.frames[1]).toMatchObject({ type: "welcome", contract: 7 });
+    const request = peer.frames.find((frame) => frame.op === "runner.describe");
+    peer.carrier.deliver(
+      JSON.stringify({
+        id: request.id,
+        ok: true,
+        value: {
+          runnerId: h.id,
+          displayName: "old runner",
+          build: { version: "2.0.0-beta.12" },
+          protocol: 1,
+          engines: [],
+          capabilities: {
+            selfUpdate: {
+              protocol: 1,
+              os: "linux",
+              arch: "arm64",
+              version: "2.0.0-beta.12",
+              revision: "a".repeat(40),
+              installedSha256: "b".repeat(64),
+              handoff: { reads: [1, 2], writes: 2 },
+            },
+          },
+        },
+      }) + "\n"
+    );
+    await vi.waitFor(() =>
+      expect(h.service.selfUpdate(h.id)?.updateRequired).toBe(true)
+    );
+    expect(
+      (await h.service.list()).find((runner) => runner.id === h.id)
+    ).toMatchObject({ status: "online", updateRequired: true });
+    expect(peer.frames.some((frame) => frame.op === "engine.list")).toBe(false);
+    for (const resume of [null, "saved-session"])
+      await expect(
+        h.service.call(h.id, "session.launch", { resume } as never)
+      ).rejects.toMatchObject({
+        code: "fenced",
+        details: { reason: "runner_update_required" },
+      });
+    peer.carrier.deliver(
+      JSON.stringify({
+        up: 1,
+        op: "agent.mcp",
+        input: {
+          path: "/mcp/agt_test",
+          authorization: "Bearer token",
+          body: "{}",
+          contentType: "application/json",
+        },
+      }) + "\n"
+    );
+    await vi.waitFor(() =>
+      expect(peer.frames.find((frame) => frame.up === 1)).toMatchObject({
+        ok: false,
+        error: {
+          code: "unavailable",
+          details: { reason: "runner_update_required" },
+        },
+      })
+    );
+  } finally {
+    h.service.close();
+  }
 });

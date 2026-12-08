@@ -2,6 +2,7 @@
   "version": 8,
   "supportedVersions": {
     "min": 8,
+    "updateOnlyMin": 7,
     "max": 8
   },
   "upcalls": {
@@ -37,7 +38,10 @@
               "unavailable"
             ]
           },
-          "message": "string"
+          "message": "string",
+          "details": {
+            "optional": "json"
+          }
         }
       },
       "limits": {

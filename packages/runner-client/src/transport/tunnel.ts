@@ -12,6 +12,7 @@ import {
 import { Carrier, byteAdapter, idleDeadline, type Clock } from "./websocket.js";
 import {
   CONTRACT_VERSION,
+  runnerContractMode,
   SUPPORTED_CONTRACT_VERSIONS,
 } from "@dispatch/runner-protocol/contract";
 
@@ -255,11 +256,7 @@ export function authenticateTunnelServer(
         )
       )
         return refuse("bad_signature", 4403, frame);
-      if (
-        !Number.isInteger(frame.contract) ||
-        frame.contract < SUPPORTED_CONTRACT_VERSIONS.min ||
-        frame.contract > SUPPORTED_CONTRACT_VERSIONS.max
-      )
+      if (runnerContractMode(frame.contract) === undefined)
         return refuse("unsupported_contract", 4426, frame);
     } catch {
       return refuse("invalid_hello");

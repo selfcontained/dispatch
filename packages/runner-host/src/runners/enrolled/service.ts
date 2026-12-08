@@ -1,6 +1,8 @@
 import {
   RunnerCallError,
   type UpcallHandler,
+  runnerContractMode,
+  type RunnerContractMode,
 } from "@dispatch/runner-protocol/contract";
 import {
   type CallResult,
@@ -21,7 +23,7 @@ import {
   attachAuthenticatedRunner,
   type OperationPeer,
 } from "./operation-peer.js";
-import { withSessionPeer } from "./connection.js";
+import { withSessionPeer, type RunnerAdmission } from "./connection.js";
 import {
   openOperationChannel,
   type OperationConnection,
@@ -106,6 +108,7 @@ export type RunnerSummary = {
   name: string;
   status: RunnerStatus;
   automaticUpdates?: boolean;
+  updateRequired?: boolean;
   health?: RunnerHealth;
   healthReceivedAt?: string;
   connectionRefusal?: { reason: string; contract: number };
@@ -140,6 +143,7 @@ type Gate = {
   /** Runner component of placements: the registration id (or legacy id). */
   key: string;
   registrationId?: string;
+  mode: RunnerContractMode;
   approved(): boolean;
   ready?(): void;
 };
@@ -442,6 +446,7 @@ export class RemoteRunnerService {
           const id = hello.registration;
           const gate: Gate = {
             key: id,
+            mode: runnerContractMode(hello.contract)!,
             registrationId: id,
             approved: () => this.enrolled.get(fingerprint)?.id === id,
             ready: () => {
@@ -510,6 +515,7 @@ export class RemoteRunnerService {
         id: gate.key,
         name: this.registrationById(gate.key)?.name ?? gate.key,
         approved: gate.approved,
+        mode: gate.mode,
       },
       epoch,
       {
@@ -545,6 +551,7 @@ export class RemoteRunnerService {
         },
         status: (peer, status) => {
           if (!peer.selfUpdate) return;
+          peer.admission.observe(status);
           if (status.fenceCleared) delete peer.selfUpdate.fenceUnreadable;
           if (
             peer.selfUpdate.pendingAttemptId === status.attemptId &&
@@ -601,6 +608,7 @@ export class RemoteRunnerService {
           code: "forbidden",
           message: "Runner registration is not active",
         });
+      current.admission.require("upcall:agent.mcp");
       if (!this.upcallHandler)
         throw new RunnerCallError({
           code: "unavailable",
@@ -641,7 +649,8 @@ export class RemoteRunnerService {
         ...(this.refusals.get(registration.id) && {
           connectionRefusal: this.refusals.get(registration.id),
         }),
-        engineManagement: online,
+        ...(online && peer.mode === "update-only" && { updateRequired: true }),
+        engineManagement: online && peer.mode === "full",
         ...(online && { engineCapabilities: true as const }),
         ...(online && { repositoryPicker: true }),
         githubManagement: online,
@@ -983,7 +992,7 @@ export class RemoteRunnerService {
     id: string,
     op: K,
     input: Req<K>,
-    send: (connection: OperationConnection) => T,
+    send: (connection: OperationConnection, admission: RunnerAdmission) => T,
     epoch?: number
   ): Promise<Awaited<T>> {
     if (
@@ -1027,8 +1036,15 @@ export class RemoteRunnerService {
     input: Req<K>,
     signal?: AbortSignal
   ) {
-    return this.onPeer(id, op, input, (connection) =>
-      connection.openChannel(op, input, { signal })
+    return this.onPeer(id, op, input, async (connection, admission) =>
+      mapOperationOutcome(
+        op,
+        await connection.openChannel(op, input, { signal }),
+        ({ info, channel }) => ({
+          info,
+          channel: admission.channel(op, input, channel),
+        })
+      )
     );
   }
   async open<K extends OpenName>(
@@ -1138,12 +1154,18 @@ export class RemoteRunnerService {
   /** The current connection's self-update advertisement, if any. */
   selfUpdate(
     runnerId: string
-  ): { advert: SelfUpdateAdvert; epoch: number } | undefined {
+  ):
+    | { advert: SelfUpdateAdvert; epoch: number; updateRequired?: boolean }
+    | undefined {
     const peer = this.peers.get(runnerId);
     return !this.revoking.has(runnerId) &&
       peer?.gate.approved() &&
       peer.selfUpdate
-      ? { advert: peer.selfUpdate, epoch: peer.epoch }
+      ? {
+          advert: peer.selfUpdate,
+          epoch: peer.epoch,
+          ...(peer.mode === "update-only" && { updateRequired: true }),
+        }
       : undefined;
   }
 
@@ -1175,29 +1197,59 @@ export class RemoteRunnerService {
     const sent = (() => {
       switch (parsed.type) {
         case "update_offer":
-          return peer.connection.call("update.offer", {
-            attempt,
-            target: parsed.target,
-            retry: parsed.retry ?? false,
-          });
+          return this.call(
+            runnerId,
+            "update.offer",
+            {
+              attempt,
+              target: parsed.target,
+              retry: parsed.retry ?? false,
+            },
+            undefined,
+            peer.epoch
+          );
         case "update_fence":
-          return peer.connection.call("update.fence", {
-            attempt,
-            retained: parsed.retainSessions,
-          });
+          return this.call(
+            runnerId,
+            "update.fence",
+            {
+              attempt,
+              retained: parsed.retainSessions,
+            },
+            undefined,
+            peer.epoch
+          );
         case "update_activate":
-          return peer.connection.call("update.activate", { attempt });
+          return this.call(
+            runnerId,
+            "update.activate",
+            { attempt },
+            undefined,
+            peer.epoch
+          );
         case "update_confirm":
-          return peer.connection.call("update.confirm", {
-            attempt,
-            revision: parsed.revision,
-            sha256: parsed.sha256,
-          });
+          return this.call(
+            runnerId,
+            "update.confirm",
+            {
+              attempt,
+              revision: parsed.revision,
+              sha256: parsed.sha256,
+            },
+            undefined,
+            peer.epoch
+          );
         case "update_cancel":
-          return peer.connection.call("update.cancel", {
-            attempt,
-            reason: parsed.reason,
-          });
+          return this.call(
+            runnerId,
+            "update.cancel",
+            {
+              attempt,
+              reason: parsed.reason,
+            },
+            undefined,
+            peer.epoch
+          );
       }
     })();
     // The coordinator consumes observed transitions, including durable

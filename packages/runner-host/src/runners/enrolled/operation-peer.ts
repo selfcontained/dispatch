@@ -1,3 +1,4 @@
+import { RunnerAdmission } from "./connection.js";
 import type { Duplex } from "node:stream";
 import { LocalSocketConnection } from "@dispatch/runner-client/transport/local-socket";
 import {
@@ -14,11 +15,14 @@ import {
 import {
   runnerIdFromWire,
   type RunnerDescription,
+  type RunnerContractMode,
 } from "@dispatch/runner-protocol/contract";
 
 export type OperationPeer = {
   connection: LocalSocketConnection;
   epoch: number;
+  mode: RunnerContractMode;
+  admission: RunnerAdmission;
   approved(): boolean;
   description: RunnerDescription;
   selfUpdate?: SelfUpdateAdvert;
@@ -36,7 +40,12 @@ type Callbacks = {
 /** Start after the listener has authenticated the runner's registration and certificate. */
 export function attachAuthenticatedRunner(
   socket: Duplex,
-  registration: { id: string; name: string; approved(): boolean },
+  registration: {
+    id: string;
+    name: string;
+    approved(): boolean;
+    mode: RunnerContractMode;
+  },
   epoch: number,
   events: Callbacks
 ) {
@@ -90,7 +99,7 @@ export function attachAuthenticatedRunner(
   }
   async function inventory() {
     const current = active();
-    if (!current || samplingInventory) return;
+    if (!current || current.mode !== "full" || samplingInventory) return;
     samplingInventory = true;
     try {
       const value = await connection.call("engine.list", {
@@ -127,6 +136,8 @@ export function attachAuthenticatedRunner(
       peer = {
         connection,
         epoch,
+        mode: registration.mode,
+        admission: new RunnerAdmission(registration.mode),
         approved: registration.approved,
         description: {
           ...description,

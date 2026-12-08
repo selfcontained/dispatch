@@ -88,7 +88,7 @@ export function runnerHttpsListener(deps: {
           handleProtocols: (protocols) => {
             for (
               let contract = SUPPORTED_CONTRACT_VERSIONS.max;
-              contract >= SUPPORTED_CONTRACT_VERSIONS.min;
+              contract >= SUPPORTED_CONTRACT_VERSIONS.updateOnlyMin;
               contract--
             ) {
               const protocol = `${RUNNER_TUNNEL_PROTOCOL}.${contract}`;

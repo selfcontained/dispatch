@@ -87,7 +87,12 @@ export function hostReconnectDisposition(
 ): "retry" | "gone" | undefined {
   if (error instanceof RunnerRevoked || error instanceof RunnerHostGone)
     return "gone";
-  if (isSessionUnavailable(error)) return "retry";
+  if (
+    isSessionUnavailable(error) ||
+    error instanceof RunnerUpdateFenced ||
+    (error instanceof RunnerCallError && error.code === "fenced")
+  )
+    return "retry";
   if (error instanceof RunnerCallError) {
     if (error.code === "host_gone" || error.code === "host_replaced")
       return "gone";

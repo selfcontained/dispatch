@@ -1,4 +1,9 @@
-import { runnerIdFromWire } from "@dispatch/runner-protocol/contract";
+import {
+  runnerIdFromWire,
+  sessionFromWire,
+  CONTRACT_VERSION,
+  runnerContractMode,
+} from "@dispatch/runner-protocol/contract";
 import { createHostSessionClient } from "../../runner-host/src/runners/session-client.js";
 import { RunnerUpdateHolds as FixtureHolds } from "../../runner-host/src/agents/remote/update-hold.js";
 const createTestRunnerHolds = (
@@ -91,6 +96,7 @@ export async function updateWorld(
   options: {
     agents?: number;
     automaticUpdates?: boolean;
+    contract?: number;
     identity?: typeof identity;
     build?: { version: string; revision: string | null };
   } = {}
@@ -126,6 +132,7 @@ export async function updateWorld(
     reply: "ready" as "ready" | "socket" | "no-replay" | "gone",
     instance: INSTANCE,
     attaches: 0,
+    work: [] as string[],
   };
 
   // --- The runner, surviving restarts of either side ---
@@ -139,6 +146,7 @@ export async function updateWorld(
     staging: Promise.resolve() as Promise<void>,
     previous: options.identity ?? identity,
     capable: true,
+    contract: options.contract ?? CONTRACT_VERSION,
     fenceUnreadable: false,
     /** Everything Dispatch sent, across connections. */
     frames: [] as any[],
@@ -247,6 +255,16 @@ export async function updateWorld(
       automaticUpdates: options.automaticUpdates,
     };
     internals.enrolled.set("fp", registration);
+    if (options.contract !== undefined)
+      internals.enrollment = {
+        registry: {
+          ownsSessions: async (runnerId: string, sessions: string[]) =>
+            runnerId === RUNNER &&
+            sessions.every((session) => session === AGENT),
+          seen: async () => {},
+          recordHealth: async () => {},
+        },
+      };
 
     const holds = createTestRunnerHolds({
       store: {
@@ -262,6 +280,47 @@ export async function updateWorld(
       channels.clear();
     });
     let attachedEpoch: number | undefined;
+    function openRetainedHost() {
+      if (hosts.reply === "gone") throw new RunnerUnavailable("gone");
+      hosts.attaches++;
+      const [ours, theirs] = socketPair();
+      channels.add(ours);
+      const decode = ndjsonDecoder<ClientMessage>();
+      theirs.on("data", (chunk) => {
+        for (const message of decode(chunk)) {
+          if (message.type !== "hello") {
+            if (message.type !== "ping") hosts.work.push(message.type);
+            continue;
+          }
+          if (hosts.reply === "socket") continue;
+          const welcome = {
+            session: {
+              eventsVersion: 1,
+              adapter: null,
+              engineProtocol: null,
+            },
+            commands: [],
+            settings: [],
+            type: "welcome",
+            sessionProtocolVersion: 2,
+            replayCompleteSupported: true,
+            agentId: AGENT,
+            engine: "claude",
+            sessionId: "session",
+            resumed: true,
+            running: true,
+            turn: null,
+            journalSeq: 0,
+            journalId: "journal",
+            hostInstanceId: hosts.instance,
+          } satisfies HostMessage;
+          theirs.write(encodeMessage(welcome));
+          if (hosts.reply === "ready")
+            theirs.write(encodeMessage({ type: "replay_complete" }));
+        }
+      });
+      return ours;
+    }
     const client = createHostSessionClient({
       agentId: AGENT,
       logger,
@@ -269,44 +328,13 @@ export async function updateWorld(
       journalId: () => null,
       openSocket: async () => {
         attachedEpoch = service.connectionEpoch(RUNNER);
-        return (async () => {
-          if (hosts.reply === "gone") throw new RunnerUnavailable("gone");
-          hosts.attaches++;
-          const [ours, theirs] = socketPair();
-          channels.add(ours);
-          const decode = ndjsonDecoder<ClientMessage>();
-          theirs.on("data", (chunk) => {
-            for (const message of decode(chunk)) {
-              if (message.type !== "hello" || hosts.reply === "socket")
-                continue;
-              const welcome = {
-                session: {
-                  eventsVersion: 1,
-                  adapter: null,
-                  engineProtocol: null,
-                },
-                commands: [],
-                settings: [],
-                type: "welcome",
-                sessionProtocolVersion: 2,
-                replayCompleteSupported: true,
-                agentId: AGENT,
-                engine: "claude",
-                sessionId: "session",
-                resumed: true,
-                running: true,
-                turn: null,
-                journalSeq: 0,
-                journalId: "journal",
-                hostInstanceId: hosts.instance,
-              } satisfies HostMessage;
-              theirs.write(encodeMessage(welcome));
-              if (hosts.reply === "ready")
-                theirs.write(encodeMessage({ type: "replay_complete" }));
-            }
-          });
-          return ours;
-        })();
+        if (options.contract !== undefined)
+          return (
+            await service.openStream(RUNNER, "session.attach", {
+              session: sessionFromWire(AGENT),
+            })
+          ).channel;
+        return openRetainedHost();
       },
       onEvent() {},
       onWelcome() {},
@@ -416,7 +444,15 @@ export async function updateWorld(
         },
       },
     });
-    return { service, internals, holds, runtime, agents, coordinator };
+    return {
+      service,
+      internals,
+      holds,
+      runtime,
+      agents,
+      coordinator,
+      openRetainedHost,
+    };
   }
 
   let current = controller();
@@ -462,6 +498,7 @@ export async function updateWorld(
       internals.attachPeer(server, {
         key: RUNNER,
         registrationId: RUNNER,
+        mode: runnerContractMode(runner.contract),
         approved: () => internals.enrolled.has("fp"),
         allows: () => true,
       });
@@ -497,27 +534,45 @@ export async function updateWorld(
         client,
         { kind: "enrolled" },
         {
-          ...(runner.capable && updates.calls),
-          "runner.describe": () => {
-            const advert = runner.capable && supervisor.advert();
-            setImmediate(() => {
-              described = true;
-              for (const frame of pending.splice(0)) safeSend(frame);
-            });
-            return {
-              runnerId: runnerIdFromWire(RUNNER),
-              displayName: RUNNER,
-              build: {
-                version: runner.identity.version,
-                revision: runner.identity.revision,
-              },
-              protocol: 1,
-              engines: [],
-              capabilities: advert ? { selfUpdate: advert } : {},
-            };
+          calls: {
+            ...(runner.capable && updates.calls),
+            "engine.list": () => ({ entries: [] }),
+            "runner.health": () => ({
+              version: runner.identity.version,
+              sessions: 0,
+              working: 0,
+              cpuPercent: null,
+              memoryUsed: 0,
+              memoryTotal: 0,
+            }),
+            "runner.describe": () => {
+              const advert = runner.capable && supervisor.advert();
+              setImmediate(() => {
+                described = true;
+                for (const frame of pending.splice(0)) safeSend(frame);
+              });
+              return {
+                runnerId: runnerIdFromWire(RUNNER),
+                displayName: RUNNER,
+                build: {
+                  version: runner.identity.version,
+                  revision: runner.identity.revision,
+                },
+                protocol: 1,
+                engines: [],
+                capabilities: advert ? { selfUpdate: advert } : {},
+              };
+            },
+          },
+          opens: {
+            "session.attach": async () => ({
+              info: {},
+              channel: current.openRetainedHost(),
+            }),
           },
         }
       );
+
       await flush();
       await flush();
     },
@@ -551,6 +606,7 @@ export async function updateWorld(
       const { fence } = runner.trial!;
       runner.previous = { ...runner.identity };
       await api.disconnect();
+      runner.contract = CONTRACT_VERSION;
       runner.identity = {
         ...runner.identity,
         version: fence.target.version,

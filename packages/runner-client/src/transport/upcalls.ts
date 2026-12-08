@@ -264,6 +264,8 @@ export class UpcallReceiver {
                       : "unavailable",
                   message:
                     error instanceof Error ? error.message : "Upcall failed",
+                  ...(error instanceof RunnerCallError &&
+                    error.details !== undefined && { details: error.details }),
                 },
               });
           } catch {

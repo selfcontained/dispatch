@@ -1,3 +1,4 @@
+import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { hostPrivateState } from "../../runner-host/test/helpers/private-state.js";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -2067,4 +2068,94 @@ describe("saving", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+});
+
+describe("contract-7 update-only remote lane", () => {
+  it.each([false, true])(
+    "preserves update policy and restores full service after updating (automatic=%s)",
+    async (automaticUpdates) => {
+      await online({ contract: 7, automaticUpdates });
+      expect(world.service.selfUpdate(RUNNER)?.updateRequired).toBe(true);
+      await expect(
+        world.service.call(RUNNER, "engine.list", {
+          refresh: false,
+          background: true,
+        })
+      ).rejects.toMatchObject({
+        code: "fenced",
+        details: { reason: "runner_update_required" },
+      });
+      if (automaticUpdates) {
+        // No clock advance or normal automatic settle delay is needed.
+        await vi.waitFor(() =>
+          expect(world.sent("update_offer").length).toBeGreaterThan(0)
+        );
+      } else {
+        expect(world.sent("update_offer")).toEqual([]);
+        expect(world.coordinator.view(RUNNER)?.available?.version).toBe(
+          build.version
+        );
+        await update();
+      }
+      await world.until(() => world.runner.trial?.phase === "prepared");
+      await expect(
+        world.service.openStream(RUNNER, "session.attach", {
+          session: sessionFromWire("agt_not_retained"),
+        })
+      ).rejects.toMatchObject({
+        code: "fenced",
+        details: { reason: "runner_update_required" },
+      });
+      for (const frame of [
+        { type: "prompt", id: "probe", text: "must not run" },
+        {
+          type: "set_config",
+          id: "probe",
+          configId: "model",
+          value: "must not run",
+        },
+      ]) {
+        const { channel } = await world.service.openStream(
+          RUNNER,
+          "session.attach",
+          { session: sessionFromWire(AGENT) }
+        );
+        channel.on("error", () => {});
+        const error = await new Promise<Error | null | undefined>((resolve) =>
+          channel.write(JSON.stringify(frame) + "\n", resolve)
+        );
+        expect(error).toMatchObject({
+          code: "fenced",
+          details: { reason: "runner_update_required" },
+        });
+      }
+      expect(world.hosts.work).toEqual([]);
+      await world.swap();
+      await world.until(() => world.result()?.state === "updated");
+      expect(world.service.selfUpdate(RUNNER)?.updateRequired).not.toBe(true);
+      expect(
+        await world.service.call(RUNNER, "engine.list", {
+          refresh: false,
+          background: true,
+        })
+      ).toEqual({ entries: [] });
+      expect(world.sent("update_offer").length).toBeGreaterThan(0);
+      expect(world.runner.decisions).toContain("confirm");
+      const { channel } = await world.service.openStream(
+        RUNNER,
+        "session.attach",
+        { session: sessionFromWire(AGENT) }
+      );
+      channel.on("error", () => {});
+      channel.write(
+        JSON.stringify({
+          type: "prompt",
+          id: "after-update",
+          text: "full service",
+        }) + "\n"
+      );
+      await vi.waitFor(() => expect(world.hosts.work).toContain("prompt"));
+      channel.destroy();
+    }
+  );
 });

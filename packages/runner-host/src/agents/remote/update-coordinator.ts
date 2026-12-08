@@ -414,9 +414,11 @@ export class RunnerUpdateCoordinator {
   ) {
     this.now = options.now ?? Date.now;
     this.unsubscribe = [
-      options.service.onConnectionChange((runnerId) =>
-        this.background(runnerId, () => this.reconnected(runnerId))
-      ),
+      options.service.onConnectionChange((runnerId) => {
+        this.background(runnerId, () => this.reconnected(runnerId));
+        if (options.service.selfUpdate(runnerId)?.updateRequired)
+          void this.scheduleAutomatic();
+      }),
       options.service.onUpdateStatus((event) =>
         this.background(event.runnerId, () => this.received(event))
       ),
@@ -462,6 +464,12 @@ export class RunnerUpdateCoordinator {
       ...this.options.service.connectedRunnerIds(),
     ]))
       this.background(runnerId, () => this.reconnected(runnerId));
+    if (
+      this.options.service
+        .connectedRunnerIds()
+        .some((id) => this.options.service.selfUpdate(id)?.updateRequired)
+    )
+      void this.scheduleAutomatic();
     this.timer = setInterval(() => void this.tick(), UPDATE_TIMING.tickMs);
     this.timer.unref?.();
   }
@@ -663,8 +671,9 @@ export class RunnerUpdateCoordinator {
   private async scheduleAutomatic(): Promise<void> {
     const now = this.now();
     if (
+      !this.started ||
+      this.closed ||
       this.schedulingAutomatic ||
-      now < this.nextAutomaticAt ||
       [...this.records.values()].some(
         ({ attempt }) => attempt.automatic && !attempt.outcome
       )
@@ -673,6 +682,11 @@ export class RunnerUpdateCoordinator {
     this.schedulingAutomatic = true;
     try {
       for (const runnerId of this.options.service.connectedRunnerIds()) {
+        if (
+          now < this.nextAutomaticAt &&
+          !this.options.service.selfUpdate(runnerId)?.updateRequired
+        )
+          continue;
         if (this.requests.has(runnerId) || this.active(runnerId)) continue;
         if (now < (this.checkAutomaticAfter.get(runnerId) ?? 0)) continue;
         try {

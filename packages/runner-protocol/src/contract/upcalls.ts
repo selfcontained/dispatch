@@ -1,6 +1,7 @@
 /** Runner-initiated requests, independent of the connection's carrier. */
 import {
   integer,
+  json,
   literal,
   object,
   optional,
@@ -29,6 +30,7 @@ export const upcallError = object({
     "unavailable"
   ),
   message: string,
+  details: optional(json),
 });
 export const upcalls = {
   "agent.mcp": {

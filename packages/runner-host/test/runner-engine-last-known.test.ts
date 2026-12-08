@@ -108,6 +108,7 @@ function world() {
     );
     sockets.push(socket);
     (service as any).attachPeer(socket, {
+      mode: "full",
       key: scope.runnerId,
       approved: () => approved,
       allows: () => true,

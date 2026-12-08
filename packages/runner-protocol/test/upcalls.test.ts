@@ -4,6 +4,11 @@ import {
   SUPPORTED_CONTRACT_VERSIONS,
   mcpServer,
   runnerDescription,
+  runnerContractMode,
+  object,
+  literal,
+  string,
+  upcallError,
   upcalls,
   upcallRequest,
   upcallReply,
@@ -11,7 +16,11 @@ import {
 import { RUNNER_WIRE_VERSION } from "../src/execution.js";
 it("declares semantic compatibility independently of the unchanged wire format", () => {
   expect(CONTRACT_VERSION).toBe(8);
-  expect(SUPPORTED_CONTRACT_VERSIONS).toEqual({ min: 8, max: 8 });
+  expect(SUPPORTED_CONTRACT_VERSIONS).toEqual({
+    min: 8,
+    updateOnlyMin: 7,
+    max: 8,
+  });
   expect(RUNNER_WIRE_VERSION).toBe(1);
 });
 it("accepts only runner-local MCP and rejects controller URL launches", () => {
@@ -84,4 +93,31 @@ it("declares nonretrying cancellable upcalls and validates both reply forms", ()
       error: { code: "made-up", message: "Denied" },
     })
   ).toBe(false);
+});
+
+it("negotiates one full contract and an explicit update-only compatibility floor", () => {
+  expect(runnerContractMode(8)).toBe("full");
+  expect(runnerContractMode(7)).toBe("update-only");
+  for (const version of [6, 9, 7.5, NaN])
+    expect(runnerContractMode(version)).toBeUndefined();
+});
+
+it("keeps update-required upcall errors readable by the contract-7 decoder", () => {
+  const oldError = object({
+    code: literal(
+      "unauthenticated",
+      "forbidden",
+      "not_found",
+      "too_large",
+      "unavailable"
+    ),
+    message: string,
+  });
+  const error = {
+    code: "unavailable",
+    message: "This runner must update before serving agents.",
+    details: { reason: "runner_update_required" },
+  };
+  expect(oldError.check(error)).toBe(true);
+  expect(upcallError.check(error)).toBe(true);
 });
