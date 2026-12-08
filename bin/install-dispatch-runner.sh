@@ -95,7 +95,7 @@ fetch_asset() {
     fi
     dispatch_curl() {
       curl -qsSL --proto "=$scheme" --proto-redir "=$scheme" ${tls[@]+"${tls[@]}"} \
-        --max-time "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" 2> "$stage/failed-command.log"
+        --connect-timeout "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" 2> "$stage/failed-command.log"
     }
     dispatch_preparation_failed() {
       printf 'Run again: %s\n' "${DISPATCH_RUNNER_INSTALL_COMMAND:-${runner_retry_command:-sudo dispatch runner update}}" >&2

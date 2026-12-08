@@ -64,10 +64,12 @@ beforeEach(async () => {
     curl: `#!/bin/sh
 printf 'curl %s\\n' "$*" >> "$LOG"
 prev=
+max_time=
 for arg; do
   [ "$prev" = --cacert ] && cp "$arg" "$SERVED/../trusted-ca.pem"
   [ "$prev" = -D ] && headers=$arg
   [ "$prev" = -o ] && destination=$arg
+  [ "$prev" = --max-time ] && max_time=$arg
   case "$arg" in http://*|https://*) url=$arg ;; esac
   prev=$arg
 done
@@ -87,6 +89,10 @@ if [ -n "\${STUB_PREPARING_COUNT:-}" ]; then
   fi
 fi
 if [ -n "\${STUB_HTTP:-}" ]; then printf %s "\${STUB_BODY:-}" > "$arg"; printf %s "$STUB_HTTP"; exit 0; fi
+if [ -n "\${STUB_SUCCESS_SECONDS:-}" ]; then
+  [ -z "$max_time" ] || [ "$max_time" -ge "$STUB_SUCCESS_SECONDS" ] || exit 28
+  now=$(cat "$SERVED/clock" 2>/dev/null || echo 0); echo $((now + STUB_SUCCESS_SECONDS)) > "$SERVED/clock"
+fi
 printf 200
 cp "$SERVED/$name" "$arg"`,
     date: `#!/bin/sh
@@ -211,6 +217,7 @@ fetch_asset payload
           env: {
             STUB_PREPARING_COUNT: String(count),
             STUB_PREPARING_CODE: responseCode,
+            STUB_SUCCESS_SECONDS: expectedStatus === 0 ? "160" : "0",
           },
         }
       );
@@ -275,7 +282,7 @@ describe.each(["sh", "bash", "dash"])(
       expect(stderr).toBe("");
       for (const line of log.slice(0, 2))
         expect(line).toMatch(
-          /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem --max-time 120 -D \S+ -w %\{http_code\} https:\/\//
+          /^curl -qsSL --proto =https --proto-redir =https --cacert \S+\/ca\.pem --connect-timeout 120 -D \S+ -w %\{http_code\} https:\/\//
         );
       expect(await readFile(path.join(temp, "trusted-ca.pem"), "utf8")).toBe(
         caPem.trim() + "\n"
@@ -453,7 +460,7 @@ describe.each(["sh", "bash", "dash"])(
     it("waits for preparation, then verifies and installs without changing trust", async () => {
       const result = await pipe(runnerInstallScript(release), [], {
         shell,
-        env: { STUB_PREPARING_COUNT: "2" },
+        env: { STUB_PREPARING_COUNT: "2", STUB_SUCCESS_SECONDS: "160" },
       });
       expect(result.code).toBe(0);
       expect(result.stderr).toBe(
@@ -550,7 +557,7 @@ describe.each(["sh", "bash", "dash"])(
       const { code, log } = await pipe(script, [], { shell });
       expect(code).toBe(0);
       expect(log[0]).toContain(
-        "--proto =http --proto-redir =http --max-time 120 -D "
+        "--proto =http --proto-redir =http --connect-timeout 120 -D "
       );
       expect(log[2]).toMatch(/^gh attestation verify /);
       expect(log[3]).toBe(

@@ -175,7 +175,7 @@ export function runnerInstallScript(input: RunnerInstallScript) {
             .join(" ")} > "$dir/ca.pem"`,
         ]
       : []),
-    `  dispatch_curl() { curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} --max-time "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" < /dev/null 2> "$dir/failed-command.log"; }`,
+    `  dispatch_curl() { curl -qsSL --proto '=${scheme}' --proto-redir '=${scheme}'${cacert} --connect-timeout "$4" -D "$3" -w '%{http_code}' "$1" -o "$2" < /dev/null 2> "$dir/failed-command.log"; }`,
     RUNNER_DOWNLOAD_RETRY_SH,
     `  dispatch_preparation_failed() { printf 'Run again: %s\\n' "$DISPATCH_RUNNER_INSTALL_COMMAND" >&2; failed "$1"; }`,
     `  retry_command=${quote(command)}`,
