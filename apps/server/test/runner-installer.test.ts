@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -111,7 +112,7 @@ echo 'Verifier diagnostic'
 [ ! -e "$SERVED/reject" ]`,
     uname: `#!/bin/sh\ncase "$1" in -s) echo "\${STUB_OS:-Linux}" ;; -m) echo "\${STUB_ARCH:-x86_64}" ;; esac`,
     id: `#!/bin/sh\necho "\${STUB_UID:-0}"`,
-    stat: `#!/bin/sh\ncase "$*" in */usr/local*) echo "0 2775" ;; *) echo "0 755" ;; esac`,
+    stat: `#!/bin/sh\n[ ! -e "$SERVED/trust-local" ] || { echo "0 755"; exit; }\ncase "$*" in */usr/local*|*/local*) echo "0 2775" ;; *) echo "0 755" ;; esac`,
     cleanenv: `#!/bin/sh\nshift\nexec /usr/bin/env -i LOG='${path.join(temp, "log")}' SERVED='${path.join(temp, "served")}' "$@"`,
     getent: `#!/bin/sh\nprintf 'build:x:1000:1001::%s:/bin/sh\\n' "$SERVED/../home"`,
     setpriv: `#!/bin/sh
@@ -176,6 +177,7 @@ function pipe(
     // Model system-owned paths without installing anything on the host.
     script = script
       .replaceAll("/usr/bin/stat", path.join(temp, "bin/stat"))
+      .replaceAll("/usr/local/bin/gh", path.join(temp, "local/gh"))
       .replaceAll("/usr/bin/gh", path.join(temp, "bin/gh"))
       .replaceAll("/usr/bin/env", path.join(temp, "bin/cleanenv"));
     child.stdin.end(script);
@@ -358,6 +360,51 @@ describe.each(["sh", "bash", "dash"])(
       ).toBe(true);
     });
 
+    it.each([false, true])(
+      "selects the first qualifying trusted candidate (old first: %s)",
+      async (oldFirst) => {
+        await mkdir(path.join(temp, "local"));
+        await writeFile(path.join(temp, "served/trust-local"), "");
+        if (oldFirst) await writeFile(path.join(temp, "served/old-gh"), "");
+        await writeFile(
+          path.join(temp, "local/gh"),
+          `#!/bin/sh
+if [ "$1" = --version ]; then echo "gh version ${oldFirst ? "2.102.1" : "2.4.0"}"; exit; fi
+printf 'local gh %s\\n' "$*" >> "$LOG"
+`,
+          { mode: 0o755 }
+        );
+        const result = await pipe(runnerInstallScript(release), [], { shell });
+        expect(result.code).toBe(0);
+        expect(
+          result.log.some((line) =>
+            line.startsWith(
+              oldFirst ? "local gh attestation" : "gh attestation"
+            )
+          )
+        ).toBe(true);
+      }
+    );
+
+    it("rejects a newer user-writable candidate beside old trusted gh", async () => {
+      await mkdir(path.join(temp, "local"));
+      await writeFile(path.join(temp, "served/old-gh"), "");
+      const marker = path.join(temp, "executed");
+      await writeFile(
+        path.join(temp, "local/gh"),
+        `#!/bin/sh
+touch '${marker}'
+echo 'gh version 2.102.1'
+`,
+        { mode: 0o777 }
+      );
+      const result = await pipe(runnerInstallScript(release), [], { shell });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("user-writable copies are not used");
+      expect(result.stderr).toContain("is 2.52.0; requires 2.57.0 or newer.");
+      await expect(readFile(marker)).rejects.toThrow();
+    });
+
     it("finds the gh version behind a login profile that prints first", async () => {
       await writeFile(path.join(temp, "served/noisy-profile"), "");
       for (const env of [{}, { SUDO_USER: "build" }]) {
@@ -380,7 +427,7 @@ describe.each(["sh", "bash", "dash"])(
         );
         expect(code).toBe(1);
         expect(stderr).toBe(
-          "Verifying installer failed: GitHub CLI 2.52.0 on this machine is too old to verify this Dispatch release. Update it to 2.57.0 or newer.\nNext: copy the install command from Dispatch → Settings → Runners and try again.\n"
+          `Verifying installer failed: Newest trusted GitHub CLI at ${await realpath(path.join(temp, "bin/gh"))} is 2.52.0; requires 2.57.0 or newer.\nNext: copy the install command from Dispatch → Settings → Runners and try again.\n`
         );
         expect(log.some((line) => /^(gh|installer) /.test(line))).toBe(false);
       }
