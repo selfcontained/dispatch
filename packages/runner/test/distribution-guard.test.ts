@@ -13,6 +13,8 @@ const SOURCES = ["runner", "runner-client", "runner-protocol", "runner-utils"];
 
 /** Files allowed to name the product, each for its reason. */
 const ALLOWED_FILES: Record<string, string> = {
+  "runner/src/generated/runtime-assets.js":
+    "Build-generated distribution scripts embedded in the signed binary; generated verbatim from bin/ by generate-runner-runtime-assets.mjs.",
   "runner-protocol/src/distribution.ts": "The distribution's identity.",
   "runner-protocol/src/distribution-base.js":
     "The distribution's scrub list and logo folder (part of the distribution): plain JavaScript with no imports, because owned-process scripts load it under plain Node before any install.",

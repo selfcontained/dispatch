@@ -22,7 +22,14 @@ export async function runRunnerMode(
 ): Promise<boolean> {
   useRunnerEmbedding(embedding);
   if (argv[0] === "runner" && argv[1] === "connect") argv = argv.slice(1);
-  if (argv[0] === "remote-runner-pair") {
+  if (argv[0] === "runner-maintenance-assets") {
+    const { installerScript, commandWrapper } =
+      await import("./generated/runtime-assets.js");
+    process.stdout.write(
+      JSON.stringify({ installer: installerScript, wrapper: commandWrapper }) +
+        "\n"
+    );
+  } else if (argv[0] === "remote-runner-pair") {
     const { runRunnerPairing } = await workers.loadEnrollment();
     await runRunnerPairing(argv.slice(1));
   } else if (argv[0] === "connect") {

@@ -1,3 +1,4 @@
+import { maintenanceTransaction } from "../src/workload/agents/remote/update-tools.js";
 import {
   chmod,
   link,
@@ -5,6 +6,8 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
+  symlink,
   readdir,
   rename,
   rm,
@@ -126,6 +129,209 @@ describe("durable runner trial", () => {
   });
   afterEach(async () => {
     await rm(s.root, { recursive: true, force: true });
+  });
+
+  const oldTools = {
+    installer: "#!/usr/bin/env bash\n# old installer\n",
+    wrapper: "#!/usr/bin/env bash\n# old wrapper\n",
+  };
+  const newTools = {
+    installer: "#!/usr/bin/env bash\n# signed new installer\n",
+    wrapper: "#!/usr/bin/env bash\n# signed new wrapper\n",
+  };
+  async function enableTools() {
+    const commands = path.join(s.root, "bin");
+    await mkdir(commands, { mode: 0o755 });
+    await writeFile(
+      path.join(s.root, "install-dispatch-runner.sh"),
+      oldTools.installer,
+      { mode: 0o755 }
+    );
+    await writeFile(path.join(s.root, "runner-cli"), oldTools.wrapper, {
+      mode: 0o755,
+    });
+    await chmod(path.join(s.root, "runner-cli"), 0o755);
+    await chmod(path.join(s.root, "install-dispatch-runner.sh"), 0o755);
+    await symlink(
+      path.join(s.root, "runner-cli"),
+      path.join(commands, "dispatch-runner")
+    );
+    s.options.tools = maintenanceTransaction({
+      runtime: s.root,
+      staging: s.layout.staging,
+      uid: process.getuid!(),
+      commandDirectory: commands,
+      readAssets: async () => newTools,
+      checkpoint: async (name) => {
+        await s.options.checkpoint?.(name);
+      },
+    });
+    return commands;
+  }
+  async function expectTools(commands: string, confirmed: boolean) {
+    const wanted = confirmed ? newTools : oldTools;
+    expect(
+      await readFile(path.join(s.root, "install-dispatch-runner.sh"), "utf8")
+    ).toBe(wanted.installer);
+    expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+      wanted.wrapper
+    );
+    expect((await lstat(path.join(s.root, "runner-cli"))).mode & 0o777).toBe(
+      0o755
+    );
+    expect(
+      await readlink(
+        path.join(commands, confirmed ? "dispatch" : "dispatch-runner")
+      )
+    ).toBe(path.join(s.root, "runner-cli"));
+    await expect(
+      lstat(path.join(commands, confirmed ? "dispatch-runner" : "dispatch"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await sha256File(s.layout.installed)).toBe(
+      confirmed ? s.target.sha256 : s.oldSha
+    );
+  }
+
+  it("activates the signed trio and migrates the command before starting the candidate", async () => {
+    const commands = await enableTools();
+    const start = s.system.start.getMockImplementation()!;
+    s.system.start.mockImplementation(async () => {
+      await expectTools(commands, true);
+      await start();
+    });
+    s.options.checkpoint = async (name) => {
+      if (name === "trial") await s.confirm();
+    };
+    s.options.sleep = async () => {
+      await s.ready();
+    };
+    await s.live();
+    await expectTools(commands, true);
+    expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+    await expect(
+      lstat(path.join(s.layout.staging, "trial-maintenance.json"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    "swap-renamed",
+    "tools-installer",
+    "tools-wrapper",
+    "tools-command",
+    "tools-legacy",
+    "starting",
+    "trial",
+  ])(
+    "restores the entire trio and command links after a crash at %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      s.options.checkpoint = async (name) => {
+        if (name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await s.boot();
+      await s.boot();
+      await expectTools(commands, false);
+      expect(await s.journal()).toMatchObject({ phase: "rolled_back" });
+    }
+  );
+
+  it.each([
+    "tools-installer",
+    "tools-wrapper",
+    "tools-command",
+    "tools-legacy",
+    "helper-refreshed",
+  ])(
+    "finishes the entire confirmed trio after a commit crash at %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      let committing = false;
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+        if (name === "committing") committing = true;
+        if (committing && name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await s.boot();
+      await expectTools(commands, true);
+      expect(await s.journal()).toMatchObject({ phase: "confirmed" });
+    }
+  );
+
+  it.each([
+    "tools-restored-installer",
+    "tools-restored-wrapper",
+    "tools-restored-command",
+    "tools-restored-legacy",
+  ])("resumes interrupted rollback at %s", async (boundary) => {
+    const commands = await enableTools();
+    s.system.start.mockRejectedValueOnce(new Error("candidate cannot start"));
+    s.options.checkpoint = async (name) => {
+      if (name === boundary) throw new Error("power cut");
+    };
+    await expect(s.live()).rejects.toThrow("power cut");
+    s.options.checkpoint = undefined;
+    await s.boot();
+    await expectTools(commands, false);
+    expect(await s.journal()).toMatchObject({ phase: "rolled_back" });
+  });
+
+  it.each(["tools-restored-installer", "helper-refreshed"])(
+    "repairs the scripts for a verified inode when the journal is damaged after %s",
+    async (boundary) => {
+      const commands = await enableTools();
+      if (boundary.startsWith("tools-restored"))
+        s.system.start.mockRejectedValueOnce(
+          new Error("candidate cannot start")
+        );
+      s.options.checkpoint = async (name) => {
+        if (name === "trial") await s.confirm();
+        if (name === boundary) throw new Error("power cut");
+      };
+      s.options.sleep = async () => {
+        await s.ready();
+      };
+      await expect(s.live()).rejects.toThrow("power cut");
+      s.options.checkpoint = undefined;
+      await writeFile(path.join(s.layout.state, "trial.json"), "{");
+      await s.boot();
+      await expectTools(commands, boundary === "helper-refreshed");
+    }
+  );
+
+  it("refuses an unverified candidate inode with a damaged journal and mixed scripts", async () => {
+    await enableTools();
+    s.options.checkpoint = async (name) => {
+      if (name === "tools-installer") throw new Error("power cut");
+    };
+    await expect(s.live()).rejects.toThrow("power cut");
+    s.options.checkpoint = undefined;
+    await writeFile(path.join(s.layout.state, "trial.json"), "{");
+    await expect(s.boot()).rejects.toThrow();
+    expect(s.system.start).not.toHaveBeenCalled();
+  });
+
+  it("refuses a conflicting command before stopping the old runner", async () => {
+    const commands = await enableTools();
+    await writeFile(path.join(commands, "dispatch"), "unrelated command");
+    await expect(s.live()).rejects.toThrow("Another command occupies");
+    expect(s.system.stop).not.toHaveBeenCalled();
+    expect(await readFile(path.join(commands, "dispatch"), "utf8")).toBe(
+      "unrelated command"
+    );
+    expect(await readFile(path.join(s.root, "runner-cli"), "utf8")).toBe(
+      oldTools.wrapper
+    );
+    expect(await sha256File(s.layout.installed)).toBe(s.oldSha);
   });
 
   const malformedFence = async (

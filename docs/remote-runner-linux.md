@@ -269,6 +269,26 @@ sudo cat /var/lib/dispatch-runner/update/last-stage.json
 
 ## Runner update trial
 
+The native runner embeds its installer script and command wrapper at build time.
+They are covered by the executable's existing signature and digest; the signed
+manifest and update messages have the same format. The verified candidate exports
+those embedded bytes locally to the activation helper.
+
+An activation helper with bundled-tool support saves the previous installer,
+wrapper, permissions and command links in a private maintenance snapshot before
+stopping the supervisor. It switches the executable and both scripts under the
+installer and staging locks, installs the `dispatch` command and removes the old
+`dispatch-runner` link. The new supervisor starts only after all three are ready.
+A rollback restores all three and their previous command links. Boot recovery
+replays a confirmed commit or restores an interrupted trial before startup.
+A damaged journal permits recovery only for a verified executable inode, using
+its matching script snapshot; unrelated commands are never replaced.
+
+An older activation helper, including beta.9's helper, cannot apply this new
+transaction on its first hop. Its new runner binary still needs one manual
+update from the command in Settings to refresh the installer, wrapper and helper.
+Subsequent updates can refresh the complete set themselves.
+
 After the controller requests activation, systemd starts
 `dispatch-runner-trial.service` independently of the supervisor. The helper
 holds the installer lock, validates the staged build again, pins the old
@@ -332,9 +352,9 @@ Add `--verbose` to install, update or uninstall for command
 diagnostics; failed steps always show their diagnostic output.
 
 A manual install or update replaces the old `/usr/local/bin/dispatch-runner` command with
-`/usr/local/bin/dispatch`. Service and data directory names stay the same. A binary-only self-update from an
-older release does not refresh the installed script and wrapper; run one manual
-update before using the new command.
+`/usr/local/bin/dispatch`. Service and data directory names stay the same. A first self-update from an older activation helper does not refresh the installed
+script and wrapper. Run one manual update before using the new command. Later
+self-updates use the transaction below.
 Use `dispatch runner status`, `update`, `recover`, `uninstall` or `connect` for
 machine operations. The binary's internal service subcommands remain available.
 
