@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { fakeSessionHost } from "./helpers/fake-session-host.js";
 import {
+  controllerPlacement,
   createTestRunnerHolds,
   runnerDirectory,
 } from "./helpers/runner-host-public.js";
@@ -10,6 +11,7 @@ import {
   parseClientMessage,
   type DriverEvent,
 } from "@dispatch/runner-protocol/host";
+import { operations, type Req } from "@dispatch/runner-protocol/contract";
 import type { RuntimeLaunch } from "../src/agents/runtime.js";
 const logger = { info() {}, warn() {}, debug() {}, error() {} } as never;
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -27,7 +29,7 @@ const launchFor = (agentId: string): RuntimeLaunch => ({
   systemPrompt: "Be brief.",
   mcp: {
     name: "dispatch",
-    url: "http://127.0.0.1:1/mcp/agt_1",
+    ...runnerDirectory({}).mcpUrl(controllerPlacement(), agentId),
     token: "tok",
   },
   env: {},
@@ -1014,3 +1016,47 @@ describe("runner stop delegation", () => {
     }
   );
 });
+
+// Exercise the real directory selection and runtime request builder together:
+// scripted carriers intentionally do not run the wire validator themselves.
+it.each(["new", "resumed", "job", "reviewer", "child"])(
+  "built-in %s launch from product composition satisfies the current wire contract",
+  async (kind) => {
+    const f = fixture(`agt_contract_${kind}`);
+    const jobRunId =
+      kind === "job" ? "11111111-1111-4111-8111-111111111111" : undefined;
+    const selected = runnerDirectory({}).mcpUrl(
+      controllerPlacement(),
+      f.id,
+      jobRunId
+    );
+    await f.runtime.launch({
+      ...launchFor(f.id),
+      launchId: `contract-${kind}`,
+      resumeSessionId: kind === "resumed" ? "saved-session" : null,
+      mcp: { name: "dispatch", ...selected, token: "fixture-token" },
+    });
+    const request = f.host.calls.find((c) => c.op === "session.launch")!
+      .input as Req<"session.launch">;
+    expect(operations["session.launch"].request.check(request)).toBe(true);
+    expect(request.mcp).toEqual([
+      {
+        name: "dispatch",
+        local: {
+          path: jobRunId ? `/mcp/jobs/${jobRunId}/${f.id}` : `/mcp/${f.id}`,
+        },
+        token: "fixture-token",
+      },
+    ]);
+    expect(request.resume).toBe(kind === "resumed" ? "saved-session" : null);
+    const legacyRequest = {
+      ...request,
+      mcp: [
+        { name: "dispatch", url: "http://127.0.0.1:1/mcp/agt_1", token: "tok" },
+      ],
+    };
+    expect(operations["session.launch"].request.check(legacyRequest)).toBe(
+      false
+    );
+  }
+);

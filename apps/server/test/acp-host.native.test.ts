@@ -22,6 +22,11 @@ import {
   stopPublicSessionRunners as stopLocalRunners,
 } from "./helpers/public-session-runner.js";
 
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/runner-host-public.js";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
 const mainTs = path.resolve(here, "../src/main.ts");
@@ -87,7 +92,7 @@ function launchFor(agentId: string, cwd: string): RuntimeLaunch {
     systemPrompt: "Be brief.",
     mcp: {
       name: "dispatch",
-      local: { path: `/mcp/${agentId}` },
+      ...runnerDirectory({}).mcpUrl(controllerPlacement(), agentId),
       token: "tok",
     },
     env: {},
@@ -172,6 +177,7 @@ describe("native ACP controller handoff", () => {
       controller,
       `
       import {createAcpRuntime} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/acp-runtime.ts")).href)};
+      import {runnerDirectory, controllerPlacement} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/runner-host-public.ts")).href)};
       import {publicSessionRunnerFor} from ${JSON.stringify(pathToFileURL(path.join(here, "helpers/public-session-runner.ts")).href)};
       process.env.RUNNER_HOST_COMMAND = ${JSON.stringify(JSON.stringify(["bun", mainTs, "agent-host"]))};
       const child = publicSessionRunnerFor(${JSON.stringify(handoffRoot)}).session;
@@ -183,7 +189,7 @@ describe("native ACP controller handoff", () => {
         localRunner: () => child,
       });
       const input = ${JSON.stringify(input)};
-      await runtime.launch({...input, agentId: ${JSON.stringify(parentId)}});
+      await runtime.launch({...input, agentId: ${JSON.stringify(parentId)}, mcp: {...input.mcp, ...runnerDirectory({}).mcpUrl(controllerPlacement(), ${JSON.stringify(parentId)})}});
       const {sessionId}=await runtime.launch(input);
       const pid=Number(await Bun.file(${JSON.stringify(path.join(handoffRoot, id, "host.pid"))}).text());
       let cursor = 0;

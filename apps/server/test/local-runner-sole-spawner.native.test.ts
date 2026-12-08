@@ -6,6 +6,10 @@ import { it, expect, vi } from "vitest";
 import { sessionFromWire } from "@dispatch/runner-protocol/contract";
 import { createAcpRuntime } from "./helpers/acp-runtime.js";
 import { startPublicSessionRunner } from "./helpers/public-session-runner.js";
+import {
+  runnerDirectory,
+  controllerPlacement,
+} from "./helpers/runner-host-public.js";
 it("launches and stops an app host through the public session lifecycle", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "app-spawner-"));
   vi.stubEnv(
@@ -65,7 +69,7 @@ it("launches and stops an app host through the public session lifecycle", async 
       systemPrompt: "Be brief.",
       mcp: {
         name: "dispatch",
-        local: { path: `/mcp/${agentId}` },
+        ...runnerDirectory({}).mcpUrl(controllerPlacement(), agentId),
         token: "tok",
       },
       env: {},
