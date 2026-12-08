@@ -317,12 +317,18 @@ describe("runner update fence", () => {
   it.each(["failed", "stalled"])(
     "connects, reports health and accepts updates with a %s tools endpoint",
     async (mode) => {
-      const createMcpEndpoint = vi.fn(() =>
+      const createMcpEndpoint = vi.fn((options?: { signal?: AbortSignal }) =>
         mode === "failed"
           ? Promise.reject(
               Object.assign(new Error("endpoint failed"), { code: "EACCES" })
             )
-          : new Promise<never>(() => {})
+          : new Promise<never>((_resolve, reject) => {
+              options?.signal?.addEventListener(
+                "abort",
+                () => reject(options.signal?.reason),
+                { once: true }
+              );
+            })
       );
       const caps = await start({
         createMcpEndpoint,

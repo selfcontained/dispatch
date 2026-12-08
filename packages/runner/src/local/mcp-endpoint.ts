@@ -5,7 +5,8 @@ import {
 /** Tool-agnostic loopback relay. Authorization and placement belong to the controller. */
 import { createServer, type ServerResponse } from "node:http";
 import { Writable } from "node:stream";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, rename, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import {
   UpcallFailure,
   type UpcallSender,
@@ -179,15 +180,39 @@ export class McpRelay {
   }
 }
 
+/** Publication is atomic even if the process is killed mid-write. */
+export async function persistMcpPort(
+  file: string,
+  port: number,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted();
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, String(port), {
+      mode: 0o600,
+      flag: "wx",
+      signal,
+    });
+    signal?.throwIfAborted();
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 export async function createMcpEndpoint(
   options: {
     port?: number;
+    signal?: AbortSignal;
     stateFile?: string;
     relay?: McpRelay;
     log?: (message: string) => void;
     onPortChanged?: (oldOrigin: string, newOrigin: string) => Promise<void>;
-  } = {}
+  } = {},
+  persistPort: typeof persistMcpPort = persistMcpPort
 ) {
+  options.signal?.throwIfAborted();
   const relay = options.relay ?? new McpRelay();
   const server = createServer(
     { headersTimeout: 30_000, requestTimeout: 30_000 },
@@ -247,62 +272,95 @@ export async function createMcpEndpoint(
       }
     }
   );
-  let port = options.port ?? 0;
-  if (options.stateFile) {
-    try {
-      const saved = Number(await readFile(options.stateFile, "utf8"));
-      if (Number.isInteger(saved) && saved > 0 && saved <= 65535) port = saved;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  }
-  const listen = (port: number) =>
-    new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", () => {
-        server.removeListener("error", reject);
-        resolve();
-      });
-    });
-  let replacedPort: number | undefined;
-  try {
-    await listen(port);
-  } catch (error) {
-    if (!port || (error as NodeJS.ErrnoException).code !== "EADDRINUSE")
-      throw error;
-    replacedPort = port;
-    await listen(0);
-  }
-  const address = server.address() as import("node:net").AddressInfo;
-  if (replacedPort !== undefined) {
-    options.log?.(
-      `Runner MCP port changed from ${replacedPort} to ${address.port}. Restart affected agents to restore tools.`
-    );
-    try {
-      await options.onPortChanged?.(
-        `http://127.0.0.1:${replacedPort}`,
-        `http://127.0.0.1:${address.port}`
+  let closed: Promise<void> | undefined;
+  const close = () =>
+    (closed ??= new Promise<void>((resolve, reject) => {
+      server.close((error) =>
+        error &&
+        (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING"
+          ? reject(error)
+          : resolve()
       );
-    } catch (error) {
-      server.close();
-      throw error;
-    }
-  }
-  if (options.stateFile) {
-    try {
-      await writeFile(options.stateFile, String(address.port), { mode: 0o600 });
-    } catch (error) {
-      server.close();
-      throw error;
-    }
-  }
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    relay,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      }),
+      server.closeAllConnections();
+    }));
+  const aborted = () => {
+    void close().catch(() => {});
   };
+  options.signal?.addEventListener("abort", aborted, { once: true });
+  try {
+    let port = options.port ?? 0;
+    if (options.stateFile) {
+      try {
+        const saved = Number(await readFile(options.stateFile, "utf8"));
+        if (Number.isInteger(saved) && saved > 0 && saved <= 65535)
+          port = saved;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    const listen = (port: number) =>
+      new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          server.off("error", fail);
+          options.signal?.removeEventListener("abort", abort);
+        };
+        const fail = (error: Error) => {
+          cleanup();
+          reject(error);
+        };
+        const abort = () =>
+          fail(options.signal?.reason ?? new Error("Endpoint startup aborted"));
+        options.signal?.throwIfAborted();
+        server.once("error", fail);
+        options.signal?.addEventListener("abort", abort, { once: true });
+        server.listen(
+          { port, host: "127.0.0.1", signal: options.signal },
+          () => {
+            cleanup();
+            resolve();
+          }
+        );
+      });
+    let replacedPort: number | undefined;
+    try {
+      await listen(port);
+    } catch (error) {
+      if (!port || (error as NodeJS.ErrnoException).code !== "EADDRINUSE")
+        throw error;
+      replacedPort = port;
+      await listen(0);
+    }
+    const address = server.address() as import("node:net").AddressInfo;
+    options.signal?.throwIfAborted();
+    if (replacedPort !== undefined) {
+      options.log?.(
+        `Runner MCP port changed from ${replacedPort} to ${address.port}. Restart affected agents to restore tools.`
+      );
+      try {
+        await options.onPortChanged?.(
+          `http://127.0.0.1:${replacedPort}`,
+          `http://127.0.0.1:${address.port}`
+        );
+      } catch (error) {
+        await close();
+        throw error;
+      }
+    }
+    options.signal?.throwIfAborted();
+    if (options.stateFile)
+      await persistPort(options.stateFile, address.port, options.signal);
+    options.signal?.throwIfAborted();
+    return {
+      origin: `http://127.0.0.1:${address.port}`,
+      relay,
+      close: async () => {
+        options.signal?.removeEventListener("abort", aborted);
+        await close();
+      },
+    };
+  } catch (error) {
+    options.signal?.removeEventListener("abort", aborted);
+    await close();
+    throw error;
+  }
 }

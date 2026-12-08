@@ -77,8 +77,10 @@ export async function stopEngineProbes(): Promise<void> {
   await Promise.allSettled([...pending]);
 }
 
-/** A handled stop exits cleanly after bounded probe cleanup, like the controller. */
-export function installEngineProbeShutdown(close: () => void): () => void {
+/** A handled stop drains its owner cleanup, then bounded probe cleanup. */
+export function installEngineProbeShutdown(
+  close: () => void | Promise<void>
+): () => void {
   const handlers = (
     [
       ["SIGTERM", 0],
@@ -90,8 +92,11 @@ export function installEngineProbeShutdown(close: () => void): () => void {
       [
         signal,
         () => {
-          close();
-          void stopEngineProbes().finally(() => process.exit(code));
+          void Promise.resolve()
+            .then(close)
+            .then(() => stopEngineProbes())
+            .catch((error) => console.error("Runner shutdown failed:", error))
+            .finally(() => process.exit(code));
         },
       ] as const
   );

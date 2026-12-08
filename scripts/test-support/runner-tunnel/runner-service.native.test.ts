@@ -51,6 +51,7 @@ it("serves pinned runner HTTPS and credited operations in Node, Bun and compiled
       expect(result.signedEnrolledHandshake).toBe(true);
       expect(result.creditedBytes).toBe(100 * 1024 * 1024);
       expect(result.revokeClosed).toBe(true);
+      expect(result.cancelledMcpStartup).toBe(true);
       expect(result.largeReplyBytes).toEqual([
         4 * 1024 * 1024,
         20 * 1024 * 1024,

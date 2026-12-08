@@ -1,3 +1,8 @@
+import { startMcpEndpoint } from "../../../../packages/runner/src/local/mcp-lifecycle.js";
+import {
+  createMcpEndpoint,
+  persistMcpPort,
+} from "../../../../packages/runner/src/local/mcp-endpoint.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { RUNNER_TUNNEL_PROTOCOL } from "../../../../packages/runner-protocol/src/distribution.js";
@@ -6,7 +11,7 @@ import {
   publicKeyPin,
   issueServer,
 } from "../../../../packages/runner-host/src/agents/remote/certificate-authority.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { artifactSource } from "../helpers/artifact-source.js";
@@ -72,6 +77,44 @@ const service = new RemoteRunnerService({
 const unhandled: unknown[] = [];
 process.on("unhandledRejection", (error) => unhandled.push(error));
 try {
+  let releasePersistence!: () => void;
+  const persistenceRelease = new Promise<void>((resolve) => {
+    releasePersistence = resolve;
+  });
+  let persistenceEntered!: () => void;
+  const persistenceStarted = new Promise<void>((resolve) => {
+    persistenceEntered = resolve;
+  });
+  const tools = startMcpEndpoint(
+    { stateFile: join(directory, "mcp-port") },
+    {
+      ready() {
+        throw new Error("Cancelled endpoint became ready");
+      },
+      failed(error) {
+        throw error;
+      },
+    },
+    (options) =>
+      createMcpEndpoint(options, async (file, port, signal) => {
+        persistenceEntered();
+        await persistenceRelease;
+        await persistMcpPort(file, port, signal);
+      })
+  );
+  await persistenceStarted;
+  let toolsStopped = false;
+  const stoppingTools = tools.stop().then(() => {
+    toolsStopped = true;
+  });
+  await Promise.resolve();
+  assert.equal(toolsStopped, false);
+  releasePersistence();
+  await stoppingTools;
+  assert.equal(
+    (await readdir(directory)).some((file) => file.startsWith("mcp-port")),
+    false
+  );
   await service.startEnrolled();
   const origin = (await service.artifactEndpoint("127.0.0.1")).origin;
   const request = (path: string, method = "GET", body?: unknown) =>
@@ -343,6 +386,7 @@ try {
       runtime: typeof Bun === "undefined" ? "Node" : "Bun",
       routes,
       signedEnrolledHandshake: true,
+      cancelledMcpStartup: true,
       creditedBytes: bytes,
       preTunnelInstallDownloads: true,
       curlPinnedInstall: true,

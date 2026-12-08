@@ -1,3 +1,4 @@
+import { startMcpEndpoint } from "../../../local/mcp-lifecycle.js";
 import { createRunnerTunnel } from "./tunnel.js";
 import { createMcpEndpoint } from "../../../local/mcp-endpoint.js";
 import {
@@ -663,9 +664,11 @@ export async function runRemoteRunner(
     engineExecutor.close();
     return stopEngineProbes();
   };
-  const removeProbeShutdown = installEngineProbeShutdown(() =>
-    engineExecutor.close()
-  );
+  let stopMcpEndpoint = async () => {};
+  const removeProbeShutdown = installEngineProbeShutdown(() => {
+    engineExecutor.close();
+    return stopMcpEndpoint();
+  });
   process.once("exit", closeEngines);
   // Reconcile detached updates even while the controller is disconnected.
   if (existsSync(path.join(engineUpdateStateRoot, "operations.json")))
@@ -742,7 +745,6 @@ export async function runRemoteRunner(
     | undefined;
   let mcpEndpoint: Awaited<ReturnType<typeof createMcpEndpoint>> | undefined;
   let mcpState: "starting" | "ready" | "unavailable" = "starting";
-  let mcpClosed = false;
   let currentUpcalls: ReturnType<typeof serveOperationSocket> | undefined;
   let disconnectMcp: (() => void) | undefined;
   const supervisor = await createSessionSupervisor({
@@ -819,28 +821,31 @@ export async function runRemoteRunner(
       workspacePreparation?.bindingWritten(agentId) ?? Promise.resolve(),
   });
   // Tools must never prevent control traffic or self-update from connecting.
-  void (updateOptions.createMcpEndpoint ?? createMcpEndpoint)({
-    stateFile: path.join(config.state, "mcp-port"),
-    log: console.warn,
-    onPortChanged: (oldOrigin) => supervisor.stopHostsUsingMcpOrigin(oldOrigin),
-  })
-    .then(async (endpoint) => {
-      if (mcpClosed) {
-        await endpoint.close();
-        return;
-      }
-      mcpEndpoint = endpoint;
-      mcpState = "ready";
-      if (currentUpcalls)
-        disconnectMcp = endpoint.relay.connect(currentUpcalls);
-    })
-    .catch((error) => {
-      mcpState = "unavailable";
-      console.error(
-        "Runner-local agent tools unavailable:",
-        (error as NodeJS.ErrnoException).code ?? "startup_failed"
-      );
-    });
+  const toolsEndpoint = startMcpEndpoint(
+    {
+      stateFile: path.join(config.state, "mcp-port"),
+      log: console.warn,
+      onPortChanged: (oldOrigin) =>
+        supervisor.stopHostsUsingMcpOrigin(oldOrigin),
+    },
+    {
+      ready: (endpoint) => {
+        mcpEndpoint = endpoint;
+        mcpState = "ready";
+        if (currentUpcalls)
+          disconnectMcp = endpoint.relay.connect(currentUpcalls);
+      },
+      failed: (error) => {
+        mcpState = "unavailable";
+        console.error(
+          "Runner-local agent tools unavailable:",
+          (error as NodeJS.ErrnoException).code ?? "startup_failed"
+        );
+      },
+    },
+    updateOptions.createMcpEndpoint ?? createMcpEndpoint
+  );
+  stopMcpEndpoint = toolsEndpoint.stop;
   const receipts = new RetainedRequests(supervisor.stateDirectory, {
     write: () => admission.admit(5000)?.release ?? null,
   });
@@ -1115,8 +1120,7 @@ export async function runRemoteRunner(
         });
     }).catch(async (error) => {
       supervisor.close();
-      mcpClosed = true;
-      await mcpEndpoint?.close();
+      await stopMcpEndpoint();
       process.removeListener("exit", closeEngines);
       removeProbeShutdown();
       await closeEngines();

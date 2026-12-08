@@ -11,6 +11,8 @@ it.each([
     const handlers = new Map<string, () => void>();
     const exited = Promise.withResolvers<void>();
     const order: string[] = [];
+    const cleanupStarted = Promise.withResolvers<void>();
+    const allowCleanup = Promise.withResolvers<void>();
     const once = vi.spyOn(process, "once").mockImplementation(((
       name: string,
       handler: () => void
@@ -28,10 +30,15 @@ it.each([
     try {
       const { installEngineProbeShutdown } =
         await import("../src/workload/shared/process/engine-probes.js");
-      const dispose = installEngineProbeShutdown(() => {
+      const dispose = installEngineProbeShutdown(async () => {
+        cleanupStarted.resolve();
+        await allowCleanup.promise;
         order.push("closed");
       });
       handlers.get(signal)!();
+      await cleanupStarted.promise;
+      expect(exit).not.toHaveBeenCalled();
+      allowCleanup.resolve();
       await exited.promise;
       expect(order).toEqual(["closed", `exit:${status}`]);
       dispose();

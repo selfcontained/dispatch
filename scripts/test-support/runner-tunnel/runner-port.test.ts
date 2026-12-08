@@ -260,3 +260,84 @@ it("checks the pinned CA before sending a pairing code and rejects an echoed CA 
     await app.close();
   }
 });
+
+it("the raw socket seam forwards fragment arrays and binary messages", async () => {
+  const { wireFrames } =
+    await import("../../../packages/runner-client/src/v1/node.js");
+  const { dialTunnel } =
+    await import("../../../packages/runner-conformance/test/helpers/tunnel.js");
+  const enrolled = memoryEnrollment();
+  const build = { revision: null, version: "", compiled: false };
+  const source = createRunnerArtifactSource({ ...build, revision: "" });
+  let app!: FastifyInstance;
+  const service = new RemoteRunnerService({
+    registry: enrolled.registry,
+    host: "127.0.0.1",
+    endpointHost: "127.0.0.1",
+    log: { info() {}, warn() {} },
+    listenerFactory: runnerHttpsListener({
+      build,
+      artifacts: () => source,
+      observe: (value) => {
+        app = value;
+      },
+    }),
+  });
+  try {
+    await service.startEnrolled();
+    const endpoint = (await service.artifactEndpoint("127.0.0.1")).origin;
+    const connected = new Promise<void>((resolve) =>
+      service.onConnectionChange(() => {
+        if (service.available(enrolled.id)) resolve();
+      })
+    );
+    const io = await dialTunnel({
+      endpoint,
+      cert: enrolled.cert,
+      key: enrolled.key,
+      ca: enrolled.ca.cert,
+    });
+    io.on("error", () => {});
+    const raw = [...app.websocketServer.clients][0]!;
+    wireFrames<{ id: number; op?: string }, unknown>(io, (request) => {
+      if (!request.op) return;
+      const value =
+        request.op === "runner.describe"
+          ? {
+              runnerId: enrolled.id,
+              displayName: "binary",
+              build: { version: "test" },
+              protocol: 1,
+              engines: [],
+              capabilities: {},
+            }
+          : { entries: [] };
+      const body = Buffer.from(
+        JSON.stringify(
+          request.op === "runner.health"
+            ? {
+                id: request.id,
+                ok: false,
+                error: { code: "unavailable", message: "fixture" },
+              }
+            : { id: request.id, ok: true, value }
+        ) + "\n"
+      );
+      const at = Math.floor(body.length / 2);
+      if (request.op === "runner.describe")
+        raw.emit("message", [body.subarray(0, at), body.subarray(at)]);
+      else {
+        io.write(body.subarray(0, at));
+        io.write(body.subarray(at));
+      }
+    });
+    await connected;
+    expect(
+      await service.call(enrolled.id, "engine.list", { refresh: false })
+    ).toEqual({ entries: [] });
+    io.destroy();
+  } finally {
+    await service.close();
+    source.stopDownloadChecks();
+  }
+});
