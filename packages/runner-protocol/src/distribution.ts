@@ -81,3 +81,7 @@ export const CONTROLLER_CHANGED_REASON = "dispatch_changed";
 
 /** The update mode the controller reports for a runner updated with it. */
 export const WITH_CONTROLLER_MODE = "with-dispatch";
+
+/** Wire identity for the enrolled runner carrier. */
+export const RUNNER_TUNNEL_PROTOCOL = "dispatch-runner";
+export const RUNNER_TUNNEL_SIGNATURE = "dispatch-runner-tunnel";

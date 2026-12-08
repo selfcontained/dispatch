@@ -56,6 +56,18 @@ export function hostHint(host: string | undefined) {
   }
 }
 
+/** Bind-only addresses must never be advertised to a remote operator. */
+export function runnerApprovalOrigin(host: string, port: number, tls: boolean) {
+  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (
+    !bare ||
+    ["0.0.0.0", "::", "::1", "localhost"].includes(bare) ||
+    /^127\./.test(bare)
+  )
+    return undefined;
+  return `${tls ? "https" : "http"}://${bare.includes(":") ? `[${bare}]` : bare}:${port}`;
+}
+
 function fail(reply: FastifyReply, error: unknown) {
   if (error instanceof RunnerUpdateIneligible)
     return reply.code(error.status).send({

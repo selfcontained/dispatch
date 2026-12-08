@@ -1,4 +1,7 @@
-import { runnerUninstallCommand } from "../src/routes/runners.js";
+import {
+  runnerUninstallCommand,
+  runnerApprovalOrigin,
+} from "../src/routes/runners.js";
 import { defaultRunnerId } from "./helpers/runner-host-public.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { useInjectApp } from "./helpers/inject-app.js";
@@ -316,4 +319,24 @@ it("uses the new uninstall command only for the known matching reported build", 
       "sudo /opt/dispatch-runner/install-dispatch-runner.sh uninstall"
     );
   }
+});
+
+it("never advertises bind-only addresses as remote approval URLs", () => {
+  for (const host of [
+    "",
+    "0.0.0.0",
+    "::",
+    "[::]",
+    "::1",
+    "127.0.0.1",
+    "127.8.2.1",
+    "localhost",
+  ])
+    expect(runnerApprovalOrigin(host, 6767, false)).toBeUndefined();
+  expect(runnerApprovalOrigin("192.0.2.10", 6767, true)).toBe(
+    "https://192.0.2.10:6767"
+  );
+  expect(runnerApprovalOrigin("2001:db8::1", 6767, true)).toBe(
+    "https://[2001:db8::1]:6767"
+  );
 });

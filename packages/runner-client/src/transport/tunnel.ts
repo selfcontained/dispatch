@@ -1,4 +1,8 @@
 import {
+  RUNNER_TUNNEL_PROTOCOL,
+  RUNNER_TUNNEL_SIGNATURE,
+} from "@dispatch/runner-protocol/distribution";
+import {
   sign,
   verify,
   randomBytes,
@@ -11,7 +15,7 @@ import {
   SUPPORTED_CONTRACT_VERSIONS,
 } from "@dispatch/runner-protocol/contract";
 
-export const tunnelProtocol = `dispatch-runner.${CONTRACT_VERSION}`;
+export const tunnelProtocol = `${RUNNER_TUNNEL_PROTOCOL}.${CONTRACT_VERSION}`;
 export function tunnelSignature(
   nonce: string,
   origin: string,
@@ -19,7 +23,7 @@ export function tunnelSignature(
   contract: number = CONTRACT_VERSION
 ) {
   return Buffer.from(
-    `dispatch-runner-tunnel/${contract}\n${nonce}\n${origin}\n${registration}`
+    `${RUNNER_TUNNEL_SIGNATURE}/${contract}\n${nonce}\n${origin}\n${registration}`
   );
 }
 export const tunnelClock: Clock = {
@@ -59,6 +63,8 @@ export function tunnelStream(carrier: Carrier, clock: Clock = tunnelClock) {
   // them as idle-deadline activity. Operation data never uses these envelopes.
   const deliver = carrier.deliver.bind(carrier);
   carrier.deliver = (bytes) => {
+    const size = typeof bytes === "string" ? bytes.length : bytes.byteLength;
+    if (size > 32) return deliver(bytes);
     const text =
       typeof bytes === "string"
         ? bytes
@@ -85,9 +91,11 @@ export function authenticateTunnelClient(
     cert: string;
     key: string;
     build: { version: string; revision?: string };
+    contract?: number;
   },
   clock: Clock = tunnelClock
 ) {
+  const contract = input.contract ?? CONTRACT_VERSION;
   return new Promise<ReturnType<typeof tunnelStream>>((resolve, reject) => {
     let challenged = false;
     const cancel = clock.after(10_000, () =>
@@ -132,13 +140,18 @@ export function authenticateTunnelClient(
               type: "hello",
               registration,
               cert: input.cert,
-              contract: CONTRACT_VERSION,
+              contract,
               build: input.build,
               sig: sign(
                 createPrivateKey(input.key).asymmetricKeyType === "ed25519"
                   ? null
                   : "sha256",
-                tunnelSignature(frame.nonce, input.origin, registration),
+                tunnelSignature(
+                  frame.nonce,
+                  input.origin,
+                  registration,
+                  contract
+                ),
                 input.key
               ).toString("base64"),
             })
@@ -146,7 +159,7 @@ export function authenticateTunnelClient(
         } else if (
           challenged &&
           frame.type === "welcome" &&
-          frame.contract === CONTRACT_VERSION
+          frame.contract === contract
         ) {
           cleanup();
           resolve(tunnelStream(carrier, clock));

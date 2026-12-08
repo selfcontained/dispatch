@@ -1,3 +1,4 @@
+import { testRunnerListener } from "../helpers/runner-host-public.js";
 import { mkdtemp, mkdir, writeFile, access, rm } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -41,9 +42,7 @@ it.each([false, true])(
         enrollment: {
           pool,
           authorityKeyDirectory: path.join(root, "keys"),
-          host: "127.0.0.1",
-          apiPort: 1,
-          apiTls: false,
+          listenerFactory: testRunnerListener,
         },
         directory: {},
       },

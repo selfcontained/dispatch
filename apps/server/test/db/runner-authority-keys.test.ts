@@ -1,3 +1,4 @@
+import { testRunnerListener } from "../helpers/runner-host-public.js";
 import "../setup-runner-identity.js";
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import {
@@ -44,9 +45,7 @@ function controller(keyDirectory: string) {
       enrollment: {
         pool,
         authorityKeyDirectory: keyDirectory,
-        host: "127.0.0.1",
-        apiPort: 1,
-        apiTls: false,
+        listenerFactory: testRunnerListener,
       },
       directory: {},
     },

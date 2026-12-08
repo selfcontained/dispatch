@@ -144,3 +144,13 @@ export const createTestRunnerUpdates = (updates: TestRunnerUpdateOptions) =>
     engines: hostEnginePorts,
     updates,
   }).updates!;
+
+// Authority/retirement fixtures exercise the same server-owned runner port.
+import { runnerHttpsListener } from "../../src/runners/https-listener.js";
+import { createRunnerArtifactSource } from "../../src/server/runner-artifacts.js";
+const testRunnerBuild = { revision: null, version: "", compiled: false };
+export const testRunnerListener = runnerHttpsListener({
+  build: testRunnerBuild,
+  artifacts: () =>
+    createRunnerArtifactSource({ ...testRunnerBuild, revision: "" }),
+});

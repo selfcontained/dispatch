@@ -1,8 +1,7 @@
+import { CONTRACT_VERSION } from "@dispatch/runner-protocol/contract";
+import { RUNNER_TUNNEL_PROTOCOL } from "@dispatch/runner-protocol/distribution";
 import { Carrier } from "@dispatch/runner-client/transport/websocket";
-import {
-  authenticateTunnelClient,
-  tunnelProtocol,
-} from "@dispatch/runner-client/transport/tunnel";
+import { authenticateTunnelClient } from "@dispatch/runner-client/transport/tunnel";
 
 /** Bun's native client is required: ws cannot use custom CAs under Bun. */
 export function createRunnerTunnel(input: {
@@ -11,6 +10,7 @@ export function createRunnerTunnel(input: {
   cert: Buffer;
   key: Buffer;
   build: { version: string; revision?: string };
+  contract?: number;
 }) {
   const raw = new globalThis.WebSocket(
     new URL("/runner/v1/tunnel", input.endpoint).href.replace(
@@ -18,7 +18,9 @@ export function createRunnerTunnel(input: {
       "wss:"
     ),
     {
-      protocols: [tunnelProtocol],
+      protocols: [
+        `${RUNNER_TUNNEL_PROTOCOL}.${input.contract ?? CONTRACT_VERSION}`,
+      ],
       tls: { ca: input.ca, rejectUnauthorized: true },
     }
   );
@@ -41,6 +43,7 @@ export function createRunnerTunnel(input: {
       cert: input.cert.toString(),
       key: input.key.toString(),
       build: input.build,
+      contract: input.contract,
     }),
   };
 }

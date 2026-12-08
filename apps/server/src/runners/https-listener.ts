@@ -1,3 +1,4 @@
+import { RUNNER_TUNNEL_PROTOCOL } from "@dispatch/runner-protocol/distribution";
 import Fastify, { type FastifyInstance } from "fastify";
 import { SUPPORTED_CONTRACT_VERSIONS } from "@dispatch/runner-protocol/contract";
 import websocket from "@fastify/websocket";
@@ -50,6 +51,17 @@ export function runnerHttpsListener(deps: {
     const connections = new Set<{ destroy(): void }>();
     const httpSockets = new WeakSet<object>();
     const tunnels = new Set<{ terminate(): void }>();
+    // No registration identity is available before HTTP and the signed hello.
+    // Deduplicate those anonymous attempts by peer address across rebuilds.
+    const legacyPeers = new Set<string>();
+    const legacyAttempt = (peerAddress: string | undefined) => {
+      const peer = peerAddress ?? "unknown";
+      if (legacyPeers.has(peer)) return;
+      legacyPeers.add(peer);
+      (deps.log ?? console).warn(
+        `Runner port rejected a pre-tunnel or invalid TLS/HTTP connection from ${peer}; enrolled offline runners may need an update.`
+      );
+    };
     const create = async (context: RunnerListenerContext) => {
       const app = Fastify({
         https: { cert: context.cert, key: context.key },
@@ -72,10 +84,16 @@ export function runnerHttpsListener(deps: {
               contract >= SUPPORTED_CONTRACT_VERSIONS.min;
               contract--
             ) {
-              const protocol = `dispatch-runner.${contract}`;
+              const protocol = `${RUNNER_TUNNEL_PROTOCOL}.${contract}`;
               if (protocols.has(protocol)) return protocol;
             }
-            return false;
+            // Upgrade a recognizable future/old carrier so signed hello can
+            // return a recorded refusal instead of an opaque HTTP failure.
+            return (
+              [...protocols].find((value) =>
+                value.startsWith(`${RUNNER_TUNNEL_PROTOCOL}.`)
+              ) ?? false
+            );
           },
         },
       });
@@ -132,21 +150,19 @@ export function runnerHttpsListener(deps: {
         tunnel(carrier, `https://${request.headers.host}`);
       });
       app.server.on("connection", (socket) => {
-        socket.once("timeout", () => {
-          if (!httpSockets.has(socket))
-            (deps.log ?? console).warn(
-              "A pre-tunnel runner or incomplete HTTPS client timed out; enrolled offline runners may need an update."
-            );
+        socket.prependOnceListener("timeout", () => {
+          if (!httpSockets.has(socket)) legacyAttempt(socket.remoteAddress);
         });
         connections.add(socket);
         socket.once("close", () => connections.delete(socket));
       });
-      app.server.on("clientError", (_error, socket) => {
-        (deps.log ?? console).warn(
-          "Invalid or pre-tunnel runner HTTPS connection"
-        );
+      app.server.prependListener("clientError", (_error, socket) => {
+        legacyAttempt(socket.remoteAddress);
         socket.destroy();
       });
+      app.server.prependListener("tlsClientError", (_error, socket) =>
+        legacyAttempt(socket.remoteAddress)
+      );
       return app;
     };
     let app = await create(context);

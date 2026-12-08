@@ -13,6 +13,7 @@ it("enumerates the complete runner exposure and rejects web and MCP routes", asy
   const enrolled = memoryEnrollment();
   let app!: FastifyInstance;
   const routes: string[] = [];
+  const warnings: string[] = [];
   const build = { revision: "a".repeat(40), version: "1.0.0", compiled: false };
   const source = createRunnerArtifactSource(build);
   const service = new RemoteRunnerService({
@@ -22,6 +23,7 @@ it("enumerates the complete runner exposure and rejects web and MCP routes", asy
     listenerFactory: runnerHttpsListener({
       build,
       artifacts: () => source,
+      log: { warn: (message) => warnings.push(String(message)) },
       observe(instance) {
         app = instance;
         instance.addHook("onRoute", (route) => {
@@ -34,6 +36,19 @@ it("enumerates the complete runner exposure and rejects web and MCP routes", asy
   });
   try {
     await service.startEnrolled();
+    for (const peer of ["192.0.2.1", "192.0.2.1", "192.0.2.2"]) {
+      app.server.emit("clientError", new Error("invalid HTTP"), {
+        remoteAddress: peer,
+        destroy() {},
+      });
+      app.server.emit("tlsClientError", new Error("invalid TLS"), {
+        remoteAddress: peer,
+        destroy() {},
+      });
+    }
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("192.0.2.1");
+    expect(warnings[1]).toContain("192.0.2.2");
     const expected = RUNNER_PORT_ROUTES.flatMap(([method, path]) => [
       `${method} ${path}`,
       ...(method === "GET" ? [`HEAD ${path}`] : []),

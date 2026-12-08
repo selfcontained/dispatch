@@ -1,6 +1,12 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { RUNNER_TUNNEL_PROTOCOL } from "@dispatch/runner-protocol/distribution";
 import { createRunnerTunnel } from "../../../runner/src/workload/agents/remote/tunnel.js";
-import { issueServer } from "../../../runner-host/src/agents/remote/certificate-authority.js";
-import { mkdtemp, rm } from "node:fs/promises";
+import {
+  publicKeyPin,
+  issueServer,
+} from "../../../runner-host/src/agents/remote/certificate-authority.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { artifactSource } from "../helpers/artifact-source.js";
@@ -10,14 +16,13 @@ import { connect as connectTls } from "node:tls";
 import https from "node:https";
 import WebSocket from "ws";
 import { Carrier } from "@dispatch/runner-client/transport/websocket";
-import {
-  authenticateTunnelClient,
-  tunnelProtocol,
-} from "@dispatch/runner-client/transport/tunnel";
+import { authenticateTunnelClient } from "@dispatch/runner-client/transport/tunnel";
 import { serveOperationSocket } from "../../../runner/src/local/socket-server.js";
 import { RemoteRunnerService } from "../../../runner-host/src/runners/enrolled/service.js";
 import { runnerHttpsListener } from "../../../../apps/server/src/runners/https-listener.js";
 import {
+  CONTRACT_VERSION,
+  sessionFromWire,
   runnerIdFromWire,
   pathFromWire,
 } from "@dispatch/runner-protocol/contract";
@@ -30,6 +35,7 @@ const { source, sha256 } = await artifactSource(directory, build);
 let instances = 0;
 let failNextBind = false;
 let bindRetries = 0;
+const legacyWarnings: string[] = [];
 const service = new RemoteRunnerService({
   registry: enrolled.registry,
   host: "127.0.0.1",
@@ -45,8 +51,9 @@ const service = new RemoteRunnerService({
       },
     },
     log: {
-      warn() {
-        bindRetries++;
+      warn(message) {
+        if (String(message).includes("certificate refresh")) bindRetries++;
+        else legacyWarnings.push(String(message));
       },
     },
     observe: (instance) => {
@@ -88,6 +95,55 @@ try {
       req.on("error", reject);
       req.end(body ? JSON.stringify(body) : undefined);
     });
+  // A pre-tunnel runner's raw pairing/RPC bytes fail here, while curl-style
+  // HTTPS install/download requests on the same port remain usable below.
+  await new Promise<void>((resolve, reject) => {
+    const socket = connectTls(
+      {
+        host: "127.0.0.1",
+        port: Number(new URL(origin).port),
+        ca: enrolled.ca.cert,
+      },
+      () => socket.write('{"type":"ca_request","version":1}\n')
+    );
+    socket.on("error", () => resolve());
+    socket.on("data", () => {});
+    socket.once("close", () => resolve());
+  });
+  assert.equal(legacyWarnings.length, 1);
+  assert.match(legacyWarnings[0], /127\.0\.0\.1/);
+  const caFile = join(directory, "ca.pem");
+  await writeFile(caFile, enrolled.ca.cert, { mode: 0o600 });
+  const curl = async (args: string[]) =>
+    (
+      await promisify(execFile)("curl", [
+        "--max-time",
+        "15",
+        "--noproxy",
+        "*",
+        "-fsS",
+        ...args,
+      ])
+    ).stdout;
+  const script = await curl([
+    "-k",
+    "--pinnedpubkey",
+    `sha256//${publicKeyPin(enrolled.server.cert)}`,
+    `${origin}/install`,
+  ]);
+  assert(script.includes(origin));
+  assert(script.includes(build.revision));
+  for (const asset of [
+    "install-dispatch-runner-linux-x64.sh",
+    "dispatch-runner-linux-x64.tar.gz",
+  ]) {
+    const body = await curl([
+      "--cacert",
+      caFile,
+      `${origin}/api/v1/runner-artifacts/${build.revision}/${asset}`,
+    ]);
+    assert.equal(body, "runner proof payload\n");
+  }
   const routes: Record<string, number> = {};
   for (const path of [
     "/ping",
@@ -121,7 +177,7 @@ try {
   assert.equal((await request("/api/v1/agents")).status, 404);
   assert.equal((await request("/api/mcp/agt_test", "POST", {})).status, 404);
   let bytes = 0;
-  const connect = async () => {
+  const connect = async (contract = CONTRACT_VERSION) => {
     const url = new URL("/runner/v1/tunnel", origin).href.replace(
       /^https:/,
       "wss:"
@@ -135,11 +191,14 @@ try {
         cert: Buffer.from(enrolled.cert),
         key: Buffer.from(enrolled.key),
         build: { version: "proof" },
+        contract,
       });
       carrier = transport.carrier;
       authenticated = transport.ready;
     } else {
-      const raw = new WebSocket(url, tunnelProtocol, { ca: enrolled.ca.cert });
+      const raw = new WebSocket(url, `${RUNNER_TUNNEL_PROTOCOL}.${contract}`, {
+        ca: enrolled.ca.cert,
+      });
       carrier = new Carrier(
         (bytes) => raw.send(bytes),
         (code) => raw.close(code),
@@ -163,6 +222,7 @@ try {
         cert: enrolled.cert,
         key: enrolled.key,
         build: { version: "test" },
+        contract,
       }));
     io.on("error", () => {});
 
@@ -180,6 +240,9 @@ try {
             capabilities: {},
           }),
           "engine.list": async () => ({ entries: [] }),
+          "checkout.read": async ({ maxBytes }) => ({
+            data: "r".repeat(maxBytes ?? 0),
+          }),
           "files.put": async ({ blob }, context) => {
             await context.receiveBlob(
               blob,
@@ -198,7 +261,23 @@ try {
     await ready;
     return io;
   };
+  await assert.rejects(connect(999), /unsupported_contract/);
+  assert.equal(
+    service.lastRefusal(enrolled.id)?.reason,
+    "unsupported_contract"
+  );
   let io = await connect();
+  for (const size of [4 * 1024 * 1024, 20 * 1024 * 1024]) {
+    const reply = await service.call(enrolled.id, "checkout.read", {
+      target: { session: sessionFromWire("agt_test"), checkout: "current" },
+      path: pathFromWire("/tmp/proof"),
+      mode: "native",
+      encoding: "utf8",
+      maxBytes: size,
+    });
+    assert.equal(reply?.data.length, size);
+    assert.equal(io.destroyed, false);
+  }
   const size = 100 * 1024 * 1024;
   const transfer = service.putFile(enrolled.id, "agt_test", "proof", {
     size,
@@ -265,6 +344,11 @@ try {
       routes,
       signedEnrolledHandshake: true,
       creditedBytes: bytes,
+      preTunnelInstallDownloads: true,
+      curlPinnedInstall: true,
+      legacyPeerLogged: true,
+      largeReplyBytes: [4 * 1024 * 1024, 20 * 1024 * 1024],
+      unsupportedContractRecorded: true,
       smallCalls: 32,
       revokeClosed: true,
       certificateRotated: true,

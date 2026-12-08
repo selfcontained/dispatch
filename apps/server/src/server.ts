@@ -174,7 +174,10 @@ import {
 } from "./server/runner-artifacts.js";
 import { createRunnerDownloadVerifier } from "./server/runner-download-verifier.js";
 import { registerRunnerRepositorySearch } from "./routes/runner-repositories.js";
-import { registerRunnerRoutes } from "./routes/runners.js";
+import {
+  registerRunnerRoutes,
+  runnerApprovalOrigin,
+} from "./routes/runners.js";
 import { registerReleaseRoutes } from "./routes/release.js";
 import { registerMacAppRoutes } from "./routes/mac-app.js";
 import { MacAppUpdateBridge } from "./mac-app-update-bridge.js";
@@ -298,7 +301,11 @@ const { directory: appRunners, management: runnerManagement } =
           ));
         },
       }),
-      approvalOrigin: `${config.tls ? "https" : "http"}://${approvalHost.includes(":") ? `[${approvalHost}]` : approvalHost}:${config.port}`,
+      approvalOrigin: runnerApprovalOrigin(
+        approvalHost,
+        config.port,
+        Boolean(config.tls)
+      ),
       logger: app.log,
     },
     {
