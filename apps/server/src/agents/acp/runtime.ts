@@ -1119,7 +1119,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         await entry.events;
         // No await before the request: it goes over exactly this connection.
         const epoch = sessionRunnerAt(placement).connection.epoch;
-        if (entry.runnerId === defaultRunnerId()) {
+        if (
+          deps.runners.for(placementForRunner(entry.runnerId)).describe()
+            .builtIn === true
+        ) {
           const observation = await sessionRunnerAt(placement).call(
             "session.alive",
             { session: sessionFromWire(agentId) }
