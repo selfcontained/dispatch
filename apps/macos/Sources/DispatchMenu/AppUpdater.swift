@@ -770,7 +770,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
                     log("restored request=\(command.id) running=\(recovery.wasRunning) target=\(recovery.targetBuild) confirmed=\(confirmed)")
                     if confirmed {
                         if let native, native.phase == .rolledBack {
-                            UpdateNotifier.shared.notifyRolledBack(attemptedVersion: native.targetBuild, previousVersion: native.oldBuild)
+                            UpdateNotifier.shared.notifyRolledBack()
                         } else {
                             UpdateNotifier.shared.notifyUpdated(serverRunning: recovery.wasRunning, runner: runner)
                         }

@@ -46,10 +46,9 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async { self?.fallback?(message) }
         }
     }
-    func notifyRolledBack(attemptedVersion: String?, previousVersion: String) {
-        let attempted = attemptedVersion.flatMap { $0.isEmpty ? nil : "Update to \($0) didn't finish. " } ?? ""
+    func notifyRolledBack(version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) {
         notify(Message(kind: .rolledBack, title: "Update rolled back",
-                       body: attempted + "Dispatch rolled back to \(previousVersion). Your data is unchanged."))
+                       body: (version.map { "Dispatch rolled back to \($0)." } ?? "Dispatch rolled back.") + " Your data is unchanged."))
     }
 
     func notifyUpdated(serverRunning: Bool, runner: LocalRunnerPresentation? = nil) {
