@@ -81,7 +81,7 @@ function compile(dir: string, arch: "arm64" | "x64") {
       outfile,
     ]);
   const adapter = join(dir, "acp-fixture");
-  build("apps/server/test/helpers/remote-acp-fixture.ts", adapter);
+  build("packages/runner/test/helpers/remote-acp-fixture.ts", adapter);
   const prebuilt = process.env.RUNNER_CONFORMANCE_BINARY;
   if (prebuilt) return { runner: prebuilt, adapter };
   const runner = join(dir, "runner");

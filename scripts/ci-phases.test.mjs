@@ -56,7 +56,18 @@ test("native witnesses stay out of ordinary CI and run at release verification",
   const root = JSON.parse(readFileSync("package.json"));
   assert.doesNotMatch(root.scripts.test, /test:native/);
   assert.doesNotMatch(root.scripts.ci, /test:native/);
-  assert.equal(root.scripts["test:native"].split(" && ").length, 4);
+  // Four package lanes plus the shared runner-tunnel real-service proof.
+  assert.equal(root.scripts["test:native"].split(" && ").length, 5);
+  assert.match(
+    root.scripts["test:native"],
+    /pnpm run test:runner-tunnel:native$/
+  );
+  const tunnelNative = readFileSync(
+    "scripts/test-support/runner-tunnel/native.vitest.ts",
+    "utf8"
+  );
+  assert.match(tunnelNative, /maxWorkers: 1/);
+  assert.match(tunnelNative, /fileParallelism: false/);
   for (const pkg of [
     "packages/runner-client",
     "packages/runner",

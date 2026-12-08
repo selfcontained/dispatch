@@ -5,5 +5,6 @@ export default defineConfig({
       "scripts/test-support/runner-tunnel/runner-service.native.test.ts",
     ],
     maxWorkers: 1,
+    fileParallelism: false,
   },
 });
