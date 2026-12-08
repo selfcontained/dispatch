@@ -153,6 +153,8 @@ type StepResult =
       error: string;
       /** The binary itself was not found (spawn ENOENT, under Node or Bun). */
       missing: boolean;
+      /** The command was killed for exceeding its timeout. */
+      timedOut: boolean;
     };
 
 function stepFailed(
@@ -188,6 +190,7 @@ async function runStep(
     return {
       error: errorMessage(err),
       missing: (err as { code?: unknown } | null)?.code === "ENOENT",
+      timedOut: /timed out/i.test(errorMessage(err)),
     };
   }
 }
@@ -438,15 +441,24 @@ async function checkCodex(
   refreshMarketplace: boolean,
   logger: PluginStatusLogger
 ): Promise<CheckOutcome> {
-  const listResult = await runStep(
-    run,
-    bin,
-    ["plugin", "list", "--json"],
-    FIRST_CALL_TIMEOUT_MS
-  );
+  // Codex 0.174 also queries the remote marketplace on `plugin list`, a call
+  // that can hang with no timeout of its own. Only the installed list is
+  // needed, so skip that step; a Codex that doesn't know the flag rejects it
+  // quickly and gets the plain command.
+  let listArgs = ["plugin", "list", "--json", "--disable", "remote_plugin"];
+  let listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
+  if (stepFailed(listResult) && !listResult.missing && !listResult.timedOut) {
+    listArgs = ["plugin", "list", "--json"];
+    listResult = await runStep(run, bin, listArgs, FIRST_CALL_TIMEOUT_MS);
+  }
   if (stepFailed(listResult)) {
     logger.warn(
-      { err: listResult.error },
+      {
+        err: listResult.error,
+        command: [bin, ...listArgs].join(" "),
+        timedOut: listResult.timedOut,
+        timeoutMs: FIRST_CALL_TIMEOUT_MS,
+      },
       "codex plugin list failed; reporting status unavailable"
     );
     return {

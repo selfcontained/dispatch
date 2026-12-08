@@ -6,7 +6,7 @@ afterEach(() => useRunnerEmbedding(NEUTRAL_EMBEDDING));
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   applyPluginUpdate,
@@ -162,6 +162,65 @@ describe("plugin-status", () => {
       expect(status.installed).toBe(false);
       expect(status.detectionError).toBeTruthy();
       expect(status.updateAvailable).toBe(false);
+    });
+
+    describe("codex plugin list", () => {
+      const timeout = () =>
+        new Error(
+          "Command timed out (/bin/codex plugin list --json --disable remote_plugin), timeoutMs=30000"
+        );
+
+      it("skips the remote marketplace step", async () => {
+        const { runner, calls } = fakeRunner([
+          ok(JSON.stringify({ installed: [] })),
+        ]);
+        await checkPluginStatus("codex", "codex", runner);
+        expect(calls[0].args).toEqual([
+          "plugin",
+          "list",
+          "--json",
+          "--disable",
+          "remote_plugin",
+        ]);
+      });
+
+      it("retries once without the flag when this Codex rejects it", async () => {
+        const { runner, calls } = fakeRunner([
+          fail("Unknown feature flag: remote_plugin"),
+          ok(JSON.stringify({ installed: [] })),
+        ]);
+        const status = await checkPluginStatus("codex", "codex", runner);
+        expect(calls[1].args).toEqual(["plugin", "list", "--json"]);
+        expect(status.detectionError).toBeUndefined();
+        expect(status.installed).toBe(false);
+      });
+
+      it("reports unknown, not not-installed, on a hang without retrying, and logs the command", async () => {
+        const { runner, calls } = fakeRunner([timeout()]);
+        const warn = vi.fn();
+        const status = await checkPluginStatus("codex", "codex", runner, {
+          warn,
+        });
+        expect(calls).toHaveLength(1);
+        expect(status.detectionError).toBeTruthy();
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            command: "codex plugin list --json --disable remote_plugin",
+            timedOut: true,
+            timeoutMs: 30_000,
+          }),
+          expect.stringContaining("codex plugin list failed")
+        );
+      });
+
+      it("does not retry a missing CLI", async () => {
+        const { runner, calls } = fakeRunner([
+          Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }),
+        ]);
+        const status = await checkPluginStatus("codex", "codex", runner);
+        expect(calls).toHaveLength(1);
+        expect(status.detectionError).toMatch(/Could not find/);
+      });
     });
 
     it("fails open if `plugin list` returns unparseable JSON", async () => {
@@ -656,7 +715,13 @@ describe("first-time plugin installation", () => {
     expect(result.status.installed).toBe(false);
     expect(result.status.detectionError).toBeUndefined();
     expect(calls).toHaveLength(2);
-    expect(calls[1].args).toEqual(["plugin", "list", "--json"]);
+    expect(calls[1].args).toEqual([
+      "plugin",
+      "list",
+      "--json",
+      "--disable",
+      "remote_plugin",
+    ]);
   });
 });
 

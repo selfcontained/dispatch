@@ -139,6 +139,38 @@ describe.each(["fixture-default", "rnr_ubu"])("runner %s", (id) => {
     expect(screen.queryByText(/Checking/)).toBeNull();
   });
 
+  it("titles a failed plugin check as unchecked, not as not installed", async () => {
+    vi.mocked(api).mockImplementation((url) =>
+      String(url).includes("/engine-management/plugins")
+        ? Promise.resolve({
+            statuses: [
+              {
+                agentType: "claude",
+                installed: false,
+                enabled: false,
+                currentVersion: null,
+                latestVersion: null,
+                updateAvailable: false,
+                detectionError: "Could not check this CLI's plugin status.",
+              },
+            ],
+          })
+        : new Promise(() => {})
+    );
+    show(<EnginePage runner={runner(id, true)} engineId="claude" backTo="/" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("engine-plugin").textContent).toContain(
+        "Couldn’t check"
+      )
+    );
+    const row = screen.getByTestId("engine-plugin");
+    expect(row.textContent).not.toContain("Not installed");
+    expect(
+      within(row).getByRole("button", { name: "Check again" })
+    ).toBeTruthy();
+  });
+
   it("keeps the engine page's actions in place offline, disabled", () => {
     vi.mocked(api).mockReturnValue(new Promise(() => {}));
     show(
