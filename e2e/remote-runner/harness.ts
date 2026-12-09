@@ -202,11 +202,12 @@ export const runnerRow = async (request: APIRequestContext, name: string) => {
 
 async function connectCommand(page: Page) {
   await page.goto("/settings/runners", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Add runner", exact: true }).click();
-  const command = page.getByTestId("runner-connect-command");
-  await expect(command).toContainText("dispatch runner connect");
-  const text = (await command.innerText()).trim();
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // Read the same authenticated command endpoint even if an older request is pending.
+  const response = await page.request.get("/api/v1/runners/connect-command", {
+    headers: authHeaders(),
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const { command: text } = (await response.json()) as { command: string };
   return text;
 }
 

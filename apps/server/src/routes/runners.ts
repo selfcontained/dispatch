@@ -406,6 +406,7 @@ export async function registerRunnerRoutes(
 
     app.get(`${base}/connect`, async () => ({
       requests: (await deps.runners?.listConnectRequests()) ?? [],
+      serverTime: Date.now(),
     }));
 
     app.post(`${base}/connect/:id/approve`, async (request, reply) => {

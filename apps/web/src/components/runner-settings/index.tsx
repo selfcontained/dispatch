@@ -104,7 +104,12 @@ export function RunnerSettings(): JSX.Element {
           if (!open) setRemoved(null);
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            document.getElementById("runner-add")?.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Runner removed</DialogTitle>
           </DialogHeader>

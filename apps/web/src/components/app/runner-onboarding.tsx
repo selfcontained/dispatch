@@ -96,6 +96,8 @@ export function RunnerApprovalForm({
           body: JSON.stringify({ name: name.trim(), code: code.trim() }),
         }
       ),
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: ["runner-pairing-requests"] }),
     onSuccess: async (runner) => {
       onApproved?.(runner);
       setCode("");
@@ -112,6 +114,8 @@ export function RunnerApprovalForm({
       api("/api/v1/runners/connect/" + encodeURIComponent(request.id), {
         method: "DELETE",
       }),
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: ["runner-pairing-requests"] }),
     onSuccess: () => {
       onDenied?.();
       void queryClient.invalidateQueries({
@@ -335,7 +339,7 @@ export function RunnerDownloadsBlocked({
 }: {
   blocked: RunnerDownloadsBlockedReason;
 }) {
-  // Clears by itself: the installer query polls while it is blocked.
+  // Server readiness events refresh the installer query.
   if (blocked.reason === "verification_failed")
     return (
       <Alert
@@ -383,14 +387,38 @@ export function useRunnerInstaller(enabled: boolean) {
 }
 
 function usePairingRequests(enabled = true) {
-  return useQuery({
+  const query = useQuery({
     enabled,
-
     queryKey: ["runner-pairing-requests"],
-    queryFn: () => api<{ requests: PairRequest[] }>("/api/v1/runners/connect"),
-
+    queryFn: () =>
+      api<{ requests: PairRequest[]; serverTime?: number }>(
+        "/api/v1/runners/connect"
+      ),
     retry: false,
   });
+  const expiry = query.data?.requests.reduce(
+    (earliest, request) => Math.min(earliest, Date.parse(request.expiresAt)),
+    Infinity
+  );
+  // Translate the server deadline to this browser's clock once per response.
+  const localExpiry =
+    expiry === undefined
+      ? undefined
+      : expiry +
+        (query.data?.serverTime === undefined
+          ? 0
+          : query.dataUpdatedAt - query.data.serverTime);
+  const { refetch } = query;
+  useEffect(() => {
+    if (!enabled || !Number.isFinite(localExpiry)) return;
+    // One deadline, not a polling loop; reconnects may outlive server timers.
+    const timer = setTimeout(
+      () => void refetch(),
+      Math.max(0, localExpiry! - Date.now()) + 1
+    );
+    return () => clearTimeout(timer);
+  }, [enabled, localExpiry, refetch]);
+  return query;
 }
 
 export function RunnerPairingRequests() {
@@ -438,27 +466,26 @@ export function RunnerOnboarding() {
   );
   const [installed, setInstalled] = useState(false);
   const [notice, setNotice] = useState("");
-  const [ignored, setIgnored] = useState<string[]>([]);
+  const [handled, setHandled] = useState<string[]>([]);
+  const session = useRef(0);
   const [selected, setSelected] = useState<string | null>(null);
   const previousRequests = useRef<PairRequest[]>([]);
   const requests = (pending.data?.requests ?? []).filter(
-    (request) => !ignored.includes(request.id)
+    (request) => !handled.includes(request.id)
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!opened) return;
     const requests = (pending.data?.requests ?? []).filter(
-      (request) => !ignored.includes(request.id)
+      (request) => !handled.includes(request.id)
     );
     if (
-      previousRequests.current.some(
-        (request) =>
-          !requests.some((current) => current.id === request.id) &&
-          Date.parse(request.expiresAt) <= Date.now()
-      )
+      !approved &&
+      requests.length === 0 &&
+      previousRequests.current.some((request) => !handled.includes(request.id))
     )
-      setNotice("Request expired.");
+      setNotice("Request ended.");
     previousRequests.current = requests;
-  }, [opened, pending.data, ignored]);
+  }, [opened, pending.data, handled, approved]);
   const online = runners.data?.some(
     (runner) => runner.id === approved?.id && runner.status === "online"
   );
@@ -489,9 +516,9 @@ export function RunnerOnboarding() {
     null
   );
   const [actionsHeight, setActionsHeight] = useState(36);
+  const renderedSession = session.current;
   const restart = () => {
     setNotice("");
-    setIgnored(requests.map((r) => r.id));
     previousRequests.current = [];
     setInstalled(true);
   };
@@ -499,19 +526,20 @@ export function RunnerOnboarding() {
     <Dialog
       open={opened}
       onOpenChange={(open) => {
+        session.current += 1;
         setOpened(open);
         if (!open) {
           setApproved(null);
           setNotice("");
           setSelected(null);
-          setIgnored([]);
+          setHandled([]);
           setInstalled(false);
           previousRequests.current = [];
         }
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="primary">
+        <Button id="runner-add" variant="primary">
           <Plus aria-hidden="true" />
           Add runner
         </Button>
@@ -549,7 +577,9 @@ export function RunnerOnboarding() {
               </div>
               {current === 1 && (
                 <>
-                  {installer.data?.command ? (
+                  {installer.data?.blocked ? (
+                    <RunnerDownloadsBlocked blocked={installer.data.blocked} />
+                  ) : installer.data?.command ? (
                     <RunnerCommand
                       value={installer.data.command}
                       label="Install"
@@ -560,6 +590,14 @@ export function RunnerOnboarding() {
                         ? "Preparing installer…"
                         : "Install command unavailable."}
                     </p>
+                  )}
+                  {installer.isError && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => void installer.refetch()}
+                    >
+                      Try again
+                    </Button>
                   )}
                 </>
               )}
@@ -574,13 +612,27 @@ export function RunnerOnboarding() {
                       label="Connect"
                     />
                   )}
-                  <div
-                    role="status"
-                    className="flex items-center gap-2 text-body-sm text-muted-foreground"
-                  >
-                    <Spinner />
-                    Waiting for the runner…
-                  </div>
+                  {instructions.isError ? (
+                    <div className="space-y-2">
+                      <p role="alert" className="text-body-sm text-danger">
+                        Couldn’t load connect command.
+                      </p>
+                      <Button
+                        variant="secondary"
+                        onClick={() => void instructions.refetch()}
+                      >
+                        Try again
+                      </Button>
+                    </div>
+                  ) : (
+                    <div
+                      role="status"
+                      className="flex items-center gap-2 text-body-sm text-muted-foreground"
+                    >
+                      <Spinner />
+                      Waiting for the runner…
+                    </div>
+                  )}
                 </>
               )}
               {current === 3 &&
@@ -612,13 +664,24 @@ export function RunnerOnboarding() {
                     )}
                     {active && (
                       <RunnerApprovalForm
-                        key={active.id}
+                        key={`${renderedSession}:${active.id}`}
                         request={active}
                         focusName={false}
                         actionsTarget={actionsTarget}
                         onActionsHeight={setActionsHeight}
-                        onApproved={setApproved}
-                        onDenied={() => setNotice("Request denied.")}
+                        onApproved={(runner) => {
+                          if (!opened || session.current !== renderedSession)
+                            return;
+                          setHandled((ids) => [...ids, active.id]);
+                          setApproved(runner);
+                        }}
+                        onDenied={() => {
+                          if (!opened || session.current !== renderedSession)
+                            return;
+                          setHandled((ids) => [...ids, active.id]);
+                          if (requests.length === 1)
+                            setNotice("Request denied.");
+                        }}
                       />
                     )}
                   </div>

@@ -137,7 +137,11 @@ export function createRunnerDownloadVerifier(
               { check: result },
               "Runner downloads cannot be verified on this machine"
             );
-          const changed = JSON.stringify(current) !== JSON.stringify(result);
+          const changed =
+            current?.verifiable !== result.verifiable ||
+            current?.ghVersion !== result.ghVersion ||
+            (current && !current.verifiable ? current.reason : undefined) !==
+              (!result.verifiable ? result.reason : undefined);
           current = result;
           if (changed) options.changed?.();
         }

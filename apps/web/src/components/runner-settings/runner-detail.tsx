@@ -437,6 +437,8 @@ function RunnerMenu({
   const [revoking, setRevoking] = useState(false);
   const [name, setName] = useState(runner.name);
   const { rename, revoke } = useRunnerMutations();
+  const href = useRunnerHref();
+  const navigate = useNavigate();
   if (actions.length === 0) return null;
   return (
     <>
@@ -528,6 +530,7 @@ function RunnerMenu({
         onConfirm={async () => {
           const result = await revoke.mutateAsync(runner.id);
           onRemoved?.(result.uninstallCommand, runner.name);
+          navigate(href({ runner: null, engine: null, signin: null }));
         }}
       />
     </>

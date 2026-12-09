@@ -23,12 +23,18 @@ const request = {
   createdAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + 600000).toISOString(),
 };
-function open(requests: (typeof request)[] = [], failure = false) {
+function open(
+  requests: (typeof request)[] = [],
+  failure = false,
+  override?: (path: string) => unknown
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   clients.push(client);
   vi.mocked(api).mockImplementation(async (path) => {
+    const overridden = override?.(path);
+    if (overridden !== undefined) return await overridden;
     if (path.endsWith("/approve")) {
       if (failure) throw new Error("The code is incorrect.");
       return { id: "runner", name: "Workshop runner" };
@@ -129,7 +135,143 @@ it("keeps expired requests in Approve with one restart action", async () => {
   ]);
   await screen.findByRole("textbox", { name: "Runner name" });
   client.setQueryData(["runner-pairing-requests"], { requests: [] });
-  await screen.findByText("Request expired.");
+  await screen.findByText("Request ended.");
   fireEvent.click(screen.getByRole("button", { name: "Start again" }));
   expect(await screen.findByTestId("runner-connect-command")).toBeTruthy();
 });
+
+it.each([
+  { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
+  { reason: "gh_too_old", ghVersion: "2.45.0", minimum: "2.57.0" },
+  { reason: "verification_failed" },
+])("shows the blocked-download reason: $reason", async (blocked) => {
+  open([], false, (path) =>
+    path.endsWith("/installer") ? { command: null, blocked } : undefined
+  );
+  expect(await screen.findByTestId("runner-downloads-blocked")).toBeTruthy();
+  if (blocked.reason !== "verification_failed")
+    expect(screen.getByRole("link", { name: /GitHub CLI/ })).toBeTruthy();
+});
+it("refreshes a blocked installer when server state changes", async () => {
+  const client = open([], false, (path) =>
+    path.endsWith("/installer")
+      ? {
+          command: null,
+          blocked: { reason: "gh_missing", ghVersion: null, minimum: "2.57.0" },
+        }
+      : undefined
+  );
+  await screen.findByTestId("runner-downloads-blocked");
+  client.setQueryData(["runner-installer"], { command: "install runner" });
+  expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
+});
+it.each(["installer", "connect-command"])(
+  "retries a failed %s query",
+  async (endpoint) => {
+    let failed = true;
+    open([], false, (path) =>
+      path.endsWith("/" + endpoint) && failed
+        ? Promise.reject(new Error("offline"))
+        : undefined
+    );
+    if (endpoint === "connect-command")
+      fireEvent.click(
+        screen.getByRole("button", { name: "Installed · continue" })
+      );
+    await screen.findByRole("button", { name: "Try again" });
+    failed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByTestId(
+        endpoint === "installer"
+          ? "runner-install-command"
+          : "runner-connect-command"
+      )
+    ).toBeTruthy();
+  }
+);
+it("keeps the remaining request available after denying another", async () => {
+  open([request, { ...request, id: "two" }]);
+  await screen.findByRole("button", { name: "Request 2" });
+  fireEvent.click(screen.getByRole("button", { name: "Deny request" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Request 2" })).toBeNull()
+  );
+  expect(screen.getByRole("textbox", { name: "Pairing code" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+});
+it("preserves the active form when another request disappears", async () => {
+  const client = open([request, { ...request, id: "two" }]);
+  await screen.findByRole("button", { name: "Request 2" });
+  fill();
+  client.setQueryData(["runner-pairing-requests"], { requests: [request] });
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Request 2" })).toBeNull()
+  );
+  expect(
+    (screen.getByRole("textbox", { name: "Pairing code" }) as HTMLInputElement)
+      .value
+  ).toBe("ABCD-1234");
+});
+it.each(["approve", "deny"])(
+  "refetches a request that becomes terminal after a failed %s",
+  async (action) => {
+    let requests = [request];
+    open([], false, (path) => {
+      if (path === "/api/v1/runners/connect") return { requests };
+      if (
+        action === "approve"
+          ? path.endsWith("/approve")
+          : path.endsWith("/connect/one")
+      ) {
+        requests = [];
+        return Promise.reject(new Error("Too many attempts."));
+      }
+    });
+    await screen.findByRole("textbox", { name: "Runner name" });
+    fill();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: action === "approve" ? "Approve runner" : "Deny request",
+      })
+    );
+    expect(await screen.findByText("Request ended.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
+  }
+);
+it.each(["approve", "deny"])(
+  "ignores a late %s response after closing",
+  async (action) => {
+    let resolve!: (result: unknown) => void;
+    const response = new Promise((done) => {
+      resolve = done;
+    });
+    open([request], false, (path) =>
+      (
+        action === "approve"
+          ? path.endsWith("/approve")
+          : path.endsWith("/connect/one")
+      )
+        ? response
+        : undefined
+    );
+    await screen.findByRole("textbox", { name: "Runner name" });
+    fill();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: action === "approve" ? "Approve runner" : "Deny request",
+      })
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    resolve({ id: "runner", name: "Workshop runner" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+    expect(
+      await screen.findByRole("textbox", { name: "Runner name" })
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Approved. Finishing setup on the runner.")
+    ).toBeNull();
+    expect(screen.queryByText("Request denied.")).toBeNull();
+  }
+);
