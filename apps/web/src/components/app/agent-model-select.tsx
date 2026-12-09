@@ -35,7 +35,6 @@ export function AgentModelSelect({
   catalogDefault,
   savedOption,
   onChange,
-  loading = false,
   id = "create-agent-model",
   testId = "create-agent-model",
 }: AgentModelSelectProps): JSX.Element {
@@ -69,14 +68,8 @@ export function AgentModelSelect({
           onChange(nextValue === fallback ? null : nextValue);
         }}
       >
-        <SelectTrigger data-testid={testId} disabled={options.length === 0}>
-          <SelectValue>
-            {loading && options.length === 0
-              ? "Loading models…"
-              : options.length === 0 && !(value && savedOption?.id === value)
-                ? "Use engine setting"
-                : selectedLabel}
-          </SelectValue>
+        <SelectTrigger data-testid={testId}>
+          <SelectValue>{selectedLabel}</SelectValue>
         </SelectTrigger>
         <SelectContent className="max-h-[clamp(4rem,var(--radix-select-content-available-height),24rem)]">
           {!catalogDefault && (

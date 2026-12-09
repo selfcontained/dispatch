@@ -20,6 +20,7 @@ export type RunnerSnapshotKind =
   | "engine-logins"
   | "engines"
   | "engine-status"
+  | "model-catalogs"
   | "plugins"
   | "github"
   | "health"
@@ -32,6 +33,7 @@ export type RunnerSnapshotView = {
   engineLogins?: unknown;
   engines?: unknown;
   engineStatus?: unknown;
+  modelCatalogs?: unknown;
   plugins?: unknown;
   github?: unknown;
   /** When the newest of these was reported. */
@@ -199,6 +201,9 @@ export class RunnerSnapshots {
       ...(slot.has("engines") && { engines: value("engines") }),
       ...(slot.has("engine-status") && {
         engineStatus: value("engine-status"),
+      }),
+      ...(slot.has("model-catalogs") && {
+        modelCatalogs: value("model-catalogs"),
       }),
       ...(slot.has("plugins") && { plugins: value("plugins") }),
       ...(slot.has("github") && { github: value("github") }),

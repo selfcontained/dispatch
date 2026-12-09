@@ -1,6 +1,7 @@
 import {
   installEngineProbeShutdown,
   stopEngineProbes,
+  runEngineProbe,
 } from "../../shared/process/engine-probes.js";
 import { normalizeSettings } from "../../../session-events/normalize.js";
 import { createInterface } from "node:readline";
@@ -35,6 +36,25 @@ export async function readCatalog(
   bins: EngineBins,
   model?: string
 ): Promise<EngineModelCatalog> {
+  if (engine === "opencode") {
+    if (!bins.opencodeBin) throw new Error("OpenCode unavailable");
+    const result = await runEngineProbe(bins.opencodeBin, ["models"], {
+      env: childProcessEnv(),
+      timeoutMs: 15_000,
+    });
+    if (result.code !== 0) throw new Error("OpenCode model listing failed");
+    const ids = [
+      ...new Set(
+        result.stdout
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      ),
+    ];
+    const models = ids.map((id) => ({ id, label: id }));
+    if (model && !ids.includes(model)) throw new Error("Model unavailable");
+    return { defaultModel: null, models };
+  }
   const spec = engineSpecFor(engine, bins, false);
   const bin = {
     claude: bins.claudeBin,

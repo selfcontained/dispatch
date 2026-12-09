@@ -66,12 +66,12 @@ describe("AgentModelSelect", () => {
     }
   );
 
-  it("disables the model picker while the catalog loads", () => {
+  it("offers Default while the catalog loads", () => {
     render(
       <AgentModelSelect value={null} options={[]} onChange={vi.fn()} loading />
     );
     const trigger = screen.getByTestId("create-agent-model");
-    expect(trigger.textContent).toBe("Loading models…");
-    expect(trigger).toHaveProperty("disabled", true);
+    expect(trigger.textContent).toBe("Default");
+    expect(trigger).toHaveProperty("disabled", false);
   });
 });
