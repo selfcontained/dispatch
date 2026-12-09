@@ -70,6 +70,24 @@ describe("local coverage", () => {
       "git.origin",
       "git.remoteHeads",
       "engine.list",
+      "engine.login.submit",
+      "engine.login.status",
+      "engine.login.cancel",
+      "engine.models",
+      "engine.usage",
+      "engine.quota.reset",
+      "engine.plugin.status",
+      "engine.plugin.apply",
+      "github.login.start",
+      "github.pr.head",
+      "github.pr.status",
+      "github.pr.details",
+      "github.pr.diff",
+      "update.offer",
+      "update.fence",
+      "update.activate",
+      "update.confirm",
+      "update.cancel",
     ]) {
       const local = localScenarios.filter(
         (s) => s.op === op && !s.id.endsWith("/pending")
@@ -78,12 +96,7 @@ describe("local coverage", () => {
       for (const scenario of local)
         expect(remoteScenarios.includes(scenario), scenario.id).toBe(true);
     }
-    for (const op of [
-      "github.login.start",
-      "engine.login.start",
-      "port.connect",
-      "update.offer",
-    ])
+    for (const op of ["engine.login.start", "port.connect"])
       expect(
         localScenarios
           .filter((s) => s.op === op)
@@ -111,7 +124,9 @@ describe("local coverage", () => {
         baseline.find(
           ({ lane, scenario: id }) => lane === "local" && id === scenario.id
         )?.reason
-      ).toContain("No executable scenario exists on either lane");
+      ).toMatch(
+        /No executable scenario exists on either lane|Observed failure:/
+      );
     }
   });
 
@@ -314,9 +329,10 @@ it("covers every read operation's declared target kinds on both lanes", async ()
 });
 
 it.each([false, true])(
-  "closes the lane after scenarios (failure: %s)",
+  "closes the lane and aborts the scenario signal (failure: %s)",
   async (fails) => {
     let closed = false;
+    let observedSignal: AbortSignal | undefined;
     const results = await runLane(
       async () =>
         ({
@@ -329,13 +345,16 @@ it.each([false, true])(
         {
           id: "cleanup",
           op: "runner.describe",
-          async run() {
+          async run({ signal }) {
+            observedSignal = signal;
+            expect(signal?.aborted).toBe(false);
             if (fails) throw new Error("scenario failed");
           },
         },
       ]
     );
     expect(results[0]?.ok).toBe(!fails);
+    expect(observedSignal?.aborted).toBe(true);
     expect(closed).toBe(true);
   }
 );
