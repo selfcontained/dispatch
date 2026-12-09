@@ -22,6 +22,8 @@ import {
   type Runner,
 } from "@dispatch/runner-protocol/contract";
 
+import { runnerIdForPlacement } from "../runners/host.js";
+import { recordPendingArchiveCleanup } from "./archive-cleanup.js";
 import { resolveArchiveHooks, runLifecycleHook } from "./lifecycle-hooks.js";
 import {
   AgentError,
@@ -66,6 +68,12 @@ export type ArchiveDeps = {
     agent: AgentRecord,
     request: () => Promise<T>
   ) => Promise<T>;
+  /** Notify UI subscribers when an agent's archive cleanup record changes. */
+  onArchiveCleanupChanged?: (agentId: string) => void;
+  /** Arm the background retry timer after a cleanup failure is recorded. */
+  scheduleArchiveCleanup?: () => void;
+  /** Clock override for deterministic tests. */
+  now?: () => Date;
 };
 
 /**
@@ -283,6 +291,112 @@ export async function finishCheckout(
   return outcome.kind === "pending";
 }
 
+/** Retire a stopped host without removing or forgetting its bound checkout. */
+async function retireHostKeepingCheckout(
+  deps: ArchiveDeps,
+  agent: AgentRecord,
+  stopped: boolean
+): Promise<void> {
+  if (!stopped) return;
+  const checkoutAgent = await withRepositorySource(deps.pool, agent);
+  const runner = archiveRunner(deps.runners, checkoutAgent, agent.placement);
+  if (runner.connection.state !== "ready") return;
+  try {
+    const deadline = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        runner.call(
+          "session.retire",
+          {
+            session: sessionFromWire(agent.id),
+            checkoutPending: true,
+          },
+          { signal: deadline.signal }
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const error = new Error(
+              "Runner host retirement timed out after 60000ms"
+            );
+            deadline.abort(error);
+            reject(error);
+          }, 60_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    deps.logger.warn(
+      { err, agentId: agent.id },
+      "Runner host retirement remains pending."
+    );
+  }
+}
+
+/**
+ * Run the repo's archive hook; if it fails or the runner is unavailable, record
+ * a durable pending cleanup and return true so archive finishes and defers
+ * worktree release until a retry succeeds (or the user discards it).
+ */
+async function runArchiveHookOrRecord(
+  deps: ArchiveDeps,
+  agent: AgentRecord,
+  id: string,
+  whileFenced?: <T>(request: () => Promise<T>) => Promise<T>
+): Promise<boolean> {
+  if (await skipArchiveHook(deps.pool, agent)) return false;
+  let launchComplete = agent.archivePhase === "archive-launch-complete";
+  const attempt: { value: { command: string[]; cwd: string } | null } = {
+    value: null,
+  };
+  try {
+    await runLifecycleHook(
+      "archive",
+      agent,
+      deps.logger,
+      {
+        ...deps.runners,
+        recordArchivePhase: async (phase) => {
+          if (phase === "archive-launch-complete") launchComplete = true;
+          await deps.setArchivePhase(id, phase);
+        },
+        onArchiveHookAttempt: ({ command, cwd }) => {
+          attempt.value = { command, cwd };
+        },
+      },
+      whileFenced
+    );
+    return false;
+  } catch (error) {
+    if (error instanceof LifecycleSuperseded) throw error;
+    const unavailable =
+      error instanceof RunnerCallError && error.code === "unavailable";
+    const unknownOutcome =
+      error instanceof RunnerCallError && error.code === "unknown_outcome";
+    const message =
+      error instanceof Error ? error.message : "Archive hook failed";
+    const checkoutPhase = launchComplete ? "archive-launch-complete" : null;
+    deps.logger.warn(
+      { err: error, agentId: id, unavailable, unknownOutcome },
+      "Archive hook failed; recording pending cleanup and finishing archive"
+    );
+    await recordPendingArchiveCleanup(deps.pool, {
+      agentId: id,
+      hook: "archive",
+      command: attempt.value?.command ?? null,
+      cwd: attempt.value?.cwd ?? agent.worktreePath ?? agent.cwd,
+      runnerId: runnerIdForPlacement(agent.placement),
+      checkoutPhase,
+      error: message,
+      unavailable,
+      now: deps.now,
+    });
+    return true;
+  }
+}
+
 // Archive execution is asynchronous; retain the status from the atomic claim,
 // before the public record changes to archiving. Pool scoping keeps managers
 // (and isolated databases) independent without changing the persisted model.
@@ -384,17 +498,12 @@ export async function executeArchive(
     }
     durations.stop = Date.now() - t;
 
-    if (!(await skipArchiveHook(pool, agent)))
-      await runLifecycleHook(
-        "archive",
-        agent,
-        logger,
-        {
-          ...deps.runners,
-          recordArchivePhase: (phase) => deps.setArchivePhase(id, phase),
-        },
-        deps.whileFenced && ((request) => deps.whileFenced!(agent, request))
-      );
+    const archiveHookDeferred = await runArchiveHookOrRecord(
+      deps,
+      agent,
+      id,
+      deps.whileFenced && ((request) => deps.whileFenced!(agent, request))
+    );
 
     const publishPhase = async (phase: ArchivePhase) => {
       await deps.setArchivePhase(id, phase);
@@ -431,14 +540,20 @@ export async function executeArchive(
     // Phase: worktree-check
     await publishPhase("worktree-check");
 
-    const runnerCleanupPending = await finishCheckout(
-      deps,
-      agent,
-      cleanupWorktree,
-      stopped,
-      durations,
-      () => publishPhase("worktree-cleanup")
-    );
+    let runnerCleanupPending: boolean;
+    if (archiveHookDeferred) {
+      await retireHostKeepingCheckout(deps, agent, stopped);
+      runnerCleanupPending = true;
+    } else {
+      runnerCleanupPending = await finishCheckout(
+        deps,
+        agent,
+        cleanupWorktree,
+        stopped,
+        durations,
+        () => publishPhase("worktree-cleanup")
+      );
+    }
 
     // Phase: finalizing
     await publishPhase("finalizing");
@@ -451,6 +566,10 @@ export async function executeArchive(
     );
     durations.db = Date.now() - tDb;
     diffStatsRefresher?.clear(id);
+    if (archiveHookDeferred) {
+      deps.onArchiveCleanupChanged?.(id);
+      deps.scheduleArchiveCleanup?.();
+    }
 
     durations.total = Date.now() - deleteStart;
     const parts = Object.entries(durations)
@@ -574,32 +693,18 @@ export async function deleteAgentDirect(
     }
   }
 
+  let archiveHookDeferred = false;
   try {
-    if (!(await skipArchiveHook(pool, agent)))
-      await runLifecycleHook(
-        "archive",
-        agent,
-        logger,
-        {
-          ...deps.runners,
-          recordArchivePhase: (phase) => deps.setArchivePhase(id, phase),
-        },
-        deps.whileFenced &&
-          ((request) =>
-            deps.whileFenced!({ ...agent, status: "archiving" }, request))
-      );
-  } catch (error) {
-    if (
-      error instanceof LifecycleSuperseded ||
-      (error instanceof RunnerCallError && error.code === "unavailable")
-    )
-      return [];
-    await deps.setAgentStatus(
+    archiveHookDeferred = await runArchiveHookOrRecord(
+      deps,
+      agent,
       id,
-      "error",
-      error instanceof Error ? error.message : "Archive hook failed"
+      deps.whileFenced &&
+        ((request) =>
+          deps.whileFenced!({ ...agent, status: "archiving" }, request))
     );
-    await deps.setArchivePhase(id, null);
+  } catch (error) {
+    if (error instanceof LifecycleSuperseded) return [];
     throw error;
   }
 
@@ -634,13 +739,19 @@ export async function deleteAgentDirect(
   const tDb = Date.now();
 
   // Keeping it would leave a worktree no agent record can reach.
-  const runnerCleanupPending = await finishCheckout(
-    deps,
-    agent,
-    mode,
-    stopped,
-    durations
-  );
+  let runnerCleanupPending: boolean;
+  if (archiveHookDeferred) {
+    await retireHostKeepingCheckout(deps, agent, stopped);
+    runnerCleanupPending = true;
+  } else {
+    runnerCleanupPending = await finishCheckout(
+      deps,
+      agent,
+      mode,
+      stopped,
+      durations
+    );
+  }
 
   await pool.query(
     `UPDATE agents
@@ -650,6 +761,10 @@ export async function deleteAgentDirect(
   );
   durations.db = Date.now() - tDb;
   diffStatsRefresher?.clear(id);
+  if (archiveHookDeferred) {
+    deps.onArchiveCleanupChanged?.(id);
+    deps.scheduleArchiveCleanup?.();
+  }
 
   return deletedIds;
 }

@@ -708,8 +708,13 @@ describe("launches on a runner held for an update", () => {
       const outcome = stopping.catch((err: Error) => err);
       await Promise.race([work.get(holds)!.blocked, outcome]);
       expect(holds.counts("r1").stops).toBe(1);
-      if (status === "archiving") await manager.beginArchive(agent.id, "keep");
-      else if (status === "deleted")
+      if (status === "archiving") {
+        vi.useFakeTimers();
+        const archive = manager.beginArchive(agent.id, "keep");
+        await vi.advanceTimersByTimeAsync(66_000);
+        vi.useRealTimers();
+        await archive;
+      } else if (status === "deleted")
         await pool.query("UPDATE agents SET deleted_at = NOW() WHERE id = $1", [
           agent.id,
         ]);
@@ -761,6 +766,74 @@ describe("launches on a runner held for an update", () => {
     expect(await statusOf(agent.id)).toBe("archiving");
     expect(runtime.stop).not.toHaveBeenCalled();
   });
+
+  it("queues a force stop behind an ordinary stop instead of swallowing its input", async () => {
+    const runtime = spyRuntime();
+    const manager = new AgentManager(pool, noopLogger, testConfig(dir), {
+      runtime,
+      remote,
+    });
+    const agent = await manager.createAgent({ ...HELD });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let finish!: () => void;
+    runtime.stop.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+          entered();
+        })
+    );
+    const ordinary = manager.stopAgent(agent.id);
+    await started;
+    const forced = manager.stopAgent(agent.id, { force: true });
+    finish();
+    await ordinary;
+    await forced;
+    expect(runtime.stop.mock.calls.map(([, force]) => force)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it.each([false, true])(
+    "archives past a hung stop and fences its late write (reject=%s)",
+    async (rejectStop) => {
+      const runtime = spyRuntime();
+      const manager = new AgentManager(pool, noopLogger, testConfig(dir), {
+        runtime,
+        remote,
+      });
+      const agent = await manager.createAgent({ ...HELD });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let finish!: () => void;
+      runtime.stop.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            finish = () =>
+              rejectStop ? reject(new Error("late stop failure")) : resolve();
+            entered();
+          })
+      );
+      const stopping = manager.stopAgent(agent.id);
+      await started;
+      vi.useFakeTimers();
+      const archived = manager.beginArchive(agent.id, "keep");
+      await vi.advanceTimersByTimeAsync(65_999);
+      expect(await statusOf(agent.id)).toBe("stopping");
+      await vi.advanceTimersByTimeAsync(1);
+      vi.useRealTimers();
+      expect(await archived).toMatchObject({ status: "archiving" });
+      finish();
+      await stopping;
+      expect(await statusOf(agent.id)).toBe("archiving");
+    }
+  );
 
   it("publishes stopping then stopped with no hold", async () => {
     const holds = await openHolds();
@@ -869,7 +942,11 @@ describe("launches on a runner held for an update", () => {
     const stopping = manager.stopAgent(agent.id);
     await Promise.race([work.get(holds)!.blocked, stopping]);
     expect(holds.isHeld("r1")).toBe(true);
-    await manager.beginArchive(agent.id, "keep");
+    vi.useFakeTimers();
+    const archive = manager.beginArchive(agent.id, "keep");
+    await vi.advanceTimersByTimeAsync(66_000);
+    vi.useRealTimers();
+    await archive;
     await holds.release("r1", ATTEMPT, "committed");
     expect(await stopping).toMatchObject({ status: "archiving" });
     const hookReads = call.mock.calls

@@ -125,18 +125,23 @@ export async function* resolveArchiveHooks(
   }
 }
 
-/** Stop is best-effort. Archive propagates failures so cleanup can be retried. */
+/** Stop is best-effort. Archive propagates failures so callers can record and retry cleanup. */
 export async function runLifecycleHook(
   hookName: LifecycleHookName,
   agent: AgentRecord,
   logger: FastifyBaseLogger,
   runners: CheckoutCommandRunners & {
     recordArchivePhase?: (phase: ArchivePhase) => Promise<void>;
+    onArchiveHookAttempt?: (info: {
+      command: string[];
+      cwd: string;
+      checkout: "launch" | "moved";
+    }) => void;
   },
   whileFenced: WhileFenced = requestNow
 ): Promise<void> {
   if (hookName === "archive") {
-    // On reconciliation a started command with no acknowledgement must never be replayed.
+    // Surface an unacknowledged command to the durable archive retry policy.
     if (agent.archivePhase === "archive-hook-running")
       throw new RunnerCallError({
         code: "unknown_outcome",
@@ -172,6 +177,11 @@ export async function runLifecycleHook(
         },
         "Running lifecycle hook"
       );
+      runners.onArchiveHookAttempt?.({
+        command: [...hook.command],
+        cwd: displayPath(root),
+        checkout,
+      });
       const [command, ...args] = hook.command;
       await runners.recordArchivePhase?.("archive-hook-running");
       const result = await whileFenced(() =>

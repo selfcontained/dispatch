@@ -687,6 +687,62 @@ describe("runLifecycleHook", () => {
     );
   });
 
+  it("records launch completion when the real moved archive hook fails", async () => {
+    const agent = {
+      ...localArchiveAgent(),
+      status: "archiving" as const,
+      workspacePath: path.join(root, "moved"),
+    };
+    hookAgents.set(agent.id, agent);
+    await mkdir(path.join(root, ".dispatch"));
+    await mkdir(path.join(agent.workspacePath, ".dispatch"), {
+      recursive: true,
+    });
+    await writeFile(path.join(root, ".dispatch/tools.json"), archiveManifest);
+    await writeFile(
+      path.join(agent.workspacePath, ".dispatch/tools.json"),
+      archiveManifest
+    );
+    execObserver = (request) => {
+      if (
+        (request as { target: { checkout: string } }).target.checkout ===
+        "moved"
+      )
+        throw new Error("moved cleanup failed");
+    };
+    const query = vi.fn(async (_sql: string, _params?: unknown[]) => ({
+      rows: [],
+      rowCount: 1,
+    }));
+    try {
+      await executeArchive(
+        {
+          pool: { query },
+          logger: { ...logger, error: vi.fn() },
+          localRunnerChild: () => ownershipFixture,
+          getRequiredAgent: async () => agent,
+          getAgent: async () => agent,
+          runtime: { stop: vi.fn(), clearDeliveryState: vi.fn() },
+          beginStopStream: vi.fn(),
+          settleStream: vi.fn(async () => 0),
+          setArchivePhase: vi.fn(),
+          setAgentStatus: vi.fn(),
+        } as unknown as ArchiveDeps,
+        agent.id,
+        { onPhaseChange: vi.fn(), onComplete: vi.fn(), onError: vi.fn() }
+      );
+      const insert = query.mock.calls.find(([sql]) =>
+        sql.includes("INSERT INTO pending_archive_cleanups")
+      );
+      expect(insert?.[1]?.[5]).toBe("archive-launch-complete");
+      expect(await readFile(path.join(root, "invoked"), "utf8")).toBe(
+        "agt_hook\n"
+      );
+    } finally {
+      execObserver = undefined;
+    }
+  });
+
   it("resumes after a disconnect between checkouts without running the acknowledged command twice", async () => {
     const agent = {
       ...localArchiveAgent(),

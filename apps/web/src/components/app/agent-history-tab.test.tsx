@@ -16,6 +16,14 @@ vi.mock("@/hooks/use-agent-history", () => ({
     data: { agents: fixtures.agents, total: fixtures.agents.length },
     isSuccess: true,
   }),
+  useRetryArchiveCleanup: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+  }),
+  useDiscardArchiveCleanup: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
 }));
 vi.mock("./agent-session-link", () => ({
   AgentSessionLink: ({ children }: { children: import("react").ReactNode }) => (

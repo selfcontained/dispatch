@@ -89,7 +89,7 @@ it("spawns in the validated directory when its selected alias resolves elsewhere
 });
 
 it.each(["deadline", "cancel"] as const)(
-  "keeps checkout %s signaling scoped to the direct child",
+  "handles checkout %s without leaving timed-out process groups running",
   async (mode) => {
     vi.useFakeTimers();
     const root = await realpath(
@@ -102,7 +102,15 @@ it.each(["deadline", "cancel"] as const)(
       stderr: new PassThrough(),
       kill: vi.fn(() => true),
     });
-    const globalKill = vi.spyOn(process, "kill").mockReturnValue(true);
+    let groupAlive = true;
+    const globalKill = vi
+      .spyOn(process, "kill")
+      .mockImplementation((_pid, signal) => {
+        if (!groupAlive)
+          throw Object.assign(new Error("gone"), { code: "ESRCH" });
+        if (signal === "SIGKILL") groupAlive = false;
+        return true;
+      });
     const launched = Promise.withResolvers<void>();
     vi.mocked(spawn).mockImplementationOnce(() => {
       launched.resolve();
@@ -153,19 +161,21 @@ it.each(["deadline", "cancel"] as const)(
       });
       if (mode === "cancel") controller.abort();
       else await vi.advanceTimersByTimeAsync(100);
+      if (mode === "deadline") {
+        expect(globalKill).toHaveBeenCalledWith(-44444, "SIGTERM");
+        expect(spawn).toHaveBeenLastCalledWith(
+          "fixture",
+          ["run"],
+          expect.objectContaining({ detached: true })
+        );
+        child.emit("close", 0);
+        await vi.advanceTimersByTimeAsync(5_010);
+        expect(globalKill).toHaveBeenCalledWith(-44444, "SIGKILL");
+      } else {
+        expect(globalKill).not.toHaveBeenCalled();
+      }
       await rejected;
-      expect(child.kill.mock.calls).toEqual(
-        mode === "deadline" ? [["SIGTERM"]] : []
-      );
-      await vi.advanceTimersByTimeAsync(4999);
-      expect(child.kill.mock.calls).toEqual(
-        mode === "deadline" ? [["SIGTERM"]] : []
-      );
-      await vi.advanceTimersByTimeAsync(1);
-      expect(child.kill.mock.calls).toEqual(
-        mode === "deadline" ? [["SIGTERM"], ["SIGKILL"]] : []
-      );
-      expect(globalKill).not.toHaveBeenCalled();
+      expect(child.kill).not.toHaveBeenCalled();
       child.emit("close", 0);
     } finally {
       child.stdout.destroy();

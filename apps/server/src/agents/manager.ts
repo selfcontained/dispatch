@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { waitForArchiveStop } from "./archive-stop-wait.js";
 import {
   applied,
   displayPath,
@@ -79,6 +81,11 @@ import {
   previewArchive,
   type ArchiveDeps,
 } from "./archive.js";
+import {
+  ArchiveCleanupRunner,
+  type ArchiveCleanupClock,
+} from "./archive-cleanup.js";
+import type { HistoryArchiveCleanup } from "../routes/activity/history-wire.js";
 import {
   archiveRunner,
   retainsPreparationLocator,
@@ -580,6 +587,23 @@ export class AgentManager {
   onAttentionHistoryChanged(listener: () => void): void {
     this.attentionHistoryListeners.add(listener);
   }
+  private readonly archiveCleanupListeners = new Set<
+    (agentId: string) => void
+  >();
+  onArchiveCleanupChanged(listener: (agentId: string) => void): void {
+    this.archiveCleanupListeners.add(listener);
+  }
+  private notifyArchiveCleanupChanged(agentId: string): void {
+    for (const listener of this.archiveCleanupListeners) {
+      try {
+        listener(agentId);
+      } catch (err) {
+        this.logger.warn({ err, agentId }, "archive cleanup listener failed");
+      }
+    }
+  }
+  private readonly archiveCleanup: ArchiveCleanupRunner;
+  private readonly archiveCleanupClock?: ArchiveCleanupClock;
   private readonly logger: FastifyBaseLogger;
   private readonly config: AppConfig;
   private directory: import("../runners/host.js").CheckoutDirectory;
@@ -647,9 +671,11 @@ export class AgentManager {
       recoveredLaunchWaitMs?: number;
       recoveredLaunchPollMs?: number;
       classifySteering?: import("./steering.js").ClassifySteering;
+      archiveCleanupClock?: ArchiveCleanupClock;
     } = {}
   ) {
     this.pool = pool;
+    this.archiveCleanupClock = options.archiveCleanupClock;
     this.attentionHistory = new AttentionHistory(pool, logger, () => {
       for (const listener of this.attentionHistoryListeners) listener();
     });
@@ -790,8 +816,27 @@ export class AgentManager {
         launchHeld: (id: string) => this.holds!.hasLaunch(id),
       }),
     });
+    this.archiveCleanup = new ArchiveCleanupRunner({
+      pool,
+      logger,
+      runners: () => this.directory,
+      getArchivedAgent: (id) => this.getArchivedAgent(id),
+      finishArchivedCheckout: (id) => this.finishArchivedCheckout(id),
+      isRunnerRevoked: async (runnerId) =>
+        (await this.directory.managementList(true)).some(
+          (row) => row.id === runnerId && row.status === "revoked"
+        ),
+      onChanged: (agentId) => this.notifyArchiveCleanupChanged(agentId),
+      onCleared: () => {
+        void this.retryRunnerCleanup().catch((err) =>
+          this.logger.warn({ err }, "Could not retry runner cleanup")
+        );
+      },
+      clock: options.archiveCleanupClock,
+    });
     this.holds?.onRelease((release) => {
       this.retryStopsOnReconnect();
+      this.retryArchiveCleanupsOnReconnect();
       return this.resumeHeldLaunches(release.launches);
     });
     // Released before a restart but never settled: drive the same attempt.
@@ -4804,13 +4849,23 @@ export class AgentManager {
     }
   }
 
+  private readonly stopContext = new AsyncLocalStorage<string>();
+
+  private readonly activeStops = new Map<string, Promise<AgentRecord>>();
+
   async stopAgent(
     id: string,
     input: StopAgentInput = {}
   ): Promise<AgentRecord> {
-    return this.terminateLifecycle(id, () =>
-      this.stopAgentSerialized(id, input)
+    const stop = this.terminateLifecycle(id, () =>
+      this.stopContext.run(id, () => this.stopAgentSerialized(id, input))
     );
+    this.activeStops.set(id, stop);
+    try {
+      return await stop;
+    } finally {
+      if (this.activeStops.get(id) === stop) this.activeStops.delete(id);
+    }
   }
 
   private async stopAgentSerialized(
@@ -4828,7 +4883,7 @@ export class AgentManager {
       )
     );
     const force = input.force ?? false;
-    if (guard === "archiving") return agent;
+    if (agent.status === "archiving") return agent;
 
     // A launch still held for a runner update never reached the runner:
     // cancelling it is the whole stop.
@@ -4883,7 +4938,7 @@ export class AgentManager {
         "stopping",
         null,
         undefined,
-        guard && agent.status
+        agent.status
       ))
     )
       return this.getRequiredAgent(id);
@@ -4906,6 +4961,9 @@ export class AgentManager {
         "Stop hook failed; continuing shutdown"
       );
     }
+
+    if ((await this.getRequiredAgent(id)).status !== "stopping")
+      return this.getRequiredAgent(id);
 
     try {
       const result = await this.pool.query<{ launch_id: string | null }>(
@@ -4930,13 +4988,7 @@ export class AgentManager {
         deferred = true;
       }
       await this.streamRecorder.settleStopped(id);
-      await this.setAgentStatus(
-        id,
-        "stopped",
-        null,
-        undefined,
-        guard && "stopping"
-      );
+      await this.setAgentStatus(id, "stopped", null, undefined, "stopping");
 
       if (!deferred) await this.clearPendingStop(id);
 
@@ -4949,7 +5001,7 @@ export class AgentManager {
           "error",
           message,
           undefined,
-          guard && "stopping"
+          "stopping"
         ))
       )
         return this.getRequiredAgent(id);
@@ -5052,10 +5104,52 @@ export class AgentManager {
     );
   }
 
+  startArchiveCleanup(): void {
+    void this.archiveCleanup
+      .start()
+      .catch((err) =>
+        this.logger.warn({ err }, "Could not start archive cleanup retries")
+      );
+  }
+
+  stopArchiveCleanup(): void {
+    this.archiveCleanup.stop();
+  }
+
+  retryArchiveCleanupsOnReconnect(runnerId?: string): Promise<void> {
+    return this.archiveCleanup
+      .onRunnerReady(runnerId)
+      .catch((err) =>
+        this.logger.warn(
+          { err, runnerId },
+          "Could not retry archive cleanups on runner reconnect"
+        )
+      );
+  }
+
+  isArchiveCleanupRunning(agentId: string): boolean {
+    return this.archiveCleanup.isRunning(agentId);
+  }
+
+  async retryArchiveCleanup(agentId: string): Promise<HistoryArchiveCleanup> {
+    return this.archiveCleanup.retryNow(agentId);
+  }
+
+  async discardArchiveCleanup(agentId: string): Promise<void> {
+    return this.archiveCleanup.discard(agentId);
+  }
+
+  async drainArchiveCleanups(): Promise<void> {
+    return this.archiveCleanup.drain();
+  }
+
   async beginArchive(
     id: string,
     cleanupWorktree: WorktreeCleanupMode = "auto"
   ): Promise<AgentRecord> {
+    const stop = this.activeStops.get(id);
+    const reentrantStop = this.stopContext.getStore() === id;
+    if (stop && !reentrantStop) await waitForArchiveStop(stop);
     return this.terminateLifecycle(
       id,
       async () => {
@@ -5075,7 +5169,9 @@ export class AgentManager {
         await this.releaseSecrets(id);
         return archived;
       },
-      this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id)
+      !reentrantStop &&
+        !stop &&
+        (this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id))
     );
   }
 
@@ -5199,6 +5295,65 @@ export class AgentManager {
 
   private runnerCleanupRunning = false;
 
+  private async finishPendingRunnerCleanupRow(
+    agent: ArchiveCheckoutAgent & {
+      mode: WorktreeCleanupMode | null;
+      runner_id: string;
+    }
+  ): Promise<void> {
+    const { id, mode } = agent;
+    const archive = archiveRunner(
+      this.directory,
+      agent,
+      placementFromRow(agent)
+    );
+    if (archive.connection.state !== "ready") return;
+    await this.runtime.stop(id, true);
+    await this.streamRecorder.settleStopped(id);
+    const outcome = await archiveCheckout(
+      this.pool,
+      this.logger,
+      agent,
+      mode ?? "auto",
+      true,
+      undefined,
+      archive
+    );
+    const retainMetadata =
+      outcome.kind === "pending" || retainsPreparationLocator(agent, outcome);
+    await archive.call("session.retire", {
+      session: sessionFromWire(id),
+      ...(retainMetadata && { checkoutPending: true }),
+    });
+    if (outcome.kind === "pending") return;
+    if (!retainMetadata) await this.runtime.clearDeliveryState?.(id);
+    await this.pool.query(
+      `UPDATE agents SET runner_cleanup_pending = false, archive_cleanup_mode = NULL, archive_checkout_state = NULL,
+       runner_preparation = runner_preparation - 'pending' WHERE id = $1`,
+      [id]
+    );
+  }
+
+  private async finishArchivedCheckout(id: string): Promise<void> {
+    const { rows } = await this.pool.query<
+      ArchiveCheckoutAgent & {
+        mode: WorktreeCleanupMode | null;
+        runner_id: string;
+      }
+    >(
+      `SELECT id, cwd, worktree_path AS "worktreePath", base_branch AS "baseBranch",
+              worktree_branch AS "worktreeBranch", archive_cleanup_mode AS mode, runner_id,
+              COALESCE((runner_preparation->'source' ? 'repository') OR (runner_preparation->'source' ? 'session'), false) AS "repositorySource",
+              COALESCE(runner_preparation->'pending' = 'true'::jsonb, false) AS "preparationPending",
+              COALESCE(runner_preparation #>> '{source,checkout,kind}' = 'new', false) AS "repositoryBranchCreated"
+       FROM agents WHERE id = $1 AND deleted_at IS NOT NULL`,
+      [id]
+    );
+    const agent = rows[0];
+    if (!agent) return;
+    await this.finishPendingRunnerCleanupRow(agent);
+  }
+
   private async retryRunnerCleanup(): Promise<void> {
     if (this.runnerCleanupRunning) return;
     // Offline cleanup must never delay the status reconciliation loop.
@@ -5217,45 +5372,18 @@ export class AgentManager {
                 COALESCE(runner_preparation->'pending' = 'true'::jsonb, false) AS "preparationPending",
                 COALESCE(runner_preparation #>> '{source,checkout,kind}' = 'new', false) AS "repositoryBranchCreated"
          FROM agents WHERE deleted_at IS NOT NULL AND
-           (runner_cleanup_pending OR runner_preparation->'pending' = 'true'::jsonb) ORDER BY id`
+           (runner_cleanup_pending OR runner_preparation->'pending' = 'true'::jsonb)
+           AND NOT EXISTS (
+             SELECT 1 FROM pending_archive_cleanups pac WHERE pac.agent_id = agents.id
+           )
+         ORDER BY id`
       );
       for (const agent of rows) {
-        const { id, mode } = agent;
         try {
-          const archive = archiveRunner(
-            this.directory,
-            agent,
-            placementFromRow(agent)
-          );
-          if (archive.connection.state !== "ready") continue;
-          await this.runtime.stop(id, true);
-          await this.streamRecorder.settleStopped(id);
-          const outcome = await archiveCheckout(
-            this.pool,
-            this.logger,
-            agent,
-            mode ?? "auto",
-            true,
-            undefined,
-            archive
-          );
-          const retainMetadata =
-            outcome.kind === "pending" ||
-            retainsPreparationLocator(agent, outcome);
-          await archive.call("session.retire", {
-            session: sessionFromWire(id),
-            ...(retainMetadata && { checkoutPending: true }),
-          });
-          if (outcome.kind === "pending") continue;
-          if (!retainMetadata) await this.runtime.clearDeliveryState?.(id);
-          await this.pool.query(
-            `UPDATE agents SET runner_cleanup_pending = false, archive_cleanup_mode = NULL, archive_checkout_state = NULL,
-             runner_preparation = runner_preparation - 'pending' WHERE id = $1`,
-            [id]
-          );
+          await this.finishPendingRunnerCleanupRow(agent);
         } catch (err) {
           this.logger.warn(
-            { err, agentId: id },
+            { err, agentId: agent.id },
             "Runner cleanup remains pending"
           );
         }
@@ -5369,7 +5497,16 @@ export class AgentManager {
     );
   }
 
-  private baseAgentSelectSql(): string {
+  private async getArchivedAgent(id: string): Promise<AgentRecord | null> {
+    const result = await this.pool.query<AgentRow>(
+      `${this.baseAgentSelectSql(true)} AND id = $1`,
+      [id]
+    );
+    const [row] = result.rows;
+    return row ? this.agentFromRow(row) : null;
+  }
+
+  private baseAgentSelectSql(includeDeleted = false): string {
     return `
       SELECT
         id,
@@ -5425,7 +5562,7 @@ export class AgentManager {
         EXTRACT(EPOCH FROM updated_at)::text AS "updateStamp",
         updated_at AS "updatedAt"
       FROM agents
-      WHERE deleted_at IS NULL
+      WHERE ${includeDeleted ? "TRUE" : "deleted_at IS NULL"}
     `;
   }
 
@@ -5476,6 +5613,19 @@ export class AgentManager {
           claim,
           this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id)
         ),
+      onArchiveCleanupChanged: (agentId) =>
+        this.notifyArchiveCleanupChanged(agentId),
+      scheduleArchiveCleanup: () => {
+        void this.archiveCleanup
+          .scheduleNext()
+          .catch((err) =>
+            this.logger.warn(
+              { err },
+              "Could not schedule archive cleanup retry"
+            )
+          );
+      },
+      ...(this.archiveCleanupClock && { now: this.archiveCleanupClock.now }),
       ...(this.holds && {
         waitForRunner: async (agent: AgentRecord) => {
           const runnerId = runnerIdForPlacement(agent.placement);

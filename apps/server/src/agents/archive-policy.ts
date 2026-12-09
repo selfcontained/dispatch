@@ -124,7 +124,12 @@ export async function observedCoOwner(
   observation: CheckoutObservation
 ) {
   const { rows } = await pool.query<{ id: string }>(
-    `SELECT id FROM agents WHERE deleted_at IS NULL AND id <> $1
+    `SELECT id FROM agents WHERE (
+        deleted_at IS NULL
+        OR EXISTS (
+          SELECT 1 FROM pending_archive_cleanups pac WHERE pac.agent_id = agents.id
+        )
+      ) AND id <> $1
       AND runner_id = (SELECT runner_id FROM agents WHERE id = $1)
       AND (id = ANY($2::text[]) OR runner_worktree_owner = $1
         OR workspace_path = ANY($3::text[]) OR cwd = ANY($3::text[])

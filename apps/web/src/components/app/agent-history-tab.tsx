@@ -32,6 +32,7 @@ import {
   shortProjectName,
 } from "@/lib/format";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
+import { AgentArchiveCleanupStatus } from "@/components/app/agent-archive-cleanup-status";
 import { AgentHistoryDetail } from "@/components/app/agent-history-detail";
 import {
   useHistoryAgents,
@@ -292,7 +293,7 @@ function AgentHistoryList({
                           className="cursor-pointer border-b border-border-subtle transition-colors hover:bg-surface-hover"
                           onClick={() => onSelect(agent.id)}
                         >
-                          <td className="w-full max-w-0 py-3 pl-1 pr-2 sm:w-auto sm:max-w-72 sm:px-4">
+                          <td className="h-12 w-full max-w-0 py-0 pl-1 pr-2 sm:w-auto sm:max-w-96 sm:px-4">
                             <div className="flex items-center gap-1.5">
                               {hasChildren ? (
                                 <IconButton
@@ -331,6 +332,12 @@ function AgentHistoryList({
                                 <CountBubble count={agent.children.length} />
                               )}
                             </div>
+                            {agent.archiveCleanup && (
+                              <AgentArchiveCleanupStatus
+                                agentId={agent.id}
+                                cleanup={agent.archiveCleanup}
+                              />
+                            )}
                           </td>
                           <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
                             <span
@@ -396,6 +403,13 @@ function AgentHistoryList({
                                     />
                                   </span>
                                 </div>
+                                {child.archiveCleanup && (
+                                  <AgentArchiveCleanupStatus
+                                    agentId={child.id}
+                                    cleanup={child.archiveCleanup}
+                                    className="mt-1"
+                                  />
+                                )}
                               </td>
                               {/* The columns only its parent fills. */}
                               <td className="hidden sm:table-cell" />
