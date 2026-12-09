@@ -13,6 +13,7 @@ export type RunnerUpdatePresentation = {
  * or contract logic.
  */
 export function runnerUpdatePresentation(runner: {
+  name?: string;
   updateState?: RunnerUpdateState;
   updateDetail?: RunnerUpdateDetail;
 }): RunnerUpdatePresentation | null {
@@ -34,12 +35,13 @@ export function runnerUpdatePresentation(runner: {
   }
   if (runner.updateState === "needs_update") {
     const action = runner.updateDetail?.manualAction;
+    const targetName = runner.name?.trim() || "the runner";
     const line =
       action === "update_server"
         ? "Update Dispatch to match this runner"
         : action === "retry_update"
           ? "Retry update or run the update command"
-          : "Run the update command on this machine";
+          : `Run the update command on ${targetName}`;
     return {
       state: "needs_update",
       badge: "Needs update",

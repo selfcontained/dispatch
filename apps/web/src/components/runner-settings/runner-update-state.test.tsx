@@ -121,7 +121,7 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
     );
     expect(
       screen.getByTestId("runner-update-reason-rnr_manual").textContent
-    ).toBe("Run the update command on this machine");
+    ).toBe("Run the update command on Worker C");
 
     expect(screen.getByTestId("runner-status-rnr_newer").textContent).toBe(
       "Needs update"
@@ -151,7 +151,7 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
     );
     expect(
       screen.getByTestId("runner-update-reason-rnr_detail").textContent
-    ).toBe("Run the update command on this machine");
+    ).toBe("Run the update command on Build box");
   });
 
   it("pluralizes working agent count in the detail header", () => {
