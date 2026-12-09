@@ -14,6 +14,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { runnersQueryKey, type Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
+import { runnerUpdatePresentation } from "@/lib/runner-update-state";
 import {
   Row,
   RowList,
@@ -106,6 +107,7 @@ function RunnerStatus({ runner }: { runner: Runner }) {
 }
 
 function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
+  const updateState = runnerUpdatePresentation(runner);
   const attention = runnerAttention(runner);
   const top = attention[0];
   return (
@@ -121,15 +123,36 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
           >
             {runner.name}
           </span>
+          {updateState && (
+            <Badge
+              size="sm"
+              tone={updateState.tone}
+              dot
+              style={sharedName("runner-status", runner.id)}
+              data-testid={`runner-status-${runner.id}`}
+            >
+              {updateState.badge}
+            </Badge>
+          )}
           <RunnerLabels runner={runner} />
         </span>
       }
-      label={[runner.name, ...runnerLabels(runner)].join(", ")}
+      label={[runner.name, updateState?.badge, ...runnerLabels(runner)]
+        .filter(Boolean)
+        .join(", ")}
       to={to}
       viewTransition
       linkId={`runner-select-${encodeURIComponent(runner.id)}`}
       linkTestId={`runner-select-${runner.id}`}
-      meta={<RunnerStatus runner={runner} />}
+      meta={
+        updateState ? (
+          <span data-testid={`runner-update-reason-${runner.id}`}>
+            {updateState.line}
+          </span>
+        ) : (
+          <RunnerStatus runner={runner} />
+        )
+      }
       trailing={
         top ? (
           <span

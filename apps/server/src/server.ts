@@ -451,8 +451,12 @@ const uiEventBroker = new UiEventBroker();
 const publishRunnersChanged = () =>
   uiEventBroker.publish({ type: "runners.changed" });
 const stopRunnerSnapshots = uiEventBroker.watchRunnerSnapshots(runnerSnapshots);
+const stopRunnerUpdateStatusEvents = runnerManagement?.onUpdateStatus(() =>
+  publishRunnersChanged()
+);
 app.addHook("onClose", async () => {
   stopRunnerSnapshots();
+  stopRunnerUpdateStatusEvents?.();
 });
 // Enrollment, naming and policy changes do not necessarily write a snapshot.
 app.addHook("onResponse", async (request, reply) => {
@@ -1840,6 +1844,12 @@ async function registerRoutes() {
     history: (query) => readHistoryProjects({ pool }, query),
     agents: agentManager,
     runners: appRunners,
+    runnerAdmin: runnerManagement,
+    updates: runnerUpdates,
+    software: {
+      build: { revision: gitSha, version: packageVersion },
+      artifacts: runnerArtifacts,
+    },
     templates: templateService,
     tasks: taskService,
   });

@@ -16,6 +16,12 @@ import type { TaskService } from "../tasks/service.js";
 import type { CheckoutDirectory } from "../runners/host.js";
 import { placementForRunner, runnerIdForPlacement } from "../runners/host.js";
 import { resolveSavedTarget, targetPlacement } from "../runners/host.js";
+import type {
+  RunnerAdministration,
+  RunnerUpdateCoordinator,
+} from "../runners/host.js";
+import type { RunnerUpdateDetail, RunnerUpdateState } from "@dispatch/shared";
+import { computeRunnerUpdateState } from "./runner-update-state.js";
 
 type Target = {
   key: string;
@@ -37,6 +43,8 @@ type Target = {
   launchFields: Record<string, string>;
   modelReports: "availability" | "history";
   status: string;
+  updateState: RunnerUpdateState;
+  updateDetail?: RunnerUpdateDetail;
 };
 type Project = {
   id: string;
@@ -73,6 +81,15 @@ export async function registerLaunchTargetRoutes(
   app: FastifyInstance,
   deps: {
     runners: Pick<CheckoutDirectory, "for" | "managementList">;
+    runnerAdmin?: Pick<RunnerAdministration, "selfUpdate">;
+    updates?: Pick<RunnerUpdateCoordinator, "view">;
+    software?: {
+      build: { version: string; revision: string | null };
+      artifacts: Pick<
+        import("../server/runner-artifacts.js").RunnerArtifactSource,
+        "preparationFailed" | "blocked"
+      >;
+    };
     agents: Pick<AgentManager, "getAgent">;
     templates: Pick<TemplateService, "getTemplate" | "listTemplates">;
     tasks: Pick<TaskService, "store">;
@@ -113,6 +130,10 @@ export async function registerLaunchTargetRoutes(
   }
   async function targets(): Promise<Target[]> {
     const runners = await deps.runners.managementList();
+    const blocked = deps.software?.artifacts.blocked();
+    const softwareBlocked = Boolean(
+      blocked || deps.software?.artifacts.preparationFailed()
+    );
     return runners
       .filter((runner) => !("status" in runner) || runner.status !== "revoked")
       .map((entry) => {
@@ -122,12 +143,38 @@ export async function registerLaunchTargetRoutes(
           repository: true,
           defaultBaseBranch: "",
         };
+        const status = "status" in entry ? entry.status : "online";
+        const mode =
+          (entry as { updateMode?: "self" | "with-dispatch" }).updateMode ??
+          "self";
+        const coordinatorView =
+          mode !== "with-dispatch"
+            ? deps.updates?.view(
+                entry.id,
+                status === "offline" ? entry.health : undefined
+              )
+            : undefined;
+        const { updateState, updateDetail } = computeRunnerUpdateState({
+          status,
+          updateMode: mode,
+          updateRequired:
+            "updateRequired" in entry ? Boolean(entry.updateRequired) : false,
+          connectionRefusal: entry.connectionRefusal,
+          health: entry.health,
+          update: coordinatorView,
+          pendingAttemptId: deps.runnerAdmin?.selfUpdate?.(entry.id)?.advert
+            .pendingAttemptId,
+          targetVersion: deps.software?.build.version,
+          softwareBlocked,
+        });
         return {
           key: keyFor(entry.id),
           revision: createHash("sha256")
             .update(
               JSON.stringify([
                 entry.status,
+                updateState,
+                updateDetail,
                 runner.connection?.state,
                 runner.connection?.epoch,
                 runner.describe(),
@@ -137,7 +184,9 @@ export async function registerLaunchTargetRoutes(
           id: entry.id,
           isDefault: entry.isDefault,
           name: entry.name,
-          status: "status" in entry ? entry.status : "online",
+          status,
+          updateState,
+          ...(updateDetail && { updateDetail }),
           engineScope: { runnerId: entry.id },
           launchFields: entry.launchFields,
           modelReports: runner.settings.modelReports,
@@ -159,6 +208,8 @@ export async function registerLaunchTargetRoutes(
     revision: target.revision,
     name: target.name,
     status: target.status,
+    updateState: target.updateState,
+    ...(target.updateDetail && { updateDetail: target.updateDetail }),
     location: target.location,
     dataUrl: `${ROOT}/${target.key}`,
     engineSettingsUrl: `/settings/runners?${query({ runner: target.id })}`,
@@ -238,7 +289,9 @@ export async function registerLaunchTargetRoutes(
       const candidates = (await targets())
         .filter(
           (target) =>
-            target.status === "online" && target.location.repositorySearchUrl
+            target.status === "online" &&
+            target.updateState === "current" &&
+            target.location.repositorySearchUrl
         )
         .sort(
           (a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault))

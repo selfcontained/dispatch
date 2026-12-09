@@ -5,6 +5,7 @@ import {
   type RunnerView,
 } from "@dispatch/shared";
 import { runnerInstallCommand } from "./runner-installer.js";
+import { computeRunnerUpdateState } from "./runner-update-state.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   RunnerUpdateIneligible,
@@ -159,15 +160,18 @@ export async function registerRunnerRoutes(
           const mode =
             (entry as { updateMode?: "self" | "with-dispatch" }).updateMode ??
             "self";
+          const coordinatorView =
+            mode !== "with-dispatch" && runner.status !== "revoked"
+              ? deps.updates?.view(
+                  runner.id,
+                  runner.status === "offline" ? runner.health : undefined
+                )
+              : undefined;
           const update =
             mode === "with-dispatch"
               ? { mode }
               : {
-                  ...(runner.status !== "revoked" &&
-                    deps.updates?.view(
-                      runner.id,
-                      runner.status === "offline" ? runner.health : undefined
-                    )),
+                  ...coordinatorView,
                   mode,
                   ...(software &&
                     runner.health &&
@@ -180,10 +184,29 @@ export async function registerRunnerRoutes(
                       ),
                     }),
                 };
+          const { updateState, updateDetail } = computeRunnerUpdateState({
+            status: runner.status,
+            updateMode: mode,
+            updateRequired:
+              "updateRequired" in runner
+                ? Boolean(runner.updateRequired)
+                : false,
+            connectionRefusal: runner.connectionRefusal,
+            health: runner.health,
+            update: coordinatorView,
+            pendingAttemptId: deps.runners?.selfUpdate?.(runner.id)?.advert
+              .pendingAttemptId,
+            targetVersion: software?.build.version,
+            softwareBlocked: Boolean(
+              blocked || software?.artifacts.preparationFailed()
+            ),
+          });
           return {
             id: runner.id,
             name: runner.name,
             status: runner.status,
+            updateState,
+            ...(updateDetail && { updateDetail }),
             ...(runner.connectionRefusal && {
               connectionRefusal: runner.connectionRefusal,
             }),

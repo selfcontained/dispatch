@@ -38,6 +38,7 @@ import {
   type Runner,
 } from "@/hooks/use-runners";
 import { formatRelativeTime } from "@/lib/format";
+import { runnerUpdatePresentation } from "@/lib/runner-update-state";
 import {
   runnerEngineScope,
   useRunnerEngines,
@@ -78,7 +79,12 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
   useEffect(() => heading.current?.focus(), [runner.id]);
   useWantedBuildRefresh(runner);
   useEnginesRefreshAfterUpdate(runner.id, Boolean(runner.update?.attempt));
-  const status = runner.status ? STATUS[runner.status] : undefined;
+  const updateState = runnerUpdatePresentation(runner);
+  const status = updateState
+    ? { label: updateState.badge, tone: updateState.tone }
+    : runner.status
+      ? STATUS[runner.status]
+      : undefined;
 
   return (
     <div className="min-w-0 space-y-6" data-testid="runner-detail">
@@ -113,9 +119,16 @@ export function RunnerDetail({ runner }: { runner: Runner }): JSX.Element {
                 )}
                 <RunnerLabels runner={runner} />
               </div>
-              <p className="min-h-5 text-body-sm text-muted-foreground">
-                {runner.healthReceivedAt &&
-                  `${runner.status === "online" ? "Last report" : "Last seen"} ${formatRelativeTime(runner.healthReceivedAt)}`}
+              <p
+                className="min-h-5 text-body-sm text-muted-foreground"
+                data-testid={
+                  updateState ? `runner-update-reason-${runner.id}` : undefined
+                }
+              >
+                {updateState
+                  ? updateState.line
+                  : runner.healthReceivedAt &&
+                    `${runner.status === "online" ? "Last report" : "Last seen"} ${formatRelativeTime(runner.healthReceivedAt)}`}
               </p>
             </div>
           </div>

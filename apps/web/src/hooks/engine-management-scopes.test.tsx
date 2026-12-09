@@ -47,6 +47,7 @@ const runnerFor = (scope: EngineScope): Runner => ({
   id: scope.runnerId,
   name: "Machine",
   status: "online",
+  updateState: "current",
   engineManagement: true,
   engineCapabilities: true,
 });

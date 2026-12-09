@@ -194,6 +194,7 @@ const QUIET_DEFERRALS = new Set([
  */
 export function runnerAttention(runner: Runner): AttentionItem[] {
   if (runner.status !== "online") return [];
+  if (runner.updateState && runner.updateState !== "current") return [];
   const items: AttentionItem[] = [];
   const { attempt, available, result } = runner.update ?? {};
   const failure = runner.health?.maintenanceFailure;

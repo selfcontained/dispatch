@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 const runnerQueryPrefixes = [
   "runners",
+  "launch-targets",
   "runner-engines",
   "engine-status",
   "engine-auth",

@@ -5,6 +5,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import type { RunnerUpdateDetail, RunnerUpdateState } from "@dispatch/shared";
 import type { CatalogResponse } from "./use-agent-model-catalog";
 import type { EngineStatus } from "./use-engines";
 import type { AgentType } from "@/lib/agent-types";
@@ -18,6 +19,8 @@ export type LaunchTarget = {
   revision?: string;
   name: string;
   status: string;
+  updateState?: RunnerUpdateState;
+  updateDetail?: RunnerUpdateDetail;
   location: {
     folders: boolean;
     repositories?: boolean;
@@ -68,6 +71,15 @@ export const launchTargetsQuery = {
   refetchInterval: 5000,
 };
 
+export function isLaunchTargetReady(
+  target: Pick<LaunchTarget, "status" | "updateState">
+): boolean {
+  return (
+    target.status === "online" &&
+    (target.updateState ?? "current") === "current"
+  );
+}
+
 /** Warm each runner's metadata on launch intent, without reading any checkout. */
 export async function prefetchLaunchTargets(
   client: QueryClient,
@@ -76,7 +88,7 @@ export async function prefetchLaunchTargets(
   const targets = await client.fetchQuery(launchTargetsQuery);
   await Promise.all(
     targets
-      .filter((target) => target.status === "online")
+      .filter((target) => isLaunchTargetReady(target))
       .map((target) =>
         client.prefetchQuery({
           queryKey: [
@@ -128,7 +140,10 @@ export function useLaunchTargets(
   const resolved = projection.data?.inherited
     ? (inherited.data ?? projection.data)
     : projection.data;
-  const key = choice ?? (saved ? resolved?.targetKey : list.data?.[0]?.key);
+  const defaultKey =
+    list.data?.find((candidate) => isLaunchTargetReady(candidate))?.key ??
+    list.data?.[0]?.key;
+  const key = choice ?? (saved ? resolved?.targetKey : defaultKey);
   const target = list.data?.find((candidate) => candidate.key === key);
   return {
     list,
