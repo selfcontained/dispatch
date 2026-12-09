@@ -77,8 +77,14 @@ it("selects the carrier once while keeping session requests and empty launch ack
       await remote.call("session.launch", launch, { observeLaunch: unused })
     )
   ).toEqual({});
-  expect(remoteCall).toHaveBeenCalledWith("r1", "session.launch", launch);
-  expect(unused).not.toHaveBeenCalled();
+  expect(remoteCall).toHaveBeenCalledWith(
+    "r1",
+    "session.launch",
+    launch,
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  );
+  expect(unused).toHaveBeenCalledOnce();
+  unused.mock.calls[0][0].launchSettled();
   expect(directory.for(placementForRunner("r1"))).toBe(remote);
 });
 
@@ -246,8 +252,13 @@ it.each([controllerPlacement(), placementForRunner("r1")])(
   }
 );
 
-it("refuses only the session attach of an outdated enrolled runner", async () => {
-  const openStream = vi.fn();
+it("propagates session compatibility refusal from the selected runner", async () => {
+  const openStream = vi.fn(async () => {
+    throw new RunnerCallError({
+      code: "unsupported",
+      message: "Update this runner to open its sessions.",
+    });
+  });
   const remote = {
     available: () => true,
     openStream,
@@ -269,5 +280,37 @@ it("refuses only the session attach of an outdated enrolled runner", async () =>
     { code: "unsupported", message: "Update this runner to open its sessions." }
   );
   expect(runner.connection.state).toBe("ready");
-  expect(openStream).not.toHaveBeenCalled();
+  expect(openStream).toHaveBeenCalledOnce();
+});
+
+it("observes an enrolled host exiting before its launch handshake settles", async () => {
+  vi.useFakeTimers();
+  const directory = sessionRunnerDirectory(
+    {
+      remote: {
+        available: () => true,
+        call: vi.fn(async (_id: string, op: OpName) =>
+          operationOutcome(op, async () =>
+            op === "session.alive" ? { state: "gone" } : {}
+          )
+        ),
+        openStream: vi.fn(),
+      } as never,
+    },
+    watch
+  );
+  let observation: SessionLaunchObservation | undefined;
+  applied(
+    await directory
+      .for(placementForRunner("r1"))
+      .call("session.launch", launch, {
+        observeLaunch: (value) => {
+          observation = value;
+        },
+      })
+  );
+  expect(observation?.launchExited()).toBe(false);
+  await vi.advanceTimersByTimeAsync(watch.pollMs);
+  expect(observation?.launchExited()).toBe(true);
+  observation!.launchSettled();
 });
