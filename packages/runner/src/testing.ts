@@ -141,6 +141,9 @@ export function createInProcessCheckout(
       repositoryClone(workspace.repository, join(stateRoot, "repositories"))
     ),
     ...workspaceCalls,
+    async "session.forget"(request: Req<"session.forget">) {
+      return retire(sessionToWire(request.session), true);
+    },
     async "session.discard"(
       request: Req<"session.discard">,
       context: ConnectionContext

@@ -6,7 +6,7 @@ import type { OperationSpec } from "./operation.js";
 import { operations } from "./operations.js";
 
 /** Protocol version of this contract. Wire v1 is carried by the codec. */
-export const CONTRACT_VERSION = 8;
+export const CONTRACT_VERSION = 9;
 
 /**
  * First tunnel contract. This recovery floor is independent of CONTRACT_VERSION;

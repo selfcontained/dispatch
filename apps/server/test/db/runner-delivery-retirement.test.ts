@@ -1,3 +1,4 @@
+import { runnerSessionReferences } from "../../src/runners/session-references.js";
 import { testRunnerListener } from "../helpers/runner-host-public.js";
 import { mkdtemp, mkdir, writeFile, access, rm } from "node:fs/promises";
 import path from "node:path";
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 it.each([false, true])(
-  "retires revoked delivery state and preserves DB evidence (interrupted preparation=%s)",
+  "retains unreachable runner evidence without blocking other cleanup (interrupted preparation=%s)",
   async (interrupted) => {
     const pool = await setupTestDb();
     await runTestMigrations();
@@ -41,6 +42,7 @@ it.each([false, true])(
       management: {
         enrollment: {
           pool,
+          sessionReferences: runnerSessionReferences(pool),
           authorityKeyDirectory: path.join(root, "keys"),
           listenerFactory: testRunnerListener,
         },
@@ -123,7 +125,8 @@ it.each([false, true])(
     await expect(access(delivery)).resolves.toBeUndefined(); // Offline is not revocation.
     await registry.revoke(peer.id);
     await reconcile();
-    await expect(access(delivery)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(delivery)).resolves.toBeUndefined();
+    expect(manager.retiredDeliverySessions.has("agt_retire")).toBe(false);
     expect(await evidence()).toEqual(before);
     expect(call).not.toHaveBeenCalled(); // No remote stop/release/retire is claimed.
     expect(await registry.clearRevoked([peer.id])).toBe(1);
@@ -132,7 +135,8 @@ it.each([false, true])(
     manager.retiredDeliverySessions.clear();
     await seed();
     await reconcile();
-    await expect(access(delivery)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(delivery)).resolves.toBeUndefined();
+    expect(manager.retiredDeliverySessions.has("agt_retire")).toBe(false);
     expect(managementList).toHaveBeenCalledWith(true);
     expect(await evidence()).toEqual(before);
     expect(call).not.toHaveBeenCalled();

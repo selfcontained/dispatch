@@ -15,11 +15,11 @@ import {
 } from "../src/contract/index.js";
 import { RUNNER_WIRE_VERSION } from "../src/execution.js";
 it("declares semantic compatibility independently of the unchanged wire format", () => {
-  expect(CONTRACT_VERSION).toBe(8);
+  expect(CONTRACT_VERSION).toBe(9);
   expect(SUPPORTED_CONTRACT_VERSIONS).toEqual({
-    min: 8,
+    min: 9,
     updateOnlyMin: 7,
-    max: 8,
+    max: 9,
   });
   expect(RUNNER_WIRE_VERSION).toBe(1);
 });
@@ -96,9 +96,9 @@ it("declares nonretrying cancellable upcalls and validates both reply forms", ()
 });
 
 it("negotiates one full contract and an explicit update-only compatibility floor", () => {
-  expect(runnerContractMode(8)).toBe("full");
+  expect(runnerContractMode(9)).toBe("full");
   expect(runnerContractMode(7)).toBe("update-only");
-  expect(runnerContractMode(9)).toBe("update-only");
+  expect(runnerContractMode(8)).toBe("update-only");
   expect(runnerContractMode(999)).toBe("update-only");
   for (const version of [6, 7.5, NaN, Infinity])
     expect(runnerContractMode(version)).toBeUndefined();

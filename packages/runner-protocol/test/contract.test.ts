@@ -18,8 +18,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const table = Object.entries(operations as Record<string, OperationSpec>);
 
 describe("operation table (E4)", () => {
-  it("has 72 operations including non-destructive session retirement", () => {
-    expect(table).toHaveLength(72);
+  it("has 73 operations including non-destructive session cleanup", () => {
+    expect(table).toHaveLength(73);
   });
 
   it.each(table)("%s is complete", (name, spec) => {

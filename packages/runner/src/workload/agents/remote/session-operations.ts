@@ -55,6 +55,12 @@ export function enrolledSessions(
         if (stopped !== false) closeTerminals(id);
         return {};
       },
+      "session.forget": async ({ session }) => {
+        const id = sessionToWire(session);
+        await supervisor.forget(id);
+        closeTerminals(id);
+        return {};
+      },
       "session.discard": async ({ session }) => {
         const id = sessionToWire(session);
         await supervisor.discard(id);

@@ -1,9 +1,9 @@
 {
-  "version": 8,
+  "version": 9,
   "supportedVersions": {
-    "min": 8,
+    "min": 9,
     "updateOnlyMin": 7,
-    "max": 8
+    "max": 9
   },
   "upcalls": {
     "agent.mcp": {
@@ -2480,6 +2480,26 @@
           },
           "expectedOwner": {
             "optional": "string"
+          }
+        }
+      },
+      "response": {
+        "object": {}
+      },
+      "errors": ["busy"],
+      "retry": {
+        "kind": "repeat-safe"
+      },
+      "timeout": "default",
+      "capability": "baseline"
+    },
+    "session.forget": {
+      "scope": "session",
+      "kind": "call",
+      "request": {
+        "object": {
+          "session": {
+            "opaque": "SessionHandle"
           }
         }
       },
@@ -6128,6 +6148,9 @@
       },
       "response": {
         "object": {
+          "manualCommand": {
+            "optional": "string"
+          },
           "skillCount": {
             "optional": "integer"
           },
@@ -6190,6 +6213,9 @@
       },
       "response": {
         "object": {
+          "manualCommand": {
+            "optional": "string"
+          },
           "skillCount": {
             "optional": "integer"
           },

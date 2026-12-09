@@ -502,6 +502,30 @@ export function localSessionHandlers(options: LocalSessionOptions): Handlers & {
         });
       },
       /** Remove the session's directory; a running host is `busy`. */
+      async "session.forget"({ session }) {
+        const key = keyOf(session);
+        return core.lock(key, async () => {
+          if (await running(key))
+            throw new RunnerCallError({
+              code: "busy",
+              message: "The host is still running",
+            });
+          // Preparation receipts retain checkout recovery ownership.
+          for (const file of await readdir(layout.hostDir(key)).catch(
+            (error) => {
+              if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+              throw error;
+            }
+          ))
+            if (file !== "workspace-preparation")
+              await rm(join(layout.hostDir(key), file), {
+                recursive: true,
+                force: true,
+              });
+          await core.removeLaunch(key);
+          return {};
+        });
+      },
       async "session.discard"({ session }, context) {
         return discardSession(session, context, false);
       },

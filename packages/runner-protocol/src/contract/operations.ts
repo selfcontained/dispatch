@@ -227,6 +227,17 @@ export const operations = {
     timeout: "default",
     capability: "baseline",
   }),
+  /** Forget host delivery state without releasing its checkout or binding. */
+  "session.forget": op({
+    scope: "session",
+    kind: "call",
+    request: object(session),
+    response: empty,
+    errors: ["busy"],
+    retry: repeatSafe,
+    timeout: "default",
+    capability: "baseline",
+  }),
   // Removing an absent session is harmless; live sessions remain busy.
   "session.discard": op({
     scope: "session",

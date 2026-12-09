@@ -16,7 +16,6 @@ import { isPromptImageMimeType } from "./prompt-source.js";
 import type { RuntimeLaunch } from "../runtime.js";
 import { agentEnvironment } from "./launch-env.js";
 import { sameConversation, type PromptConversation } from "@dispatch/shared";
-import { removeHostState } from "../../files/session-directories.js";
 import type { Duplex } from "node:stream";
 import type { SessionLifecycleOperation } from "@dispatch/runner-protocol";
 
@@ -2350,7 +2349,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
     readLogTail,
 
     async clearDeliveryState(agentId) {
-      await removeHostState(config.agentStateRoot, agentId);
+      await sessionRunnerAt(await placementOf(agentId)).call("session.forget", {
+        session: sessionFromWire(agentId),
+      });
     },
 
     async discard(agentId) {
@@ -2362,7 +2363,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AgentRuntime {
         live.delete(agentId);
         entry.client.close();
       }
-      await removeHostState(config.agentStateRoot, agentId);
+      await sessionRunnerAt(await placementOf(agentId)).call("session.forget", {
+        session: sessionFromWire(agentId),
+      });
     },
   };
   return runtime;

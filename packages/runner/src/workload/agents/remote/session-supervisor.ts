@@ -1449,6 +1449,22 @@ export async function createSessionSupervisor(
         await core.stop(key, force);
       });
     },
+    forget(agentId: string) {
+      const key = runnerStorageKey(agentId);
+      return serialize(key, async () => {
+        const identity = await readIdentity(key);
+        if (identity && core.isAlive(identity))
+          throw new RunnerCallError({
+            code: "busy",
+            message: "The host is still running",
+          });
+        await cleanHost(key, identity);
+        checkUntrackedSocket(key);
+        await cleanLegacyHost(key);
+        await removeGuestDirectory(path.join(hostRoot, key));
+        await core.removeLaunch(key);
+      });
+    },
     discard(agentId: string, retainCheckout = false, checkoutPending = false) {
       const key = runnerStorageKey(agentId);
       return serialize(key, async () => {

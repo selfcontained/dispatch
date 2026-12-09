@@ -22,5 +22,17 @@
     "scenario": "port.connect/pending",
     "task": "T39",
     "reason": "Unwritten scenario: No executable scenario exists on either lane for port.connect; /pending fails before calling the runner. Real product gap: port forwarding is not implemented on either carrier."
+  },
+  {
+    "lane": "local",
+    "scenario": "session.forget/pending",
+    "task": "T26",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for session.forget; /pending fails before calling the runner."
+  },
+  {
+    "lane": "remote",
+    "scenario": "session.forget/pending",
+    "task": "T26",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for session.forget; /pending fails before calling the runner."
   }
 ]

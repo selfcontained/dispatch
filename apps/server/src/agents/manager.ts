@@ -5173,7 +5173,7 @@ export class AgentManager {
 
   private readonly retiredDeliverySessions = new Set<string>();
 
-  /** Revocation retires controller delivery state, never remote workspace evidence. */
+  /** Unreachable runners retain their evidence; cleanup failures cannot block other sessions. */
   private async retireRevokedDeliveryState(): Promise<void> {
     const revoked = (await this.directory.managementList(true))
       .filter((row) => row.status === "revoked")
@@ -5185,8 +5185,15 @@ export class AgentManager {
     );
     for (const { id } of rows) {
       if (this.retiredDeliverySessions.has(id)) continue;
-      await this.runtime.clearDeliveryState?.(id);
-      this.retiredDeliverySessions.add(id);
+      try {
+        await this.runtime.clearDeliveryState?.(id);
+        this.retiredDeliverySessions.add(id);
+      } catch (err) {
+        this.logger.debug(
+          { err, agentId: id },
+          "Runner delivery cleanup remains pending"
+        );
+      }
     }
   }
 
