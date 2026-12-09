@@ -1411,6 +1411,358 @@ describe("AgentManager", () => {
       ).rejects.toThrow();
     });
 
+    it("launches a review persona in a remote caller's checkout on its runner, matching owner reviews", async () => {
+      const remoteCheckout = "/nonexistent-remote-checkout/agt_remote_child";
+      const { call, remote: baseRemote } = enrolledFixture({
+        "runner.health": () => ({
+          version: "2.0.0-beta.15",
+          sessions: 0,
+          working: 0,
+          cpuPercent: 10,
+          memoryUsed: 100,
+          memoryTotal: 1000,
+        }),
+        "workspace.prepare": () => ({
+          path: remoteCheckout,
+          moved: false,
+          origin: "https://example.test/test/manager",
+          worktree: null,
+        }),
+        "checkout.defaultFiles": () => ({
+          files: [],
+          warnings: [],
+          refreshing: false,
+        }),
+        "checkout.read": ({ path: filePath }: { path: string }) =>
+          filePath === ".agents/owners.json"
+            ? {
+                data: JSON.stringify({
+                  version: 1,
+                  rules: [{ paths: ["src/**"], personas: ["code-review"] }],
+                }),
+              }
+            : null,
+        "checkout.changes": () => ({
+          head: "a".repeat(40),
+          baseRef: "origin/main",
+          stateId: "b".repeat(64),
+          files: ["src/app.ts"],
+        }),
+      });
+      const remote = {
+        ...baseRemote,
+        list: async () => [
+          { id: testRunner, name: "Runner", status: "online" as const },
+        ],
+      } as unknown as RemoteRunnerService;
+      const manager = new AgentManager(pool, noopLogger, testConfig, {
+        runtime,
+        remote,
+      });
+      const mcp = createMcpHandlers({
+        pool,
+        agentManager: manager,
+        publishUiEvent: vi.fn(),
+        projectAgentForClient: (agent) => agent,
+      } as Parameters<typeof createMcpHandlers>[0]);
+      const localRootId = "review-local-root";
+      await pool.query(
+        "INSERT INTO agents(id,name,cwd,status,project_id,runner_id,full_access) VALUES ($1,'Root','/tmp','running',$2,$3,true)",
+        [localRootId, target.projectId, defaultRunnerId()]
+      );
+      const remoteChild = await manager.createAgent({
+        name: "RemoteChild",
+        cwd: "/tmp",
+        placement: runnerPlacement,
+        parentAgentId: localRootId,
+        launchedByAgentId: localRootId,
+        fullAccess: true,
+        useWorktree: false,
+        createNewBranch: false,
+      });
+      expect(remoteChild.cwd).toBe(remoteCheckout);
+
+      const resolvePath = vi.spyOn(
+        manager as unknown as {
+          resolveLaunchPath(...args: unknown[]): Promise<unknown>;
+        },
+        "resolveLaunchPath"
+      );
+      try {
+        for (const extra of [
+          { type: "claude" as const, model: "claude-haiku-4-5" },
+          {
+            type: "codex" as const,
+            model: "gpt-5.4-mini",
+            runner: testRunner,
+          },
+        ]) {
+          call.mockClear();
+          const launches = vi.spyOn(
+            manager as unknown as {
+              launchAgent(...args: unknown[]): Promise<void>;
+            },
+            "launchAgent"
+          );
+          const review = await mcp.launchAgent(remoteChild.id, {
+            persona: "code-review",
+            prompt: "Review these changes",
+            fullAccess: true,
+            ...extra,
+          });
+          await launches.mock.results.at(-1)!.value;
+          launches.mockRestore();
+
+          expect(review.personaType).toBe("review");
+          expect(resolvePath).not.toHaveBeenCalled();
+          expect(
+            call.mock.calls.map((args) => args.slice(0, 3))
+          ).toContainEqual([
+            testRunner,
+            "workspace.prepare",
+            expect.objectContaining({
+              session: review.agentId,
+              source: { session: remoteChild.id },
+            }),
+          ]);
+          expect(runtime.launch).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+              agentId: review.agentId,
+              placement: testRunner,
+            })
+          );
+          const { rows } = await pool.query(
+            "SELECT role, persona, runner_id, runner_worktree_owner, parent_agent_id, launched_by_agent_id, project_id FROM agents WHERE id = $1",
+            [review.agentId]
+          );
+          expect(rows[0]).toEqual({
+            role: "review",
+            persona: "code-review",
+            runner_id: testRunner,
+            runner_worktree_owner: remoteChild.id,
+            parent_agent_id: localRootId,
+            launched_by_agent_id: remoteChild.id,
+            project_id: target.projectId,
+          });
+        }
+
+        // Root remote agent also binds its reviewer to its own checkout.
+        const remoteRoot = await manager.createAgent({
+          ...target,
+          fullAccess: true,
+        });
+        call.mockClear();
+        const rootLaunches = vi.spyOn(
+          manager as unknown as {
+            launchAgent(...args: unknown[]): Promise<void>;
+          },
+          "launchAgent"
+        );
+        const rootReview = await mcp.launchAgent(remoteRoot.id, {
+          persona: "code-review",
+          prompt: "Review root changes",
+          type: "claude",
+          model: "claude-haiku-4-5",
+          fullAccess: true,
+        });
+        await rootLaunches.mock.results.at(-1)!.value;
+        rootLaunches.mockRestore();
+        expect(resolvePath).not.toHaveBeenCalled();
+        expect(call.mock.calls.map((args) => args.slice(0, 3))).toContainEqual([
+          testRunner,
+          "workspace.prepare",
+          expect.objectContaining({
+            session: rootReview.agentId,
+            source: { session: remoteRoot.id },
+          }),
+        ]);
+        const { rows: rootReviewRows } = await pool.query(
+          "SELECT runner_id, runner_worktree_owner, parent_agent_id, launched_by_agent_id, project_id FROM agents WHERE id = $1",
+          [rootReview.agentId]
+        );
+        expect(rootReviewRows[0]).toEqual({
+          runner_id: testRunner,
+          runner_worktree_owner: remoteRoot.id,
+          parent_agent_id: remoteRoot.id,
+          launched_by_agent_id: remoteRoot.id,
+          project_id: target.projectId,
+        });
+
+        // Owner reviews from the same remote child bind the identical way.
+        call.mockClear();
+        const launches = vi.spyOn(
+          manager as unknown as {
+            launchAgent(...args: unknown[]): Promise<void>;
+          },
+          "launchAgent"
+        );
+        const ownerReview = await mcp.launchOwnerReviews(remoteChild.id, {
+          context: "Review these changes",
+          agentType: "claude",
+          model: "claude-haiku-4-5",
+        });
+        await launches.mock.results.at(-1)!.value;
+        launches.mockRestore();
+        expect(resolvePath).not.toHaveBeenCalled();
+        expect(ownerReview.failures).toEqual([]);
+        expect(ownerReview.launched).toHaveLength(1);
+        const ownerId = ownerReview.launched[0]!.agentId;
+        expect(call.mock.calls.map((args) => args.slice(0, 3))).toContainEqual([
+          testRunner,
+          "workspace.prepare",
+          expect.objectContaining({
+            session: ownerId,
+            source: { session: remoteChild.id },
+          }),
+        ]);
+        const { rows: ownerRows } = await pool.query(
+          "SELECT runner_id, runner_worktree_owner, parent_agent_id, launched_by_agent_id, project_id FROM agents WHERE id = $1",
+          [ownerId]
+        );
+        expect(ownerRows[0]).toEqual({
+          runner_id: testRunner,
+          runner_worktree_owner: remoteChild.id,
+          parent_agent_id: localRootId,
+          launched_by_agent_id: remoteChild.id,
+          project_id: target.projectId,
+        });
+      } finally {
+        resolvePath.mockRestore();
+      }
+    });
+
+    it("inherits the caller's project for child:false launches onto a remote runner", async () => {
+      const { call, remote: baseRemote } = enrolledFixture({
+        "runner.health": () => ({
+          version: "2.0.0-beta.15",
+          sessions: 0,
+          working: 0,
+          cpuPercent: 10,
+          memoryUsed: 100,
+          memoryTotal: 1000,
+        }),
+      });
+      const remote = {
+        ...baseRemote,
+        list: async () => [
+          { id: testRunner, name: "Runner", status: "online" as const },
+        ],
+      } as unknown as RemoteRunnerService;
+      const manager = new AgentManager(pool, noopLogger, testConfig, {
+        runtime,
+        remote,
+      });
+      const mcp = createMcpHandlers({
+        pool,
+        agentManager: manager,
+        publishUiEvent: vi.fn(),
+        projectAgentForClient: (agent) => agent,
+      } as Parameters<typeof createMcpHandlers>[0]);
+      const rootId = "indep-local-root";
+      const childId = "indep-local-child";
+      const noProjectId = "indep-local-unscoped";
+      const noRepoProjectId = "indep-no-repo-project";
+      const noRepoAgentId = "indep-local-no-repo";
+      await pool.query(
+        "INSERT INTO projects(id,name,repo_root,repository) VALUES ($1,'No Repo',NULL,NULL) ON CONFLICT DO NOTHING",
+        [noRepoProjectId]
+      );
+      try {
+        await pool.query(
+          `INSERT INTO agents(id,name,cwd,status,project_id,parent_agent_id,runner_id,full_access) VALUES
+             ($1,'Root','/tmp','running',$5,NULL,$6,true),
+             ($2,'Child','/tmp','running',$5,$1,$6,true),
+             ($3,'Unscoped','/tmp','running',NULL,NULL,$6,true),
+             ($4,'NoRepo','/tmp','running',$7,NULL,$6,true)`,
+          [
+            rootId,
+            childId,
+            noProjectId,
+            noRepoAgentId,
+            target.projectId,
+            defaultRunnerId(),
+            noRepoProjectId,
+          ]
+        );
+
+        for (const callerId of [rootId, childId]) {
+          call.mockClear();
+          const launched = await mcp.launchAgent(callerId, {
+            name: `indep-${callerId}`,
+            prompt: "work independently",
+            child: false,
+            runner: testRunner,
+            useWorktree: true,
+            baseBranch: "develop",
+            fullAccess: true,
+          });
+          const created = await manager.getRequiredAgent(launched.agentId);
+          expect(created).toMatchObject({
+            parentAgentId: null,
+            launchedByAgentId: callerId,
+            projectId: target.projectId,
+            placement: runnerPlacement,
+          });
+          expect(
+            call.mock.calls.map((args) => args.slice(0, 3))
+          ).toContainEqual([
+            testRunner,
+            "workspace.prepare",
+            expect.objectContaining({
+              session: created.id,
+              source: {
+                repository: "https://example.test/test/manager",
+                checkout: {
+                  kind: "branch",
+                  branch: "develop",
+                  allowDefault: true,
+                },
+              },
+            }),
+          ]);
+        }
+
+        // Projectless and repo-less callers keep the same errors as child launches.
+        await expect(
+          mcp.launchAgent(noProjectId, {
+            prompt: "work",
+            child: false,
+            runner: testRunner,
+            useWorktree: true,
+          })
+        ).rejects.toThrow("Choose a project to launch on this runner.");
+        await expect(
+          mcp.launchAgent(noRepoAgentId, {
+            prompt: "work",
+            child: false,
+            runner: testRunner,
+            useWorktree: true,
+          })
+        ).rejects.toThrow("The project has no linked repository.");
+
+        // Built-in runner child:false launch keeps its existing folder behaviour.
+        const localIndep = await mcp.launchAgent(rootId, {
+          name: "local-indep",
+          prompt: "local work",
+          child: false,
+          useWorktree: false,
+        });
+        const createdLocal = await manager.getRequiredAgent(localIndep.agentId);
+        expect(createdLocal).toMatchObject({
+          parentAgentId: null,
+          launchedByAgentId: rootId,
+          placement: placementForRunner(defaultRunnerId()),
+        });
+      } finally {
+        await pool.query("DELETE FROM agents WHERE project_id = $1", [
+          noRepoProjectId,
+        ]);
+        await pool.query("DELETE FROM projects WHERE id = $1", [
+          noRepoProjectId,
+        ]);
+      }
+    });
+
     it("carries MCP new and existing checkout intent to the runner launch request", async () => {
       const { call, remote } = enrolledFixture();
       const manager = new AgentManager(pool, noopLogger, testConfig, {
