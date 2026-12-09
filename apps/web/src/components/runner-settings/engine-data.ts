@@ -107,10 +107,14 @@ export function useStartEngineOperation(scope: EngineScope) {
 const doing = (kind: "install" | "update") =>
   kind === "install" ? "Installing" : "Updating";
 
+/** "Install failed", plus a reason when there is one worth showing. */
 export const engineFailureLabel = (
   kind: "install" | "update",
-  reason: string
-) => `${kind === "install" ? "Install" : "Update"} failed · ${reason}`;
+  reason?: string
+) => {
+  const failed = `${kind === "install" ? "Install" : "Update"} failed`;
+  return reason ? `${failed} · ${reason}` : failed;
+};
 
 /**
  * Combines the persisted engine operation record with live `engine_action.changed`
@@ -158,7 +162,7 @@ export function engineOperationFeedback(
         phase: "failed",
         label: engineFailureLabel(
           operationKind(operation, engine.installed),
-          runnerError(operation.message, "Operation failed")
+          runnerError(operation.message, "")
         ),
       },
       serverVersion: `op:${operation.id}:${operation.status}:${operation.finishedAt ?? ""}`,
