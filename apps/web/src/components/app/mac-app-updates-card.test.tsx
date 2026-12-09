@@ -117,4 +117,22 @@ it("shows a failed request's error", async () => {
   serve({ connected: true, state: IDLE }, 409);
   fireEvent.click(await screen.findByTestId("mac-app-check-button"));
   await screen.findByText("Mac app went away.");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+it("shows same-frame checking status and holds it across 202 until server advances", async () => {
+  serve({ connected: true, state: IDLE }, 202);
+  const checkButton = await screen.findByTestId("mac-app-check-button");
+  fireEvent.click(checkButton);
+  expect((checkButton as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByTestId("mac-app-status").textContent).toContain(
+    "Checking for updates…"
+  );
+  // Even after the 202 resolves, pending stays held instead of flashing back to idle.
+  await waitFor(() =>
+    expect(screen.getByTestId("mac-app-status").textContent).toContain(
+      "Checking for updates…"
+    )
+  );
+  expect((checkButton as HTMLButtonElement).disabled).toBe(true);
 });

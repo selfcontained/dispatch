@@ -54,6 +54,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
   const [info, setInfo] = useState<ReleaseInfo | null>(null);
   const [infoLoading, setInfoLoading] = useState(false);
   const [infoError, setInfoError] = useState<string | null>(null);
+  const [updateStarting, setUpdateStarting] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [preferencesError, setPreferencesError] = useState<{
     title: string;
@@ -70,6 +71,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
       });
       setChannel(value);
       setInfo(null);
+      setLastCheckMessage(null);
     }
   );
   const modeSave = useAutoSave<"off" | "check", "mode">(async (_, mode) => {
@@ -131,7 +133,6 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
   const handleCheckForUpdates = async () => {
     setInfoLoading(true);
     setInfoError(null);
-    setInfo(null);
     setLastCheckMessage(null);
     try {
       const res = await fetch("/api/v1/release/info", {
@@ -160,15 +161,9 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     }
   };
 
-  useEffect(() => {
-    if (lastCheckMessage === null) return;
-    const timeout = window.setTimeout(() => {
-      setLastCheckMessage(null);
-    }, 3000);
-    return () => window.clearTimeout(timeout);
-  }, [lastCheckMessage]);
-
   const handleUpdate = async (tag: string) => {
+    if (updateStarting) return;
+    setUpdateStarting(true);
     setUpdateError(null);
     let res: Response;
     try {
@@ -178,14 +173,17 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
         body: JSON.stringify({ tag }),
       });
     } catch (error) {
+      setUpdateStarting(false);
       setUpdateError(cleanError(errorMessage(error)));
       return;
     }
     if (!res.ok) {
+      setUpdateStarting(false);
       const err = (await res.json()) as { error?: string };
       setUpdateError(cleanError(err.error ?? "Couldn’t start the update."));
       return;
     }
+    setUpdateStarting(false);
     setJob({
       jobType: "update",
       versionType: null,
@@ -255,6 +253,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     infoLoading,
     infoError,
     preferencesError,
+    updateStarting,
     updateError,
     lastCheckMessage,
 

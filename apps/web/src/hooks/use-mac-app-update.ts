@@ -14,10 +14,6 @@ export function useMacAppUpdate() {
     queryKey: MAC_APP_UPDATE_QUERY_KEY,
     queryFn: () => api<MacAppUpdateSnapshot>("/api/v1/mac-app/update"),
     staleTime: Infinity,
-    // Installing stops this server and with it the UI stream. Failed polls keep
-    // the last data, so this polls until the updated server answers.
-    refetchInterval: (query) =>
-      query.state.data?.state?.phase === "installing" ? 3_000 : false,
     retry: false,
   });
 }

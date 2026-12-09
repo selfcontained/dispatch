@@ -122,6 +122,42 @@ describe("mac app control routes", () => {
       type: "command",
       action: "install",
     });
+    expect(events.at(-1)).toEqual({
+      type: "mac_app.update_changed",
+      update: {
+        connected: true,
+        state: { ...STATE, phase: "downloading", error: null },
+      },
+    });
+  });
+
+  it("immediately broadcasts checking phase when check is sent from idle", async () => {
+    const control = await connect();
+    await control.next();
+    await postState({ ...STATE, availableVersion: null });
+
+    const command = await app.inject({
+      method: "POST",
+      url: "/api/v1/mac-app/update",
+      payload: { action: "check" },
+    });
+    expect(command.statusCode).toBe(202);
+    expect(await control.next()).toMatchObject({
+      type: "command",
+      action: "check",
+    });
+    expect(events.at(-1)).toEqual({
+      type: "mac_app.update_changed",
+      update: {
+        connected: true,
+        state: {
+          ...STATE,
+          availableVersion: null,
+          phase: "checking",
+          error: null,
+        },
+      },
+    });
   });
 
   it("refuses new commands while an install is in progress", async () => {

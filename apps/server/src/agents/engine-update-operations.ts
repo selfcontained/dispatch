@@ -1,3 +1,4 @@
+import type { EngineActionEvent } from "@dispatch/shared";
 import {
   applied,
   mutationOutcome,
@@ -317,15 +318,74 @@ export async function engineStatusPresentation(
     update: { ...engine.update, operation: operations[engine.id] ?? null },
   }));
 }
+const ENGINE_PHASE_PROGRESS: Record<
+  EngineUpdateOperation["phase"],
+  {
+    phase: EngineActionEvent["phase"];
+    step: number;
+    label: string;
+  }
+> = {
+  starting: { phase: "starting", step: 0, label: "Starting…" },
+  refreshing: { phase: "running", step: 1, label: "Checking the release…" },
+  updating: { phase: "running", step: 2, label: "Running the installer…" },
+  complete: { phase: "verifying", step: 3, label: "Verifying…" },
+};
+
+export function engineActionEventFromOperation(
+  runnerId: string,
+  operation: EngineUpdateOperation
+): EngineActionEvent {
+  const action = operation.action === "install" ? "install" : "update";
+  if (operation.status === "succeeded") {
+    return {
+      type: "engine_action.changed",
+      runnerId,
+      engine: operation.engineId,
+      action,
+      phase: "done",
+      label: action === "install" ? "Installed" : "Updated",
+      step: 4,
+      totalSteps: 4,
+    };
+  }
+  if (operation.status === "failed" || operation.status === "interrupted") {
+    return {
+      type: "engine_action.changed",
+      runnerId,
+      engine: operation.engineId,
+      action,
+      phase: "failed",
+      label:
+        operation.message ||
+        (action === "install" ? "Install failed" : "Update failed"),
+      error: operation.message || undefined,
+    };
+  }
+  const step = ENGINE_PHASE_PROGRESS[operation.phase];
+  return {
+    type: "engine_action.changed",
+    runnerId,
+    engine: operation.engineId,
+    action,
+    phase: step.phase,
+    label: step.label,
+    step: step.step,
+    totalSteps: 4,
+  };
+}
+
 /** Observe transitions only after the operation store has durably committed. */
 export function observeModelUpdates(
   store: EngineOperationStore,
   succeeded: (engine: AcpEngineId) => void,
-  changed?: () => void
+  changed?: () => void,
+  onOperationChanged?: (operation: EngineUpdateOperation) => void
 ): EngineOperationStore {
   return {
     async exclusive(work) {
       const completed: AcpEngineId[] = [];
+      const transitioned: EngineUpdateOperation[] = [];
       let didChange = false;
       const result = await store.exclusive(async (records) => {
         const before = new Set(
@@ -333,16 +393,30 @@ export function observeModelUpdates(
             .filter(([, row]) => row?.status === "succeeded")
             .map(([engine, row]) => `${engine}:${row!.id}`)
         );
+        const priorRows = new Map(
+          Object.entries(records).map(([engine, row]) => [
+            engine,
+            row ? JSON.stringify(publicOperation(row)) : "",
+          ])
+        );
         const prior = JSON.stringify(records);
         const value = await work(records);
         didChange = prior !== JSON.stringify(records);
         for (const [engine, row] of Object.entries(records)) {
-          if (row?.status === "succeeded" && !before.has(`${engine}:${row.id}`))
+          if (!row) continue;
+          const next = publicOperation(row);
+          if (priorRows.get(engine) !== JSON.stringify(next)) {
+            transitioned.push(next);
+          }
+          if (row.status === "succeeded" && !before.has(`${engine}:${row.id}`))
             completed.push(engine as AcpEngineId);
         }
         return value;
       });
       for (const engine of completed) succeeded(engine);
+      if (onOperationChanged) {
+        for (const operation of transitioned) onOperationChanged(operation);
+      }
       if (didChange) changed?.();
       return result;
     },

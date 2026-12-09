@@ -1,17 +1,24 @@
 import { useState } from "react";
-import { isV2Crossing } from "./release-utils";
-import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
-import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
-import type { ReleaseInfoSnapshot } from "@/hooks/use-cached-release-info";
-import { cn } from "@/lib/utils";
-import { formatShortDateTime } from "@/lib/format";
-import { formatInlineProgress, progressPercent } from "./release-utils";
-import { Alert } from "@/components/ui/alert";
+import { ArrowDownToLine, ExternalLink } from "lucide-react";
+
 import { SettingsGroup } from "@/components/app/settings-layout";
+import {
+  ActionFeedbackBar,
+  ActionFeedbackStatus,
+  type ActionFeedbackState,
+} from "@/components/ui/action-feedback";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/card";
-import { Spinner } from "@/components/ui/spinner";
+import type { ReleaseInfoSnapshot } from "@/hooks/use-cached-release-info";
+import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
+import { formatShortDateTime } from "@/lib/format";
+import {
+  formatInlineProgress,
+  isV2Crossing,
+  progressPercent,
+} from "./release-utils";
+import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 
 type UpdatesCheckPanelProps = {
   infoLoading: boolean;
@@ -19,6 +26,7 @@ type UpdatesCheckPanelProps = {
   infoError: string | null;
   lastCheckMessage: string | null;
   displayInfo: ReleaseInfo | ReleaseInfoSnapshot | null;
+  updateStarting?: boolean;
   updateError: string | null;
   onCheckForUpdates: () => void;
   onUpdate: (tag: string) => void | Promise<void>;
@@ -34,6 +42,7 @@ export function UpdatesCheckPanel({
   infoError,
   lastCheckMessage,
   displayInfo,
+  updateStarting = false,
   updateError,
   onCheckForUpdates,
   onUpdate,
@@ -43,6 +52,25 @@ export function UpdatesCheckPanel({
     displayInfo?.currentTag,
     displayInfo?.latestTag
   );
+
+  const checkState: ActionFeedbackState = infoLoading
+    ? {
+        phase: "progress",
+        label: formatInlineProgress(infoProgress) ?? "Checking for updates…",
+        percent: progressPercent(infoProgress),
+      }
+    : lastCheckMessage
+      ? { phase: "done", label: lastCheckMessage }
+      : { phase: "idle" };
+
+  const applyState: ActionFeedbackState =
+    updateStarting && displayInfo?.latestTag
+      ? {
+          phase: "pending",
+          label: `Starting update to ${displayInfo.latestTag}…`,
+        }
+      : { phase: "idle" };
+
   return (
     <SettingsGroup title="Dispatch update">
       <Panel className="flex flex-col gap-4">
@@ -50,45 +78,36 @@ export function UpdatesCheckPanel({
           <Button
             size="sm"
             onClick={onCheckForUpdates}
-            disabled={infoLoading}
+            disabled={infoLoading || updateStarting}
             className="self-start text-muted-foreground hover:text-foreground"
           >
             Check for updates
           </Button>
-          {(infoLoading || lastCheckMessage) && (
-            <div className="flex min-w-0 items-center gap-2 text-body-md">
-              {infoLoading && <Spinner className="text-muted-foreground" />}
-              {!infoLoading && lastCheckMessage === "Up to date" && (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-              )}
-              <span
-                className={cn(
-                  "truncate",
-                  infoLoading ? "text-muted-foreground" : "text-foreground"
-                )}
-              >
-                {infoLoading
-                  ? (formatInlineProgress(infoProgress) ??
-                    "Checking for updates")
-                  : lastCheckMessage}
-              </span>
-            </div>
-          )}
+          <ActionFeedbackStatus
+            state={checkState}
+            className="text-body-md"
+            data-testid="updates-check-status"
+          />
         </div>
 
-        {infoLoading && progressPercent(infoProgress) !== null && (
-          <div className="max-w-[40rem]">
-            <div className="h-1.5 overflow-hidden rounded-full bg-fill-hover">
-              <div
-                className="h-full rounded-full bg-info transition-[width] duration-200"
-                style={{ width: `${progressPercent(infoProgress)}%` }}
-              />
-            </div>
-          </div>
+        {infoLoading && (
+          <ActionFeedbackBar
+            state={checkState}
+            label="Checking for updates"
+            className="max-w-[40rem]"
+          />
         )}
 
         {infoError && (
-          <Alert title="Couldn’t check for updates." error={infoError} />
+          <Alert
+            title="Couldn’t check for updates."
+            error={infoError}
+            action={{
+              label: "Try again",
+              onClick: onCheckForUpdates,
+              disabled: infoLoading || updateStarting,
+            }}
+          />
         )}
 
         {displayInfo && (
@@ -129,21 +148,46 @@ export function UpdatesCheckPanel({
                   <Alert
                     title="Couldn’t start the update."
                     error={updateError}
+                    action={{
+                      label: "Try again",
+                      onClick: () => {
+                        const tag = displayInfo.latestTag!;
+                        if (crossing) setConfirmTag(tag);
+                        else void onUpdate(tag);
+                      },
+                      disabled: updateStarting,
+                    }}
                   />
                 )}
 
-                <Button
-                  variant="primary"
-                  className="self-start"
-                  onClick={() => {
-                    const tag = displayInfo.latestTag!;
-                    if (crossing) setConfirmTag(tag);
-                    else void onUpdate(tag);
-                  }}
-                  data-testid="update-button"
-                >
-                  Update to {displayInfo.latestTag}
-                </Button>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <Button
+                    variant="primary"
+                    className="self-start"
+                    disabled={updateStarting}
+                    onClick={() => {
+                      const tag = displayInfo.latestTag!;
+                      if (crossing) setConfirmTag(tag);
+                      else void onUpdate(tag);
+                    }}
+                    data-testid="update-button"
+                  >
+                    Update to {displayInfo.latestTag}
+                  </Button>
+                  <ActionFeedbackStatus
+                    state={applyState}
+                    className="text-body-md"
+                    data-testid="update-start-status"
+                  />
+                </div>
+
+                {updateStarting && (
+                  <ActionFeedbackBar
+                    state={applyState}
+                    label={`Starting update to ${displayInfo.latestTag}`}
+                    className="max-w-[40rem]"
+                  />
+                )}
               </div>
             ) : null}
           </>

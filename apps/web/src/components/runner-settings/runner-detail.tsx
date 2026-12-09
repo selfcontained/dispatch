@@ -7,6 +7,12 @@ import { useNavigate } from "react-router-dom";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import type { Agent } from "@/components/app/types";
+import {
+  ActionFeedbackBar,
+  ActionFeedbackRetry,
+  ActionFeedbackStatus,
+  useActionFeedback,
+} from "@/components/ui/action-feedback";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -31,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { agentListQuery } from "@/hooks/use-agents";
+import { useEngineActionEvent } from "@/hooks/use-engine-action";
 import { useEnginesRefreshAfterUpdate } from "@/hooks/use-runner-engines";
 import {
   useRunnerMutations,
@@ -40,6 +47,7 @@ import {
 import { formatRelativeTime } from "@/lib/format";
 import { runnerUpdatePresentation } from "@/lib/runner-update-state";
 import {
+  engineOperationFeedback,
   runnerEngineScope,
   useRunnerEngines,
   useStartEngineOperation,
@@ -55,15 +63,10 @@ import {
   RowList,
   RunnerLabels,
   sharedName,
-  StepBar,
   TONE_TEXT,
 } from "./parts";
 import { RunnerIcon } from "./runner-list";
-import {
-  ENGINE_OPERATION_STEPS,
-  summarizeEngine,
-  type EngineView,
-} from "./summary";
+import { summarizeEngine, type EngineView } from "./summary";
 import { useRunnerHref } from "./use-runner-href";
 
 const STATUS = {
@@ -245,23 +248,46 @@ function EngineRow({
   const href = useRunnerHref();
   const navigate = useNavigate();
   const start = useStartEngineOperation(runnerEngineScope(runner));
+  const liveEvent = useEngineActionEvent(runner.id, engine.id, "engine");
   const summary = summarizeEngine(engine);
   const operation = engine.status?.update?.operation;
-  const running = operation?.status === "running";
-  const step = running ? ENGINE_OPERATION_STEPS[operation.phase] : undefined;
+  const { server, serverVersion } = engineOperationFeedback(engine, liveEvent);
+  const feedback = useActionFeedback({
+    server,
+    holdPendingUntilServer: true,
+    serverVersion,
+    formatError: (error) => runnerError(error),
+  });
   // Offline, the last-known action stays in place, disabled.
   const action = summary.action;
-  const run = (type: "install" | "update") =>
-    start.mutate({ type, engine: engine.id });
+  const run = (type: "install" | "update") => {
+    void feedback.run(() => start.mutateAsync({ type, engine: engine.id }), {
+      pendingLabel:
+        type === "install" ? "Starting install…" : "Starting update…",
+      step: 0,
+      totalSteps: 4,
+      retryLabel: "Try again",
+    });
+  };
 
-  const trailing = running ? (
+  const trailing = feedback.isBusy ? (
     <div className="w-24">
-      <StepBar
-        steps={4}
-        current={step?.index ?? null}
-        label={`${engine.label}: ${step?.text ?? "working"}`}
+      <ActionFeedbackBar
+        state={feedback.state}
+        label={`${engine.label}: ${
+          feedback.state.phase === "pending" ||
+          feedback.state.phase === "progress"
+            ? feedback.state.label
+            : "working"
+        }`}
       />
     </div>
+  ) : feedback.state.phase === "failed" && feedback.state.onRetry ? (
+    <ActionFeedbackRetry
+      state={feedback.state}
+      disabled={!live}
+      testId={`runner-engine-${engine.id}-retry`}
+    />
   ) : action === "sign-in" ? (
     <Button
       size="sm"
@@ -280,7 +306,6 @@ function EngineRow({
     <Button
       size="sm"
       variant="secondary"
-      pending={start.isPending}
       disabled={!live}
       onClick={() =>
         run(
@@ -295,16 +320,11 @@ function EngineRow({
         ? "Install"
         : action === "update"
           ? "Update"
-          : "Retry"}
+          : "Try again"}
     </Button>
   ) : null;
 
-  const metaText = start.isError
-    ? runnerError(start.error)
-    : running && step
-      ? `${summary.text.replace(/…$/, "")} · ${step.text}`
-      : summary.text;
-  const metaTone = start.isError ? "danger" : summary.tone;
+  const showFeedbackStatus = feedback.state.phase !== "idle";
 
   return (
     <Row
@@ -325,15 +345,27 @@ function EngineRow({
       viewTransition
       linkId={`engine-select-${encodeURIComponent(engine.id)}`}
       meta={
-        <>
-          {engine.installed && engine.version && (
-            <span className="text-muted-foreground">
-              {engine.version}
-              {metaText && " · "}
-            </span>
-          )}
-          <span className={TONE_TEXT[metaTone]}>{metaText}</span>
-        </>
+        showFeedbackStatus ? (
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {engine.installed && engine.version && !feedback.isBusy && (
+              <span className="text-muted-foreground">{engine.version} ·</span>
+            )}
+            <ActionFeedbackStatus state={feedback.state} />
+            {feedback.state.phase === "done" && action === "sign-in" && (
+              <span className={TONE_TEXT[summary.tone]}>· {summary.text}</span>
+            )}
+          </span>
+        ) : (
+          <>
+            {engine.installed && engine.version && (
+              <span className="text-muted-foreground">
+                {engine.version}
+                {summary.text && " · "}
+              </span>
+            )}
+            <span className={TONE_TEXT[summary.tone]}>{summary.text}</span>
+          </>
+        )
       }
       trailing={trailing}
     />

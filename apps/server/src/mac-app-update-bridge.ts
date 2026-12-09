@@ -51,6 +51,17 @@ export class MacAppUpdateBridge {
     if (!this.control) return false;
     const command = { type: "command", id: randomUUID(), action };
     this.control.write(`data: ${JSON.stringify(command)}\n\n`);
+    if (
+      this.state &&
+      (this.state.phase === "idle" || this.state.phase === "error")
+    ) {
+      this.state = {
+        ...this.state,
+        phase: action === "check" ? "checking" : "downloading",
+        error: null,
+      };
+      this.changed();
+    }
     return true;
   }
 

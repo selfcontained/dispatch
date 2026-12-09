@@ -70,6 +70,13 @@ import {
   type ReleaseInfoSnapshot,
 } from "@/hooks/use-cached-release-info";
 import { MAC_APP_UPDATE_QUERY_KEY } from "@/hooks/use-mac-app-update";
+import {
+  clearEngineActionEvents,
+  recordEngineActionEvent,
+} from "@/hooks/use-engine-action";
+import { engineStatusKey } from "@/hooks/use-engines";
+import { pluginStatusKey } from "@/hooks/use-plugin-status";
+import { runnerEnginesKey } from "@/hooks/use-runner-engines";
 
 const routingPendingKey = (streamId: string) =>
   ["routing-pending", streamId] as const;
@@ -597,6 +604,10 @@ export function useSSE(authState: AuthState): void {
             queryKey: MAC_APP_UPDATE_QUERY_KEY,
           });
           void queryClient.invalidateQueries({
+            queryKey: ["release", "app-version"],
+          });
+          clearEngineActionEvents(queryClient);
+          void queryClient.invalidateQueries({
             queryKey: CHAT_UNREAD_QUERY_KEY,
           });
           invalidateReviewSummary(queryClient);
@@ -890,6 +901,22 @@ export function useSSE(authState: AuthState): void {
 
         if (payload.type === "runners.changed") {
           refreshRunnerQueries(queryClient);
+          return;
+        }
+        if (payload.type === "engine_action.changed") {
+          recordEngineActionEvent(queryClient, payload);
+          if (payload.phase === "done" || payload.phase === "failed") {
+            const scope = { runnerId: payload.runnerId };
+            void queryClient.invalidateQueries({
+              queryKey: engineStatusKey(scope),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: runnerEnginesKey(scope),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: pluginStatusKey(scope),
+            });
+          }
           return;
         }
         if (payload.type === "usage_plans.changed") {

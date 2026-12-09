@@ -155,15 +155,29 @@ export function useEngineLogin(
     error: start.error ?? submitCode.error ?? cancel.error ?? null,
     starting: start.isPending,
     submitting: submitCode.isPending,
+    cancelling: cancel.isPending,
     start: (restart = false) => {
       submitCode.reset();
       start.mutate({ restart });
     },
+    startAsync: (restart = false) => {
+      submitCode.reset();
+      return start.mutateAsync({ restart });
+    },
     submitCode: (code: string) => {
       if (login) submitCode.mutate({ loginId: login.id, code });
     },
+    submitCodeAsync: (code: string) => {
+      if (!login) return Promise.resolve({ login: null });
+      return submitCode.mutateAsync({ loginId: login.id, code });
+    },
     cancel: () => {
       if (login && isLoginActive(login)) cancel.mutate(login.id);
+    },
+    cancelAsync: () => {
+      if (!login || !isLoginActive(login))
+        return Promise.resolve({ login: null });
+      return cancel.mutateAsync(login.id);
     },
   };
 }

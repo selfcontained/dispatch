@@ -17,6 +17,7 @@ type OperationTakeoverProps = {
   postRestartPolling: boolean;
   status: { tag: string | null; deployedAt: string | null } | null;
   onDismiss: () => void;
+  onRetry?: () => void;
 };
 
 export function OperationTakeover({
@@ -28,6 +29,7 @@ export function OperationTakeover({
   postRestartPolling,
   status,
   onDismiss,
+  onRetry,
 }: OperationTakeoverProps): JSX.Element {
   const [waitingSeconds, setWaitingSeconds] = useState(0);
   const waiting = !isDone && !isFailed && (isRestarting || postRestartPolling);
@@ -197,6 +199,9 @@ export function OperationTakeover({
             <div className="flex flex-col gap-3">
               <Alert
                 title={job.error ? cleanError(job.error) : "Operation failed."}
+                action={
+                  onRetry ? { label: "Try again", onClick: onRetry } : undefined
+                }
               />
               <Button
                 onClick={onDismiss}
