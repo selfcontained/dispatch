@@ -926,6 +926,140 @@
       "timeout": "default",
       "capability": "baseline"
     },
+    "runner.signin.watch": {
+      "scope": "runner",
+      "kind": "open",
+      "request": {
+        "object": {}
+      },
+      "response": {
+        "object": {}
+      },
+      "errors": [],
+      "retry": {
+        "kind": "repeat-safe"
+      },
+      "timeout": "default",
+      "capability": "baseline",
+      "channel": {
+        "toRunner": {
+          "object": {
+            "type": {
+              "literal": ["subscribe"]
+            }
+          }
+        },
+        "fromRunner": {
+          "union": [
+            {
+              "object": {
+                "type": {
+                  "literal": ["login_update"]
+                },
+                "login": {
+                  "object": {
+                    "id": "string",
+                    "engine": "string",
+                    "status": {
+                      "literal": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "needsCode": "boolean",
+                    "url": {
+                      "optional": "string"
+                    },
+                    "userCode": {
+                      "optional": "string"
+                    },
+                    "detail": {
+                      "optional": "string"
+                    },
+                    "error": {
+                      "optional": "string"
+                    },
+                    "expiresAt": {
+                      "optional": "string"
+                    },
+                    "finishedAt": {
+                      "optional": "string"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "object": {
+                "type": {
+                  "literal": ["github_login_update"]
+                },
+                "phase": {
+                  "literal": [
+                    "starting",
+                    "waiting",
+                    "succeeded",
+                    "failed",
+                    "cancelled"
+                  ]
+                },
+                "account": {
+                  "union": [
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["signed-in"]
+                        },
+                        "login": "string",
+                        "gitIdentityUnavailable": {
+                          "optional": {
+                            "literal": [true]
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["pending"]
+                        },
+                        "code": {
+                          "optional": "string"
+                        },
+                        "verificationUrl": {
+                          "optional": "string"
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["signed-out"]
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["unavailable", "failed"]
+                        },
+                        "message": {
+                          "optional": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
     "runner.health": {
       "scope": "runner",
       "kind": "call",

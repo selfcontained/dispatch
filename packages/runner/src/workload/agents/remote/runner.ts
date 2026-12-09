@@ -1,3 +1,4 @@
+import { signInReportHandlers } from "../../../core/signin-reports.js";
 import { startMcpEndpoint } from "../../../local/mcp-lifecycle.js";
 import { createRunnerTunnel } from "./tunnel.js";
 import { createMcpEndpoint } from "../../../local/mcp-endpoint.js";
@@ -1088,7 +1089,11 @@ export async function runRemoteRunner(
                   };
                 },
               },
-              opens: { ...sessions.opens, ...channels.opens },
+              opens: {
+                ...signInReportHandlers(engineExecutor, github),
+                ...sessions.opens,
+                ...channels.opens,
+              },
             },
             enrolledAdmission(admission),
             receipts

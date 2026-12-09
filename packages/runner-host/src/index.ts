@@ -1,3 +1,4 @@
+import { RunnerSignInReports } from "./runners/signin-reports.js";
 import {
   isPromptSource,
   isPromptImageMimeType,
@@ -136,6 +137,7 @@ export type RunnerHostPorts = {
     ConstructorParameters<typeof EngineManager>[0],
     keyof EnginePorts
   >;
+  signInReports?: ConstructorParameters<typeof RunnerSignInReports>;
   eventInbox?: ConstructorParameters<typeof RemoteEventInbox>[0];
   forceSessions?: ConstructorParameters<typeof RunnerForceSessions>[0];
   hostRecycler?: ConstructorParameters<typeof RunnerHostRecycler>[0];
@@ -153,6 +155,9 @@ export type RunnerHostPorts = {
 };
 export function createRunnerDirectory(ports: RunnerHostPorts) {
   return {
+    signInReports: ports.signInReports
+      ? new RunnerSignInReports(...ports.signInReports)
+      : undefined,
     engines: ports.engineManager
       ? (new EngineManager({
           ...ports.engines,

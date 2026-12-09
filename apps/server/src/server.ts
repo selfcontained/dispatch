@@ -1,3 +1,4 @@
+import { createRunnerSignInReports } from "./runners/host.js";
 import { runnerSessionReferences } from "./runners/session-references.js";
 import { readSessionBindingRows } from "./agents/session-bindings.js";
 import { runnerHttpsListener } from "./runners/https-listener.js";
@@ -1492,8 +1493,29 @@ async function registerRoutes() {
   // Runner details are refreshed by the server, never by a screen opening:
   // on each (re)connect, on every pushed inventory, and on an interval.
   const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
+  const signInReports = createRunnerSignInReports(
+    async (id, event) => {
+      if (event.type === "login_update")
+        await engineManager.recordSignIn(engineScopeForRunner(id), event.login);
+      else {
+        githubAccounts.act(id);
+        githubAccounts.record(id, event.account);
+        runnerSnapshots.set(id, "github-login", event);
+      }
+    },
+    (error) =>
+      app.log.debug({ err: error }, "Runner sign-in reports unavailable"),
+    (id) => {
+      runnerSnapshots.clearPendingSignIns(id);
+      githubAccounts.resetSignIn(id);
+    }
+  );
   const refreshSnapshot = (runnerId: string) => {
     if (shuttingDown) return;
+    signInReports.watch(
+      runnerId,
+      snapshotRunners.for(placementForRunner(runnerId))
+    );
     void refreshRunnerHealth(
       snapshotRunners.for(placementForRunner(runnerId)),
       runnerId,
@@ -1542,6 +1564,7 @@ async function registerRoutes() {
   firstSnapshot.unref?.();
   snapshotInterval.unref?.();
   app.addHook("onClose", async () => {
+    signInReports.close();
     stopInventoryConnections?.();
     stopInventoryPushes?.();
     clearTimeout(firstSnapshot);

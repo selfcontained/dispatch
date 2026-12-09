@@ -75,3 +75,82 @@ describe("listing runners with a snapshot", () => {
     }
   );
 });
+
+it("keeps device challenges in memory, clears them on reconnect, and persists only terminal state", async () => {
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const snapshots = new RunnerSnapshots({ query });
+  const login = {
+    id: "one",
+    engine: "claude",
+    status: "waiting",
+    needsCode: true,
+    expiresAt: "2026-12-08T12:15:00Z",
+    userCode: "SECRET-DEVICE",
+    url: "https://example.com/device",
+  };
+  const pending = {
+    status: "pending",
+    code: "SECRET-DEVICE",
+    verificationUrl: "https://github.com/login/device",
+  };
+  snapshots.set("runner", "engine-logins", [login]);
+  snapshots.set("runner", "github", pending);
+  snapshots.set("runner", "github-login", {
+    type: "github_login_update",
+    phase: "waiting",
+    account: pending,
+  });
+  expect(snapshots.view("runner")?.github).toEqual(pending);
+  await snapshots.flush();
+  expect(JSON.stringify(query.mock.calls)).not.toContain("SECRET-DEVICE");
+  expect(JSON.stringify(query.mock.calls)).not.toContain("example.com/device");
+  snapshots.clearPendingSignIns("runner");
+  expect(snapshots.get("runner", "engine-logins")).toEqual([]);
+  expect(snapshots.get("runner", "github")).toBeUndefined();
+  expect(snapshots.get("runner", "github-login")).toBeUndefined();
+  snapshots.set("runner", "github", { status: "signed-in", login: "octocat" });
+  await snapshots.flush();
+  expect(JSON.stringify(query.mock.calls)).toContain("octocat");
+});
+it("does not restore pending device challenges from an older persisted snapshot", async () => {
+  const pending = { status: "pending", code: "OLD-CODE" };
+  const query = vi.fn().mockResolvedValue({
+    rows: [
+      {
+        runner_id: "runner",
+        kind: "github",
+        value: pending,
+        received_at: new Date(),
+      },
+      {
+        runner_id: "runner",
+        kind: "github-login",
+        value: {
+          type: "github_login_update",
+          phase: "waiting",
+          account: pending,
+        },
+        received_at: new Date(),
+      },
+      {
+        runner_id: "runner",
+        kind: "engine-logins",
+        value: [
+          {
+            id: "old",
+            engine: "claude",
+            status: "waiting",
+            needsCode: true,
+            userCode: "OLD-CODE",
+          },
+        ],
+        received_at: new Date(),
+      },
+    ],
+  });
+  const snapshots = new RunnerSnapshots({ query });
+  await snapshots.load();
+  expect(snapshots.get("runner", "github")).toBeUndefined();
+  expect(snapshots.get("runner", "github-login")).toBeUndefined();
+  expect(snapshots.get("runner", "engine-logins")).toEqual([]);
+});

@@ -27,7 +27,11 @@ type Equal<A, B> =
 export type OpenOps = Assert<
   Equal<
     OpenName,
-    "session.attach" | "terminal.open" | "checkout.watch" | "port.connect"
+    | "runner.signin.watch"
+    | "session.attach"
+    | "terminal.open"
+    | "checkout.watch"
+    | "port.connect"
   >
 >;
 export type LaunchIsCall = Assert<

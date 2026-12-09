@@ -1,3 +1,4 @@
+import { signInReportHandlers } from "../core/signin-reports.js";
 import { withPathContext } from "../core/path-context.js";
 import { fencedMcpEndpoint } from "./mcp-lifecycle.js";
 import type { createMcpEndpoint } from "./mcp-endpoint.js";
@@ -384,6 +385,10 @@ export async function runLocalRunner(
         }),
       },
       opens: {
+        ...signInReportHandlers(
+          options.platform?.engines,
+          options.platform?.github?.management
+        ),
         ...(options.platform && checkoutOpens(store!, options.platform)),
         ...sessions?.opens,
         ...extra?.opens,

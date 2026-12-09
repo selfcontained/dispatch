@@ -111,6 +111,11 @@ export type EnginePort =
  */
 export interface GitHubPort {
   management?: {
+    onLoginUpdate?(
+      listener: (
+        event: import("@dispatch/runner-protocol/contract").GitHubSignInEvent
+      ) => void
+    ): () => void;
     handle(
       action: import("@dispatch/runner-protocol").GitHubOperation,
       signal: AbortSignal

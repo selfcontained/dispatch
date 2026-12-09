@@ -34,5 +34,17 @@
     "scenario": "session.forget/pending",
     "task": "T26",
     "reason": "Unwritten scenario: No executable scenario exists on either lane for session.forget; /pending fails before calling the runner."
+  },
+  {
+    "lane": "local",
+    "scenario": "runner.signin.watch/pending",
+    "task": "T28",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for runner.signin.watch; /pending fails before calling the runner."
+  },
+  {
+    "lane": "remote",
+    "scenario": "runner.signin.watch/pending",
+    "task": "T28",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for runner.signin.watch; /pending fails before calling the runner."
   }
 ]

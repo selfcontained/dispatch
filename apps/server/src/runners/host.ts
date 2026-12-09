@@ -169,3 +169,9 @@ export type {
   QueuedPrompt,
   PromptOptions,
 } from "@dispatch/runner-host";
+
+export const createRunnerSignInReports = (
+  ...options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["signInReports"]
+  >
+) => createRunnerDirectory({ ...ports, signInReports: options }).signInReports!;

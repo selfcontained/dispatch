@@ -37,9 +37,16 @@ export class RunnerGitHubAccounts {
     return this.snapshots?.get<GitHubStatus>(runnerId, "github");
   }
 
+  resetSignIn(runnerId: string): void {
+    this.act(runnerId);
+    this.signingIn.delete(runnerId);
+  }
+
   /** An explicit action: background reads begun before it are stale. */
-  act(runnerId: string): void {
-    this.generations.set(runnerId, this.generation(runnerId) + 1);
+  act(runnerId: string): number {
+    const generation = this.generation(runnerId) + 1;
+    this.generations.set(runnerId, generation);
+    return generation;
   }
 
   /** Record a result; `since` is the generation a background read began in. */
@@ -52,13 +59,20 @@ export class RunnerGitHubAccounts {
     }
     if (result.status === "pending") this.signingIn.add(runnerId);
     else if (result.status !== "unavailable") this.signingIn.delete(runnerId);
-    if (result.status !== "signed-in" && result.status !== "signed-out") return;
     const before = this.stored(runnerId);
     const login = (status: GitHubStatus | undefined) =>
       status?.status === "signed-in" ? status.login : null;
     this.snapshots?.set(runnerId, "github", result);
-    if (before === undefined || login(before) !== login(result))
+    if (
+      (result.status === "signed-in" || result.status === "signed-out") &&
+      (before === undefined || login(before) !== login(result))
+    )
       this.onIdentityChange?.(runnerId);
+  }
+
+  /** An action reply may be overtaken by a newer pushed transition. */
+  recordAction(runnerId: string, result: GitHubStatus, since: number): void {
+    if (since === this.generation(runnerId)) this.record(runnerId, result);
   }
 
   /** The server's own read of a runner's account (connect, interval). */
@@ -98,9 +112,14 @@ export function registerRunnerGitHub(
         // The account is part of the runner's snapshot: opening a screen
         // reads it there, and the actions below keep it current.
         const stored = accounts.stored(id);
-        if (operation === "status" && stored && !accounts.signingIn.has(id))
+        if (
+          operation === "status" &&
+          stored &&
+          stored.status !== "unavailable" &&
+          (stored.status !== "pending" || accounts.signingIn.has(id))
+        )
           return stored;
-        if (operation !== "status") accounts.act(id);
+        const since = operation !== "status" ? accounts.act(id) : undefined;
         const runner = runners.for(placementForRunner(id));
         const request = { requestId: crypto.randomUUID() };
         const read = async () => {
@@ -120,9 +139,8 @@ export function registerRunnerGitHub(
           message:
             "The runner could not report its GitHub account. Retry to refresh its status.",
         }));
-        // Background reads begun while this action ran are stale too.
-        if (operation !== "status") accounts.act(id);
-        accounts.record(id, result);
+        if (since === undefined) accounts.record(id, result);
+        else accounts.recordAction(id, result, since);
         return result;
       },
     });

@@ -128,6 +128,9 @@ const notFound = () =>
  * offer it, are the same everywhere.
  */
 export class EngineWorkload {
+  onLoginUpdate(listener: (login: EngineLoginView) => void): () => void {
+    return this.logins.subscribe(listener);
+  }
   private updateHost?: RunnerEngineUpdates;
   private updateInitialization?: Promise<void>;
   private updateRoot?: string;
@@ -652,6 +655,9 @@ function sanitizeVersion(output: string): string | null {
 }
 
 export class EngineRunnerExecutor {
+  onLoginUpdate(listener: (login: EngineLoginView) => void): () => void {
+    return this.workload.onLoginUpdate(listener);
+  }
   private hostCeilingLogged = false;
   private readonly workload: EngineWorkload;
   private readonly wrap: NonNullable<EngineRunnerExecutorConfig["wrap"]>;
@@ -725,7 +731,8 @@ export class EngineRunnerExecutor {
   >();
   async callHost<K extends EngineHostCallName>(
     op: K,
-    request: Req<K>
+    request: Req<K>,
+    onLoginUpdate?: (login: EngineLoginView) => void
   ): Promise<Res<K>> {
     if (op === "engine.list")
       return (await this.workload.list(
@@ -733,7 +740,8 @@ export class EngineRunnerExecutor {
       )) as Res<K>;
     if (op === "engine.login.start")
       return (await this.workload.loginStart(
-        request as Req<"engine.login.start">
+        request as Req<"engine.login.start">,
+        onLoginUpdate
       )) as Res<K>;
     if (op === "engine.login.submit")
       return (await this.workload.loginSubmit(

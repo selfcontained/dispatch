@@ -23,6 +23,7 @@ import type { RunnerEngine } from "@dispatch/runner-protocol";
 
 import {
   LOGIN_ENGINES,
+  isLoginEngine,
   type EngineAuthStatus,
   type EngineLogin,
   type EngineLoginEngine,
@@ -395,6 +396,7 @@ export class EngineManager {
       return { ok: true };
     }
     const ack = await this.sessionLogin(scope, operation);
+    if (ack.ok && ack.login) await this.recordSignIn(scope, ack.login);
     await this.observeSignIn(scope, ack);
     if (operation.type === "login_start")
       this.track(scope, ack.ok ? ack.login : undefined);
@@ -431,6 +433,7 @@ export class EngineManager {
     operation: Extract<EngineOperation, { type: `login_${string}` }>
   ): Promise<EngineOperationAck> {
     const ack = await this.sessionLogin(scope, operation);
+    if (ack.ok && ack.login) await this.recordSignIn(scope, ack.login);
     await this.observeSignIn(scope, ack);
     if (operation.type === "login_start")
       this.track(scope, ack.ok ? ack.login : undefined);
@@ -446,6 +449,24 @@ export class EngineManager {
     scope: EngineScope,
     engine: EngineLoginEngine
   ): Promise<EngineOperationAck> {
+    if (this.deps.snapshots) {
+      const login = this.deps.snapshots
+        .get<EngineLogin[]>(snapshotRunnerId(scope), "engine-logins")
+        ?.find((entry) => entry.engine === engine);
+      return {
+        ok: true,
+        ...(login &&
+          !(
+            !login.finishedAt &&
+            login.expiresAt &&
+            Date.parse(login.expiresAt) <= Date.now()
+          ) &&
+          !(
+            login.finishedAt &&
+            Date.now() - Date.parse(login.finishedAt) > 5 * 60_000
+          ) && { login }),
+      };
+    }
     const key = engineScopeKey(scope);
     const logins = this.logins.get(key);
     const loginId = logins?.get(engine);
@@ -464,12 +485,16 @@ export class EngineManager {
 
   /** Whether each signed-in engine's CLI is signed in on this placement, and as whom. */
   async signInStatus(scope: EngineScope): Promise<EngineAuthStatus[]> {
-    const entries = (
-      await this.deps.engineActions.calls(scope).call("engine.list", {
-        refresh: true,
-        include: ["signIn"],
-      })
-    ).entries;
+    const entries = this.deps.snapshots
+      ? (this.deps.snapshots.get<EngineInventoryEntry[]>(
+          snapshotRunnerId(scope),
+          "engines"
+        ) ?? [])
+      : (
+          await this.deps.engineActions
+            .calls(scope)
+            .call("engine.list", { refresh: true, include: ["signIn"] })
+        ).entries;
     return LOGIN_ENGINES.map((engine) => {
       const entry = entries.find((candidate) => candidate.id === engine);
       const installed = entry?.installed ?? false;
@@ -481,6 +506,45 @@ export class EngineManager {
         ...(installed && entry?.detail ? { detail: entry.detail } : {}),
       };
     });
+  }
+
+  /** Record asynchronous runner transitions before notifying the inventory observer. */
+  async recordSignIn(
+    scope: EngineScope,
+    login: import("@dispatch/runner-protocol/contract").Res<"engine.login.start">
+  ): Promise<void> {
+    const view = login;
+    const snapshots = this.deps.snapshots;
+    const id = snapshotRunnerId(scope);
+    const entries = new Map(
+      (
+        snapshots?.get<
+          import("@dispatch/runner-protocol/contract").Res<"engine.login.start">[]
+        >(id, "engine-logins") ?? []
+      ).map((entry) => [entry.engine, entry])
+    );
+    const before = entries.get(view.engine);
+    if (
+      before?.id === view.id &&
+      before.status === view.status &&
+      ["succeeded", "failed", "cancelled"].includes(before.status)
+    )
+      return;
+    if (before?.id === view.id && before.finishedAt && !view.finishedAt) return;
+    if (
+      before?.id !== view.id &&
+      before &&
+      Date.parse(before.expiresAt ?? "") > Date.parse(view.expiresAt ?? "")
+    )
+      return;
+    entries.set(view.engine, view);
+    snapshots?.set(id, "engine-logins", [...entries.values()]);
+    this.track(scope, view);
+    if (isLoginEngine(view.engine))
+      await this.observeSignIn(scope, {
+        ok: true,
+        login: { id: view.id, engine: view.engine, status: view.status },
+      });
   }
 
   /** Cancel this placement's sign-ins under way; the app is closing. */
@@ -496,7 +560,13 @@ export class EngineManager {
 
   private readonly completedSignIns = new Set<string>();
   /** A finished sign-in re-reads the snapshot before its ack is returned. */
-  private async observeSignIn(scope: EngineScope, ack: EngineOperationAck) {
+  private async observeSignIn(
+    scope: EngineScope,
+    ack: {
+      ok: boolean;
+      login?: { id: string; engine: RunnerEngine; status: string };
+    }
+  ) {
     if (!ack.ok || ack.login?.status !== "succeeded") return;
     const key = JSON.stringify([engineScopeKey(scope), ack.login.id]);
     if (this.completedSignIns.has(key)) return;
@@ -684,7 +754,10 @@ export class EngineManager {
           };
           const onEvent = (
             event: import("@dispatch/runner-protocol/contract").Event<"engine.login.start">
-          ) => this.track(scope, event.login);
+          ) => {
+            this.track(scope, event.login);
+            void this.recordSignIn(scope, event.login);
+          };
           login = applied(
             await mutationOutcome(
               engines.call("engine.login.start", request, { onEvent }),

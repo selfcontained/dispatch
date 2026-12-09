@@ -32,6 +32,7 @@ import {
   engineOperationState,
   engineInventoryEntry,
   engineLogin,
+  runnerSignInEvent,
   engineModels,
   enginePluginStatus,
   engineProgress,
@@ -131,6 +132,21 @@ export const operations = {
     retry: repeatSafe,
     timeout: "default",
     capability: "baseline",
+  }),
+  /** One persistent report stream, with current state replayed on subscribe. */
+  "runner.signin.watch": op({
+    scope: "runner",
+    kind: "open",
+    request: empty,
+    response: empty,
+    errors: [],
+    retry: repeatSafe,
+    timeout: "default",
+    capability: "baseline",
+    channel: {
+      toRunner: object({ type: literal("subscribe") }),
+      fromRunner: runnerSignInEvent,
+    },
   }),
   "runner.health": op({
     scope: "runner",

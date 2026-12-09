@@ -258,6 +258,16 @@ function killGroup(pid: number): void {
 const DEFAULT_STATUS_CACHE_MS = 15 * 60_000;
 
 export class EngineLogins {
+  private readonly listeners = new Set<(login: EngineLogin) => void>();
+  subscribe(listener: (login: EngineLogin) => void): () => void {
+    this.listeners.add(listener);
+    for (const entry of this.entries.values()) listener({ ...entry.view });
+    return () => this.listeners.delete(listener);
+  }
+  private report(entry: Entry): void {
+    for (const listener of this.listeners) listener({ ...entry.view });
+  }
+
   private readonly entries = new Map<string, Entry>();
   private readonly starting = new Map<EngineLoginEngine, Promise<unknown>>();
   private readonly command: NonNullable<EngineLoginDeps["command"]>;
@@ -362,6 +372,7 @@ export class EngineLogins {
       stageDir: null,
     };
     this.entries.set(id, entry);
+    this.report(entry);
     opts.onEntry?.(entry.view);
     if (!bin) {
       this.finish(entry, {
@@ -676,6 +687,7 @@ export class EngineLogins {
 
   private update(entry: Entry, patch: Partial<EngineLogin>): void {
     entry.view = { ...entry.view, ...patch };
+    this.report(entry);
   }
 
   private arm(entry: Entry, ms: number, error: string): void {
@@ -696,6 +708,7 @@ export class EngineLogins {
       ...patch,
       finishedAt: new Date(this.now()).toISOString(),
     };
+    this.report(entry);
     const child = entry.child;
     entry.child = null;
     if (child?.pid && child.exitCode === null) killGroup(child.pid);
