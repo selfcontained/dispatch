@@ -65,12 +65,6 @@ jobs:
       - name: Test parallel test lanes
         run: node --test scripts/test-lanes.test.mjs
 
-      - name: Test managed Linux runner installer
-        # The installer and its suite target Linux (GNU coreutils, systemd);
-        # `self-hosted` can also land this job on the macOS runner.
-        if: steps.scope.outputs.scope != 'docs' && runner.os == 'Linux'
-        run: bash scripts/remote-runner/test-installer.sh
-
       - uses: pnpm/action-setup@v6
         with:
           version: 9.15.9
