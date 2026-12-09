@@ -375,3 +375,17 @@ it("writes a typed address into both commands and remembers it", async () => {
   await commandText("runner-connect-command", "connect-command 100.64.0.9");
   localStorage.clear();
 });
+
+it("shows the chosen address on Connect and goes back to change it", async () => {
+  open();
+  await screen.findByTestId("runner-install-command");
+  fireEvent.click(screen.getByRole("button", { name: "Installed · continue" }));
+  expect(
+    (await screen.findByTestId("runner-address-summary")).textContent
+  ).toMatch(/Runner connects to.*192\.168\.1\.10/);
+  fireEvent.click(screen.getByRole("button", { name: "Change address" }));
+  expect(await screen.findByText("Step 1 of 4")).toBeTruthy();
+  expect(
+    screen.getByRole("combobox", { name: "Runner connects to" })
+  ).toBeTruthy();
+});

@@ -1,4 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 
 export function isLoopbackHost(host: string) {
   const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
@@ -41,7 +43,12 @@ export function advertisedHost(
   );
 }
 
-export type ListenerAddress = { address: string; interface?: string };
+export type ListenerAddress = {
+  address: string;
+  interface?: string;
+  /** On a host-internal network, such as a container or VM bridge. */
+  virtual?: boolean;
+};
 
 /**
  * Every name a runner could use to reach a listener bound to `bindHost`: the
@@ -70,4 +77,47 @@ export function listenerAddresses(
   return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name) && !isLoopbackHost(name)
     ? [...bound, { address: name }]
     : bound;
+}
+
+/**
+ * Whether an interface only joins containers or VMs to this machine: a veth,
+ * or a bridge with no hardware behind it. Tunnels, such as VPNs, are not.
+ * Linux says so in sysfs; elsewhere the interface kind is in its name.
+ */
+export function isVirtualInterface(
+  name: string,
+  sys = "/sys/class/net",
+  platform: NodeJS.Platform = process.platform
+) {
+  if (platform !== "linux") return /^(bridge|vmenet|veth)\d+$/.test(name);
+  const file = (...parts: string[]) => path.join(sys, ...parts);
+  const entries = (...parts: string[]) =>
+    existsSync(file(...parts)) ? readdirSync(file(...parts)) : [];
+  const below = (device: string) => [
+    ...entries(device, "brif"),
+    ...entries(device)
+      .filter((entry) => entry.startsWith("lower_"))
+      .map((entry) => entry.slice("lower_".length)),
+  ];
+  const hardware = (device: string, seen = new Set<string>()): boolean => {
+    if (seen.has(device)) return false;
+    seen.add(device);
+    return (
+      existsSync(file(device, "device")) ||
+      below(device).some((lower) => hardware(lower, seen))
+    );
+  };
+  if (hardware(name)) return false;
+  if (existsSync(file(name, "bridge"))) return true;
+  const index = (kind: string) =>
+    existsSync(file(name, kind))
+      ? Number(readFileSync(file(name, kind), "utf8"))
+      : 0;
+  // A veth names its peer's index as its link; a VLAN has a lower device.
+  return (
+    below(name).length === 0 &&
+    !existsSync(file(name, "tun_flags")) &&
+    index("iflink") > 0 &&
+    index("iflink") !== index("ifindex")
+  );
 }

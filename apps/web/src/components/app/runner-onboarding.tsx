@@ -42,6 +42,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
   RunnerAddressSelect,
+  RunnerAddressSummary,
   useRunnerAddress,
 } from "@/components/app/runner-address";
 import {
@@ -645,6 +646,12 @@ export function RunnerOnboarding() {
                   <p className="text-body-sm text-muted-foreground">
                     Run on the runner to request a connection.
                   </p>
+                  {address.address && (
+                    <RunnerAddressSummary
+                      address={address.address}
+                      onChange={() => setInstalled(false)}
+                    />
+                  )}
                   {instructions.data && (
                     <RunnerCommand
                       value={instructions.data.command}

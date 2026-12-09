@@ -46,6 +46,7 @@ import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunn
 import {
   advertisedHost,
   isLoopbackHost,
+  isVirtualInterface,
   listenerAddresses,
 } from "../../agents/remote/advertised-host.js";
 export { advertisedHost } from "../../agents/remote/advertised-host.js";
@@ -886,7 +887,11 @@ export class RemoteRunnerService {
     if (!this.enrollment)
       throw new RunnerRequestError(409, "Runner enrollment is disabled.");
     const preferred = await this.prepareEndpoint(hostHint);
-    const reported = listenerAddresses(this.enrollment.host);
+    const reported = listenerAddresses(this.enrollment.host).map((entry) =>
+      entry.interface && isVirtualInterface(entry.interface)
+        ? { ...entry, virtual: true }
+        : entry
+    );
     return {
       preferred,
       addresses: reported.some((entry) => entry.address === preferred)

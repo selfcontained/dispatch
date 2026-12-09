@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { listenerAddresses } from "./advertised-host.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { isVirtualInterface, listenerAddresses } from "./advertised-host.js";
 
 const entry = (address: string, internal = false) => ({
   address,
@@ -33,5 +36,48 @@ describe("listenerAddresses", () => {
   it("leaves out a hostname a certificate cannot carry", () => {
     expect(listenerAddresses("0.0.0.0", {}, "my_mac")).toEqual([]);
     expect(listenerAddresses("0.0.0.0", {}, "localhost")).toEqual([]);
+  });
+});
+
+describe("isVirtualInterface", () => {
+  const sys = mkdtempSync(path.join(tmpdir(), "sysfs-net-"));
+  afterAll(() => rmSync(sys, { recursive: true, force: true }));
+  function link(
+    name: string,
+    entries: string[],
+    index = { ifindex: 2, iflink: 2 }
+  ) {
+    mkdirSync(path.join(sys, name), { recursive: true });
+    for (const entry of entries)
+      mkdirSync(path.join(sys, name, entry), { recursive: true });
+    for (const [file, value] of Object.entries(index))
+      writeFileSync(path.join(sys, name, file), `${value}\n`);
+  }
+  link("eth0", ["device"]);
+  link("bond0", ["lower_eth0"]);
+  link("lanbr", ["bridge", "brif/bond0"]);
+  link("hostbr", ["bridge", "brif/vethaa"]);
+  link("emptybr", ["bridge"]);
+  link("vethaa", [], { ifindex: 7, iflink: 6 });
+  link("vlan5", ["lower_eth0"], { ifindex: 8, iflink: 2 });
+  link("tunnel", [], { ifindex: 9, iflink: 9 });
+
+  it.each([
+    ["eth0", false],
+    ["bond0", false],
+    ["lanbr", false],
+    ["vlan5", false],
+    ["tunnel", false],
+    ["hostbr", true],
+    ["emptybr", true],
+    ["vethaa", true],
+  ])("reads %s from sysfs", (name, virtual) => {
+    expect(isVirtualInterface(name, sys, "linux")).toBe(virtual);
+  });
+
+  it("goes by the interface kind where there is no sysfs", () => {
+    expect(isVirtualInterface("bridge100", sys, "darwin")).toBe(true);
+    expect(isVirtualInterface("en0", sys, "darwin")).toBe(false);
+    expect(isVirtualInterface("utun4", sys, "darwin")).toBe(false);
   });
 });

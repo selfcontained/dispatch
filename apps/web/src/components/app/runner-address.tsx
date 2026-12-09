@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { X } from "lucide-react";
@@ -29,10 +29,9 @@ const runnerAddressAtom = atomWithLocalStorage<Choice | null>(
   }
 );
 
-type Addresses = {
-  preferred: string;
-  addresses: { address: string; interface?: string }[];
-};
+type Address = { address: string; interface?: string; virtual?: boolean };
+
+type Addresses = { preferred: string; addresses: Address[] };
 
 /** The address runner commands name: the last choice, else Dispatch's own. */
 export function useRunnerAddress() {
@@ -49,6 +48,7 @@ export function useRunnerAddress() {
     (saved.custom || listed.some((entry) => entry.address === saved.address));
   return {
     address: usable ? saved.address : query.data?.preferred,
+    preferred: query.data?.preferred,
     listed,
     pending: query.isPending,
     choose,
@@ -63,42 +63,85 @@ function validAddress(value: string) {
 }
 
 const OTHER = "__other";
+const SHOW_ALL = "__all";
+const LABEL = "Runner connects to";
 
-function Row({ children }: { children: ReactNode }) {
+function Field({ children }: { children?: ReactNode }) {
   return (
-    <div
-      className="flex h-9 items-center gap-2 pointer-coarse:h-11"
-      data-testid="runner-address"
-    >
-      <span className="shrink-0 text-body-sm text-muted-foreground">
-        Address
-      </span>
-      {children}
+    <div className="space-y-1" data-testid="runner-address">
+      <span className="block text-body-md">{LABEL}</span>
+      <div className="flex h-9 items-center pointer-coarse:h-11">
+        {children}
+      </div>
+      <p className="text-body-sm text-muted-foreground">
+        The runner uses this to reach Dispatch.
+      </p>
+    </div>
+  );
+}
+
+function AddressName({ entry }: { entry: Address }) {
+  return (
+    <>
+      {entry.address}
+      {entry.interface && (
+        <span className="text-muted-foreground"> · {entry.interface}</span>
+      )}
+    </>
+  );
+}
+
+/** The choice made on an earlier step, with the way back to change it. */
+export function RunnerAddressSummary({
+  address,
+  onChange,
+}: {
+  address: string;
+  onChange: () => void;
+}) {
+  return (
+    <div className="min-w-0 text-body-sm" data-testid="runner-address-summary">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">{LABEL}</span>
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto shrink-0 p-0"
+          aria-label="Change address"
+          onClick={onChange}
+        >
+          Change
+        </Button>
+      </div>
+      {/* One line whatever the length: the command below shows it in full. */}
+      <p className="truncate" title={address}>
+        {address}
+      </p>
     </div>
   );
 }
 
 export function RunnerAddressSelect({
   address,
+  preferred,
   listed,
   pending,
   choose,
 }: ReturnType<typeof useRunnerAddress>) {
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
-  if (!address)
-    return pending ? (
-      <Row>
-        <div className="h-full min-w-0 flex-1" />
-      </Row>
-    ) : null;
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  // "Show all" is an item, and picking one closes the list unless told not to.
+  const keepOpen = useRef(false);
+  if (!address) return pending ? <Field /> : null;
   const close = () => {
     setDraft(null);
     setInvalid(false);
   };
   if (draft !== null)
     return (
-      <Row>
+      <Field>
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
           noValidate
@@ -120,7 +163,7 @@ export function RunnerAddressSelect({
             autoFocus
             aria-label="Hostname or IP address"
             aria-invalid={invalid}
-            placeholder="Hostname or IP"
+            placeholder="Hostname or IP this runner can reach"
             autoCapitalize="none"
             autoComplete="off"
             spellCheck={false}
@@ -138,41 +181,64 @@ export function RunnerAddressSelect({
             <X aria-hidden="true" />
           </IconButton>
         </form>
-      </Row>
+      </Field>
     );
-  const options = listed.some((entry) => entry.address === address)
+  const entries: Address[] = listed.some((entry) => entry.address === address)
     ? listed
-    : [...listed, { address, interface: undefined }];
+    : [...listed, { address }];
+  const main = entries.filter(
+    (entry) =>
+      !entry.virtual || entry.address === address || entry.address === preferred
+  );
+  const hidden = entries.filter((entry) => !main.includes(entry));
+  const item = (entry: Address) => (
+    <SelectItem key={entry.address} value={entry.address}>
+      <AddressName entry={entry} />
+    </SelectItem>
+  );
   return (
-    <Row>
+    <Field>
       <Select
         value={address}
-        onValueChange={(value) =>
-          value === OTHER
-            ? setDraft("")
-            : choose({
-                address: value,
-                custom: !listed.some((entry) => entry.address === value),
-              })
-        }
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && keepOpen.current) {
+            keepOpen.current = false;
+            return;
+          }
+          setOpen(next);
+          if (!next) setShowAll(false);
+        }}
+        onValueChange={(value) => {
+          if (value === SHOW_ALL) {
+            keepOpen.current = true;
+            setShowAll(true);
+          } else if (value === OTHER) setDraft("");
+          else
+            choose({
+              address: value,
+              custom: !listed.some((entry) => entry.address === value),
+            });
+        }}
       >
-        <SelectTrigger aria-label="Address" className="min-w-0 flex-1">
-          <SelectValue>{address}</SelectValue>
+        <SelectTrigger aria-label={LABEL} className="min-w-0 flex-1">
+          <SelectValue>
+            <AddressName
+              entry={entries.find((entry) => entry.address === address)!}
+            />
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
-          {options.map((entry) => (
-            <SelectItem key={entry.address} value={entry.address}>
-              {entry.address}
-              {entry.interface && (
-                <span className="ml-2 text-muted-foreground">
-                  {entry.interface}
-                </span>
-              )}
-            </SelectItem>
-          ))}
+          {main.map(item)}
           <SelectItem value={OTHER}>Other…</SelectItem>
+          {hidden.length > 0 &&
+            (showAll ? (
+              hidden.map(item)
+            ) : (
+              <SelectItem value={SHOW_ALL}>Show all</SelectItem>
+            ))}
         </SelectContent>
       </Select>
-    </Row>
+    </Field>
   );
 }
