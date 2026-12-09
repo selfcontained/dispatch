@@ -143,7 +143,7 @@ it("returns a lifecycle protocol facade without carrier ownership methods", asyn
         engineStatusPresentation: async () => [],
       },
       lifecycle: {
-        pool: null as never,
+        readLocalBindings: async () => [],
         stateRoot: "/tmp/unused-runner-host-test",
         filesRoot: "/tmp/unused-runner-host-test",
         build: { version: "test", revision: null },

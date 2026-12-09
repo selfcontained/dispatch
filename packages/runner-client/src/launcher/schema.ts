@@ -52,6 +52,8 @@ export const launcherStart = object({
   /** `state` keys the runner's exclusive lock. */
   roots: object({ state: string, files: string }),
   config: object({
+    /** Directory input context supplied once by the embedding composition. */
+    baseDirectory: optional(string),
     runnerId: string,
     displayName: string,
     engines: array(string),

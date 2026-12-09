@@ -1,8 +1,10 @@
+import { resolveSavedDirectory } from "../runners/saved-directory.js";
 import { defaultRunnerId, defaultRunnerPlacement } from "../runners/host.js";
 import { sameRunner } from "@dispatch/runner-protocol/contract";
 import { runnerIdForPlacement } from "../runners/host.js";
 import {
   resolveSavedTarget,
+  requestedRunnerPlacement,
   savedLaunchTarget,
   storedLocation,
   targetPlacement,
@@ -84,6 +86,19 @@ export class TemplateService {
     this.projects = new ProjectStore(pool);
   }
 
+  private async resolveDirectory(
+    directory: string,
+    target: { runner?: string }
+  ): Promise<string> {
+    if (!directory) return directory;
+    const placement =
+      requestedRunnerPlacement(target) ?? defaultRunnerPlacement();
+    if (directory.startsWith("/"))
+      return resolveSavedDirectory(directory, placement, {});
+    const runners = this.agentManager.checkoutReadRunners();
+    return resolveSavedDirectory(directory, placement, runners);
+  }
+
   async addTemplate(
     input: AddTemplateInput,
     callerFullAccess?: boolean,
@@ -99,6 +114,10 @@ export class TemplateService {
       if (!project) throw new Error("Project not found.");
       projectRoot = project.repoRoot ?? undefined;
     }
+    input = {
+      ...input,
+      directory: await this.resolveDirectory(input.directory, input),
+    };
     const target = resolveSavedTarget(input.directory, {
       ...input,
       projectId: input.projectId,
@@ -203,6 +222,15 @@ export class TemplateService {
       if (!project) throw new Error("Project not found.");
       projectRoot = project.repoRoot ?? undefined;
     }
+    if (input.directory !== undefined)
+      input = {
+        ...input,
+        directory: await this.resolveDirectory(input.directory, {
+          ...input,
+          runner:
+            input.runner ?? runnerIdForPlacement(targetPlacement(existing)),
+        }),
+      };
     const target = resolveSavedTarget(input.directory ?? existing.directory, {
       ...input,
       previous: existing,
@@ -402,6 +430,13 @@ export class TemplateService {
         ? input.appendix
         : undefined;
 
+    if (input.directory)
+      input = {
+        ...input,
+        directory: await this.resolveDirectory(input.directory, {
+          runner: runnerIdForPlacement(targetPlacement(template)),
+        }),
+      };
     if (
       template.projectId &&
       input.directory &&

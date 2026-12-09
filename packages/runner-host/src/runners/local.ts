@@ -344,6 +344,7 @@ export function startLocalRunnerProcess(options: {
       },
       roots: { state: options.stateRoot, files: options.filesRoot },
       config: {
+        baseDirectory: process.cwd(),
         runnerId,
         displayName: "Local",
         engines: [],

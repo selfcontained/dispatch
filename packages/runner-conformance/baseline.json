@@ -1,26 +1,38 @@
 [
   {
     "lane": "local",
-    "scenario": "engine.login.start/pending",
-    "task": "T28",
-    "reason": "Observed failure: built-in emits starting login_update event (packages/runner/src/core/engines.ts:22-25) while remote drops context and emits no login_update events (packages/runner/src/workload/agents/remote/machine-operations.ts:12-16, engine-runner-executor.ts:734-737)."
+    "scenario": "port.connect/pending",
+    "task": "T39",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for port.connect; /pending fails before calling the runner. Real product gap: port forwarding is not implemented on either carrier."
+  },
+  {
+    "lane": "remote",
+    "scenario": "port.connect/pending",
+    "task": "T39",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for port.connect; /pending fails before calling the runner. Real product gap: port forwarding is not implemented on either carrier."
   },
   {
     "lane": "local",
-    "scenario": "port.connect/pending",
-    "task": "T39",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for port.connect; /pending fails before calling the runner. Real product gap: port forwarding is not implemented on either carrier."
+    "scenario": "session.forget/pending",
+    "task": "T26",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for session.forget; /pending fails before calling the runner."
   },
   {
     "lane": "remote",
-    "scenario": "engine.login.start/pending",
+    "scenario": "session.forget/pending",
+    "task": "T26",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for session.forget; /pending fails before calling the runner."
+  },
+  {
+    "lane": "local",
+    "scenario": "runner.signin.watch/pending",
     "task": "T28",
-    "reason": "Observed failure: built-in emits starting login_update event (packages/runner/src/core/engines.ts:22-25) while remote drops context and emits no login_update events (packages/runner/src/workload/agents/remote/machine-operations.ts:12-16, engine-runner-executor.ts:734-737)."
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for runner.signin.watch; /pending fails before calling the runner."
   },
   {
     "lane": "remote",
-    "scenario": "port.connect/pending",
-    "task": "T39",
-    "reason": "Unwritten scenario: No executable scenario exists on either lane for port.connect; /pending fails before calling the runner. Real product gap: port forwarding is not implemented on either carrier."
+    "scenario": "runner.signin.watch/pending",
+    "task": "T28",
+    "reason": "Unwritten scenario: No executable scenario exists on either lane for runner.signin.watch; /pending fails before calling the runner."
   }
 ]

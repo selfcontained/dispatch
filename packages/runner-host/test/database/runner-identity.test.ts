@@ -1,3 +1,4 @@
+import { emptySessionReferences } from "../helpers/empty-session-references.js";
 import {
   RunnerRegistry,
   RunnerNameTaken,
@@ -42,7 +43,11 @@ it("never presents the built-in registration as an enrollment or certificate pee
   const identities = new RunnerIdentities();
   await identities.load(pool);
   const builtin = identities.builtIn()!;
-  const registry = new RunnerRegistry(pool);
+  const registry = new RunnerRegistry(
+    pool,
+    undefined,
+    emptySessionReferences(pool)
+  );
   expect(await registry.list()).toEqual([]);
   expect(await registry.active()).toEqual([]);
   expect(await registry.hasActive()).toBe(false);

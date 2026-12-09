@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import { Alert } from "@/components/ui/alert";
 import { useHealth } from "@/hooks/use-health";
 
@@ -15,7 +16,7 @@ export function LocalRunnerNotice() {
       className="m-2"
     >
       {localRunner.state === "failed"
-        ? localRunner.reason
+        ? runnerError(localRunner.reason, "Runner unavailable")
         : "Local agents are unavailable"}
     </Alert>
   );

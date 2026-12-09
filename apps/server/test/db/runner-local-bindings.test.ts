@@ -1,4 +1,4 @@
-import { startInProcessRunner } from "./helpers/inprocess-runner.js";
+import { createInProcessCheckout } from "@dispatch/runner-host/testing";
 /*
  * Agent rows → the import query → a real local runner child → stored
  * ownership, on a scratch database and temp Git repositories. Covers the
@@ -21,26 +21,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 type Pool = Awaited<ReturnType<typeof setupTestDb>>;
 import { afterAll, beforeAll, expect, it } from "vitest";
-import {
-  superviseRunner,
-  type LaunchedRunner,
-  type RunnerSupervisor,
-} from "../../runner-client/src/launcher/index.js";
-import { readLocalBindings } from "../../runner-host/src/runners/local-bindings.js";
-import {
-  initializeHostSchema as runTestMigrations,
-  setupTestDb,
-  teardownTestDb,
-} from "../../runner-host/test/helpers/database.js";
-
-const entry = fileURLToPath(
-  new URL("../../runner/test/fixtures/runner-entry.ts", import.meta.url)
-);
+import { readSessionBindingRows as readBindingRows } from "../../src/agents/session-bindings.js";
+import { defaultRunnerId } from "../../src/runners/host.js";
+const readLocalBindings = (pool: Pool) =>
+  readBindingRows(pool, defaultRunnerId());
+import { runTestMigrations, setupTestDb, teardownTestDb } from "./setup.js";
 const build = { version: "0.0.0-test" };
 
 let pool: Pool;
 let work: string;
-let supervisor: RunnerSupervisor | undefined;
+let stop: (() => void) | undefined;
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync(
@@ -56,7 +46,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await supervisor?.stop(2_000);
+  stop?.();
   rmSync(work, { recursive: true, force: true });
   await teardownTestDb();
 });
@@ -126,7 +116,7 @@ it("imports each live local row once with main's ownership, and no other row", a
   );
 
   const bindings = await readLocalBindings(pool);
-  expect(bindings.map((b) => b.session).sort()).toEqual(
+  expect(bindings.map((b) => b.id).sort()).toEqual(
     [
       "archiving",
       "created",
@@ -140,20 +130,18 @@ it("imports each live local row once with main's ownership, and no other row", a
   );
 
   const state = join(work, "state");
-  const fixture = startInProcessRunner(state);
-  await fixture.ready();
-  supervisor = { stop: fixture.stop } as typeof supervisor;
+  const fixture = createInProcessCheckout(state);
+  stop = () => fixture.close();
   const runner = {
     importBindings: (
-      rows: Parameters<typeof fixture.importBindings>[0],
+      rows: Parameters<typeof fixture.importBindingRows>[0],
       _timeout?: number
-    ) => fixture.importBindings(rows),
+    ) => fixture.importBindingRows(rows),
   };
   expect(await runner.importBindings(bindings, 10_000)).toMatchObject({
     added: 8,
     kept: 0,
     invalid: 0,
-    frozen: false,
   });
   // The next start sends the same list: nothing changes.
   expect(

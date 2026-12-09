@@ -29,11 +29,8 @@ export const {
   normalizeSavedDirectory,
   mapSavedLocation,
   requestedRunnerPlacement,
-  HISTORY_IDENTITY_SQL,
-  PROJECT_IDENTITY_SQL,
   RUNNER_INSTALL_PATH,
   RUNNER_LISTENER_INSTALL_PATH,
-  SESSION_REPOSITORY_SQL,
   checkoutRunners,
   defaultEngineScope,
   defaultRunnerId,
@@ -154,3 +151,9 @@ export const testRunnerListener = runnerHttpsListener({
   artifacts: () =>
     createRunnerArtifactSource({ ...testRunnerBuild, revision: "" }),
 });
+
+export {
+  HISTORY_IDENTITY_SQL,
+  PROJECT_IDENTITY_SQL,
+  SESSION_REPOSITORY_SQL,
+} from "../../src/runners/repository-sql.js";

@@ -19,7 +19,8 @@ it("shows starting and failure with one reason line, and disappears when Local r
   };
   view.rerender(<LocalRunnerNotice />);
   expect(screen.getByText("Local runner unavailable")).toBeTruthy();
-  expect(screen.getByText(state.localRunner.reason!)).toBeTruthy();
+  expect(screen.getByText("Runner unavailable")).toBeTruthy();
+  expect(screen.queryByText(state.localRunner.reason!)).toBeNull();
   state.localRunner = { state: "ready" };
   view.rerender(<LocalRunnerNotice />);
   expect(view.container.textContent).toBe("");

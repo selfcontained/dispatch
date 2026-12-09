@@ -17,7 +17,8 @@
     "./files/open-workspace-file": "./src/files/open-workspace-file.ts",
     "./shared/lib/run-command": "./src/shared/lib/run-command.ts",
     "./files/file-type": "./src/files/file-type.ts",
-    "./shared/file-media": "./src/shared/file-media.ts"
+    "./shared/file-media": "./src/shared/file-media.ts",
+    "./session-bindings": "./src/session-bindings.ts"
   },
   "scripts": {
     "check": "tsc --noEmit"

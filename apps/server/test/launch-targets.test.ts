@@ -66,6 +66,9 @@ async function setup(
   apps.push(app);
   let catalogFailure = false;
   let projectReadFailure: "get" | "repository" | undefined;
+  let missingProject = false;
+  let runnerReadFailure = false;
+  const projectGets = vi.fn();
   let enabledAgentTypes = ["claude", "codex"];
   let inventory: Array<{
     id: string;
@@ -147,6 +150,8 @@ async function setup(
         return [{ id: "project", repoRoot: projectRoot }];
       },
       get: async () => {
+        projectGets();
+        if (missingProject) return null;
         if (projectReadFailure === "get")
           throw new Error("private database failure");
         return { id: "project", repoRoot: projectRoot };
@@ -232,7 +237,10 @@ async function setup(
       }),
     } as never,
     runners: {
-      managementList: async () => runnerRows,
+      managementList: async () => {
+        if (runnerReadFailure) throw new Error("runner store unavailable");
+        return runnerRows;
+      },
       for: (placement) => ({
         connection,
         describe: () => ({
@@ -250,7 +258,13 @@ async function setup(
         call: (op, input) => branches(placement, op, input),
       }),
     } as never,
-    templates: { getTemplate: async () => template } as never,
+    templates: {
+      getTemplate: async () => template,
+      listTemplates: async () => [
+        template,
+        { ...template, id: "second-template" },
+      ],
+    } as never,
     tasks: {
       store: {
         getColumn: async (id: string) => ({
@@ -281,6 +295,13 @@ async function setup(
     historyReads,
     localSources,
     runnerSources,
+    projectGets,
+    deleteProject: () => {
+      missingProject = true;
+    },
+    failRunnerRead: () => {
+      runnerReadFailure = true;
+    },
     enableAgentTypes: (types: string[]) => {
       enabledAgentTypes = types;
     },
@@ -815,5 +836,36 @@ it.each(["get", "repository"] as const)(
     const response = await get(`${targets[1].branchesUrl}?projectId=project`);
     expect(response.statusCode).toBe(500);
     expect(response.json()).toEqual({ error: "Failed to load project data." });
+  }
+);
+
+describe("template location batch", () => {
+  it("returns every template label in one response", async () => {
+    const { get } = await setup();
+    const response = await get("/api/v1/launch-targets/saved/templates");
+    expect(response.statusCode).toBe(200);
+    expect(response.json().map((entry: { id: string }) => entry.id)).toEqual([
+      "template",
+      "second-template",
+    ]);
+    expect(response.json()[0].locationLabel).toBeTruthy();
+  });
+});
+
+it.each(["missing project", "project error", "runner error"])(
+  "keeps every template when labels fail: %s",
+  async (failure) => {
+    const f = await setup();
+    if (failure === "missing project") f.deleteProject();
+    if (failure === "project error") f.failProjectRead("get");
+    if (failure === "runner error") f.failRunnerRead();
+    f.projectGets.mockClear();
+    const response = await f.get("/api/v1/launch-targets/saved/templates");
+    expect(response.statusCode).toBe(200);
+    expect(response.json().map((entry: { id: string }) => entry.id)).toEqual([
+      "template",
+      "second-template",
+    ]);
+    expect(f.projectGets.mock.calls.length).toBeLessThanOrEqual(1);
   }
 );

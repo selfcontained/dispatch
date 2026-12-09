@@ -470,6 +470,17 @@ describe("plugin-status", () => {
       expect(seen).toEqual([undefined]);
     });
 
+    it("omits manual install commands when the installed-plugin probe fails", async () => {
+      const { runner } = fakeRunner([ok("not json")]);
+      const checker = createPluginStatusChecker({
+        binFor: () => "claude",
+        commandRunner: runner,
+      });
+      const status = await checker.getStatus("claude");
+      expect(status.detectionError).toBeTruthy();
+      expect(status.manualCommand).toBeUndefined();
+    });
+
     it("caches a successful check and does not re-run the CLI within the TTL", async () => {
       const { runner, calls } = fakeRunner([
         ok(JSON.stringify([])), // claude: not installed

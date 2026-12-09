@@ -1,3 +1,4 @@
+import type { GitHubSignInEvent } from "@dispatch/runner-protocol/contract";
 import { LINUX } from "@dispatch/runner-protocol/distribution";
 import {
   GitHubPullRequestEvidence,
@@ -13,7 +14,7 @@ import {
 } from "../../shared/lib/run-command.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import {
   githubDeviceUrl,
   githubAccountIssues,
@@ -295,6 +296,7 @@ type Login = {
   child: ChildProcess;
   finished: Promise<void>;
   code?: string;
+  cancelled?: boolean;
 };
 
 type RepositoryRows = { name?: unknown; url?: unknown }[];
@@ -309,6 +311,48 @@ type CommandWrapper = (
 
 /** Commands run with the same workload HOME as checkout and agents. */
 export class GitHubRunnerExecutor {
+  private readonly loginListeners = new Set<
+    (event: GitHubSignInEvent) => void
+  >();
+  private lastLoginEvent?: GitHubSignInEvent;
+  onLoginUpdate(listener: (event: GitHubSignInEvent) => void): () => void {
+    this.loginListeners.add(listener);
+    const event = this.lastLoginEvent;
+    const replay = new AbortController();
+    if (event?.phase === "starting" || event?.phase === "waiting")
+      listener(event);
+    else if (event) {
+      // Terminal replay must describe current credentials, including external logout.
+      const account: Promise<GitHubStatus> = this.failure
+        ? Promise.resolve({ status: "failed", message: this.failure })
+        : this.account(replay.signal);
+      void account
+        .then((current) => {
+          if (replay.signal.aborted || this.lastLoginEvent !== event) return;
+          if (isDeepStrictEqual(current, event.account)) listener(event);
+          else this.lastLoginEvent = undefined;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      replay.abort();
+      this.loginListeners.delete(listener);
+    };
+  }
+  private reportLogin(
+    phase: GitHubSignInEvent["phase"],
+    account: GitHubStatus
+  ): void {
+    const event: GitHubSignInEvent = {
+      type: "github_login_update",
+      phase,
+      account,
+    };
+    if (JSON.stringify(event) === JSON.stringify(this.lastLoginEvent)) return;
+    this.lastLoginEvent = event;
+    for (const listener of this.loginListeners) listener(event);
+  }
+
   private readonly evidence: GitHubPullRequestEvidence;
   private readonly status: GitHubPullRequestStatus;
   private readonly env: NodeJS.ProcessEnv;
@@ -722,12 +766,14 @@ export class GitHubRunnerExecutor {
     });
     const session: Login = { connection, child, finished: Promise.resolve() };
     this.login = session;
+    this.reportLogin("starting", this.currentLogin());
     let tail = "";
     let cancelled = false;
     let failure: string | undefined;
     let codeReceived = false;
     const cancel = () => {
       cancelled = true;
+      session.cancelled = true;
       session.code = undefined;
       child.kill("SIGKILL");
     };
@@ -746,6 +792,7 @@ export class GitHubRunnerExecutor {
       if (match?.[1]) {
         codeReceived = true;
         session.code = match[1].toUpperCase();
+        this.reportLogin("waiting", this.currentLogin());
         clearTimeout(codeDeadline);
         tail = "";
       }
@@ -758,10 +805,12 @@ export class GitHubRunnerExecutor {
       clearTimeout(timeout);
       clearTimeout(codeDeadline);
       session.code = undefined;
+      let verified: GitHubStatus | undefined;
       if (code === 0) {
         this.status.reset();
         try {
           const account = await this.account(AbortSignal.timeout(7000));
+          verified = account;
           if (account.status !== "signed-in")
             failure = githubAccountIssues.verify;
         } catch {
@@ -778,8 +827,17 @@ export class GitHubRunnerExecutor {
             ? githubAccountIssues.authorization
             : githubAccountIssues.device
         );
-      this.failure = cancelled || connection.aborted ? undefined : failure;
+      const wasCancelled = cancelled || session.cancelled || connection.aborted;
+      this.failure = wasCancelled ? undefined : failure;
       this.login = undefined;
+      if (wasCancelled) this.reportLogin("cancelled", { status: "signed-out" });
+      else if (!failure && verified?.status === "signed-in")
+        this.reportLogin("succeeded", verified);
+      else
+        this.reportLogin("failed", {
+          status: "failed",
+          message: failure ?? githubAccountIssues.verify,
+        });
     });
   }
 
@@ -787,6 +845,7 @@ export class GitHubRunnerExecutor {
     const session = this.login;
     if (!session) return;
     session.code = undefined;
+    session.cancelled = true;
     session.child.kill("SIGKILL");
     await session.finished;
     this.failure = undefined;
@@ -832,6 +891,7 @@ export class GitHubRunnerExecutor {
         if (this.login?.connection === signal) return this.currentLogin();
         await this.login?.finished;
         signal.throwIfAborted();
+        this.lastLoginEvent = undefined;
         this.failure = undefined;
         this.repositories = undefined;
         const account = await this.account(signal);
@@ -843,11 +903,15 @@ export class GitHubRunnerExecutor {
         }
         return account;
       }
-      case "cancel":
+      case "cancel": {
         await this.stopLogin();
-        return this.account(signal);
+        const account = await this.account(signal);
+        this.reportLogin("cancelled", account);
+        return account;
+      }
       case "logout": {
         await this.stopLogin();
+        this.lastLoginEvent = undefined;
         this.failure = undefined;
         this.repositories = undefined;
         const login = await this.configuredUser(signal);
@@ -943,7 +1007,13 @@ export class GitHubRunnerExecutor {
           () => {}
         );
         try {
-          return await result;
+          const account = await result;
+          if (operation.type === "login" && account.status !== "pending")
+            this.reportLogin(
+              account.status === "signed-in" ? "succeeded" : "failed",
+              account
+            );
+          return account;
         } catch (error) {
           const message = cliIssue(
             error,
@@ -951,7 +1021,7 @@ export class GitHubRunnerExecutor {
               ? githubAccountIssues.logout
               : githubAccountIssues.account
           );
-          return {
+          const account: GitHubStatus = {
             status:
               operation.type === "status" ||
               message === githubAccountIssues.missing
@@ -959,6 +1029,8 @@ export class GitHubRunnerExecutor {
                 : "failed",
             message,
           };
+          if (operation.type === "login") this.reportLogin("failed", account);
+          return account;
         } finally {
           if (changesAccount) this.accountChangesPending--;
         }

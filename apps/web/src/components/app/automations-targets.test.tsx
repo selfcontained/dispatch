@@ -69,7 +69,10 @@ function fixture(
 ) {
   request.mockImplementation(async (url, init) => {
     if (url === "/api/v1/launch-targets") return { targets };
-    if (url.startsWith("/api/v1/launch-targets/saved/"))
+    if (
+      url.startsWith("/api/v1/launch-targets/saved/") &&
+      url !== "/api/v1/launch-targets/saved/templates"
+    )
       return {
         targetKey: template?.runner ? enrolled.key : controller.key,
         projectId: "project",
@@ -96,6 +99,8 @@ function fixture(
             : {},
         },
       };
+    if (url === "/api/v1/launch-targets/saved/templates")
+      return template ? [template] : [];
     if (url === "/api/v1/templates")
       return init
         ? { id: "created", ...JSON.parse(String(init.body)) }

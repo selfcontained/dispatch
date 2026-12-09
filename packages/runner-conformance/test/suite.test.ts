@@ -70,6 +70,7 @@ describe("local coverage", () => {
       "git.origin",
       "git.remoteHeads",
       "engine.list",
+      "engine.login.start",
       "engine.login.submit",
       "engine.login.status",
       "engine.login.cancel",
@@ -96,7 +97,7 @@ describe("local coverage", () => {
       for (const scenario of local)
         expect(remoteScenarios.includes(scenario), scenario.id).toBe(true);
     }
-    for (const op of ["engine.login.start", "port.connect"])
+    for (const op of ["port.connect", "session.forget", "runner.signin.watch"])
       expect(
         localScenarios
           .filter((s) => s.op === op)

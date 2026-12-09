@@ -2,6 +2,7 @@
  * The composer's agent controls: model and effort in the box, the runner
  * beside the recipients. All share one quiet shape (see `QUIET`).
  */
+import { agentConfigError, runnerError } from "@/lib/runner-error";
 import { Server } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -87,11 +88,13 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
     shortLabel,
     running,
     pending: setConfig.isPending,
-    error: setConfig.error?.message,
+    error: setConfig.error ? agentConfigError(setConfig.error) : undefined,
     reset: () => setConfig.reset(),
     // A failed change shows through `error`; nothing else awaits it.
     apply: async (configId: string, value: string) => {
-      await setConfig.mutateAsync({ configId, value }).catch(() => undefined);
+      await setConfig.mutateAsync({ configId, value }).catch((error) => {
+        runnerError(error);
+      });
     },
   };
 }

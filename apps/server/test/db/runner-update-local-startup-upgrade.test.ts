@@ -105,7 +105,7 @@ it("opens the runner database gate only after migrating legacy live rows", async
       opening = (async () => {
         await ports.lifecycle!.databaseReady();
         databaseReadyTimes.push(migrated);
-        const result = await ports.lifecycle!.pool.query<{
+        const result = await appPool.query<{
           id: string;
           runner_id: string;
           cwd: string;

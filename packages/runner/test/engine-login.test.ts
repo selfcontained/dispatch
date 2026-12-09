@@ -378,6 +378,34 @@ if (mode === "fail") {
     });
   });
 
+  it("pushes all lifecycle transitions and replays the current state without status calls", async () => {
+    logins = make();
+    const seen: string[] = [];
+    const off = logins.subscribe((login) => seen.push(login.status));
+    const login = await logins.start("claude");
+    expect(seen).toEqual(["starting", "waiting"]);
+    let stopDone = () => {};
+    const done = new Promise<void>((resolve) => {
+      stopDone = logins.subscribe((view) => {
+        if (view.id === login.id && view.status === "succeeded") resolve();
+      });
+    });
+    logins.submitCode(login.id, "good");
+    await done;
+    stopDone();
+    expect(seen).toEqual(["starting", "waiting", "verifying", "succeeded"]);
+    const replay = vi.fn();
+    const stopReplay = logins.subscribe(replay);
+    expect(replay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: login.id, status: "succeeded" })
+    );
+    stopReplay();
+    const restarted = await logins.start("claude");
+    logins.cancel(restarted.id);
+    expect(seen.slice(-3)).toEqual(["starting", "waiting", "cancelled"]);
+    off();
+  });
+
   it("signs Claude in with the code from the sign-in page", async () => {
     logins = make();
     const login = await logins.start("claude");

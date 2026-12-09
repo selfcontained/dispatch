@@ -1,3 +1,6 @@
+import { createRunnerSignInReports } from "./runners/host.js";
+import { runnerSessionReferences } from "./runners/session-references.js";
+import { readSessionBindingRows } from "./agents/session-bindings.js";
 import { runnerHttpsListener } from "./runners/https-listener.js";
 import { readHistoryProjects } from "./routes/activity/history-routes.js";
 import {
@@ -278,6 +281,7 @@ const { directory: appRunners, management: runnerManagement } =
     {
       pool,
       authorityKeyDirectory: statePath("tls", "runner"),
+      sessionReferences: runnerSessionReferences(pool),
       listenerFactory: runnerHttpsListener({
         build: {
           revision: gitSha,
@@ -332,11 +336,20 @@ const runnerUpdates =
         service: runnerManagement,
         holds: runnerHolds,
         agents: agentManager,
-        store: fileRunnerUpdateStore(
-          process.env.DISPATCH_RUNNER_UPDATES_PATH ??
-            statePath("runner-update", "attempts.json"),
-          app.log
-        ),
+        store: (() => {
+          const store = fileRunnerUpdateStore(
+            process.env.DISPATCH_RUNNER_UPDATES_PATH ??
+              statePath("runner-update", "attempts.json"),
+            app.log
+          );
+          return {
+            read: () => store.read(),
+            write: async (records: Parameters<typeof store.write>[0]) => {
+              await store.write(records);
+              publishRunnersChanged();
+            },
+          };
+        })(),
         artifacts: () => runnerUpdateArtifacts,
         build: { version: packageVersion, revision: buildRevision },
         logger: app.log,
@@ -435,6 +448,21 @@ slackNotifier.setFormNotify((agent, input) =>
 );
 slackNotifier.setFocusCheck((agentId) => focusTracker.isFocused(agentId));
 const uiEventBroker = new UiEventBroker();
+const publishRunnersChanged = () =>
+  uiEventBroker.publish({ type: "runners.changed" });
+const stopRunnerSnapshots = uiEventBroker.watchRunnerSnapshots(runnerSnapshots);
+app.addHook("onClose", async () => {
+  stopRunnerSnapshots();
+});
+// Enrollment, naming and policy changes do not necessarily write a snapshot.
+app.addHook("onResponse", async (request, reply) => {
+  if (
+    reply.statusCode < 400 &&
+    ["POST", "PATCH", "DELETE"].includes(request.method) &&
+    /^\/api\/(?:v1\/)?runners(?:\/|$)/.test(request.url)
+  )
+    publishRunnersChanged();
+});
 agentManager.onAttentionHistoryChanged(() =>
   uiEventBroker.publish({ type: "attention.history_changed" })
 );
@@ -546,6 +574,7 @@ const pullRequests = new PullRequestRefresher({
   warn: (error) => app.log.warn({ err: error }, "PR status refresh failed"),
 });
 runnerManagement?.onConnectionChange((id) => {
+  publishRunnersChanged();
   const runner = runnerDirectory(agentManager.checkoutReadRunners()).for(
     placementForRunner(id)
   );
@@ -1241,7 +1270,8 @@ async function registerRoutes() {
         // The installation changed: the runner's snapshot follows.
         void engineManager.refresh(scope, true).catch(() => undefined);
         catalogRefresh.invalidate(calls.settings.runnerId, engine);
-      }
+      },
+      publishRunnersChanged
     );
   const defaultReportListeners = new Set<
     Parameters<
@@ -1421,20 +1451,6 @@ async function registerRoutes() {
   };
   await registerSystemRoutes(app, {
     runners: appRunners,
-    runnerEngines: (runnerId) => {
-      const scope = engineScopeForRunner(runnerId);
-      return {
-        engineCalls: engineCalls(scope),
-        engineUpdates: updatesFor(scope),
-      };
-    },
-    defaultEngines: () => {
-      const scope = defaultEngineScope(agentManager.checkoutReadRunners());
-      return {
-        engineCalls: engineCalls(scope),
-        engineUpdates: updatesFor(scope),
-      };
-    },
     runnerBranches: (id, { repository }) =>
       appRunners
         .for(placementForRunner(id))
@@ -1453,7 +1469,6 @@ async function registerRoutes() {
         configuredHost: config.host,
       });
     },
-    canManageEngineUpdates,
     pool,
     localCertificateTrust:
       process.env.DISPATCH_UPDATE_OWNER === "macos-app" &&
@@ -1468,12 +1483,6 @@ async function registerRoutes() {
     localRunnerStatus: () => runnerLifecycle.status(),
     maintenanceMode: () => recoveryMaintenance.mode,
     runnerDownloads: () => runnerUpdateArtifacts?.downloadCheck(),
-    engineBins: {
-      claude: config.claudeBin,
-      codex: config.codexBin,
-      antigravity: config.antigravityBin,
-      opencode: config.opencodeBin,
-    },
   });
   const engineManager = createEngineManager({
     snapshots: runnerSnapshots,
@@ -1510,8 +1519,29 @@ async function registerRoutes() {
   // Runner details are refreshed by the server, never by a screen opening:
   // on each (re)connect, on every pushed inventory, and on an interval.
   const snapshotRunners = runnerDirectory(agentManager.checkoutReadRunners());
+  const signInReports = createRunnerSignInReports(
+    async (id, event) => {
+      if (event.type === "login_update")
+        await engineManager.recordSignIn(engineScopeForRunner(id), event.login);
+      else {
+        githubAccounts.act(id);
+        githubAccounts.record(id, event.account);
+        runnerSnapshots.set(id, "github-login", event);
+      }
+    },
+    (error) =>
+      app.log.debug({ err: error }, "Runner sign-in reports unavailable"),
+    (id) => {
+      runnerSnapshots.clearPendingSignIns(id);
+      githubAccounts.resetSignIn(id);
+    }
+  );
   const refreshSnapshot = (runnerId: string) => {
     if (shuttingDown) return;
+    signInReports.watch(
+      runnerId,
+      snapshotRunners.for(placementForRunner(runnerId))
+    );
     void refreshRunnerHealth(
       snapshotRunners.for(placementForRunner(runnerId)),
       runnerId,
@@ -1560,6 +1590,7 @@ async function registerRoutes() {
   firstSnapshot.unref?.();
   snapshotInterval.unref?.();
   app.addHook("onClose", async () => {
+    signInReports.close();
     stopInventoryConnections?.();
     stopInventoryPushes?.();
     clearTimeout(firstSnapshot);
@@ -1722,7 +1753,7 @@ async function registerRoutes() {
     agentManager,
     publishUiEvent: (event) => uiEventBroker.publish(event),
     subscribeUiEvents: (stream, sessionId) =>
-      uiEventBroker.subscribe(stream, sessionId),
+      uiEventBroker.subscribe(stream, sessionId, { snapshotPending: true }),
     sendUiSnapshot: (stream, agents) =>
       uiEventBroker.sendSnapshot(stream, agents),
     ackWebNotification: (notificationId) =>
@@ -1992,7 +2023,7 @@ let closeAdditionalListeners: (() => Promise<void>) | undefined;
 let stopLocalTlsWatch: (() => void) | undefined;
 
 const runnerLifecycle = createRunnerLifecycle({
-  pool,
+  readLocalBindings: () => readSessionBindingRows(pool, defaultRunnerId()),
   stateRoot: config.agentStateRoot,
   filesRoot: config.filesRoot,
   launchEnvironment: JSON.stringify(localLaunchSettings(config)),

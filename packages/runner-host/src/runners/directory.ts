@@ -481,7 +481,8 @@ export function sessionRunnerDirectory(
             capabilities: {},
             runnerId: placementRunner(placement),
             displayName: id,
-          }
+          },
+        launchWatch
       );
       enrolled.set(id, runner);
     }

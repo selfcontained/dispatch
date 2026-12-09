@@ -1,3 +1,4 @@
+import { EventInboxStore } from "./event-inbox.js";
 import { createRunnerDirectory } from "@dispatch/runner-host";
 import {
   readPrivate,
@@ -68,11 +69,10 @@ export const checkoutRunners = host.checkoutRunners;
 export const isOnRunner = host.isOnRunner;
 export const placementFromRow = host.placementFromRow;
 export const terminalBackendFor = host.terminalBackendFor;
-export const createRemoteEventInbox = (
-  options: NonNullable<
-    import("@dispatch/runner-host").RunnerHostPorts["eventInbox"]
-  >
-) => createRunnerDirectory({ ...ports, eventInbox: options }).eventInbox!;
+export type { RemoteEventInboxService as RemoteEventInbox } from "@dispatch/runner-host";
+export const createRemoteEventInbox = (pool: import("pg").Pool) =>
+  createRunnerDirectory({ ...ports, eventInbox: new EventInboxStore(pool) })
+    .eventInbox!;
 export const repositoryRecord = host.repositoryRecord;
 export const parseRepositoryTarget = host.parseRepositoryTarget;
 export const projectRepositoryUrl = host.projectRepositoryUrl;
@@ -93,9 +93,9 @@ export { RunnerAcknowledgementLost } from "@dispatch/runner-host";
 export { RunnerUnavailable } from "@dispatch/runner-host";
 export const defaultRunnerSettings = host.defaultRunnerSettings;
 export const namespaced = host.namespaced;
-export const SESSION_REPOSITORY_SQL = host.SESSION_REPOSITORY_SQL;
+export { SESSION_REPOSITORY_SQL } from "./repository-sql.js";
 export const sessionRepositoryKey = host.sessionRepositoryKey;
-export const PROJECT_IDENTITY_SQL = host.PROJECT_IDENTITY_SQL;
+export { PROJECT_IDENTITY_SQL } from "./repository-sql.js";
 export const projectIdentities = host.projectIdentities;
 export const repositoryKey = host.repositoryKey;
 export { RunnerCapabilityUnavailable } from "@dispatch/runner-host";
@@ -113,7 +113,7 @@ export const RUNNER_INSTALL_PATH = host.RUNNER_INSTALL_PATH;
 export const RUNNER_LISTENER_INSTALL_PATH = host.RUNNER_LISTENER_INSTALL_PATH;
 export const RUNNER_PREPARATION_RETRY_MESSAGE =
   host.RUNNER_PREPARATION_RETRY_MESSAGE;
-export const HISTORY_IDENTITY_SQL = host.HISTORY_IDENTITY_SQL;
+export { HISTORY_IDENTITY_SQL } from "./repository-sql.js";
 export const historyProjectFields = host.historyProjectFields;
 export const sessionHostChannel = host.sessionHostChannel;
 export { RunnerHostGone } from "@dispatch/runner-host";
@@ -138,7 +138,7 @@ export type { EngineScope } from "@dispatch/runner-host";
 export type { RunnerSnapshotsService as RunnerSnapshots } from "@dispatch/runner-host";
 export type { EngineManagerService as EngineManager } from "@dispatch/runner-host";
 export type { CheckoutDirectory } from "@dispatch/runner-host";
-export type { RemoteEventInboxService as RemoteEventInbox } from "@dispatch/runner-host";
+
 export type { HostSessionClient } from "@dispatch/runner-host";
 export type { HostQuiesceLease } from "@dispatch/runner-host";
 export type { RunnerForceSessionsService as RunnerForceSessions } from "@dispatch/runner-host";
@@ -169,3 +169,9 @@ export type {
   QueuedPrompt,
   PromptOptions,
 } from "@dispatch/runner-host";
+
+export const createRunnerSignInReports = (
+  ...options: NonNullable<
+    import("@dispatch/runner-host").RunnerHostPorts["signInReports"]
+  >
+) => createRunnerDirectory({ ...ports, signInReports: options }).signInReports!;

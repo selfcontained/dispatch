@@ -226,6 +226,7 @@ export function configuredRunner(input?: {
   pool: Pool;
   /** Where the runner authority's private keys live (0600 files, never the DB). */
   authorityKeyDirectory: string;
+  sessionReferences: import("../registrations.js").RunnerSessionReferences;
   listenerFactory: RunnerListenerFactory;
   approvalOrigin?: string;
   logger?: Pick<FastifyBaseLogger, "debug">;
@@ -233,7 +234,11 @@ export function configuredRunner(input?: {
   const enrollment: EnrollmentOptions | undefined =
     input && process.env.DISPATCH_RUNNERS !== "0"
       ? {
-          registry: new RunnerRegistry(input.pool, input.authorityKeyDirectory),
+          registry: new RunnerRegistry(
+            input.pool,
+            input.authorityKeyDirectory,
+            input.sessionReferences
+          ),
           listenerFactory: input.listenerFactory,
           // Runners are remote by definition: a loopback-only API (the
           // desktop default) must not make the runner listener loopback-only.

@@ -8,10 +8,12 @@ import type { OpName } from "@dispatch/runner-protocol/contract";
 export const OPERATION_TASK = {
   "runner.describe": "L1",
   "runner.health": "L1",
+  "runner.signin.watch": "T28",
   "session.launch": "T23",
   "session.attach": "T23",
   "session.alive": "T23",
   "session.stop": "T26",
+  "session.forget": "T26",
   "session.discard": "T26",
   "session.retire": "T26",
   "session.logs": "T23",

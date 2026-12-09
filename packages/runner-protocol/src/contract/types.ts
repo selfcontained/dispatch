@@ -218,6 +218,20 @@ export const engineLogin = object({
   expiresAt: optional(string),
   finishedAt: optional(string),
 });
+/** A runner's sign-in transitions; replayed when its report stream reconnects. */
+export const runnerSignInEvent = union(
+  object({ type: literal("login_update"), login: engineLogin }),
+  object({
+    type: literal("github_login_update"),
+    phase: literal("starting", "waiting", "succeeded", "failed", "cancelled"),
+    account: githubAccount,
+  })
+);
+export type RunnerSignInEvent = Infer<typeof runnerSignInEvent>;
+export type GitHubSignInEvent = Extract<
+  RunnerSignInEvent,
+  { type: "github_login_update" }
+>;
 export const engineProgress = object({
   type: literal("operation_progress"),
   operationId: string,
@@ -346,6 +360,7 @@ export const engineUsage = object({
   codexResetAccount: optional(string),
 });
 export const enginePluginStatus = object({
+  manualCommand: optional(string),
   skillCount: optional(integer),
   agentType: optional(literal("claude", "codex", "antigravity")),
   detectionError: optional(string),

@@ -32,6 +32,7 @@ import {
   engineOperationState,
   engineInventoryEntry,
   engineLogin,
+  runnerSignInEvent,
   engineModels,
   enginePluginStatus,
   engineProgress,
@@ -132,6 +133,21 @@ export const operations = {
     timeout: "default",
     capability: "baseline",
   }),
+  /** One persistent report stream, with current state replayed on subscribe. */
+  "runner.signin.watch": op({
+    scope: "runner",
+    kind: "open",
+    request: empty,
+    response: empty,
+    errors: [],
+    retry: repeatSafe,
+    timeout: "default",
+    capability: "baseline",
+    channel: {
+      toRunner: object({ type: literal("subscribe") }),
+      fromRunner: runnerSignInEvent,
+    },
+  }),
   "runner.health": op({
     scope: "runner",
     kind: "call",
@@ -221,6 +237,17 @@ export const operations = {
       /** A sweep can only stop a launch belonging to this controller. */
       expectedOwner: optional(string),
     }),
+    response: empty,
+    errors: ["busy"],
+    retry: repeatSafe,
+    timeout: "default",
+    capability: "baseline",
+  }),
+  /** Forget host delivery state without releasing its checkout or binding. */
+  "session.forget": op({
+    scope: "session",
+    kind: "call",
+    request: object(session),
     response: empty,
     errors: ["busy"],
     retry: repeatSafe,
@@ -394,6 +421,8 @@ export const operations = {
     kind: "call",
     request: object({
       path: string,
+      /** Normalize a saved folder using the runner home and working directory. */
+      absolute: optional(boolean),
       /** Automatic launch-form probe of the typed path with privacy checks. */
       automatic: optional(literal(true)),
       /** False: no Git probe of `path` (`git` stays null). */

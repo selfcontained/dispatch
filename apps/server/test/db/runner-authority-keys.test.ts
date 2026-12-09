@@ -1,3 +1,4 @@
+import { runnerSessionReferences } from "../../src/runners/session-references.js";
 import { testRunnerListener } from "../helpers/runner-host-public.js";
 import "../setup-runner-identity.js";
 import { createPrivateKey, X509Certificate } from "node:crypto";
@@ -44,6 +45,7 @@ function controller(keyDirectory: string) {
     management: {
       enrollment: {
         pool,
+        sessionReferences: runnerSessionReferences(pool),
         authorityKeyDirectory: keyDirectory,
         listenerFactory: testRunnerListener,
       },

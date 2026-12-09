@@ -9,13 +9,12 @@ import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { runnerIdentities } from "./identity.js";
 import { openRunnerStartupWindow } from "./startup-window.js";
-import type { Pool } from "pg";
 import {
   startLocalRunnerProcess,
   type LocalRunnerProcess,
   type LocalRunnerLog,
 } from "./local.js";
-import { readLocalBindings } from "./local-bindings.js";
+import { bindingFromRow, type SessionBindingRow } from "./local-bindings.js";
 
 /** The controller's supervised writers, independent of any agent's selected runner. */
 export type RunnerWriterFence = {
@@ -45,7 +44,7 @@ export interface RunnerLifecycle {
 
 /** Child supervision and update fencing belong to the runner layer. */
 export function createRunnerLifecycle(options: {
-  pool: Pool;
+  readLocalBindings(): Promise<SessionBindingRow[]>;
   stateRoot: string;
   filesRoot: string;
   launchEnvironment?: string;
@@ -164,7 +163,9 @@ export function createRunnerLifecycle(options: {
         ...input,
         bindings: async () => {
           await options.databaseReady();
-          return readLocalBindings(options.pool);
+          return (await options.readLocalBindings()).flatMap(
+            (row) => bindingFromRow(row) ?? []
+          );
         },
         onReady: () => {
           void options.databaseReady().then(input.onReady);

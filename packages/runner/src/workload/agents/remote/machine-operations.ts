@@ -11,8 +11,13 @@ export function enrolledEngineCalls(
 ): CallHandlers {
   const handler =
     <K extends EngineHostCallName>(op: K) =>
-    (input: Req<K>) =>
-      executor.callHost(op, input);
+    (
+      input: Req<K>,
+      context: import("../../../handlers.js").ConnectionContext
+    ) =>
+      executor.callHost(op, input, (login) =>
+        context.emit({ type: "login_update", login })
+      );
   return Object.fromEntries(ENGINE_HOST_CALLS.map((op) => [op, handler(op)]));
 }
 

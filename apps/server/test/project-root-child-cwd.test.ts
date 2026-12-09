@@ -31,7 +31,7 @@ it("anchors a relative controller folder before a child with a different cwd rea
     privateState: hostPrivateState,
     engines: hostEnginePorts,
     lifecycle: {
-      pool: { query: async () => ({ rows: [] }) } as never,
+      readLocalBindings: async () => [],
       stateRoot: state,
       filesRoot: state,
       build: fixtureAssets.build,
@@ -67,7 +67,7 @@ it("anchors a relative controller folder before a child with a different cwd rea
     expect(call).toHaveBeenCalledWith(
       "path.resolve",
       {
-        path: `${process.cwd()}${path.sep}${input}`,
+        path: input,
         git: false,
         projectRoot: true,
       },

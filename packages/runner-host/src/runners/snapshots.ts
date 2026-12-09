@@ -1,3 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  array,
+  engineLogin,
+  githubAccount,
+  runnerSignInEvent,
+} from "@dispatch/runner-protocol/contract";
 import type { EngineScope } from "@dispatch/runner-protocol/engine-management";
 import type { Pool } from "pg";
 
@@ -9,6 +16,8 @@ import type { Pool } from "pg";
  * restarts.
  */
 export type RunnerSnapshotKind =
+  | "github-login"
+  | "engine-logins"
   | "engines"
   | "engine-status"
   | "plugins"
@@ -19,6 +28,8 @@ export type RunnerSnapshotKind =
 type Entry = { value: unknown; at: Date };
 
 export type RunnerSnapshotView = {
+  githubLogin?: unknown;
+  engineLogins?: unknown;
   engines?: unknown;
   engineStatus?: unknown;
   plugins?: unknown;
@@ -30,6 +41,28 @@ export type RunnerSnapshotView = {
 /** The snapshot key for an engine scope: Local's wire ID, else the runner's. */
 export function snapshotRunnerId(scope: EngineScope): string {
   return scope.runnerId;
+}
+
+/** Device challenges are live connection state, never credentials stored at rest. */
+function durableValue(kind: RunnerSnapshotKind, value: unknown): unknown {
+  if (kind === "engine-logins" && array(engineLogin).check(value))
+    return value.filter(
+      (login) => !["starting", "waiting", "verifying"].includes(login.status)
+    );
+  if (
+    kind === "github" &&
+    githubAccount.check(value) &&
+    value.status === "pending"
+  )
+    return undefined;
+  if (
+    kind === "github-login" &&
+    runnerSignInEvent.check(value) &&
+    value.type === "github_login_update" &&
+    (value.phase === "starting" || value.phase === "waiting")
+  )
+    return undefined;
+  return value;
 }
 
 export class RunnerSnapshots {
@@ -59,8 +92,10 @@ export class RunnerSnapshots {
     for (const row of rows) {
       // A report that arrived while loading is newer than the stored one.
       if (this.entries.get(row.runner_id)?.has(row.kind)) continue;
+      const value = durableValue(row.kind, row.value);
+      if (value === undefined) continue;
       this.slot(row.runner_id).set(row.kind, {
-        value: row.value,
+        value,
         at: row.received_at,
       });
       this.written.set(
@@ -82,12 +117,24 @@ export class RunnerSnapshots {
   set(runnerId: string, kind: RunnerSnapshotKind, value: unknown): void {
     if (this.closing) return;
     const at = new Date();
+    const previous = this.get(runnerId, kind);
     this.slot(runnerId).set(kind, { value, at });
+    const previousJson = JSON.stringify(previous);
+    const currentJson = JSON.stringify(value);
+    // JSONB can reorder keys; equivalent replay must not notify the UI again.
+    const unchanged =
+      previousJson === currentJson ||
+      (previousJson !== undefined &&
+        currentJson !== undefined &&
+        isDeepStrictEqual(JSON.parse(previousJson), JSON.parse(currentJson)));
+    if (!unchanged)
+      for (const listener of this.listeners) listener(runnerId, kind);
+    const durable = durableValue(kind, value);
+    if (durable === undefined) return;
     const key = `${runnerId}\0${kind}`;
-    const json = JSON.stringify(value);
+    const json = JSON.stringify(durable);
     if (this.written.get(key) === json) return;
     this.written.set(key, json);
-    for (const listener of this.listeners) listener(runnerId, kind);
     if (!this.pool) return;
     const pool = this.pool;
     this.writes = this.writes
@@ -107,6 +154,22 @@ export class RunnerSnapshots {
         this.written.delete(key);
         this.log.warn("Could not store a runner snapshot", error);
       });
+  }
+
+  /** A disconnected/replaced runner must replay any still-live challenges itself. */
+  clearPendingSignIns(runnerId: string): void {
+    const slot = this.entries.get(runnerId);
+    if (!slot) return;
+    for (const kind of ["engine-logins", "github-login", "github"] as const) {
+      const entry = slot.get(kind);
+      if (!entry) continue;
+      const durable = durableValue(kind, entry.value);
+      if (durable === undefined) {
+        slot.delete(kind);
+        for (const listener of this.listeners) listener(runnerId, kind);
+      } else if (JSON.stringify(durable) !== JSON.stringify(entry.value))
+        this.set(runnerId, kind, durable);
+    }
   }
 
   /** Change a stored value in place, e.g. after a launch proves it stale. */
@@ -129,6 +192,10 @@ export class RunnerSnapshots {
     if (!newest) return undefined;
     const value = (kind: RunnerSnapshotKind) => slot.get(kind)?.value;
     return {
+      ...(slot.has("github-login") && { githubLogin: value("github-login") }),
+      ...(slot.has("engine-logins") && {
+        engineLogins: value("engine-logins"),
+      }),
       ...(slot.has("engines") && { engines: value("engines") }),
       ...(slot.has("engine-status") && {
         engineStatus: value("engine-status"),

@@ -1,3 +1,7 @@
+import type { PluginStatus } from "@dispatch/runner-protocol/plugin-engines";
+
+export type RunnerPluginStatus = PluginStatus & { manualCommand?: string };
+
 import {
   type CallResult,
   mutationOutcome,
@@ -107,8 +111,13 @@ export function runnerPluginChecker(
   function status(
     engine: "claude" | "codex" | "antigravity",
     result: Res<"engine.plugin.status">
-  ) {
+  ): RunnerPluginStatus {
+    const manualCommand = (result as { manualCommand?: string }).manualCommand;
     return {
+      ...(typeof manualCommand === "string" &&
+        manualCommand.trim().length > 0 &&
+        manualCommand.length <= 2048 &&
+        !manualCommand.includes("\0") && { manualCommand }),
       agentType: engine,
       installed: result.installed,
       enabled: result.enabled,

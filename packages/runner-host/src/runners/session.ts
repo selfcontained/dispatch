@@ -2,7 +2,6 @@ import {
   type CallResult,
   mutationOutcome,
   mapOperationOutcome,
-  SESSION_EVENTS_VERSION,
   RunnerCallError,
   sessionFromWire,
   type CallName,
@@ -217,7 +216,11 @@ function sessionFailure(error: unknown): never {
 export function enrolledSessionRunner(
   service: SessionRunners["remote"],
   runnerId: string,
-  describe: () => RunnerDescription
+  describe: () => RunnerDescription,
+  launchWatch: { timeoutMs: number; pollMs: number } = {
+    timeoutMs: 90_000,
+    pollMs: 100,
+  }
 ): SessionRunner {
   const remote = () => {
     if (!service)
@@ -275,7 +278,8 @@ export function enrolledSessionRunner(
       }));
     },
   };
-  return sessionTransport(runner);
+  // Placement selects only the carrier; session policy is shared.
+  return localSessionRunner(() => runner, describe, launchWatch);
 }
 
 /** Only framing compatibility remains here; runner selection is already complete. */
@@ -283,16 +287,6 @@ export async function sessionHostChannel(
   runner: SessionRunner,
   agentId: string
 ) {
-  const description = runner.describe();
-  if (
-    runner.connection.state === "ready" &&
-    !description.builtIn &&
-    description.capabilities.sessionEvents?.version !== SESSION_EVENTS_VERSION
-  )
-    throw new RunnerCallError({
-      code: "unsupported",
-      message: "Update this runner to open its sessions.",
-    });
   const { channel } = await runner.openStream("session.attach", {
     session: sessionFromWire(agentId),
   });

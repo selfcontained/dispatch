@@ -2,6 +2,9 @@
 import type { Req, Res } from "./contract/index.js";
 
 export type InProcessEngines = {
+  onLoginUpdate?(
+    listener: (login: Res<"engine.login.start">) => void
+  ): () => void;
   models(request: Req<"engine.models">): Promise<Res<"engine.models">>;
   usage(request: Req<"engine.usage">): Promise<Res<"engine.usage">>;
   quotaReset(

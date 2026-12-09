@@ -28,7 +28,6 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { ProjectStore } from "../projects/store.js";
 import { parseInput } from "../shared/lib/parse-input.js";
-import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import { parseUserAvatar } from "../user-avatar-settings.js";
 const appearance = z.object({
   name: z.string().trim().min(1).max(80),
@@ -49,28 +48,11 @@ export async function resolveProjectRoot(
   input: string,
   runners: CheckoutCommandRunners = {}
 ): Promise<string> {
-  const expanded = resolveTilde(input);
-  // Prefix rather than path.resolve: preserve the kernel's symlink/.. rules.
-  const absolute =
-    expanded && !path.isAbsolute(expanded)
-      ? `${process.cwd()}${path.sep}${expanded}`
-      : expanded;
   const result = await runnerDirectory(runners)
     .for(defaultRunnerPlacement())
-    .call("path.resolve", { path: absolute, git: false, projectRoot: true });
-  if (result.projectRootError !== undefined) {
-    let message = result.projectRootError;
-    const suffix = ` '${absolute}'`;
-    // Node names realpath; Bun names its lstat. Keep the native label and
-    // the path spelling main passed, despite anchoring the RPC request.
-    if (
-      absolute !== expanded &&
-      /^[A-Z][A-Z0-9_]+: .*?, (?:realpath|lstat) '/.test(message) &&
-      message.endsWith(suffix)
-    )
-      message = message.slice(0, -suffix.length) + ` '${expanded}'`;
-    throw new Error(message);
-  }
+    .call("path.resolve", { path: input, git: false, projectRoot: true });
+  if (result.projectRootError !== undefined)
+    throw new Error(result.projectRootError);
   if (result.projectRoot === null)
     throw new Error("Runner did not return a project root.");
   return displayPath(result.projectRoot);
@@ -120,7 +102,13 @@ async function readProjectIcon(
 ) {
   const runners = agents?.checkoutReadRunners() ?? {};
   if (project.repoRoot) {
-    const folder = resolveTilde(project.repoRoot);
+    const folder = displayPath(
+      (
+        await runnerDirectory(runners)
+          .for(defaultRunnerPlacement())
+          .call("path.resolve", { path: project.repoRoot, git: false })
+      ).resolvedPath
+    );
     return readCheckoutIcon(
       runnerDirectory(runners).for(defaultRunnerPlacement()),
       {

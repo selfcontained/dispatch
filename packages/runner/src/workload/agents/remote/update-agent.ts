@@ -1,3 +1,4 @@
+import { PRE_ACTIVATION_FENCE_TTL_MS } from "@dispatch/runner-protocol";
 import { LINUX } from "@dispatch/runner-protocol/distribution";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
@@ -171,7 +172,7 @@ export function stageResult(
 }
 
 /** Longer than the five-minute operation deadline, flush margin and grace. */
-export const PRE_ACTIVATION_FENCE_TTL_MS = 6 * 60_000;
+export { PRE_ACTIVATION_FENCE_TTL_MS } from "@dispatch/runner-protocol";
 
 export function createRunnerUpdateAgent(options: {
   identity: UpdateIdentity | null;

@@ -1,3 +1,7 @@
+import {
+  bindingFromRow,
+  type SessionBindingRow,
+} from "@dispatch/runner-utils/session-bindings";
 /** Test-only in-process compositions. No runner, worker or host processes. */
 export { createInProcessUpcallLane } from "./testing-upcalls.js";
 import type { Readable } from "node:stream";
@@ -57,6 +61,9 @@ export type InProcessCheckout = {
   freeze(): Promise<void>;
   thaw(): void;
   close(): void;
+  importBindingRows(
+    rows: SessionBindingRow[]
+  ): Promise<{ added: number; kept: number; invalid: number }>;
   importBindings(bindings: CheckoutTestBinding[]): Promise<{
     added: number;
     kept: number;
@@ -141,6 +148,9 @@ export function createInProcessCheckout(
       repositoryClone(workspace.repository, join(stateRoot, "repositories"))
     ),
     ...workspaceCalls,
+    async "session.forget"(request: Req<"session.forget">) {
+      return retire(sessionToWire(request.session), true);
+    },
     async "session.discard"(
       request: Req<"session.discard">,
       context: ConnectionContext
@@ -216,5 +226,7 @@ export function createInProcessCheckout(
     thaw,
     close: thaw,
     importBindings: (bindings) => store.import(bindings),
+    importBindingRows: (rows) =>
+      store.import(rows.flatMap((row) => bindingFromRow(row) ?? [])),
   };
 }

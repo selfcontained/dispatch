@@ -143,6 +143,11 @@ function processKeyDirectory() {
   return temporaryKeys;
 }
 
+export interface RunnerSessionReferences {
+  ownsSessions(runnerId: string, sessions: string[]): Promise<boolean>;
+  pruneExpiredRegistrations(): Promise<void>;
+}
+
 /** PostgreSQL persistence for the runner CA, registrations and pairing codes. */
 export class RunnerRegistry {
   private readonly keys: AuthorityKeys;
@@ -154,18 +159,15 @@ export class RunnerRegistry {
    */
   constructor(
     private readonly pool: Pool,
-    keyDirectory?: string
+    keyDirectory: string | undefined,
+    private readonly sessions: RunnerSessionReferences
   ) {
     this.keys = new AuthorityKeys(keyDirectory ?? processKeyDirectory());
   }
 
   /** Archived rows retain their placement while a bound release is pending. */
   async ownsSessions(runnerId: string, sessions: string[]) {
-    const result = await this.pool.query(
-      "SELECT id FROM agents WHERE runner_id = $1 AND id = ANY($2::text[])",
-      [runnerId, sessions]
-    );
-    return result.rowCount === sessions.length;
+    return this.sessions.ownsSessions(runnerId, sessions);
   }
 
   /** Load the authority, creating the CA on first use and widening SANs. */
@@ -302,16 +304,7 @@ export class RunnerRegistry {
 
   /** Prune expired codes while preserving cleared runners used in agent history. */
   private async pruneExpired() {
-    await this.pool.query(
-      `DELETE FROM runner_registrations AS registration
-        WHERE NOT built_in AND enrolled_at IS NULL AND code_expires_at <= now()
-          AND (revoked_at IS NULL OR (
-            cleared_at IS NOT NULL AND NOT EXISTS (
-              SELECT 1 FROM agents
-              WHERE runner_id = registration.id
-            )
-          ))`
-    );
+    await this.sessions.pruneExpiredRegistrations();
   }
 
   async list(includeCleared = true): Promise<Registration[]> {

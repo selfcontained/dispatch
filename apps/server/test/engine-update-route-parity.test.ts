@@ -1,7 +1,8 @@
 import "./setup-runner-identity.js";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { registerSystemRoutes } from "../src/routes/system.js";
+import { registerLegacyEngineUpdateRoutes } from "../src/routes/engine-management.js";
+import { defaultEngineScope } from "../src/runners/host.js";
 
 const mocks = vi.hoisted(() => ({
   statuses: vi.fn(),
@@ -31,42 +32,24 @@ describe("main engine update HTTP parity", () => {
       { id: "claude", update: { reason: "manual" } },
       { id: "codex", update: { canUpdate: true } },
     ]);
-    await registerSystemRoutes(app, {
-      runnerEngines: () => ({
-        engineUpdates: { read, start },
-        engineCalls: {
-          call: async (op: string) => {
-            if (op === "engine.list") return { entries: [{ id: "codex" }] };
-            return {
-              engines: [
-                {
-                  id: "codex",
-                  update: { canUpdate: true, reason: "target fixture" },
-                },
-              ],
-            };
-          },
-        },
-      }),
-      appLog: app.log,
-      engineCalls: {
-        call: async (op: string, input: { engine?: string }) => {
-          const statuses = await mocks.statuses();
-          return op === "engine.list"
-            ? {
-                entries: statuses.map((status: { id: string }) => ({
-                  id: status.id,
-                })),
-              }
-            : {
-                engines: statuses,
-              };
-        },
-      },
-      engineBins: bins,
-      engineUpdates: { read, start },
-      canManageEngineUpdates: async () => true,
-    } as unknown as Parameters<typeof registerSystemRoutes>[1]);
+    await registerLegacyEngineUpdateRoutes(
+      app,
+      {
+        presentation: async () =>
+          (await mocks.statuses()).map(
+            (row: { id: string; update: object }) => ({
+              ...row,
+              update: {
+                ...row.update,
+                operation: row.id === "codex" ? operation : null,
+              },
+            })
+          ),
+        startUpdate: async (_scope, engine) => start(engine, bins),
+      } as Parameters<typeof registerLegacyEngineUpdateRoutes>[1],
+      () => defaultEngineScope({}),
+      async () => true
+    );
     return { app, operation, read, start, bins };
   }
   it("keeps canManage/engines and nested operation values", async () => {
@@ -144,30 +127,25 @@ describe("main engine update HTTP parity", () => {
       }
     }
   );
-  it("uses the same GET and 202 operation envelopes on a runner-keyed alias", async () => {
-    const { app, operation, start, bins } = await fixture();
+  it("does not register the unused branch-only runner aliases", async () => {
+    const { app } = await fixture();
     try {
-      const read = await app.inject({
-        method: "GET",
-        url: "/api/v1/runners/fixture-runner/engines",
-      });
-      expect(read.statusCode).toBe(200);
-      expect(read.json()).toEqual({
-        canManage: true,
-        engines: [
-          {
-            id: "codex",
-            update: { canUpdate: true, reason: "target fixture", operation },
-          },
-        ],
-      });
-      const response = await app.inject({
-        method: "POST",
-        url: "/api/v1/runners/fixture-runner/engines/codex/update",
-      });
-      expect(response.statusCode).toBe(202);
-      expect(response.json()).toEqual({ operation });
-      expect(start).toHaveBeenCalledExactlyOnceWith("codex", bins);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/v1/runners/fixture-runner/engines",
+          })
+        ).statusCode
+      ).toBe(404);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/v1/runners/fixture-runner/engines/codex/update",
+          })
+        ).statusCode
+      ).toBe(404);
     } finally {
       await app.close();
     }

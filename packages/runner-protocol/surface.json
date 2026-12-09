@@ -1,9 +1,9 @@
 {
-  "version": 8,
+  "version": 9,
   "supportedVersions": {
-    "min": 8,
+    "min": 9,
     "updateOnlyMin": 7,
-    "max": 8
+    "max": 9
   },
   "upcalls": {
     "agent.mcp": {
@@ -925,6 +925,140 @@
       },
       "timeout": "default",
       "capability": "baseline"
+    },
+    "runner.signin.watch": {
+      "scope": "runner",
+      "kind": "open",
+      "request": {
+        "object": {}
+      },
+      "response": {
+        "object": {}
+      },
+      "errors": [],
+      "retry": {
+        "kind": "repeat-safe"
+      },
+      "timeout": "default",
+      "capability": "baseline",
+      "channel": {
+        "toRunner": {
+          "object": {
+            "type": {
+              "literal": ["subscribe"]
+            }
+          }
+        },
+        "fromRunner": {
+          "union": [
+            {
+              "object": {
+                "type": {
+                  "literal": ["login_update"]
+                },
+                "login": {
+                  "object": {
+                    "id": "string",
+                    "engine": "string",
+                    "status": {
+                      "literal": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ]
+                    },
+                    "needsCode": "boolean",
+                    "url": {
+                      "optional": "string"
+                    },
+                    "userCode": {
+                      "optional": "string"
+                    },
+                    "detail": {
+                      "optional": "string"
+                    },
+                    "error": {
+                      "optional": "string"
+                    },
+                    "expiresAt": {
+                      "optional": "string"
+                    },
+                    "finishedAt": {
+                      "optional": "string"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "object": {
+                "type": {
+                  "literal": ["github_login_update"]
+                },
+                "phase": {
+                  "literal": [
+                    "starting",
+                    "waiting",
+                    "succeeded",
+                    "failed",
+                    "cancelled"
+                  ]
+                },
+                "account": {
+                  "union": [
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["signed-in"]
+                        },
+                        "login": "string",
+                        "gitIdentityUnavailable": {
+                          "optional": {
+                            "literal": [true]
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["pending"]
+                        },
+                        "code": {
+                          "optional": "string"
+                        },
+                        "verificationUrl": {
+                          "optional": "string"
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["signed-out"]
+                        }
+                      }
+                    },
+                    {
+                      "object": {
+                        "status": {
+                          "literal": ["unavailable", "failed"]
+                        },
+                        "message": {
+                          "optional": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
     },
     "runner.health": {
       "scope": "runner",
@@ -2493,6 +2627,26 @@
       "timeout": "default",
       "capability": "baseline"
     },
+    "session.forget": {
+      "scope": "session",
+      "kind": "call",
+      "request": {
+        "object": {
+          "session": {
+            "opaque": "SessionHandle"
+          }
+        }
+      },
+      "response": {
+        "object": {}
+      },
+      "errors": ["busy"],
+      "retry": {
+        "kind": "repeat-safe"
+      },
+      "timeout": "default",
+      "capability": "baseline"
+    },
     "session.discard": {
       "scope": "session",
       "kind": "call",
@@ -3360,6 +3514,9 @@
       "request": {
         "object": {
           "path": "string",
+          "absolute": {
+            "optional": "boolean"
+          },
           "automatic": {
             "optional": {
               "literal": [true]
@@ -6128,6 +6285,9 @@
       },
       "response": {
         "object": {
+          "manualCommand": {
+            "optional": "string"
+          },
           "skillCount": {
             "optional": "integer"
           },
@@ -6190,6 +6350,9 @@
       },
       "response": {
         "object": {
+          "manualCommand": {
+            "optional": "string"
+          },
           "skillCount": {
             "optional": "integer"
           },

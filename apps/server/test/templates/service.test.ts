@@ -1,3 +1,5 @@
+import path from "node:path";
+import os from "node:os";
 import {
   SEEDED_RUNNER_IDENTITIES,
   type RunnerIdentityFixture as RunnerIdentitySnapshot,
@@ -658,3 +660,31 @@ it.each([null, "another-runner"])(
     }
   }
 );
+
+it.each([
+  "~",
+  "~/saved/../space name/",
+  "relative/../folder",
+  "/tmp/a//b/../c/",
+  "/",
+  "/tmp/backslash\\",
+])("stores template path bytes exactly as main for %j", async (directory) => {
+  const service = new TemplateService(
+    {} as never,
+    { checkoutReadRunners: () => testCheckoutRunners() } as never,
+    { info: vi.fn() } as never
+  );
+  const create = vi
+    .spyOn(service.store, "createTemplate")
+    .mockImplementation(async (input) => buildTemplate(input));
+  await service.addTemplate({ name: "parity", directory });
+  const expanded =
+    directory === "~"
+      ? os.homedir()
+      : directory.startsWith("~/")
+        ? path.join(os.homedir(), directory.slice(2))
+        : directory;
+  expect(Buffer.from(create.mock.calls[0][0].directory)).toEqual(
+    Buffer.from(path.resolve(expanded))
+  );
+});

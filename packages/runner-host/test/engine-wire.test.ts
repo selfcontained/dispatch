@@ -1,3 +1,4 @@
+import { emptySessionReferences } from "./helpers/empty-session-references.js";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import {
@@ -87,7 +88,11 @@ describe("engine wire integration", () => {
 
   const makeService = () => {
     const service = new RemoteRunnerService({
-      registry: new RunnerRegistry(pool),
+      registry: new RunnerRegistry(
+        pool,
+        undefined,
+        emptySessionReferences(pool)
+      ),
       listenerFactory,
       host: HOST,
       endpointHost: HOST,

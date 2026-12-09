@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import {
   githubCliMissing,
   githubDeviceUrl,
@@ -55,12 +56,11 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const path = `/api/v1/runners/${encodeURIComponent(runner.id)}/github`;
   const key = ["runner-github-account", runner.id] as const;
-  const account = useQuery({
+  const account = useQuery<GitHubStatus>({
     queryKey: key,
     queryFn: ({ signal }) =>
       api<GitHubStatus>(path, { signal, cache: "no-store" }),
     enabled: live,
-    refetchInterval: (q) => (q.state.data?.status === "pending" ? 2000 : false),
     retry: false,
     gcTime: 0,
   });
@@ -176,9 +176,9 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
     title = "Not signed in";
     meta =
       state?.status === "failed"
-        ? (state.message ?? "Sign-in didn’t complete")
+        ? runnerError(state.message, "Sign-in didn’t complete")
         : state?.status === "unavailable" && isGitHubAccountIssue(state.message)
-          ? state.message
+          ? runnerError(state.message, "GitHub account unavailable")
           : `Agents on ${runner.name} can’t use private repositories or open pull requests`;
     metaTone = state?.status === "failed" ? "danger" : "warning";
     trailing = (
@@ -201,7 +201,7 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
         <Row
           icon={icon}
           title={title}
-          meta={action.isError ? action.error.message : meta}
+          meta={action.isError ? runnerError(action.error) : meta}
           metaTone={action.isError ? "danger" : metaTone}
           trailing={trailing}
         >
