@@ -103,7 +103,7 @@ it("disables updating and needs_update targets in live mode with their short rea
   for (const [key, expectedReason] of [
     ["draining", "Finishing 1 agent, then updating"],
     ["updating", "Updating to 2.0.0-beta.16"],
-    ["manual", "Run the update command on Builder C"],
+    ["manual", "Run the update command on this machine"],
   ] as const) {
     const button = screen.getByTestId(
       `create-agent-runner-option-${key}`

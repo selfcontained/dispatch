@@ -115,6 +115,7 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
       data-testid={`runner-${runner.id}`}
       data-status={runner.status}
       icon={<RunnerIcon id={runner.id} />}
+      keepTrailingInline={Boolean(updateState)}
       title={
         <span className="inline-flex max-w-full items-center gap-1.5 align-top">
           <span
@@ -123,17 +124,6 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
           >
             {runner.name}
           </span>
-          {updateState && (
-            <Badge
-              size="sm"
-              tone={updateState.tone}
-              dot
-              style={sharedName("runner-status", runner.id)}
-              data-testid={`runner-status-${runner.id}`}
-            >
-              {updateState.badge}
-            </Badge>
-          )}
           <RunnerLabels runner={runner} />
         </span>
       }
@@ -146,7 +136,11 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
       linkTestId={`runner-select-${runner.id}`}
       meta={
         updateState ? (
-          <span data-testid={`runner-update-reason-${runner.id}`}>
+          <span
+            className="block truncate"
+            title={updateState.line}
+            data-testid={`runner-update-reason-${runner.id}`}
+          >
             {updateState.line}
           </span>
         ) : (
@@ -154,7 +148,18 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
         )
       }
       trailing={
-        top ? (
+        updateState ? (
+          <Badge
+            size="sm"
+            tone={updateState.tone}
+            dot
+            className="pointer-events-none"
+            style={sharedName("runner-status", runner.id)}
+            data-testid={`runner-status-${runner.id}`}
+          >
+            {updateState.badge}
+          </Badge>
+        ) : top ? (
           <span
             className="flex max-w-[16rem] items-center gap-1.5 text-body-sm"
             data-testid={`runner-attention-${runner.id}`}

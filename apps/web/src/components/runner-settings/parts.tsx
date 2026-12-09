@@ -139,6 +139,7 @@ export function Row({
   meta,
   metaTone = "neutral",
   trailing,
+  keepTrailingInline = false,
   to,
   label,
   linkId,
@@ -153,6 +154,8 @@ export function Row({
   meta?: React.ReactNode;
   metaTone?: Tone;
   trailing?: React.ReactNode;
+  /** Keep trailing content inline at the right edge instead of wrapping below. */
+  keepTrailingInline?: boolean;
   to?: To;
   /** Accessible name of the link when the title is not plain text. */
   label?: string;
@@ -172,8 +175,18 @@ export function Row({
       )}
       {...props}
     >
-      <div className="flex min-h-14 min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-        <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
+      <div
+        className={cn(
+          "flex min-h-14 min-w-0 items-center gap-x-3 gap-y-2 px-3 py-2.5",
+          keepTrailingInline ? "flex-nowrap" : "flex-wrap"
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-3",
+            !keepTrailingInline && "basis-48"
+          )}
+        >
           {icon}
           <div className="min-w-0 flex-1">
             <div className="truncate text-body-md font-medium text-foreground">

@@ -121,7 +121,7 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
     );
     expect(
       screen.getByTestId("runner-update-reason-rnr_manual").textContent
-    ).toBe("Run the update command on Worker C");
+    ).toBe("Run the update command on this machine");
 
     expect(screen.getByTestId("runner-status-rnr_newer").textContent).toBe(
       "Needs update"
@@ -129,6 +129,13 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
     expect(
       screen.getByTestId("runner-update-reason-rnr_newer").textContent
     ).toBe("Update Dispatch to match this runner");
+
+    // Update badges sit in the trailing slot at the right edge, not inline inside the title link.
+    for (const id of ["rnr_wait", "rnr_upd", "rnr_manual", "rnr_newer"]) {
+      const link = screen.getByTestId(`runner-select-${id}`);
+      const badge = screen.getByTestId(`runner-status-${id}`);
+      expect(link.contains(badge)).toBe(false);
+    }
 
     // No duplicate trailing update attention items on rows already displaying updateState
     expect(screen.queryByTestId("runner-attention-rnr_wait")).toBeNull();
@@ -151,7 +158,7 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
     );
     expect(
       screen.getByTestId("runner-update-reason-rnr_detail").textContent
-    ).toBe("Run the update command on Build box");
+    ).toBe("Run the update command on this machine");
   });
 
   it("pluralizes working agent count in the detail header", () => {
