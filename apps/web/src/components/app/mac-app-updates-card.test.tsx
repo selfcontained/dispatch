@@ -135,3 +135,25 @@ it("shows same-frame checking status and holds it across 202 until server advanc
   );
   expect((checkButton as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("shows a retry starting instead of the previous failure", async () => {
+  const posted = serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      phase: "error",
+      availableVersion: "1.0.2",
+      error: "Signature check failed",
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Install and restart" })
+  );
+  await screen.findByText("Starting update…");
+  expect(posted).toEqual(["install"]);
+  expect(
+    screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")
+  ).toBe(true);
+  expect(screen.queryByText("Signature check failed")).toBeNull();
+});

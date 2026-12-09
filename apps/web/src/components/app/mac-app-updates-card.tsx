@@ -28,6 +28,8 @@ type Install = {
   target: string;
   /** The Mac app got as far as installing, so an old version means failure. */
   installing: boolean;
+  /** Retrying: the error still on show belongs to the previous attempt. */
+  retrying?: boolean;
 };
 
 function readInstall(): Install | null {
@@ -73,10 +75,18 @@ export function MacAppUpdatesCard(): JSX.Element {
   // The app leaving, or installing, is the install taking hold.
   const tookHold =
     state?.phase === "installing" || (data !== undefined && !data.connected);
+  // Any state without an error means the app has left the last failure behind.
+  const movedOn = Boolean(state && !state.error && state.phase !== "error");
   useEffect(() => {
-    if (install && !install.installing && tookHold)
-      setInstall({ ...install, installing: true });
-  }, [install, tookHold, setInstall]);
+    if (!install) return;
+    const installing = install.installing || Boolean(tookHold);
+    const retrying = Boolean(install.retrying) && !movedOn;
+    if (
+      installing !== install.installing ||
+      retrying !== Boolean(install.retrying)
+    )
+      setInstall({ ...install, installing, retrying });
+  }, [install, tookHold, movedOn, setInstall]);
 
   // Not connected, and no install it could be restarting for.
   if (!state && !install) {
@@ -110,9 +120,10 @@ export function MacAppUpdatesCard(): JSX.Element {
 
   const startInstall = async () => {
     const target = state?.availableVersion;
+    const retrying = Boolean(state?.error) || state?.phase === "error";
     // A refused request is the dialog's to show.
     await action.mutateAsync("install");
-    if (target) setInstall({ target, installing: false });
+    if (target) setInstall({ target, installing: false, retrying });
   };
 
   const view = cardState({
@@ -256,16 +267,20 @@ function cardState({
       ? `Dispatch is still ${state.version}`
       : null;
   const error = state.error ?? (state.phase === "error" ? "Try again" : stuck);
-  if (error)
+  if (error) {
+    // The failed card stays until the app reports the retry.
+    const starting = Boolean(install?.retrying);
     return {
       key: "failed",
       title: "Update didn’t finish",
-      line: error,
+      line: starting ? "Starting update…" : error,
       tone: "danger",
+      bar: starting ? {} : null,
       button: state.availableVersion
-        ? { label: "Try again", onClick: confirm }
+        ? { label: "Try again", onClick: confirm, pending: starting }
         : retry,
     };
+  }
   if (install && state.version === install.target)
     return {
       key: "updated",
