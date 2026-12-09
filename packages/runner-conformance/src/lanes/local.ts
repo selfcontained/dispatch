@@ -47,7 +47,11 @@ import { LocalRunnerSession } from "@dispatch/runner-client/session";
 
 import { checked } from "../checked.js";
 import { LaneUnavailable, type Lane } from "../run.js";
-import { FIXTURE_GITHUB } from "./fixtures.js";
+import {
+  FIXTURE_ENGINE,
+  FIXTURE_GITHUB,
+  fixtureClaudeUsageJson,
+} from "./fixtures.js";
 import { launchRequest } from "../session.js";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -58,15 +62,6 @@ const adapter = join(
 );
 const SESSION = sessionFromWire("conformance-session");
 const bun = process.env.BUN_BINARY ?? "bun";
-
-/** The adapter checks that its engine CLI reports itself ready. */
-const FIXTURE_ENGINE = `#!/bin/sh
-case "$*" in
-  --version) echo '0.0.0-fixture' ;;
-  'auth status --json') echo '{"loggedIn":true}' ;;
-  *) exit 64 ;;
-esac
-`;
 
 const run = (command: string, args: string[]) =>
   execFileSync(command, args, {
@@ -113,6 +108,7 @@ export async function startLocalLane(): Promise<Lane> {
   chmodSync(engine, 0o755);
   const home = join(dir, "home");
   mkdirSync(join(home, ".config/gh"), { recursive: true });
+  writeFileSync(join(home, ".claude.json"), fixtureClaudeUsageJson());
   const ghDirectory = join(dir, "only-on-path");
   mkdirSync(ghDirectory);
   writeFileSync(join(ghDirectory, "gh"), FIXTURE_GITHUB);

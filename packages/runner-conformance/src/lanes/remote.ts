@@ -8,7 +8,11 @@ import {
   sessionFromWire,
 } from "@dispatch/runner-protocol/contract";
 import { MATRIX_TEXT } from "../target-matrix.js";
-import { FIXTURE_GITHUB } from "./fixtures.js";
+import {
+  FIXTURE_ENGINE,
+  FIXTURE_GITHUB,
+  fixtureClaudeUsageJson,
+} from "./fixtures.js";
 /*
  * Remote lane: the compiled runner program on Linux in a Docker container,
  * with real TLS, the privilege-separated workload account and the authenticated operation carrier.
@@ -152,15 +156,6 @@ function certificates(dir: string) {
   };
 }
 
-/** The adapter checks that its engine CLI reports itself ready. */
-const FIXTURE_ENGINE = `#!/bin/sh
-case "$*" in
-  --version) echo '0.0.0-fixture' ;;
-  'auth status --json') echo '{"loggedIn":true}' ;;
-  *) exit 64 ;;
-esac
-`;
-
 const ENTRYPOINT = `#!/bin/sh
 mkdir -p /opt/conformance-only-path
 cat > /opt/conformance-only-path/gh <<'FIXTURE_GH'
@@ -212,9 +207,49 @@ install -d -o ${UID} -g ${UID} -m 755 ${BARE_REMOTE}
 setpriv --reuid=${UID} --regid=${UID} --clear-groups git clone --bare ${WORKSPACE_DIR} ${BARE_REMOTE}
 git config --file /home/workload/.gitconfig url.file://${BARE_REMOTE}.insteadOf ${REPOSITORY_URL}
 chown ${UID}:${UID} /home/workload/.gitconfig
+install -o ${UID} -g ${UID} -m 600 /etc/runner/claude-usage.json /home/workload/.claude.json
 install -m 600 /etc/runner/managed.json /run/cfg/managed.json
+install -d -m 755 /opt/dispatch-runner /etc/systemd/system
+install -d -m 700 /opt/dispatch-runner/update /var/lib/dispatch-runner/update
+install -m 755 /opt/bin/runner /opt/dispatch-runner/dispatch
+: > /etc/systemd/system/dispatch-runner-update@.service
+chmod 644 /etc/systemd/system/dispatch-runner-update@.service
+cat > /usr/bin/systemctl <<'FIXTURE_SYSTEMCTL'
+#!/bin/sh
+set -eu
+if [ "$#" -eq 2 ] && [ "$1" = "start" ]; then
+  case "$2" in
+    dispatch-runner-update@*.service)
+      instance="\${2#dispatch-runner-update@}"
+      instance="\${instance%.service}"
+      exec /usr/local/bin/node -e '
+        const fs = require("node:fs");
+        const cp = require("node:child_process");
+        const match = /^([^_]+)_linux_(x64|arm64)_([a-f0-9]{64})$/.exec(process.argv[1]);
+        if (!match) process.exit(64);
+        const [, version, arch, sha256] = match;
+        const compat = JSON.parse(
+          cp.execFileSync("/opt/dispatch-runner/dispatch", ["runner-update-compatibility"], { encoding: "utf8" })
+        );
+        const record = {
+          target: { version, os: "linux", arch, sha256 },
+          outcome: "staged",
+          at: new Date().toISOString(),
+          compatibility: { version, revision: compat.revision, handoff: compat.handoff },
+        };
+        const file = "/var/lib/dispatch-runner/update/last-stage.json";
+        fs.writeFileSync(file + ".tmp", JSON.stringify(record), { mode: 0o600 });
+        fs.chmodSync(file + ".tmp", 0o600);
+        fs.renameSync(file + ".tmp", file);
+      ' "$instance" ;;
+  esac
+fi
+printf 'Unexpected fixture systemctl invocation: %s\\n' "$*" >&2
+exit 64
+FIXTURE_SYSTEMCTL
+chmod 755 /usr/bin/systemctl
 /opt/bin/runner remote-runner /run/cfg/managed.json &
-exec /opt/bin/runner remote-runner /run/cfg/runner.json
+exec /opt/dispatch-runner/dispatch remote-runner /run/cfg/runner.json
 `;
 
 export async function startRemoteLane(): Promise<Lane> {
@@ -309,6 +344,7 @@ export async function startRemoteLane(): Promise<Lane> {
       })
     );
     writeFileSync(join(config, "fixture-engine"), FIXTURE_ENGINE);
+    writeFileSync(join(config, "claude-usage.json"), fixtureClaudeUsageJson());
     writeFileSync(join(config, "entrypoint.sh"), ENTRYPOINT);
     run("docker", [
       "run",

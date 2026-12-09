@@ -13,7 +13,7 @@ import {
 } from "@dispatch/runner-protocol/contract";
 import { RUNNER_ENGINES } from "@dispatch/runner-protocol/engine-management";
 import { targetMatrix } from "./target-matrix.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 /*
  * One scenario set for every implementation of the contract. A scenario talks
  * to a `Runner` only; the lane supplies the runner and a session whose
@@ -1770,6 +1770,769 @@ const fakeGitHub: Scenario[] = [
       }
     },
   },
+  {
+    op: "github.login.start",
+    id: "github.login.start/device-flow-and-signed-in",
+    async run({ runner, github }) {
+      expect(github, "Missing isolated gh fixture");
+      await github.signedIn(false);
+      const started = applied(
+        await runner.call("github.login.start", {
+          requestId: "gh-login-start-device",
+        })
+      );
+      expect(
+        started.status === "pending",
+        `Expected pending GitHub login, got: ${JSON.stringify(started)}`
+      );
+      try {
+        let account = await runner.call("github.account", {});
+        while (account.status === "pending" && !account.code)
+          account = await runner.call("github.account", {});
+        expect(
+          account.status === "pending" &&
+            account.code === "ABCD-1234" &&
+            account.verificationUrl === "https://github.com/login/device",
+          `Unexpected pending GitHub account state: ${JSON.stringify(account)}`
+        );
+      } finally {
+        const cancelled = await runner.call("github.login.cancel", {
+          requestId: "gh-login-cancel-device",
+        });
+        expect(
+          cancelled.status === "signed-out",
+          `Cancel did not return signed-out: ${JSON.stringify(cancelled)}`
+        );
+      }
+      await github.signedIn(true);
+      try {
+        const signedIn = applied(
+          await runner.call("github.login.start", {
+            requestId: "gh-login-start-signed-in",
+          })
+        );
+        expect(
+          signedIn.status === "signed-in" && signedIn.login === "fixture-user",
+          `Signed-in github.login.start did not report account: ${JSON.stringify(signedIn)}`
+        );
+      } finally {
+        await github.signedIn(false);
+      }
+    },
+  },
+  {
+    op: "github.pr.head",
+    id: "github.pr.head/repository-and-cwd",
+    async run({ runner, session, github }) {
+      expect(github, "Missing isolated gh fixture");
+      await github.signedIn(true);
+      try {
+        const binding = await runner.call("workspace.describe", { session });
+        const direct = await runner.call("github.pr.head", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+        });
+        expect(
+          direct.url === "https://github.com/fixture/sample.git" &&
+            direct.branch === "feature/pr-7",
+          `Unexpected github.pr.head result: ${JSON.stringify(direct)}`
+        );
+        const atPath = await runner.call("github.pr.head", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+          cwd: binding.path,
+        });
+        expect(
+          atPath.url === direct.url && atPath.branch === direct.branch,
+          `Unexpected github.pr.head cwd result: ${JSON.stringify(atPath)}`
+        );
+      } finally {
+        await github.signedIn(false);
+      }
+    },
+  },
+  {
+    op: "github.pr.status",
+    id: "github.pr.status/observation",
+    async run({ runner, github }) {
+      expect(github, "Missing isolated gh fixture");
+      await github.signedIn(true);
+      try {
+        const status = await runner.call("github.pr.status", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+        });
+        expect(
+          status.state === "OPEN" &&
+            status.draft === false &&
+            status.title === "Fixture PR" &&
+            status.head === "a".repeat(40) &&
+            Array.isArray(status.rollup) &&
+            status.rollup.length === 1 &&
+            typeof status.credentialContext === "string" &&
+            /^[a-f0-9]{64}$/.test(status.credentialContext),
+          `Unexpected github.pr.status result: ${JSON.stringify(status)}`
+        );
+      } finally {
+        await github.signedIn(false);
+      }
+    },
+  },
+  {
+    op: "github.pr.details",
+    id: "github.pr.details/evidence",
+    async run({ runner, github }) {
+      expect(github, "Missing isolated gh fixture");
+      await github.signedIn(true);
+      try {
+        const details = await runner.call("github.pr.details", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+        });
+        expect(
+          details !== null &&
+            details.number === 7 &&
+            details.title === "Fixture PR" &&
+            details.body === "Fixture body" &&
+            details.baseRefName === "main" &&
+            details.headRefName === "feature/pr-7" &&
+            details.headRefOid === "a".repeat(40) &&
+            details.additions === 3 &&
+            details.deletions === 1 &&
+            details.files.length === 1 &&
+            details.files[0]?.path === "src/fixture.ts",
+          `Unexpected github.pr.details result: ${JSON.stringify(details)}`
+        );
+      } finally {
+        await github.signedIn(false);
+      }
+    },
+  },
+  {
+    op: "github.pr.diff",
+    id: "github.pr.diff/files-and-credential-scope",
+    async run({ runner, github }) {
+      expect(github, "Missing isolated gh fixture");
+      await github.signedIn(true);
+      try {
+        const details = await runner.call("github.pr.details", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+        });
+        expect(details !== null, "Missing PR details before diff.");
+        const diff = await runner.call("github.pr.diff", {
+          owner: "fixture",
+          repo: "sample",
+          number: 7,
+          head: details.headRefOid,
+          ...(details.baseRefOid ? { base: details.baseRefOid } : {}),
+          ...(details.credentialContext
+            ? { context: details.credentialContext }
+            : {}),
+        });
+        expect(
+          diff !== null &&
+            diff.files.length === 1 &&
+            diff.files[0]?.path === "src/fixture.ts" &&
+            diff.files[0]?.additions === 3 &&
+            diff.files[0]?.deletions === 1 &&
+            diff.files[0]?.patch?.includes("+new"),
+          `Unexpected github.pr.diff result: ${JSON.stringify(diff)}`
+        );
+        if (details.credentialContext) {
+          const withoutContext = await runner.call("github.pr.diff", {
+            owner: "fixture",
+            repo: "sample",
+            number: 7,
+            head: details.headRefOid,
+            ...(details.baseRefOid ? { base: details.baseRefOid } : {}),
+          });
+          expect(
+            withoutContext === null,
+            "Credential-scoped github.pr.diff accepted a call without context."
+          );
+          const wrongContext = await runner.call("github.pr.diff", {
+            owner: "fixture",
+            repo: "sample",
+            number: 7,
+            head: details.headRefOid,
+            ...(details.baseRefOid ? { base: details.baseRefOid } : {}),
+            context: "0".repeat(64),
+          });
+          expect(
+            wrongContext === null,
+            "Credential-scoped github.pr.diff accepted a mismatched context."
+          );
+        } else {
+          expect(
+            diff.base === "b".repeat(40),
+            `Unscoped github.pr.diff did not report resolved base: ${JSON.stringify(diff)}`
+          );
+        }
+      } finally {
+        await github.signedIn(false);
+      }
+    },
+  },
+];
+
+const FALLBACK_UPDATE_TARGET = {
+  version: "2.0.0",
+  os: "linux",
+  arch: "x64",
+  sha256: "a".repeat(64),
+  revision: "0".repeat(40),
+};
+
+async function stageUpdateReady(
+  runner: Runner,
+  attempt: string,
+  target: Req<"update.offer">["target"]
+) {
+  let status = applied(
+    await runner.call("update.offer", { attempt, target, retry: false })
+  );
+  while (status.phase === "deferred" && status.reason === "staging") {
+    status = applied(
+      await runner.call("update.offer", { attempt, target, retry: false })
+    );
+  }
+  expect(
+    status.attemptId === attempt &&
+      status.phase === "deferred" &&
+      status.reason === "ready",
+    `Expected ready staged update, got: ${JSON.stringify(status)}`
+  );
+  return status;
+}
+
+const runnerUpdates: Scenario[] = [
+  {
+    op: "update.offer",
+    id: "update.offer/capability-and-staging",
+    async run({ runner, workspace }) {
+      const advert = runner.describe().capabilities.selfUpdate;
+      if (!advert) {
+        await rejectsWith(
+          runner
+            .call("update.offer", {
+              attempt: randomUUID(),
+              target: FALLBACK_UPDATE_TARGET,
+              retry: false,
+            })
+            .then(applied),
+          "unsupported"
+        );
+        return;
+      }
+      if (workspace && !workspace.runner.describe().capabilities.selfUpdate) {
+        await rejectsWith(
+          workspace.runner
+            .call("update.offer", {
+              attempt: randomUUID(),
+              target: FALLBACK_UPDATE_TARGET,
+              retry: false,
+            })
+            .then(applied),
+          "unsupported"
+        );
+      }
+      const installed = applied(
+        await runner.call("update.offer", {
+          attempt: randomUUID(),
+          target: {
+            version: advert.version,
+            os: advert.os,
+            arch: advert.arch,
+            sha256: advert.installedSha256,
+            revision: advert.revision,
+          },
+          retry: false,
+        })
+      );
+      expect(
+        installed.phase === "confirmed" &&
+          installed.installed.sha256 === advert.installedSha256,
+        `Offering installed digest did not confirm: ${JSON.stringify(installed)}`
+      );
+      const wrongArch = applied(
+        await runner.call("update.offer", {
+          attempt: randomUUID(),
+          target: {
+            version: advert.version,
+            os: advert.os,
+            arch: advert.arch === "x64" ? "arm64" : "x64",
+            sha256: "b".repeat(64),
+            revision: advert.revision,
+          },
+          retry: false,
+        })
+      );
+      expect(
+        wrongArch.phase === "deferred" && wrongArch.reason === "verify_failed",
+        `Wrong arch offer was not refused: ${JSON.stringify(wrongArch)}`
+      );
+      const attempt = randomUUID();
+      const target = {
+        version: advert.version,
+        os: advert.os,
+        arch: advert.arch,
+        sha256: "1".repeat(64),
+        revision: advert.revision,
+      };
+      try {
+        await stageUpdateReady(runner, attempt, target);
+      } finally {
+        await runner.call("update.cancel", {
+          attempt,
+          reason: "policy_changed",
+        });
+      }
+    },
+  },
+  {
+    op: "update.fence",
+    id: "update.fence/gate-and-unknown",
+    async run({ runner, session }) {
+      const advert = runner.describe().capabilities.selfUpdate;
+      if (!advert) {
+        await rejectsWith(
+          runner
+            .call("update.fence", {
+              attempt: randomUUID(),
+              retained: true,
+            })
+            .then(applied),
+          "unsupported"
+        );
+        return;
+      }
+      const unknown = applied(
+        await runner.call("update.fence", {
+          attempt: randomUUID(),
+          retained: true,
+        })
+      );
+      expect(
+        unknown.phase === "deferred" && unknown.reason === "cancelled",
+        `Unknown fence attempt was not cancelled: ${JSON.stringify(unknown)}`
+      );
+      const blockedAttempt = randomUUID();
+      const target = {
+        version: advert.version,
+        os: advert.os,
+        arch: advert.arch,
+        sha256: "2".repeat(64),
+        revision: advert.revision,
+      };
+      await stageUpdateReady(runner, blockedAttempt, target);
+      const blocked = applied(
+        await runner.call("update.fence", {
+          attempt: blockedAttempt,
+          retained: false,
+        })
+      );
+      expect(
+        blocked.phase === "deferred" && blocked.reason === "operations_pending",
+        `Non-retaining fence with live session did not defer: ${JSON.stringify(blocked)}`
+      );
+      const attempt = randomUUID();
+      await stageUpdateReady(runner, attempt, target);
+      try {
+        const fenced = applied(
+          await runner.call("update.fence", { attempt, retained: true })
+        );
+        expect(
+          fenced.phase === "deferred" &&
+            fenced.reason === "fence_ready" &&
+            fenced.requiresQuiescence === false &&
+            Array.isArray(fenced.retained) &&
+            fenced.retained.length > 0,
+          `Retaining fence did not reach fence_ready with retained sessions: ${JSON.stringify(fenced)}`
+        );
+        await rejectsWith(
+          runner.call("workspace.describe", { session }),
+          "fenced"
+        );
+      } finally {
+        await runner.call("update.cancel", {
+          attempt,
+          reason: "policy_changed",
+        });
+      }
+      await runner.call("workspace.describe", { session });
+    },
+  },
+  {
+    op: "update.activate",
+    id: "update.activate/unknown-and-unavailable-trial",
+    async run({ runner, session }) {
+      const advert = runner.describe().capabilities.selfUpdate;
+      if (!advert) {
+        await rejectsWith(
+          runner
+            .call("update.activate", {
+              attempt: randomUUID(),
+            })
+            .then(applied),
+          "unsupported"
+        );
+        return;
+      }
+      const unknown = applied(
+        await runner.call("update.activate", {
+          attempt: randomUUID(),
+        })
+      );
+      expect(
+        unknown.phase === "deferred" && unknown.reason === "cancelled",
+        `Unknown activate attempt was not cancelled: ${JSON.stringify(unknown)}`
+      );
+      const attempt = randomUUID();
+      const target = {
+        version: advert.version,
+        os: advert.os,
+        arch: advert.arch,
+        sha256: "3".repeat(64),
+        revision: advert.revision,
+      };
+      await stageUpdateReady(runner, attempt, target);
+      try {
+        const fenced = applied(
+          await runner.call("update.fence", { attempt, retained: true })
+        );
+        expect(
+          fenced.phase === "deferred" && fenced.reason === "fence_ready",
+          `Fence failed before activate: ${JSON.stringify(fenced)}`
+        );
+        const activated = applied(
+          await runner.call("update.activate", { attempt })
+        );
+        expect(
+          activated.phase === "deferred" && activated.reason === "cancelled",
+          `Activate without trial helper did not release cleanly: ${JSON.stringify(activated)}`
+        );
+      } finally {
+        await runner
+          .call("update.cancel", { attempt, reason: "policy_changed" })
+          .catch(() => {});
+      }
+      await runner.call("workspace.describe", { session });
+    },
+  },
+  {
+    op: "update.confirm",
+    id: "update.confirm/unknown-and-fenced",
+    async run({ runner }) {
+      const advert = runner.describe().capabilities.selfUpdate;
+      if (!advert) {
+        await rejectsWith(
+          runner
+            .call("update.confirm", {
+              attempt: randomUUID(),
+              revision: FALLBACK_UPDATE_TARGET.revision,
+              sha256: FALLBACK_UPDATE_TARGET.sha256,
+            })
+            .then(applied),
+          "unsupported"
+        );
+        return;
+      }
+      const unknown = applied(
+        await runner.call("update.confirm", {
+          attempt: randomUUID(),
+          revision: advert.revision,
+          sha256: "4".repeat(64),
+        })
+      );
+      expect(
+        unknown.phase === "deferred" && unknown.reason === "cancelled",
+        `Unknown confirm attempt was not cancelled: ${JSON.stringify(unknown)}`
+      );
+      const attempt = randomUUID();
+      const target = {
+        version: advert.version,
+        os: advert.os,
+        arch: advert.arch,
+        sha256: "4".repeat(64),
+        revision: advert.revision,
+      };
+      await stageUpdateReady(runner, attempt, target);
+      try {
+        const fenced = applied(
+          await runner.call("update.fence", { attempt, retained: true })
+        );
+        expect(
+          fenced.phase === "deferred" && fenced.reason === "fence_ready",
+          `Fence failed before confirm: ${JSON.stringify(fenced)}`
+        );
+        const confirmed = applied(
+          await runner.call("update.confirm", {
+            attempt,
+            revision: target.revision,
+            sha256: target.sha256,
+          })
+        );
+        expect(
+          confirmed.phase === "deferred" && confirmed.reason === "fence_ready",
+          `Confirm on non-activating fence changed phase: ${JSON.stringify(confirmed)}`
+        );
+      } finally {
+        await runner.call("update.cancel", {
+          attempt,
+          reason: "policy_changed",
+        });
+      }
+    },
+  },
+  {
+    op: "update.cancel",
+    id: "update.cancel/unknown-and-releases-fence",
+    async run({ runner, session }) {
+      const advert = runner.describe().capabilities.selfUpdate;
+      if (!advert) {
+        await rejectsWith(
+          runner.call("update.cancel", {
+            attempt: randomUUID(),
+            reason: "policy_changed",
+          }),
+          "unsupported"
+        );
+        return;
+      }
+      const unknown = await runner.call("update.cancel", {
+        attempt: randomUUID(),
+        reason: "policy_changed",
+      });
+      expect(
+        unknown.phase === "deferred" && unknown.reason === "cancelled",
+        `Unknown cancel attempt was not cancelled: ${JSON.stringify(unknown)}`
+      );
+      const attempt = randomUUID();
+      const target = {
+        version: advert.version,
+        os: advert.os,
+        arch: advert.arch,
+        sha256: "5".repeat(64),
+        revision: advert.revision,
+      };
+      await stageUpdateReady(runner, attempt, target);
+      try {
+        const fenced = applied(
+          await runner.call("update.fence", { attempt, retained: true })
+        );
+        expect(
+          fenced.phase === "deferred" && fenced.reason === "fence_ready",
+          `Fence failed before cancel: ${JSON.stringify(fenced)}`
+        );
+        await rejectsWith(
+          runner.call("workspace.describe", { session }),
+          "fenced"
+        );
+        const cancelled = await runner.call("update.cancel", {
+          attempt,
+          reason: "quiesce_timeout",
+        });
+        expect(
+          cancelled.phase === "deferred" && cancelled.reason === "cancelled",
+          `Cancel did not return cancelled: ${JSON.stringify(cancelled)}`
+        );
+        const repeated = await runner.call("update.cancel", {
+          attempt,
+          reason: "quiesce_timeout",
+        });
+        expect(
+          repeated.phase === "deferred" && repeated.reason === "cancelled",
+          `Repeated cancel was not idempotent: ${JSON.stringify(repeated)}`
+        );
+      } finally {
+        await runner
+          .call("update.cancel", { attempt, reason: "policy_changed" })
+          .catch(() => {});
+      }
+      await runner.call("workspace.describe", { session });
+    },
+  },
+];
+
+// engine.login.start stays /pending (Observed failure: remote drops context and never emits login_update).
+const engineSignIn: Scenario[] = [
+  {
+    op: "engine.login.status",
+    id: "engine.login.status/waiting-and-missing",
+    async run({ runner }) {
+      await rejectsWith(
+        runner.call("engine.login.status", {
+          loginId: "conformance-missing-status",
+        }),
+        "not_found"
+      );
+      const started = applied(
+        await runner.call("engine.login.start", {
+          engine: "claude",
+          restart: true,
+          requestId: "login-status-start",
+        })
+      );
+      try {
+        const waiting = await runner.call("engine.login.status", {
+          loginId: started.id,
+        });
+        expect(
+          waiting.id === started.id &&
+            waiting.engine === "claude" &&
+            waiting.status === "waiting" &&
+            waiting.needsCode &&
+            waiting.url === started.url,
+          `Unexpected waiting login status: ${JSON.stringify(waiting)}`
+        );
+      } finally {
+        await runner.call("engine.login.cancel", { loginId: started.id });
+      }
+      const cancelled = await runner.call("engine.login.status", {
+        loginId: started.id,
+      });
+      expect(
+        cancelled.id === started.id &&
+          cancelled.status === "cancelled" &&
+          cancelled.url === undefined &&
+          typeof cancelled.finishedAt === "string",
+        `Unexpected cancelled login status: ${JSON.stringify(cancelled)}`
+      );
+    },
+  },
+  {
+    op: "engine.login.cancel",
+    id: "engine.login.cancel/repeat-and-missing",
+    async run({ runner }) {
+      await rejectsWith(
+        runner.call("engine.login.cancel", {
+          loginId: "conformance-missing-cancel",
+        }),
+        "not_found"
+      );
+      const started = applied(
+        await runner.call("engine.login.start", {
+          engine: "claude",
+          restart: true,
+          requestId: "login-cancel-start",
+        })
+      );
+      const cancelled = await runner.call("engine.login.cancel", {
+        loginId: started.id,
+      });
+      expect(
+        cancelled.id === started.id &&
+          cancelled.status === "cancelled" &&
+          cancelled.url === undefined &&
+          typeof cancelled.finishedAt === "string",
+        `Cancel did not finish the login: ${JSON.stringify(cancelled)}`
+      );
+      const repeated = await runner.call("engine.login.cancel", {
+        loginId: started.id,
+      });
+      expect(
+        repeated.id === started.id &&
+          repeated.status === "cancelled" &&
+          repeated.finishedAt === cancelled.finishedAt,
+        "Repeated cancel changed the finished login state."
+      );
+    },
+  },
+  {
+    op: "engine.login.submit",
+    id: "engine.login.submit/success-and-failure",
+    async run({ runner }) {
+      await rejectsWith(
+        runner
+          .call("engine.login.submit", {
+            loginId: "conformance-missing-submit",
+            code: "fixture-ok",
+            requestId: "login-submit-missing",
+          })
+          .then(applied),
+        "not_found"
+      );
+      const okStart = applied(
+        await runner.call("engine.login.start", {
+          engine: "claude",
+          restart: true,
+          requestId: "login-submit-ok-start",
+        })
+      );
+      try {
+        const verifying = applied(
+          await runner.call("engine.login.submit", {
+            loginId: okStart.id,
+            code: "fixture-ok",
+            requestId: "login-submit-ok",
+          })
+        );
+        expect(
+          verifying.id === okStart.id && verifying.status === "verifying",
+          `Expected verifying status after submit, got: ${JSON.stringify(verifying)}`
+        );
+        let settled = verifying;
+        while (settled.status === "verifying")
+          settled = await runner.call("engine.login.status", {
+            loginId: okStart.id,
+          });
+        expect(
+          settled.status === "succeeded" &&
+            settled.detail === "fixture@example.invalid" &&
+            settled.url === undefined &&
+            typeof settled.finishedAt === "string",
+          `Expected succeeded login after fixture-ok, got: ${JSON.stringify(settled)}`
+        );
+      } finally {
+        await runner
+          .call("engine.login.cancel", { loginId: okStart.id })
+          .catch(() => {});
+      }
+
+      const badStart = applied(
+        await runner.call("engine.login.start", {
+          engine: "claude",
+          restart: true,
+          requestId: "login-submit-bad-start",
+        })
+      );
+      try {
+        const verifying = applied(
+          await runner.call("engine.login.submit", {
+            loginId: badStart.id,
+            code: "fixture-bad",
+            requestId: "login-submit-bad",
+          })
+        );
+        expect(
+          verifying.id === badStart.id && verifying.status === "verifying",
+          `Expected verifying status after bad submit, got: ${JSON.stringify(verifying)}`
+        );
+        let settled = verifying;
+        while (settled.status === "verifying")
+          settled = await runner.call("engine.login.status", {
+            loginId: badStart.id,
+          });
+        expect(
+          settled.status === "failed" &&
+            settled.error?.includes("Invalid fixture code") &&
+            settled.url === undefined &&
+            typeof settled.finishedAt === "string",
+          `Expected failed login after fixture-bad, got: ${JSON.stringify(settled)}`
+        );
+      } finally {
+        await runner
+          .call("engine.login.cancel", { loginId: badStart.id })
+          .catch(() => {});
+      }
+    },
+  },
 ];
 
 const engineUpdates: Scenario[] = [
@@ -1821,10 +2584,198 @@ const engineUpdates: Scenario[] = [
       }
     },
   },
+  {
+    op: "engine.models",
+    id: "engine.models/fixture-catalog-and-unsupported",
+    async run({ runner }) {
+      await rejectsWith(
+        runner.call("engine.models", { engine: "conformance-unsupported" }),
+        "unsupported"
+      );
+      const catalog = await runner.call("engine.models", { engine: "claude" });
+      expect(
+        catalog.defaultModel === null && Array.isArray(catalog.models),
+        `Unexpected fixture engine.models catalog: ${JSON.stringify(catalog)}`
+      );
+    },
+  },
+  {
+    op: "engine.usage",
+    id: "engine.usage/cached-fixture-report",
+    async run({ runner }) {
+      const usage = await runner.call("engine.usage", { force: false });
+      const claude = usage.providers.find((p) => p.engine === "claude");
+      const codex = usage.providers.find((p) => p.engine === "codex");
+      const antigravity = usage.providers.find(
+        (p) => p.engine === "antigravity"
+      );
+      expect(
+        typeof usage.checkedAt === "string" &&
+          claude !== undefined &&
+          claude.windows.some(
+            (w) =>
+              w.id === "session" &&
+              w.usedPercent === 42 &&
+              w.resetsAt === "2099-01-01T00:00:00.000Z"
+          ),
+        `Unexpected Claude fixture usage: ${JSON.stringify(usage)}`
+      );
+      expect(
+        codex !== undefined &&
+          codex.windows.length === 0 &&
+          typeof codex.unavailableReason === "string" &&
+          antigravity !== undefined &&
+          antigravity.windows.length === 0 &&
+          typeof antigravity.unavailableReason === "string",
+        `Unexpected offline codex/antigravity usage: ${JSON.stringify(usage)}`
+      );
+    },
+  },
+  {
+    op: "engine.quota.reset",
+    id: "engine.quota.reset/signed-out-error",
+    async run({ runner }) {
+      const request = {
+        engine: "codex",
+        account: "conformance-none",
+        requestId: "quota-reset-signed-out",
+      };
+      const first = applied(await runner.call("engine.quota.reset", request));
+      expect(
+        first.code === "" &&
+          first.windowsReset === 0 &&
+          first.error?.reason === "not_signed_in" &&
+          typeof first.error.message === "string" &&
+          first.error.message.length > 0,
+        `Unexpected signed-out quota reset result: ${JSON.stringify(first)}`
+      );
+      const retry = applied(await runner.call("engine.quota.reset", request));
+      expect(
+        JSON.stringify(retry) === JSON.stringify(first),
+        "Retried quota reset did not replay its retained result."
+      );
+    },
+  },
+  {
+    op: "engine.plugin.status",
+    id: "engine.plugin.status/lifecycle-and-unsupported",
+    async run({ runner }) {
+      await rejectsWith(
+        runner.call("engine.plugin.status", {
+          engine: "claude",
+          plugin: "conformance-unknown",
+        }),
+        "unsupported"
+      );
+      await rejectsWith(
+        runner.call("engine.plugin.status", {
+          engine: "opencode",
+          plugin: "dispatch@dispatch",
+        }),
+        "unsupported"
+      );
+      const status = await runner.call("engine.plugin.status", {
+        engine: "claude",
+        plugin: "dispatch@dispatch",
+        refresh: true,
+      });
+      expect(
+        status.installed === false &&
+          status.enabled === false &&
+          status.currentVersion === null &&
+          status.latestVersion === null &&
+          status.updateAvailable === false &&
+          status.detectionError === undefined &&
+          JSON.stringify(status.actions) === JSON.stringify(["install"]),
+        `Unexpected initial plugin status: ${JSON.stringify(status)}`
+      );
+    },
+  },
+  {
+    op: "engine.plugin.apply",
+    id: "engine.plugin.apply/install-and-update",
+    async run({ runner }) {
+      await rejectsWith(
+        runner
+          .call("engine.plugin.apply", {
+            engine: "claude",
+            plugin: "conformance-unknown",
+            action: "install",
+            requestId: "plugin-apply-unsupported",
+          })
+          .then(applied),
+        "unsupported"
+      );
+      const installed = applied(
+        await runner.call("engine.plugin.apply", {
+          engine: "claude",
+          plugin: "dispatch@dispatch",
+          action: "install",
+          requestId: "plugin-apply-install",
+        })
+      );
+      expect(
+        installed.installed === true &&
+          installed.enabled === true &&
+          installed.currentVersion === "1.0.0" &&
+          installed.latestVersion === "1.0.0" &&
+          installed.updateAvailable === false &&
+          installed.error === null &&
+          installed.probeFailed === false &&
+          JSON.stringify(installed.actions) === JSON.stringify(["update"]) &&
+          JSON.stringify(installed.ranCommands) ===
+            JSON.stringify([
+              "plugin marketplace add selfcontained/dispatch",
+              "plugin marketplace update dispatch",
+              "plugin install dispatch@dispatch",
+            ]),
+        `Unexpected plugin install result: ${JSON.stringify(installed)}`
+      );
+      const refreshed = await runner.call("engine.plugin.status", {
+        engine: "claude",
+        plugin: "dispatch@dispatch",
+        refresh: true,
+      });
+      expect(
+        refreshed.installed === true &&
+          refreshed.currentVersion === "1.0.0" &&
+          refreshed.latestVersion === "1.1.0" &&
+          refreshed.updateAvailable === true &&
+          JSON.stringify(refreshed.actions) === JSON.stringify(["update"]),
+        `Expected plugin updateAvailable after refresh, got: ${JSON.stringify(refreshed)}`
+      );
+      const updated = applied(
+        await runner.call("engine.plugin.apply", {
+          engine: "claude",
+          plugin: "dispatch@dispatch",
+          action: "update",
+          requestId: "plugin-apply-update",
+        })
+      );
+      expect(
+        updated.installed === true &&
+          updated.enabled === true &&
+          updated.currentVersion === "1.1.0" &&
+          updated.latestVersion === "1.1.0" &&
+          updated.updateAvailable === false &&
+          updated.error === null &&
+          updated.probeFailed === false &&
+          JSON.stringify(updated.actions) === JSON.stringify(["update"]) &&
+          JSON.stringify(updated.ranCommands) ===
+            JSON.stringify([
+              "plugin marketplace update dispatch",
+              "plugin update dispatch@dispatch -y",
+            ]),
+        `Unexpected plugin update result: ${JSON.stringify(updated)}`
+      );
+    },
+  },
 ];
 
 export const remoteScenarios: readonly Scenario[] = [
   ...targetMatrix,
+  ...runnerUpdates,
+  ...engineSignIn,
   ...engineUpdates,
   ...fakeGitHub,
   workspaceRelease,
@@ -1837,6 +2788,8 @@ export const remoteScenarios: readonly Scenario[] = [
   putFile,
   ...scenarios.filter(
     ({ op }) =>
+      !runnerUpdates.some((scenario) => scenario.op === op) &&
+      !engineSignIn.some((scenario) => scenario.op === op) &&
       !engineUpdates.some((scenario) => scenario.op === op) &&
       !fakeGitHub.some(
         (scenario) => scenario.op === op && op !== "github.account"
