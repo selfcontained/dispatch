@@ -1,7 +1,20 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { createPortal } from "react-dom";
+import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  useIsPresent,
+} from "framer-motion";
 import { WizardProgress, WizardStage } from "@/components/ui/wizard";
 import { CardDescription, CardTitle } from "@/components/ui/card";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
@@ -53,12 +66,17 @@ export function RunnerApprovalForm({
   onApproved,
   onDenied,
   focusName = false,
+  actionsTarget,
+  onActionsHeight,
 }: {
   request: PairRequest;
   focusName?: boolean;
+  actionsTarget?: HTMLElement | null;
+  onActionsHeight?: (height: number) => void;
   onApproved?: (runner: { id: string; name: string }) => void;
   onDenied?: () => void;
 }) {
+  const formId = useId();
   const reducedMotion = useReducedMotion();
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -101,9 +119,52 @@ export function RunnerApprovalForm({
       });
     },
   });
+  const actions = (
+    <>
+      <Button
+        type="button"
+        aria-label={dismiss.isPending ? "Denying…" : "Deny request"}
+        variant="ghost"
+        disabled={approve.isPending || dismiss.isPending}
+        onClick={() => dismiss.mutate()}
+      >
+        {dismiss.isPending ? (
+          "Denying…"
+        ) : actionsTarget !== undefined ? (
+          <>
+            <span className="sm:hidden">Deny</span>
+            <span className="hidden sm:inline">Deny request</span>
+          </>
+        ) : (
+          "Deny request"
+        )}
+      </Button>
+      <Button
+        form={formId}
+        aria-label={approve.isPending ? "Approving…" : "Approve runner"}
+        type="submit"
+        variant="primary"
+        disabled={
+          !name.trim() || !code.trim() || approve.isPending || dismiss.isPending
+        }
+      >
+        {approve.isPending ? (
+          "Approving…"
+        ) : actionsTarget !== undefined ? (
+          <>
+            <span className="sm:hidden">Approve</span>
+            <span className="hidden sm:inline">Approve runner</span>
+          </>
+        ) : (
+          "Approve runner"
+        )}
+      </Button>
+    </>
+  );
   return (
     <form
-      className="min-h-0 space-y-3 overflow-y-auto p-0.5"
+      id={formId}
+      className="min-h-0 space-y-1 p-0.5"
       onSubmit={(e) => {
         e.preventDefault();
         if (
@@ -165,29 +226,53 @@ export function RunnerApprovalForm({
           )}
         </AnimatePresence>
       </div>
-      <div className="flex flex-wrap justify-end gap-2 pt-1">
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={approve.isPending || dismiss.isPending}
-          onClick={() => dismiss.mutate()}
-        >
-          {dismiss.isPending ? "Denying…" : "Deny request"}
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            !name.trim() ||
-            !code.trim() ||
-            approve.isPending ||
-            dismiss.isPending
-          }
-        >
-          {approve.isPending ? "Approving…" : "Approve runner"}
-        </Button>
-      </div>
+      {actionsTarget === undefined ? (
+        <div className="flex justify-end gap-2 pt-1">{actions}</div>
+      ) : actionsTarget ? (
+        createPortal(
+          <RunnerWizardActions onHeight={onActionsHeight}>
+            {actions}
+          </RunnerWizardActions>,
+          actionsTarget
+        )
+      ) : null}
     </form>
+  );
+}
+
+function RunnerWizardActions({
+  children,
+  onHeight,
+}: {
+  children: ReactNode;
+  onHeight?: (height: number) => void;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!present || !ref.current) return;
+    const node = ref.current;
+    const measure = () => onHeight?.(node.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [present, onHeight]);
+  return (
+    <motion.div
+      ref={ref}
+      className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex min-w-0 items-center justify-end gap-1"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: present ? 1 : 0 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reduced ? 0.15 : 0.3 }}
+      aria-hidden={!present}
+      style={{ pointerEvents: present ? undefined : "none" }}
+    >
+      {children}
+    </motion.div>
   );
 }
 
@@ -380,10 +465,10 @@ export function RunnerOnboarding() {
   const instructions = useQuery({
     queryKey: ["runner-connect-instructions"],
     queryFn: () => api<{ command: string }>("/api/v1/runners/connect-command"),
-    enabled: opened,
+    enabled: true,
     retry: false,
   });
-  const installer = useRunnerInstaller(opened);
+  const installer = useRunnerInstaller(true);
   const current = approved
     ? 4
     : requests.length || notice
@@ -400,6 +485,16 @@ export function RunnerOnboarding() {
   ];
   const stageKey = `${current}:${current === 3 ? notice || active?.id || "pending" : current === 4 ? (online ? "online" : "connecting") : ""}`;
   const reduced = useReducedMotion();
+  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
+    null
+  );
+  const [actionsHeight, setActionsHeight] = useState(36);
+  const restart = () => {
+    setNotice("");
+    setIgnored(requests.map((r) => r.id));
+    previousRequests.current = [];
+    setInstalled(true);
+  };
   return (
     <Dialog
       open={opened}
@@ -441,7 +536,13 @@ export function RunnerOnboarding() {
             stageKey={stageKey}
             focusOnArrival={current === 3 && !notice}
           >
-            <div className="space-y-4 p-0.5">
+            <div
+              className={
+                current === 3 && !notice
+                  ? "space-y-4 p-0.5"
+                  : "space-y-4 p-0.5 pb-4"
+              }
+            >
               <div className="space-y-1">
                 <CardDescription>Step {current} of 4</CardDescription>
                 <CardTitle>{titles[current - 1]}</CardTitle>
@@ -488,17 +589,6 @@ export function RunnerOnboarding() {
                     <p role="status" className="text-body-sm">
                       {notice}
                     </p>
-                    <Button
-                      variant="primary"
-                      onClick={() => {
-                        setNotice("");
-                        setIgnored(requests.map((r) => r.id));
-                        previousRequests.current = [];
-                        setInstalled(true);
-                      }}
-                    >
-                      Start again
-                    </Button>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -525,6 +615,8 @@ export function RunnerOnboarding() {
                         key={active.id}
                         request={active}
                         focusName={false}
+                        actionsTarget={actionsTarget}
+                        onActionsHeight={setActionsHeight}
                         onApproved={setApproved}
                         onDenied={() => setNotice("Request denied.")}
                       />
@@ -550,30 +642,53 @@ export function RunnerOnboarding() {
             </div>
           </WizardStage>
         </DialogBody>
-        <DialogFooter className={current === 1 ? "justify-between" : undefined}>
-          <DialogClose asChild>
-            <Button
-              variant={online ? "primary" : "ghost"}
-              aria-label={online ? "Done" : "Close"}
-            >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={online ? "done" : "close"}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: reduced ? 0 : 0.15 }}
-                >
-                  {online ? "Done" : "Close"}
-                </motion.span>
-              </AnimatePresence>
-            </Button>
-          </DialogClose>
-          {current === 1 && (
-            <Button variant="primary" onClick={() => setInstalled(true)}>
-              Installed · continue
-            </Button>
-          )}
+        <DialogFooter className="-mt-4 flex-nowrap justify-between gap-1 pt-0">
+          <div
+            className="order-last ml-auto min-w-0 flex-1 relative"
+            style={{
+              height: actionsHeight,
+              transition: reduced
+                ? "none"
+                : "height 300ms cubic-bezier(0.32, 0.72, 0, 1)",
+            }}
+          >
+            <div ref={setActionsTarget} className="absolute inset-0" />
+            <AnimatePresence initial={false}>
+              {(current !== 3 || notice) && (
+                <RunnerWizardActions key={stageKey} onHeight={setActionsHeight}>
+                  {current === 1 ? (
+                    <Button
+                      variant="primary"
+                      onClick={() => setInstalled(true)}
+                    >
+                      Installed · continue
+                    </Button>
+                  ) : notice ? (
+                    <Button variant="primary" onClick={restart}>
+                      Start again
+                    </Button>
+                  ) : online ? (
+                    <DialogClose asChild>
+                      <Button variant="primary">Done</Button>
+                    </DialogClose>
+                  ) : null}
+                </RunnerWizardActions>
+              )}
+            </AnimatePresence>
+          </div>
+          <motion.div
+            className="order-first"
+            animate={{ opacity: online ? 0 : 1 }}
+            transition={{ duration: reduced ? 0.15 : 0.3 }}
+            aria-hidden={!!online}
+            style={{ pointerEvents: online ? "none" : undefined }}
+          >
+            <DialogClose asChild>
+              <Button variant="ghost" tabIndex={online ? -1 : undefined}>
+                Close
+              </Button>
+            </DialogClose>
+          </motion.div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

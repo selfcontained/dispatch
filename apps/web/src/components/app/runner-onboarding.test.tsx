@@ -86,6 +86,7 @@ it("advances on request arrival, then renders connecting and online", async () =
     [{ id: "runner", name: "Workshop runner", status: "online" }]
   );
   await screen.findByText("Runner ready.");
+  expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
   expect(
     screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
   ).toBe(false);
@@ -95,9 +96,7 @@ it("keeps wrong-code errors in the approval step", async () => {
   open([request], true);
   await screen.findByRole("textbox", { name: "Runner name" });
   fill();
-  fireEvent.submit(
-    screen.getByRole("textbox", { name: "Pairing code" }).closest("form")!
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Approve runner" }));
   expect((await screen.findByRole("alert")).textContent).toBe(
     "The code is incorrect."
   );

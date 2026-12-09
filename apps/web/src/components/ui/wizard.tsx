@@ -1,6 +1,5 @@
 import {
   forwardRef,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -27,7 +26,6 @@ export function WizardProgress({
   label: string;
   compactOnMobile?: boolean;
 }) {
-  const markerId = useId();
   const reduced = useReducedMotion();
   return (
     <ol aria-label={label} className="flex items-start gap-3 py-2">
@@ -38,23 +36,38 @@ export function WizardProgress({
           className="flex min-w-0 flex-1 items-center gap-2"
         >
           <motion.span
-            layoutId={step === index + 1 ? markerId : undefined}
-            layout
-            transition={{ duration: reduced ? 0 : 0.28, ease: "easeOut" }}
             className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full text-body-sm transition-colors duration-300 motion-reduce:transition-none",
+              "relative flex size-6 shrink-0 items-center justify-center rounded-full text-body-sm",
               step === index + 1
                 ? "bg-primary text-primary-foreground"
                 : step > index + 1
                   ? "bg-surface-selected text-primary"
                   : "bg-muted text-muted-foreground"
             )}
+            initial={false}
+            animate={{
+              scale: !reduced && step === index + 1 ? [1, 1.08, 1] : 1,
+            }}
+            transition={{ duration: 0.24, ease: "easeOut" }}
           >
-            {step > index + 1 ? (
+            <span
+              className={cn(
+                "absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none",
+                step > index + 1 ? "opacity-0" : "opacity-100"
+              )}
+              aria-hidden={step > index + 1}
+            >
+              {index + 1}
+            </span>
+            <span
+              className={cn(
+                "absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none",
+                step > index + 1 ? "opacity-100" : "opacity-0"
+              )}
+              aria-hidden={step <= index + 1}
+            >
               <Check className="size-3" aria-label="Complete" />
-            ) : (
-              index + 1
-            )}
+            </span>
           </motion.span>
           <span
             className={cn(
@@ -93,6 +106,7 @@ export function WizardStage({
 }) {
   const reduced = useReducedMotion();
   const [height, setHeight] = useState<number>();
+  const initialKey = useRef(stageKey);
   const previous = useRef({ step, key: stageKey, direction: 1 });
   if (previous.current.key !== stageKey)
     previous.current = {
@@ -111,7 +125,9 @@ export function WizardStage({
       className="relative min-w-0 overflow-hidden"
       style={{
         height: height ?? "auto",
-        transition: reduced ? "none" : "height 280ms ease-out",
+        transition: reduced
+          ? "none"
+          : "height 300ms cubic-bezier(0.32, 0.72, 0, 1)",
       }}
     >
       <AnimatePresence initial={false} mode="popLayout" custom={direction}>
@@ -121,6 +137,7 @@ export function WizardStage({
           direction={direction}
           measure={setHeight}
           focus={focusOnArrival}
+          initialStage={initialKey.current === stageKey}
         >
           {children}
         </Stage>
@@ -136,9 +153,10 @@ const Stage = forwardRef<
     direction: number;
     measure: (height: number) => void;
     focus: boolean;
+    initialStage: boolean;
   }
 >(function Stage(
-  { children, reduced, direction, measure, focus },
+  { children, reduced, direction, measure, focus, initialStage },
   forwardedRef
 ) {
   const present = useIsPresent();
@@ -148,11 +166,16 @@ const Stage = forwardRef<
     if (!node) return;
     const update = () => measure(node.getBoundingClientRect().height);
     update();
+    if (initialStage && focus)
+      (
+        node.querySelector<HTMLElement>("input:not([disabled])") ??
+        node.querySelector<HTMLElement>("button:not([disabled])")
+      )?.focus({ preventScroll: true });
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [measure]);
+  }, [measure, initialStage, focus]);
   return (
     <motion.section
       ref={(node) => {
@@ -162,16 +185,23 @@ const Stage = forwardRef<
       }}
       aria-hidden={!present}
       className="min-w-0"
+      style={{ willChange: "transform, opacity" }}
       custom={direction}
       variants={{
         enter: { opacity: 1, x: 0 },
-        start: { opacity: 0, x: reduced ? 0 : direction * 24 },
-        exit: (d: number) => ({ opacity: 0, x: reduced ? 0 : -d * 24 }),
+        start: {
+          opacity: reduced || direction === 0 ? 0 : 0.4,
+          x: reduced || direction === 0 ? 0 : `${direction * 100}%`,
+        },
+        exit: (d: number) => ({
+          opacity: reduced || d === 0 ? 0 : 0.4,
+          x: reduced || d === 0 ? 0 : `${-d * 100}%`,
+        }),
       }}
       initial="start"
       animate="enter"
       exit="exit"
-      transition={{ duration: reduced ? 0.15 : 0.28, ease: "easeOut" }}
+      transition={{ duration: reduced ? 0.15 : 0.3, ease: [0.32, 0.72, 0, 1] }}
       onAnimationComplete={(name) => {
         if (name === "enter" && focus)
           (
