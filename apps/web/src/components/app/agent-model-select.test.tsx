@@ -22,15 +22,15 @@ describe("AgentModelSelect", () => {
   });
 
   // An empty trigger reads as a broken control, when what it means is
-  // "no model chosen" — that state has to render as Default.
+  // "no model chosen" — that state has to render as the engine setting.
   it.each([null, "", "retired-model-id"])(
-    "falls back to Default for %j",
+    "falls back to Use engine setting for %j",
     (value) => {
       render(
         <AgentModelSelect value={value} options={OPTIONS} onChange={vi.fn()} />
       );
       expect(screen.getByTestId("create-agent-model").textContent).toContain(
-        "Default"
+        "Use engine setting"
       );
     }
   );
@@ -66,12 +66,12 @@ describe("AgentModelSelect", () => {
     }
   );
 
-  it("offers Default while the catalog loads", () => {
+  it("offers Use engine setting while the catalog loads", () => {
     render(
       <AgentModelSelect value={null} options={[]} onChange={vi.fn()} loading />
     );
     const trigger = screen.getByTestId("create-agent-model");
-    expect(trigger.textContent).toBe("Default");
+    expect(trigger.textContent).toBe("Use engine setting");
     expect(trigger).toHaveProperty("disabled", false);
   });
 });

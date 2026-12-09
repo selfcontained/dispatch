@@ -303,7 +303,7 @@ it.each(["add", "edit"] as const)(
 
     pick("Template", "Reviewer");
     pick("Type", mode === "edit" ? "Claude" : "Codex");
-    pick("Model", mode === "edit" ? "Default" : "Model One");
+    pick("Model", mode === "edit" ? "Use engine setting" : "Model One");
     fireEvent.click(assign());
     fireEvent.click(fireOnCreate());
     expect(templatePicker().textContent).toBe("Reviewer");
@@ -311,7 +311,7 @@ it.each(["add", "edit"] as const)(
       mode === "edit" ? "Claude" : "Codex"
     );
     expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
-      mode === "edit" ? "Default" : "Model One"
+      mode === "edit" ? "Use engine setting" : "Model One"
     );
     expect(assign().getAttribute("aria-checked")).toBe(
       mode === "edit" ? "true" : "false"
@@ -337,7 +337,7 @@ it.each(["add", "edit"] as const)(
       mode === "edit" ? "Codex" : "Claude"
     );
     expect(screen.getByRole("combobox", { name: "Model" }).textContent).toBe(
-      mode === "edit" ? "Model One" : "Default"
+      mode === "edit" ? "Model One" : "Use engine setting"
     );
     expect(assign().getAttribute("aria-checked")).toBe(
       mode === "edit" ? "false" : "true"

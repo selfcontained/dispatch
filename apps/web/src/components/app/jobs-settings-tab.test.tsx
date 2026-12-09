@@ -268,15 +268,10 @@ describe("save payload", () => {
   it("normalizes a model id no longer in the catalog to null on save", async () => {
     const { onUpdateJob } = renderTab(makeJob({ model: "retired-model" }));
 
-    // Wait for the catalog: while it loads, normalizeModel passes values
-    // through untouched, so saving too early would sidestep the behavior
-    // under test.
-    await waitFor(() =>
-      expect(screen.getByTestId("jobs-settings-tab-model")).toHaveProperty(
-        "disabled",
-        false
-      )
-    );
+    // The empty picker is usable too; wait for an actual catalog option.
+    fireEvent.click(screen.getByTestId("jobs-settings-tab-model"));
+    await screen.findByRole("option", { name: "Opus" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
     await clickSave();
     expect(onUpdateJob).toHaveBeenCalledWith({ ...basePayload(), model: null });

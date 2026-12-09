@@ -339,7 +339,7 @@ it.each([
     );
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveProperty(
       "disabled",
-      !populated
+      false
     );
   }
 );

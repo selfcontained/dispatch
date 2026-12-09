@@ -78,8 +78,9 @@ function LocationProbe(): JSX.Element {
 
 async function renderDialog(template: Template) {
   const onOpenChange = vi.fn();
+  const client = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <LaunchTemplateDialog
           template={template}
@@ -96,7 +97,13 @@ async function renderDialog(template: Template) {
   await waitFor(() => {
     const trigger = modelSelect();
     expect(trigger.disabled).toBe(false);
-    expect(trigger.hasAttribute("aria-busy")).toBe(false);
+    expect(
+      client
+        .getQueriesData<{ catalog?: typeof MODEL_CATALOG }>({
+          queryKey: ["agent-models", "launch-target"],
+        })
+        .some(([, data]) => data?.catalog !== undefined)
+    ).toBe(true);
   });
   return { onOpenChange };
 }
@@ -395,7 +402,7 @@ describe("model override", () => {
     queueLaunchedAgent("agt_new");
     await renderDialog(makeTemplate({ model: "sonnet" }));
 
-    await pickModel(/^Default/);
+    await pickModel(/^Use engine setting/);
     fireEvent.click(launchButton());
 
     await waitFor(() => expect(launchCalls()).toHaveLength(1));
@@ -412,7 +419,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
 
     fireEvent.click(launchButton());
 
@@ -429,7 +438,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Claude/ }));
@@ -444,7 +455,9 @@ describe("model override", () => {
 
     fireEvent.click(agentTypeSelect());
     fireEvent.click(await screen.findByRole("option", { name: /Codex/ }));
-    await waitFor(() => expect(modelSelect().textContent).toContain("Default"));
+    await waitFor(() =>
+      expect(modelSelect().textContent).toContain("Use engine setting")
+    );
     await pickModel(/GPT-5\.6/);
 
     // Returning to Claude must restore the explicit Opus pick, not the
