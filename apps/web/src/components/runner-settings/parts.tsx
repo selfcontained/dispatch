@@ -139,6 +139,7 @@ export function Row({
   meta,
   metaTone = "neutral",
   trailing,
+  keepTrailingInline = false,
   to,
   label,
   linkId,
@@ -153,6 +154,8 @@ export function Row({
   meta?: React.ReactNode;
   metaTone?: Tone;
   trailing?: React.ReactNode;
+  /** Keep trailing content inline at the right edge instead of wrapping below. */
+  keepTrailingInline?: boolean;
   to?: To;
   /** Accessible name of the link when the title is not plain text. */
   label?: string;
@@ -163,6 +166,69 @@ export function Row({
   children?: React.ReactNode;
   className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "title">): JSX.Element {
+  if (keepTrailingInline) {
+    return (
+      <div
+        className={cn(
+          "relative min-w-0",
+          to && "transition-colors hover:bg-surface-hover",
+          className
+        )}
+        {...props}
+      >
+        <div className="grid min-h-14 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center px-3 py-2.5">
+          {icon ? (
+            <div className="col-start-1 row-start-1 row-end-3 mr-3 self-center">
+              {icon}
+            </div>
+          ) : null}
+          <div className="col-start-2 row-start-1 min-w-0 truncate text-body-md font-medium text-foreground">
+            {to ? (
+              <Link
+                to={to}
+                id={linkId}
+                data-testid={linkTestId}
+                viewTransition={viewTransition}
+                state={viewTransition ? OPENED_FROM_PARENT : undefined}
+                aria-label={label}
+                className="rounded-sm focus-visible:outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+              >
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
+          </div>
+          {trailing ? (
+            <div className="col-start-3 row-start-1 ml-2 flex shrink-0 items-center justify-self-end sm:row-end-3 sm:ml-3 sm:self-center">
+              {trailing}
+            </div>
+          ) : null}
+          {meta ? (
+            <div
+              className={cn(
+                "col-start-2 col-end-4 row-start-2 mt-0.5 min-w-0 break-words text-body-sm sm:col-end-3",
+                TONE_TEXT[metaTone]
+              )}
+            >
+              {meta}
+            </div>
+          ) : null}
+          {to ? (
+            <div className="col-start-4 row-start-1 row-end-3 ml-2 flex shrink-0 items-center self-center">
+              <ChevronRight
+                className="pointer-events-none size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          ) : null}
+        </div>
+        {children ? (
+          <div className="relative z-sticky px-3 pb-3">{children}</div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       className={cn(

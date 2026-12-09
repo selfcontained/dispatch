@@ -62,6 +62,7 @@ const runner = (id: string, online: boolean): Runner => ({
   id,
   name: "Studio",
   status: online ? "online" : "offline",
+  updateState: "current",
   engineManagement: online ? true : undefined,
   engineCapabilities: online ? true : undefined,
   githubManagement: online,

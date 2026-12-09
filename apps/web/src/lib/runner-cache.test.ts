@@ -7,6 +7,7 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
   const keys = [
     ["runners"],
     ["runners", "includeCleared"],
+    ["launch-targets"],
     ["runner-engines", "runner-a"],
     ["engine-status", "runnerId=runner-a"],
     ["engine-login", "codex", "runner-a"],

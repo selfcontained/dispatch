@@ -37,6 +37,17 @@ import type {
 } from "./index.js";
 export type RunnerStatus = "pending" | "online" | "offline" | "revoked";
 
+export type RunnerUpdateState = "current" | "updating" | "needs_update";
+
+export type RunnerUpdateDetail = {
+  /** Agents still finishing work before the runner can update. */
+  workingAgents?: number;
+  /** Target version the runner is updating to, when known. */
+  targetVersion?: string;
+  /** Operator action required when automatic recovery cannot proceed. */
+  manualAction?: "update_runner" | "update_server" | "retry_update";
+};
+
 export type RunnerView = {
   id: string;
   name: string;
@@ -51,6 +62,8 @@ export type RunnerView = {
     ideOpen: boolean;
   };
   status: RunnerStatus;
+  updateState: RunnerUpdateState;
+  updateDetail?: RunnerUpdateDetail;
   engineManagement?: boolean;
   engineCapabilities?: boolean;
   githubManagement?: boolean;

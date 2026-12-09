@@ -8,40 +8,78 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { LaunchTarget } from "@/hooks/use-launch-targets";
+import {
+  isLaunchTargetReady,
+  type LaunchTarget,
+} from "@/hooks/use-launch-targets";
+import { runnerUpdatePresentation } from "@/lib/runner-update-state";
 import { cn } from "@/lib/utils";
+
+type OptionStatus =
+  | "online"
+  | "offline"
+  | "pending"
+  | "unavailable"
+  | "updating"
+  | "needs_update";
+
+function optionStatus(target: LaunchTarget): OptionStatus {
+  if (target.updateState === "updating") return "updating";
+  if (target.updateState === "needs_update") return "needs_update";
+  return target.status as "online" | "offline" | "pending";
+}
+
+function optionStatusLabel(status: OptionStatus): string {
+  if (status === "updating") return "updating";
+  if (status === "needs_update") return "needs update";
+  return status;
+}
 
 /** One machine in the picker: what kind it is, its name, whether it is up. */
 function RunnerOption({
   name,
   status,
+  reason,
 }: {
   name: string;
-  status: "online" | "offline" | "pending" | "unavailable";
+  status: OptionStatus;
+  reason?: string;
 }) {
   const Icon = Server;
+  const label = optionStatusLabel(status);
   return (
-    <span className="flex w-full min-w-0 items-center gap-1.5">
-      <Icon
-        aria-hidden="true"
-        className="size-3.5 shrink-0 text-muted-foreground"
-      />
-      <span className="min-w-0 flex-1 truncate text-left">{name}</span>
-      <span
-        role="img"
-        aria-label={status}
-        title={status}
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          status === "online"
-            ? "bg-status-working"
-            : status === "pending"
-              ? "bg-status-waiting"
-              : status === "unavailable"
-                ? "bg-status-blocked"
-                : "bg-muted-foreground/line-strong"
-        )}
-      />
+    <span className="flex w-full min-w-0 flex-col">
+      <span className="flex w-full min-w-0 items-center gap-1.5">
+        <Icon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+        <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+        <span
+          role="img"
+          aria-label={label}
+          title={label}
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            status === "online"
+              ? "bg-status-working"
+              : status === "updating"
+                ? "bg-info"
+                : status === "needs_update"
+                  ? "bg-warning"
+                  : status === "pending"
+                    ? "bg-status-waiting"
+                    : status === "unavailable"
+                      ? "bg-status-blocked"
+                      : "bg-muted-foreground/line-strong"
+          )}
+        />
+      </span>
+      {reason ? (
+        <span className="mt-0.5 block whitespace-normal pl-5 text-left text-label-xs leading-tight text-muted-foreground">
+          {reason}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -60,6 +98,7 @@ export function RunnerPicker({
 }): JSX.Element | null {
   const runnerLabelId = useId();
   if (targets.length < 2) return null;
+  const selected = targets.find((target) => target.key === value);
   return (
     <div className="w-44 shrink-0" data-testid="runner-picker">
       <div className="space-y-1">
@@ -77,22 +116,37 @@ export function RunnerPicker({
             className="h-8 gap-1.5 px-2 text-body-sm [&>span]:min-w-0 [&>span]:flex-1"
             data-testid="create-agent-runner"
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end" className="min-w-48">
-            {targets.map((target) => (
-              <SelectItem
-                key={target.key}
-                value={target.key}
-                disabled={live && target.status !== "online"}
-                data-testid={`create-agent-runner-option-${target.key}`}
-              >
+            <SelectValue>
+              {selected ? (
                 <RunnerOption
-                  name={target.name}
-                  status={target.status as "online" | "offline" | "pending"}
+                  name={selected.name}
+                  status={optionStatus(selected)}
                 />
-              </SelectItem>
-            ))}
+              ) : null}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent
+            align="end"
+            className="min-w-56 max-w-[min(20rem,calc(100vw-2rem))]"
+          >
+            {targets.map((target) => {
+              const updateState = runnerUpdatePresentation(target);
+              return (
+                <SelectItem
+                  key={target.key}
+                  value={target.key}
+                  disabled={live && !isLaunchTargetReady(target)}
+                  className="[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
+                  data-testid={`create-agent-runner-option-${target.key}`}
+                >
+                  <RunnerOption
+                    name={target.name}
+                    status={optionStatus(target)}
+                    reason={updateState?.line}
+                  />
+                </SelectItem>
+              );
+            })}
           </SelectContent>
         </Select>
       </div>
