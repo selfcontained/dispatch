@@ -275,3 +275,26 @@ it.each(["approve", "deny"])(
     expect(screen.queryByText("Request denied.")).toBeNull();
   }
 );
+
+it("clears an ended notice when approval wins a refetch race", async () => {
+  let resolve!: (result: unknown) => void;
+  const response = new Promise((done) => {
+    resolve = done;
+  });
+  const client = open([request], false, (path) =>
+    path.endsWith("/approve") ? response : undefined
+  );
+  await screen.findByRole("textbox", { name: "Runner name" });
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "Approve runner" }));
+  client.setQueryData(["runner-pairing-requests"], { requests: [] });
+  await screen.findByText("Request ended.");
+  resolve({ id: "runner", name: "Workshop runner" });
+  await screen.findByText("Approved. Finishing setup on the runner.");
+  client.setQueryData(
+    ["runners"],
+    [{ id: "runner", name: "Workshop runner", status: "online" }]
+  );
+  expect(await screen.findByRole("button", { name: "Done" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+});

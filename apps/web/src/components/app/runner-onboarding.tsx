@@ -673,6 +673,7 @@ export function RunnerOnboarding() {
                           if (!opened || session.current !== renderedSession)
                             return;
                           setHandled((ids) => [...ids, active.id]);
+                          setNotice("");
                           setApproved(runner);
                         }}
                         onDenied={() => {
