@@ -1,3 +1,5 @@
+import { readSessionBindingRows } from "../../src/agents/session-bindings.js";
+import { defaultRunnerId } from "../../src/runners/host.js";
 import { setTimeout, clearTimeout } from "node:timers";
 import "../setup-runner-identity.js";
 import { preparePublicRunnerEnvironment } from "../fixtures/public-runner-environment.js";
@@ -20,7 +22,7 @@ export async function startPublicRunner(
   options: PublicRunnerConfiguration & {
     launchEnvironment?: string;
     stateRoot?: string;
-    pool?: NonNullable<RunnerHostPorts["lifecycle"]>["pool"];
+    pool?: import("pg").Pool;
     agents?: Array<Partial<CheckoutSession>>;
   }
 ) {
@@ -52,18 +54,19 @@ export async function startPublicRunner(
     privateState: hostPrivateState,
     engines: hostEnginePorts,
     lifecycle: {
-      pool:
-        options.pool ??
-        ({
-          query: async (sql: string) => ({
-            rows: sql.includes("FROM agents")
-              ? (options.agents ?? []).map((row) => ({
-                  ...row,
-                  repositoryRoot: row.gitContext?.repoRoot ?? null,
-                }))
-              : [],
-          }),
-        } as never),
+      readLocalBindings: async () =>
+        options.pool
+          ? readSessionBindingRows(options.pool, defaultRunnerId())
+          : (options.agents ?? []).map((row) => ({
+              id: row.id!,
+              cwd: row.cwd ?? null,
+              worktreePath: row.worktreePath ?? null,
+              worktreeBranch: row.worktreeBranch ?? null,
+              baseBranch: null,
+              workspacePath: row.workspacePath ?? null,
+              launchCwd: row.launchCwd ?? null,
+              repositoryRoot: row.gitContext?.repoRoot ?? null,
+            })),
       stateRoot: options.stateRoot ?? root,
       filesRoot: options.stateRoot ?? root,
       build: options.build ?? fixtureAssets.build,

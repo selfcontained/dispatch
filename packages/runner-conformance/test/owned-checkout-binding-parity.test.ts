@@ -15,7 +15,7 @@ import { BindingStore } from "../../runner/src/local/bindings.js";
 import { checkoutHandlers } from "../../runner/src/core/checkout.js";
 import {
   bindingFromRow,
-  type LocalBindingRow,
+  type SessionBindingRow,
 } from "../../runner-host/src/runners/local-bindings.js";
 import { resolvePath } from "../../runner/src/workload/agents/workspace.js";
 import {
@@ -44,7 +44,7 @@ function row(
   cwd: string,
   worktreePath: string | null,
   workspacePath: string | null
-): LocalBindingRow {
+): SessionBindingRow {
   return {
     id: "owner-pin",
     cwd,

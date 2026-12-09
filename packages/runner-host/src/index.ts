@@ -20,8 +20,6 @@ import {
   requestedRunnerPlacement,
 } from "./runners/saved-location.js";
 import { EngineManager } from "./agents/remote/engine-manager.js";
-import { HISTORY_IDENTITY_SQL } from "./runners/repository-identity.js";
-import { PROJECT_IDENTITY_SQL } from "./runners/repository-identity.js";
 import { RUNNER_INSTALL_PATH } from "./runners/management.js";
 import { RUNNER_LISTENER_INSTALL_PATH } from "./runners/management.js";
 import { RUNNER_PREPARATION_RETRY_MESSAGE } from "./runners/management.js";
@@ -32,7 +30,6 @@ import { RunnerSnapshots } from "./runners/snapshots.js";
 import { RunnerUpdateCoordinator } from "./agents/remote/update-coordinator.js";
 import { RunnerUpdateHolds } from "./agents/remote/update-hold.js";
 export { RunnerUpdateIneligible } from "./agents/remote/update-coordinator.js";
-import { SESSION_REPOSITORY_SQL } from "./runners/repository-identity.js";
 import { checkoutRunners } from "./runners/directory.js";
 import { createManagedRunnerDirectory } from "./runners/management.js";
 import { createRunnerLifecycle } from "./runners/lifecycle.js";
@@ -213,12 +210,9 @@ export function createRunnerDirectory(ports: RunnerHostPorts) {
     normalizeSavedDirectory,
     mapSavedLocation,
     requestedRunnerPlacement,
-    HISTORY_IDENTITY_SQL,
-    PROJECT_IDENTITY_SQL,
     RUNNER_INSTALL_PATH,
     RUNNER_LISTENER_INSTALL_PATH,
     RUNNER_PREPARATION_RETRY_MESSAGE,
-    SESSION_REPOSITORY_SQL,
     checkoutRunners,
     defaultEngineScope,
     defaultRunnerId,
@@ -291,3 +285,5 @@ export type {
 } from "./runners/enrolled/service.js";
 
 export type { Clock as RunnerTunnelClock } from "@dispatch/runner-client/transport/websocket";
+
+export type { SessionBindingRow } from "./runners/local-bindings.js";

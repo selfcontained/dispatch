@@ -1,3 +1,4 @@
+import { emptySessionReferences } from "../../runner-host/test/helpers/empty-session-references.js";
 import { dialTunnel, listenerFactory } from "./helpers/tunnel.js";
 import type { Duplex } from "node:stream";
 import { connectCliCommand } from "../../runner-host/src/agents/remote/enrollment-commands.js";
@@ -107,7 +108,11 @@ describe("runner-initiated connect enrollment", () => {
 
   const makeService = (approvalOrigin?: string) => {
     const service = new RemoteRunnerService({
-      registry: new RunnerRegistry(pool),
+      registry: new RunnerRegistry(
+        pool,
+        undefined,
+        emptySessionReferences(pool)
+      ),
       listenerFactory,
       host: HOST,
       endpointHost: HOST,
@@ -260,7 +265,11 @@ describe("runner-initiated connect enrollment", () => {
     expect(
       () =>
         new RemoteRunnerService({
-          registry: new RunnerRegistry(pool),
+          registry: new RunnerRegistry(
+            pool,
+            undefined,
+            emptySessionReferences(pool)
+          ),
           listenerFactory,
           host: HOST,
           approvalOrigin: "https://example.com/settings",
@@ -269,7 +278,11 @@ describe("runner-initiated connect enrollment", () => {
     expect(
       () =>
         new RemoteRunnerService({
-          registry: new RunnerRegistry(pool),
+          registry: new RunnerRegistry(
+            pool,
+            undefined,
+            emptySessionReferences(pool)
+          ),
           listenerFactory,
           host: HOST,
           approvalOrigin: "ftp://example.com",

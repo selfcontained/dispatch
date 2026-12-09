@@ -1,3 +1,5 @@
+import { runnerSessionReferences } from "./runners/session-references.js";
+import { readSessionBindingRows } from "./agents/session-bindings.js";
 import { runnerHttpsListener } from "./runners/https-listener.js";
 import { readHistoryProjects } from "./routes/activity/history-routes.js";
 import {
@@ -278,6 +280,7 @@ const { directory: appRunners, management: runnerManagement } =
     {
       pool,
       authorityKeyDirectory: statePath("tls", "runner"),
+      sessionReferences: runnerSessionReferences(pool),
       listenerFactory: runnerHttpsListener({
         build: {
           revision: gitSha,
@@ -1992,7 +1995,7 @@ let closeAdditionalListeners: (() => Promise<void>) | undefined;
 let stopLocalTlsWatch: (() => void) | undefined;
 
 const runnerLifecycle = createRunnerLifecycle({
-  pool,
+  readLocalBindings: () => readSessionBindingRows(pool, defaultRunnerId()),
   stateRoot: config.agentStateRoot,
   filesRoot: config.filesRoot,
   launchEnvironment: JSON.stringify(localLaunchSettings(config)),

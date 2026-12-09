@@ -1,13 +1,5 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import { expect, it, vi } from "vitest";
 import { RemoteEventInbox } from "../src/agents/remote/event-inbox.js";
-import {
-  initializeHostSchema,
-  setupTestDb,
-  teardownTestDb,
-} from "./helpers/database.js";
-
-let pool: Pool;
 const agentId = "agt_remote_receipt";
 const journalId = "first journal";
 const event = {
@@ -17,18 +9,35 @@ const event = {
   stopReason: "end_turn",
 } as const;
 
-beforeAll(async () => {
-  pool = await setupTestDb();
-  await initializeHostSchema();
-  await pool.query(
-    "INSERT INTO agents (id, name, cwd, status, host_journal_id) VALUES ($1, 'Receipt', '/srv/checkout', 'running', $2)",
-    [agentId, journalId]
-  );
-});
-afterAll(teardownTestDb);
+let seq = 0;
+let pending: Parameters<RemoteEventInbox["receive"]>[1] | undefined;
+const store = {
+  async receive(
+    _id: string,
+    receipt: Parameters<RemoteEventInbox["receive"]>[1]
+  ) {
+    if (
+      receipt.journalId !== journalId ||
+      !(
+        (receipt.seq === seq + 1 && !pending) ||
+        (receipt.seq === seq &&
+          JSON.stringify(receipt) === JSON.stringify(pending))
+      )
+    )
+      throw new Error("Remote journal cursor or session changed");
+    seq = receipt.seq;
+    pending = receipt;
+  },
+  async projected() {
+    pending = undefined;
+  },
+  async pending() {
+    return pending;
+  },
+};
 
 it("recovers the last contiguous committed payload across service restart", async () => {
-  const first = new RemoteEventInbox(pool);
+  const first = new RemoteEventInbox(store);
   const input = { journalId, seq: 1, event };
   await expect(first.receive(agentId, { ...input, seq: 2 })).rejects.toThrow();
   await expect(
@@ -39,14 +48,11 @@ it("recovers the last contiguous committed payload across service restart", asyn
   // cannot overwrite the pending payload.
   await first.receive(agentId, input);
   await expect(first.receive(agentId, { ...input, seq: 2 })).rejects.toThrow();
-  const restarted = new RemoteEventInbox(pool);
+  const restarted = new RemoteEventInbox(store);
   const project = vi.fn(async () => {});
   await restarted.recover(agentId, project);
   await restarted.recover(agentId, project);
   expect(project).toHaveBeenCalledExactlyOnceWith(event);
   await restarted.receive(agentId, { ...input, seq: 2 });
-  expect(
-    (await pool.query("SELECT host_seq FROM agents WHERE id=$1", [agentId]))
-      .rows[0].host_seq
-  ).toBe(2);
+  expect(seq).toBe(2);
 });

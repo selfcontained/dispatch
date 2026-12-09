@@ -7,10 +7,10 @@
 import { describe, expect, it } from "vitest";
 import {
   bindingFromRow,
-  type LocalBindingRow,
+  type SessionBindingRow,
 } from "../src/runners/local-bindings.js";
 
-const row = (over: Partial<LocalBindingRow>): LocalBindingRow => ({
+const row = (over: Partial<SessionBindingRow>): SessionBindingRow => ({
   id: "s1",
   cwd: "/repo",
   worktreePath: null,

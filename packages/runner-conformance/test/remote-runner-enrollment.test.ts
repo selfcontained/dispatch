@@ -1,3 +1,4 @@
+import { emptySessionReferences } from "../../runner-host/test/helpers/empty-session-references.js";
 import { dialTunnel, listenerFactory } from "./helpers/tunnel.js";
 import type { Duplex } from "node:stream";
 import { runnerIdToWire } from "@dispatch/runner-protocol/contract";
@@ -178,7 +179,11 @@ describe("runner enrollment service", () => {
 
   const makeService = () => {
     const service = new RemoteRunnerService({
-      registry: new RunnerRegistry(pool),
+      registry: new RunnerRegistry(
+        pool,
+        undefined,
+        emptySessionReferences(pool)
+      ),
       listenerFactory,
       host: HOST,
       endpointHost: HOST,
@@ -224,7 +229,11 @@ describe("runner enrollment service", () => {
   });
 
   it("prunes expired unclaimed registrations after they are cleared", async () => {
-    const registry = new RunnerRegistry(pool);
+    const registry = new RunnerRegistry(
+      pool,
+      undefined,
+      emptySessionReferences(pool)
+    );
     const { id } = await registry.create("unused", HOST);
     await registry.revoke(id);
     await pool.query(
@@ -462,7 +471,13 @@ describe("runner enrollment service", () => {
     expect(service.automaticUpdates(created.id)).toBe(true);
     await service.setAutomaticUpdates(created.id, false);
     expect(service.automaticUpdates(created.id)).toBe(false);
-    expect(await new RunnerRegistry(pool).active()).toEqual(
+    expect(
+      await new RunnerRegistry(
+        pool,
+        undefined,
+        emptySessionReferences(pool)
+      ).active()
+    ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: created.id, automaticUpdates: false }),
       ])
