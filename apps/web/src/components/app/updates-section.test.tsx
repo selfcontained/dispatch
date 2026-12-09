@@ -102,6 +102,7 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
       autoUpdateStatus: { state: "idle" },
       infoLoading: false,
       infoError: null,
+      updateStarting: false,
       updateError: null,
       preferencesError: undefined,
       lastCheckMessage: null,

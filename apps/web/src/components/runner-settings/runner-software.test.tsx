@@ -426,8 +426,11 @@ it("sends one request while the first is pending", async () => {
   show({ available });
   const button = screen.getByRole<HTMLButtonElement>("button");
   fireEvent.click(button);
-  await vi.waitFor(() => expect(button.disabled).toBe(true));
-  fireEvent.click(button);
+  await vi.waitFor(() => expect(text()).toContain("Starting update to 1.8.0…"));
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(
+    screen.getByRole("progressbar", { name: "Runner update" })
+  ).toBeTruthy();
   expect(api).toHaveBeenCalledTimes(1);
   expect(api).toHaveBeenCalledWith("/api/v1/runners/rnr%2Fone/update", {
     method: "POST",

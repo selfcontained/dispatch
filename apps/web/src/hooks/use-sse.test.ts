@@ -1321,10 +1321,46 @@ describe("useSSE message handling", () => {
       ["agent-identity"],
       CACHED_RELEASE_INFO_QUERY_KEY,
       MAC_APP_UPDATE_QUERY_KEY,
+      ["release", "app-version"],
       ["chat-unread"],
       ["agent-reviews"],
       ["stream"],
     ]);
+  });
+
+  it("stores engine_action.changed in query cache and refreshes runner queries on completion", () => {
+    const { queryClient, emit, invalidateQueries } = renderMessages();
+    emit({
+      type: "engine_action.changed",
+      runnerId: "rnr-1",
+      engine: "claude",
+      action: "plugin_install",
+      phase: "running",
+      label: "Installing plugin…",
+    });
+    expect(
+      queryClient.getQueryData(["engine-action", "rnr-1", "claude", "plugin"])
+    ).toMatchObject({ phase: "running", label: "Installing plugin…" });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+
+    emit({
+      type: "engine_action.changed",
+      runnerId: "rnr-1",
+      engine: "claude",
+      action: "plugin_install",
+      phase: "done",
+      label: "Plugin installed",
+    });
+    expect(
+      queryClient.getQueryData(["engine-action", "rnr-1", "claude", "plugin"])
+    ).toMatchObject({ phase: "done", label: "Plugin installed" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual(
+      expect.arrayContaining([
+        ["engine-status", "runnerId=rnr-1"],
+        ["runner-engines", "runner:rnr-1"],
+        ["plugin", "status", "runnerId=rnr-1"],
+      ])
+    );
   });
 
   it("refreshes the shared upcoming summary and the agent schedule list on schedule entries", () => {

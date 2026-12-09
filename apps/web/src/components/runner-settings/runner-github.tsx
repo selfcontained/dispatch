@@ -7,8 +7,15 @@ import {
 } from "@dispatch/shared";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Github, Loader2, TriangleAlert } from "lucide-react";
+import { ExternalLink, Github, TriangleAlert } from "lucide-react";
 
+import {
+  ActionFeedbackBar,
+  ActionFeedbackRetry,
+  ActionFeedbackStatus,
+  useActionFeedback,
+  type ActionFeedbackState,
+} from "@/components/ui/action-feedback";
 import { Button } from "@/components/ui/button";
 import { CommandBlock } from "@/components/ui/command-block";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -78,37 +85,100 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
       return result;
     },
     onMutate: () => client.cancelQueries({ queryKey: key }),
-    onSuccess: async (value) => {
+    onSuccess: (value) => {
       client.setQueryData(key, value);
       client.removeQueries({
         queryKey: ["runner-repository-search", runner.id],
       });
-      await client.invalidateQueries({ queryKey: key });
     },
     onError: () => client.invalidateQueries({ queryKey: key }),
   });
+
   const state = (live ? account.data : undefined) ?? runner.lastKnown?.github;
   const signedIn = state?.status === "signed-in" ? state : null;
   const pending = state?.status === "pending" ? state : null;
   const missingCli =
     state?.status === "unavailable" && state.message === githubCliMissing;
-  const busy = (op: "login" | "logout" | "cancel") =>
-    action.isPending && action.variables === op;
+
+  const serverFeedback: ActionFeedbackState = pending
+    ? {
+        phase: "progress",
+        label: pending.code
+          ? "Waiting for approval…"
+          : "Requesting a device code…",
+      }
+    : { phase: "idle" };
+
+  const feedback = useActionFeedback({
+    server: serverFeedback,
+    serverVersion: `${state?.status ?? ""}:${pending?.code ?? ""}:${signedIn?.login ?? ""}`,
+    formatError: (error) => runnerError(error),
+  });
+
+  const startLogin = () => {
+    void feedback.run(() => action.mutateAsync("login"), {
+      pendingLabel: "Starting GitHub sign-in…",
+      retryLabel: "Try again",
+    });
+  };
+
+  const startCancel = () => {
+    void feedback.run(() => action.mutateAsync("cancel"), {
+      pendingLabel: "Cancelling sign-in…",
+      retryLabel: "Try again",
+    });
+  };
+
+  const startRecheck = () => {
+    void feedback.run(
+      async () => {
+        const result = await account.refetch();
+        if (result.error) throw result.error;
+        return result.data;
+      },
+      {
+        pendingLabel: "Checking GitHub…",
+        retryLabel: "Try again",
+      }
+    );
+  };
 
   let title: string;
-  let meta: string | undefined;
+  let meta: React.ReactNode;
   let metaTone: "neutral" | "warning" | "danger" = "neutral";
   let trailing: React.ReactNode = null;
-  if (!state && account.isPending) {
+
+  if (feedback.state.phase === "pending") {
+    title = signedIn ? `@${signedIn.login}` : "GitHub";
+    meta = <ActionFeedbackStatus state={feedback.state} />;
+    trailing = (
+      <div className="w-24">
+        <ActionFeedbackBar
+          state={feedback.state}
+          label={feedback.state.label}
+        />
+      </div>
+    );
+  } else if (!state && account.isPending) {
     title = "GitHub";
-    meta = "Checking the account…";
+    meta = (
+      <ActionFeedbackStatus
+        state={{ phase: "progress", label: "Checking GitHub…" }}
+      />
+    );
   } else if (missingCli) {
     title = "GitHub CLI not installed";
-    // A failed check keeps the last state; say the check itself failed.
     const checkFailed = live && account.isError && !account.isFetching;
-    meta = checkFailed
-      ? "Couldn’t check the account. Try again."
-      : `Install GitHub CLI on ${runner.name}, then check again`;
+    meta = checkFailed ? (
+      <ActionFeedbackStatus
+        state={{
+          phase: "failed",
+          label: "Couldn’t check the account. Try again.",
+        }}
+      />
+    ) : (
+      `Install GitHub CLI on ${runner.name}, then check again`
+    );
     metaTone = checkFailed ? "danger" : "warning";
     trailing = (
       <div className="flex flex-wrap items-center gap-2">
@@ -121,9 +191,8 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
         <Button
           size="sm"
           variant="secondary"
-          pending={live && account.isFetching}
-          disabled={!live}
-          onClick={() => void account.refetch()}
+          disabled={!live || account.isFetching}
+          onClick={startRecheck}
         >
           Check again
         </Button>
@@ -131,26 +200,31 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
     );
   } else if (live && account.isError && !state) {
     title = "GitHub";
-    meta = "Couldn’t read the account";
+    meta = (
+      <ActionFeedbackStatus
+        state={{ phase: "failed", label: "Couldn’t read the account" }}
+      />
+    );
     metaTone = "danger";
     trailing = (
       <Button
         size="sm"
         variant="secondary"
-        pending={account.isFetching}
-        onClick={() => void account.refetch()}
+        disabled={account.isFetching}
+        onClick={startRecheck}
       >
-        Retry
+        Try again
       </Button>
     );
   } else if (signedIn) {
     title = `@${signedIn.login}`;
-    meta = "Signed in";
+    meta = (
+      <ActionFeedbackStatus state={{ phase: "done", label: "Signed in" }} />
+    );
     trailing = (
       <Button
         size="sm"
         variant="ghost"
-        pending={busy("logout")}
         disabled={action.isPending || !live}
         onClick={() => setConfirmLogout(true)}
       >
@@ -159,38 +233,59 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
     );
   } else if (pending) {
     title = "Signing in";
-    meta = pending.code ? undefined : "Requesting a device code…";
+    meta = pending.code ? undefined : (
+      <ActionFeedbackStatus
+        state={{ phase: "progress", label: "Requesting a device code…" }}
+      />
+    );
     trailing = (
       <Button
         size="sm"
         variant="ghost"
         aria-label="Cancel sign-in"
-        pending={busy("cancel")}
         disabled={action.isPending}
-        onClick={() => action.mutate("cancel")}
+        onClick={startCancel}
       >
         Cancel
       </Button>
     );
+  } else if (feedback.state.phase === "failed") {
+    title = "Not signed in";
+    meta = <ActionFeedbackStatus state={feedback.state} />;
+    metaTone = "danger";
+    trailing = (
+      <ActionFeedbackRetry
+        state={feedback.state}
+        variant="primary"
+        disabled={!live}
+      />
+    );
   } else {
     title = "Not signed in";
     meta =
-      state?.status === "failed"
-        ? runnerError(state.message, "Sign-in didn’t complete")
-        : state?.status === "unavailable" && isGitHubAccountIssue(state.message)
-          ? runnerError(state.message, "GitHub account unavailable")
-          : `Agents on ${runner.name} can’t use private repositories or open pull requests`;
+      state?.status === "failed" ? (
+        <ActionFeedbackStatus
+          state={{
+            phase: "failed",
+            label: runnerError(state.message, "Sign-in didn’t complete"),
+          }}
+        />
+      ) : state?.status === "unavailable" &&
+        isGitHubAccountIssue(state.message) ? (
+        runnerError(state.message, "GitHub account unavailable")
+      ) : (
+        `Agents on ${runner.name} can’t use private repositories or open pull requests`
+      );
     metaTone = state?.status === "failed" ? "danger" : "warning";
     trailing = (
       <Button
         size="sm"
         variant="primary"
         aria-label="Sign in to GitHub"
-        pending={busy("login")}
         disabled={action.isPending || !live}
-        onClick={() => action.mutate("login")}
+        onClick={startLogin}
       >
-        Sign in
+        {state?.status === "failed" ? "Try again" : "Sign in"}
       </Button>
     );
   }
@@ -201,11 +296,11 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
         <Row
           icon={icon}
           title={title}
-          meta={action.isError ? runnerError(action.error) : meta}
-          metaTone={action.isError ? "danger" : metaTone}
+          meta={meta}
+          metaTone={metaTone}
           trailing={trailing}
         >
-          {pending?.code && (
+          {pending?.code && feedback.state.phase !== "pending" && (
             <ol className="space-y-3 text-body-sm">
               <li className="space-y-1.5">
                 <p>1. Open GitHub’s device page.</p>
@@ -226,16 +321,12 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
                   label="Copy GitHub device code"
                   textClassName="text-body-lg leading-7 tracking-widest"
                 />
-                <p
-                  role="status"
-                  className="flex items-center gap-2 text-muted-foreground"
-                >
-                  <Loader2
-                    className="size-3.5 animate-spin"
-                    aria-hidden="true"
-                  />
-                  Waiting for approval
-                </p>
+                <ActionFeedbackStatus
+                  state={{
+                    phase: "progress",
+                    label: "Waiting for approval…",
+                  }}
+                />
               </li>
             </ol>
           )}

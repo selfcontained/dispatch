@@ -28,10 +28,41 @@ import type { MacAppUpdateSnapshot } from "./mac-app-update-types.js";
  *     runtime server module, so it cannot move here as-is; web type-imports
  *     it across the boundary instead.
  */
+/** Long-running engine or plugin action started from the UI. */
+export type EngineActionKind =
+  | "install"
+  | "update"
+  | "plugin_install"
+  | "plugin_update";
+
+/** Lifecycle phase reported by the server for an engine/plugin action. */
+export type EngineActionPhase =
+  | "starting"
+  | "running"
+  | "verifying"
+  | "done"
+  | "failed";
+
+/** Server→web progress event for engine and plugin install/update work. */
+export type EngineActionEvent = {
+  type: "engine_action.changed";
+  runnerId: string;
+  engine: string;
+  action: EngineActionKind;
+  phase: EngineActionPhase;
+  label: string;
+  /** Zero-based current step when discrete steps are known. */
+  step?: number;
+  /** Total steps when discrete steps are known. */
+  totalSteps?: number;
+  error?: string;
+};
+
 export type SharedUiEvent =
   | { type: "agent.checkout_changed"; agentId: string }
   | { type: "heartbeat" }
   | { type: "runners.changed" }
+  | EngineActionEvent
   | { type: "attention.history_changed" }
   | {
       type: "routing.pending";

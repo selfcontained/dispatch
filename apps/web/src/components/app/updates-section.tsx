@@ -32,6 +32,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     autoUpdateStatus,
     infoLoading,
     infoError,
+    updateStarting,
     updateError,
     preferencesError,
     lastCheckMessage,
@@ -64,6 +65,15 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
         postRestartPolling={postRestartPolling}
         status={status}
         onDismiss={handleDismiss}
+        onRetry={
+          updateJob?.tag
+            ? () => {
+                const tag = updateJob.tag!;
+                handleDismiss();
+                void handleUpdate(tag);
+              }
+            : undefined
+        }
       />
     );
   }
@@ -114,6 +124,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
             infoError={infoError}
             lastCheckMessage={lastCheckMessage}
             displayInfo={displayInfo}
+            updateStarting={updateStarting}
             updateError={updateError}
             onCheckForUpdates={() => void handleCheckForUpdates()}
             onUpdate={handleUpdate}

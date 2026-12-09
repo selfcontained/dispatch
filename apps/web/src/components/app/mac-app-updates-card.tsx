@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { ArrowDownToLine, CheckCircle2 } from "lucide-react";
+import { ArrowDownToLine } from "lucide-react";
 import type { MacAppUpdateState } from "@dispatch/shared";
 
+import {
+  ActionFeedbackBar,
+  ActionFeedbackStatus,
+  useActionFeedback,
+  type ActionFeedbackState,
+} from "@/components/ui/action-feedback";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -9,9 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Spinner } from "@/components/ui/spinner";
 import {
   useMacAppUpdate,
   useMacAppUpdateAction,
@@ -21,9 +26,9 @@ import { isV2Crossing } from "./release-utils";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
 const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
-  checking: "Checking for updates",
-  downloading: "Downloading update",
-  installing: "Installing update. Dispatch will restart",
+  checking: "Checking for updates…",
+  downloading: "Downloading update…",
+  installing: "Installing update. Dispatch will restart…",
 };
 
 /**
@@ -35,6 +40,33 @@ export function MacAppUpdatesCard(): JSX.Element {
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const state = data?.connected ? data.state : null;
+
+  const progressLabel = state ? PROGRESS[state.phase] : undefined;
+  const serverFeedback: ActionFeedbackState = !state
+    ? { phase: "idle" }
+    : progressLabel
+      ? { phase: "progress", label: progressLabel }
+      : state.phase === "error" || state.error
+        ? {
+            phase: "failed",
+            label: state.error ?? "Couldn’t update Dispatch.",
+          }
+        : state.phase === "idle" && state.checkedAt && !state.availableVersion
+          ? {
+              phase: "done",
+              label: `Up to date · checked ${formatRelativeTime(state.checkedAt)}`,
+            }
+          : { phase: "idle" };
+
+  const serverVersion = state
+    ? `${state.phase}:${state.checkedAt ?? ""}:${state.availableVersion ?? ""}:${state.error ?? ""}`
+    : null;
+
+  const feedback = useActionFeedback({
+    server: serverFeedback,
+    holdPendingUntilServer: true,
+    serverVersion,
+  });
 
   if (!state) {
     return (
@@ -58,9 +90,46 @@ export function MacAppUpdatesCard(): JSX.Element {
     );
   }
 
-  const progress = PROGRESS[state.phase];
   const crossing = isV2Crossing(state.version, state.availableVersion);
   const idle = state.phase === "idle" || state.phase === "error";
+  const busy = feedback.isBusy || !idle;
+  const installing =
+    state.phase === "installing" ||
+    state.phase === "downloading" ||
+    (feedback.state.phase === "pending" &&
+      feedback.state.label === PROGRESS.downloading);
+
+  const startCheck = () => {
+    void feedback.run(() => action.mutateAsync("check"), {
+      pendingLabel: "Checking for updates…",
+      retryLabel: "Try again",
+    });
+  };
+
+  const startInstall = async () => {
+    let failed: unknown = null;
+    await feedback.run(
+      async () => {
+        try {
+          return await action.mutateAsync("install");
+        } catch (error) {
+          failed = error;
+          throw error;
+        }
+      },
+      {
+        pendingLabel: PROGRESS.downloading!,
+        retryLabel: "Try again",
+      }
+    );
+    if (failed) {
+      feedback.reset();
+      throw failed;
+    }
+  };
+
+  const failureMessage =
+    feedback.state.phase === "failed" ? feedback.state.label : state.error;
 
   return (
     <Card>
@@ -78,31 +147,34 @@ export function MacAppUpdatesCard(): JSX.Element {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button
             size="sm"
-            onClick={() => action.mutate("check")}
-            disabled={!idle || action.isPending}
+            onClick={startCheck}
+            disabled={busy}
             className="self-start text-muted-foreground hover:text-foreground"
             data-testid="mac-app-check-button"
           >
             Check for updates
           </Button>
-          <div className="flex min-w-0 items-center gap-2 text-body-md">
-            {progress ? (
-              <>
-                <Spinner className="text-muted-foreground" />
-                <span className="truncate text-muted-foreground">
-                  {progress}
-                </span>
-              </>
-            ) : idle && state.checkedAt && !state.availableVersion ? (
-              <>
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-                <span className="truncate">
-                  Up to date · checked {formatRelativeTime(state.checkedAt)}
-                </span>
-              </>
-            ) : null}
-          </div>
+          {feedback.state.phase !== "failed" && (
+            <ActionFeedbackStatus
+              state={feedback.state}
+              className="text-body-md"
+              data-testid="mac-app-status"
+            />
+          )}
         </div>
+
+        {feedback.isBusy && (
+          <ActionFeedbackBar
+            state={feedback.state}
+            label={
+              feedback.state.phase === "pending" ||
+              feedback.state.phase === "progress"
+                ? feedback.state.label
+                : "Updating Dispatch"
+            }
+            className="max-w-[40rem]"
+          />
+        )}
 
         {state.phase === "recovery" && (
           <Alert title="The last update didn’t finish.">
@@ -110,14 +182,24 @@ export function MacAppUpdatesCard(): JSX.Element {
             <strong>Retry Update Recovery</strong>.
           </Alert>
         )}
-        {(state.error || action.error) && !confirming && (
+        {failureMessage && !confirming && (
           <Alert
             title="Couldn’t update Dispatch."
-            error={action.error ?? state.error}
+            error={failureMessage}
+            action={{
+              label: "Try again",
+              onClick:
+                feedback.state.phase === "failed" && feedback.state.onRetry
+                  ? feedback.state.onRetry
+                  : state.availableVersion
+                    ? () => setConfirming(true)
+                    : startCheck,
+              disabled: busy,
+            }}
           />
         )}
 
-        {state.availableVersion && state.phase !== "installing" && (
+        {state.availableVersion && !installing && (
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
               <ArrowDownToLine className="h-4 w-4 text-info" />
@@ -132,7 +214,7 @@ export function MacAppUpdatesCard(): JSX.Element {
             <Button
               variant="primary"
               className="self-start"
-              disabled={!idle || action.isPending}
+              disabled={busy}
               onClick={() => setConfirming(true)}
               data-testid="mac-app-install-button"
             >
@@ -161,7 +243,7 @@ export function MacAppUpdatesCard(): JSX.Element {
         }
         confirmLabel="Install and restart"
         errorTitle="Couldn’t start the update."
-        onConfirm={() => action.mutateAsync("install")}
+        onConfirm={startInstall}
       />
     </Card>
   );
