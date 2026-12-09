@@ -9,10 +9,19 @@
  */
 export const QUOTA_EXHAUSTED = "quota_exhausted";
 
-const QUOTA_TEXT = /RESOURCE_EXHAUSTED|\bquota\b|\busage limit\b/i;
+/**
+ * The provider's own wording for a spent plan, not words about quotas: an OS
+ * "Disk quota exceeded" or an agent's note that a limit "resets in 2h" are
+ * not stops.
+ */
+const PROVIDER_LIMIT =
+  /RESOURCE_EXHAUSTED|\b(?:quota|usage limit)\s+reached\b|\b(?:reached|exhausted|hit)\s+your\s+(?:\w+\s+)?(?:quota|usage limit)/i;
+/** An engine that answers with the notice says it first, or ends on agy's marker. */
+const NOTICE_REPLY =
+  /^(?:[^\n:]{0,80}error[^\n:]{0,80}:\s*)?(?:individual quota reached|(?:you(?:'ve|\s+have)\s+)?(?:reached|exhausted|hit)\s+your\s+(?:\w+\s+)?(?:quota|usage limit))|RESOURCE_EXHAUSTED \(code 429\)\.?$/i;
 const RESETS_IN = /\bresets?\s+in\s+((?:\d+\s*[dhms]\s*)+)/i;
-/** A reply is a limit notice only when it is short and says when it lifts. */
-const NOTICE_MAX_CHARS = 2_000;
+/** A notice is a short message of its own, not part of an answer. */
+const NOTICE_MAX_CHARS = 600;
 const MESSAGE_MAX_CHARS = 300;
 
 const UNIT_MS: Record<string, number> = {
@@ -38,7 +47,7 @@ function noticeLine(text: string): string {
     text
       .split("\n")
       .map((part) => part.trim())
-      .find((part) => QUOTA_TEXT.test(part)) ?? text.trim();
+      .find((part) => PROVIDER_LIMIT.test(part)) ?? text.trim();
   return line.length > MESSAGE_MAX_CHARS
     ? `${line.slice(0, MESSAGE_MAX_CHARS - 1)}…`
     : line;
@@ -55,7 +64,10 @@ export type UsageLimitStop = {
  * Whether a settling turn was stopped by a usage limit. `error`/`errorKind`
  * are the failed prompt's; `reply` is the turn's last assistant text, for an
  * engine that answers with the notice and ends the turn normally. `endedAt`
- * anchors a relative reset ("Resets in 4h") to the turn's own end.
+ * anchors a relative reset ("Resets in 4h") to the turn's own end. It is
+ * when the server records the settle: a settle the host replays late (after a
+ * restart or a runner disconnect) reads the reset later than the engine meant,
+ * since the settle event carries no host time.
  */
 export function usageLimitStop(input: {
   error?: string | null;
@@ -71,13 +83,13 @@ export function usageLimitStop(input: {
     if (
       input.errorKind === QUOTA_EXHAUSTED ||
       ((!input.errorKind || input.errorKind === "unknown") &&
-        QUOTA_TEXT.test(error))
+        PROVIDER_LIMIT.test(error))
     )
       source = error;
   } else if (
     reply &&
     reply.length <= NOTICE_MAX_CHARS &&
-    QUOTA_TEXT.test(reply) &&
+    NOTICE_REPLY.test(reply) &&
     RESETS_IN.test(reply)
   ) {
     source = reply;

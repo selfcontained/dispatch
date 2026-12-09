@@ -5,8 +5,9 @@ import type { Pool } from "pg";
 /**
  * Agent subscriptions to a provider's remaining usage crossing a threshold.
  *
- * The measured value is get_usage's `headroomPercent`: the tightest quota
- * window's remaining percentage (100 − usedPercent, clamped 0..100). A watch
+ * The measured value is the tightest engine-wide quota window's remaining
+ * percentage (100 − usedPercent, clamped 0..100); model-scoped windows
+ * ("Fable weekly") limit one model and are not counted. A watch
  * fires once per episode — the first usable reading that matches while it is
  * armed — and rearms only after a reading moves REARM_MARGIN points back past
  * the threshold, so noisy readings around the line do not re-notify. A
@@ -218,7 +219,7 @@ export function noticeText(watch: UsageWatch, reading: UsageReading): string {
   const tight = reading.tightestWindow;
   return [
     `USAGE WATCH — ${watch.id}: ${watch.type} ${describeCondition(watch.comparison, watch.remainingPercent)} reached.`,
-    `Remaining ${reading.headroomPercent}% in its tightest window` +
+    `Remaining ${reading.headroomPercent}% in its tightest engine-wide window` +
       (tight
         ? ` "${tight.label}" (${tight.id})${tight.resetsAt ? `, resets ${tight.resetsAt}` : ", no reset time reported"}`
         : "") +

@@ -598,6 +598,30 @@ describe("StreamRecorder", () => {
       expect(resetsAfterEnd(turn)).toBe((4 * 3600 + 7 * 60) * 1000);
     });
 
+    it("reads only the last message of the turn", async () => {
+      const rec = new StreamRecorder(store);
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text: "x",
+      });
+      await rec.handle(
+        chunk("You have reached your quota. Resets in 1h.", "m1")
+      );
+      await rec.handle(chunk("Never mind, it went through. All done.", "m2"));
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        stopReason: "end_turn",
+      });
+      const turns = (await store.list(A, 50)).filter((r) => r.kind === "turn");
+      const turn = turns.reduce((a, b) => (b.seq > a.seq ? b : a)).payload;
+      expect(turn.errorKind).toBeUndefined();
+    });
+
     it("keeps an adapter's quota category without a reset time", async () => {
       const turn = await settle(new StreamRecorder(store), {
         error: "You've hit your limit",
@@ -611,13 +635,14 @@ describe("StreamRecorder", () => {
 
     it("leaves ordinary replies and other failures alone", async () => {
       const rec = new StreamRecorder(store);
-      const talk = await settle(
-        rec,
-        { stopReason: "end_turn" },
-        "Done. The cache TTL resets in 4h; nothing else changed."
-      );
-      expect(talk.errorKind).toBeUndefined();
-      expect(talk.error).toBeUndefined();
+      for (const answer of [
+        "Done. The cache TTL resets in 4h; nothing else changed.",
+        "Codex is at its usage limit and resets in 2h 5m, so I used Claude.",
+      ]) {
+        const talk = await settle(rec, { stopReason: "end_turn" }, answer);
+        expect(talk.errorKind).toBeUndefined();
+        expect(talk.error).toBeUndefined();
+      }
       const rate = await settle(rec, {
         error: "quota of requests per minute exceeded",
         errorKind: "rate_limited",

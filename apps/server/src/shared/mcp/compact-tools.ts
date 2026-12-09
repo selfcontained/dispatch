@@ -113,7 +113,7 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
 
   // Usage
   get_usage:
-    "Check provider usage headroom and model ids per agent type before launch_agent; prefer its suggestedType.",
+    "Check provider usage headroom and model ids per agent type before launch_agent; prefer its suggestedType. When a model shows exhausted, pass an ok model explicitly.",
   usage_watch:
     "Get a message when a provider's remaining usage % crosses a threshold instead of polling.",
   usage_watch_list: "List your usage watches.",

@@ -161,6 +161,7 @@ describe("probeAntigravityStatusLine", () => {
     let args: string[] = [];
     const result = probeAntigravityStatusLine({
       bin: "/fixture/agy",
+      terminal: (command) => command,
       command: (bin, argv) => {
         args = argv;
         return { bin, args: argv };
@@ -238,6 +239,40 @@ describe("probeAntigravityStatusLine", () => {
     probe = await start();
     child.emit("exit", 1);
     expect(await probe.result).toBeNull();
+  });
+});
+
+describe("probe terminal under a caller's wrapper", () => {
+  it("hands the terminal-wrapped invocation to the wrapper, which stays outermost", async () => {
+    const seen: string[][] = [];
+    const spawn = vi.mocked(childProcess.spawn);
+    spawn.mockClear();
+    spawn.mockImplementation((() => {
+      const proc = Object.assign(new EventEmitter(), {
+        pid: undefined,
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      queueMicrotask(() => proc.emit("error", new Error("stop")));
+      return proc;
+    }) as unknown as typeof childProcess.spawn);
+    await probeAntigravityStatusLine({
+      bin: "/opt/agy",
+      terminal: (command) => ({
+        bin: "/usr/bin/script",
+        args: [command.bin, ...command.args],
+      }),
+      command: (bin, args) => {
+        seen.push([bin, ...args]);
+        return { bin: "/usr/bin/setpriv", args: ["--", bin, ...args] };
+      },
+    });
+    expect(seen[0]?.slice(0, 2)).toEqual(["/usr/bin/script", "/opt/agy"]);
+    expect(spawn.mock.calls[0]?.[0]).toBe("/usr/bin/setpriv");
+    expect(spawn.mock.calls[0]?.[1]?.slice(0, 2)).toEqual([
+      "--",
+      "/usr/bin/script",
+    ]);
   });
 });
 

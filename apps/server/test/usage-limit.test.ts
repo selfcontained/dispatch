@@ -21,22 +21,47 @@ describe("usageLimitStop", () => {
     });
   });
 
-  it("needs a reset time before a reply counts as a notice", () => {
-    expect(
-      usageLimitStop({ reply: "Quota limits explained: …", endedAt: END })
-    ).toBeNull();
+  it("reads a reply only when it is the provider's notice", () => {
     expect(
       usageLimitStop({
-        reply: "Line one\nYou hit the usage limit. Resets in 2d 3h",
+        reply: "You have reached your quota limits. Resets in 2d 3h",
         endedAt: END,
       })
     ).toEqual({
-      message: "You hit the usage limit. Resets in 2d 3h",
+      message: "You have reached your quota limits. Resets in 2d 3h",
       resetsAt: at((2 * 24 + 3) * 3600 * 1000),
     });
     expect(
       usageLimitStop({
-        reply: `${"x".repeat(2_100)} quota reached. Resets in 1h`,
+        reply:
+          "Error: Individual quota reached. Resets in 1h.: RESOURCE_EXHAUSTED (code 429)",
+        endedAt: END,
+      })?.resetsAt
+    ).toBe(at(3_600_000));
+    expect(
+      usageLimitStop({
+        reply: `You have reached your quota. ${"x".repeat(700)} Resets in 1h`,
+        endedAt: END,
+      })
+    ).toBeNull();
+  });
+
+  it.each([
+    "Quota limits explained: …",
+    "Your Claude weekly quota is at 62% used and resets in 3d 4h, so there's room…",
+    "Codex has headroom. The Claude 5h usage limit resets in 2h 10m.",
+    "Codex is at its usage limit and resets in 2h 5m, so I used Claude.",
+    "I raised the quota; the counter resets in 5s now.",
+    `Fixed. agy's "Individual quota reached… Resets in 4h8m12s." notice now marks the agent blocked; tests pass.`,
+    "Your GitHub API quota is used up; it resets in 12m. I paused the sync and finished the rest.",
+  ])("leaves an ordinary answer alone: %s", (reply) => {
+    expect(usageLimitStop({ reply, endedAt: END })).toBeNull();
+  });
+
+  it("does not read an OS quota error as a provider limit", () => {
+    expect(
+      usageLimitStop({
+        error: "ENOSPC: Disk quota exceeded, write",
         endedAt: END,
       })
     ).toBeNull();

@@ -843,6 +843,72 @@ describe("AgentCardStatus wiring", () => {
     await waitFor(() => expect(activity()).toBeNull());
   });
 
+  it("keeps a usage-limited parent's own line over a working sub agent's step", () => {
+    const client = new QueryClient();
+    const parent = makeAgent({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    const busyChild = makeChild({
+      role: "standard",
+      persona: null,
+      currentTurn: { blockId: "blk_child", threadId: null },
+    });
+    render(
+      wrap(
+        client,
+        <AgentCard
+          {...baseProps(parent)}
+          agents={[parent, busyChild]}
+          childAgents={[busyChild]}
+        />
+      )
+    );
+    act(() => {
+      recordTurnLabel(
+        client,
+        turnEntry({
+          settled: false,
+          running: true,
+          blockId: "blk_child",
+          agentId: "agt_child",
+        })
+      );
+    });
+    const line = screen.getByTestId(`agent-status-line-${AGENT_ID}`);
+    expect(
+      line.querySelector(`[data-testid="agent-usage-limit-${AGENT_ID}"]`)
+    ).not.toBeNull();
+    expect(
+      line.querySelector('[data-testid="agent-activity-agt_child"]')
+    ).toBeNull();
+  });
+
+  it("shows a sub agent the usage limit stopped, collapsed and expanded, without a Reviewing chip", () => {
+    const parent = makeAgent();
+    const limited = makeChild({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    renderCard({
+      agent: parent,
+      agents: [parent, limited],
+      childAgents: [limited],
+      expandedAgentId: AGENT_ID,
+    });
+    const toggle = screen.getByTestId("sub-agents-toggle");
+    expect(toggle.textContent).toContain("1 at usage limit");
+    const row = () => screen.getByTestId("sub-agent-row-agt_child");
+    expect(
+      row().querySelector('[data-testid="agent-usage-limit-agt_child"]')
+    ).not.toBeNull();
+    expect(row().textContent).not.toContain("Reviewing");
+    fireEvent.click(toggle);
+    expect(
+      row().querySelector('[data-testid="agent-usage-limit-agt_child"]')
+    ).not.toBeNull();
+  });
+
   it("shows the first sub agent with a step while collapsed and idle", async () => {
     const client = new QueryClient();
     const parent = makeAgent();

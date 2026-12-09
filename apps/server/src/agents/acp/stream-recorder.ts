@@ -250,7 +250,10 @@ export class StreamRecorder {
    * The open turn's reply since its last tool call, bounded: an engine that
    * answers a spent quota with a notice, not an error, is read from it.
    */
-  private readonly replyTail = new Map<string, string>();
+  private readonly replyTail = new Map<
+    string,
+    { messageId?: string; text: string }
+  >();
   private turnBlocks: TurnBlocks | null = null;
 
   constructor(
@@ -482,7 +485,7 @@ export class StreamRecorder {
         const error = cut ? STOPPED_ON_REQUEST : event.error;
         const open = this.openTurn.get(event.agentId);
         const endedAt = new Date().toISOString();
-        const reply = this.replyTail.get(event.agentId);
+        const reply = this.replyTail.get(event.agentId)?.text;
         this.replyTail.delete(event.agentId);
         const limit =
           cut || event.stopReason === "cancelled"
@@ -905,10 +908,14 @@ export class StreamRecorder {
     if (!delta) return;
     if (kind === "assistant") {
       await this.startResponse(agentId);
-      this.replyTail.set(
-        agentId,
-        ((this.replyTail.get(agentId) ?? "") + delta).slice(-4_096)
-      );
+      // Only the last message: a new one starts the tail over.
+      const tail = this.replyTail.get(agentId);
+      const same =
+        tail && (!messageId || !tail.messageId || tail.messageId === messageId);
+      this.replyTail.set(agentId, {
+        messageId: messageId ?? tail?.messageId,
+        text: ((same ? tail.text : "") + delta).slice(-4_096),
+      });
     }
     const state = this.open.get(agentId) ?? {};
     const other: TextKind = kind === "assistant" ? "thought" : "assistant";
@@ -964,6 +971,7 @@ export class StreamRecorder {
     const payload = open?.payload as TurnPayload | undefined;
     const pending = payload?.pendingResponse;
     if (!open || !payload || !pending) return;
+    this.replyTail.delete(agentId);
     const previousBlockId = open.payload.blockId;
     const blockId = await this.turnBlocks?.responseStarted?.({
       agentId,
