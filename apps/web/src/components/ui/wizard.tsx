@@ -122,7 +122,8 @@ export function WizardStage({
   const direction = previous.current.direction;
   return (
     <div
-      className="relative min-w-0 overflow-hidden"
+      className="relative min-w-0 overflow-hidden focus:outline-none"
+      tabIndex={-1}
       style={{
         height: height ?? "auto",
         transition: reduced
@@ -161,6 +162,13 @@ const Stage = forwardRef<
 ) {
   const present = useIsPresent();
   const ref = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (!present && node.contains(document.activeElement))
+      node.parentElement?.focus({ preventScroll: true });
+    node.inert = !present;
+  }, [present]);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -203,7 +211,7 @@ const Stage = forwardRef<
       exit="exit"
       transition={{ duration: reduced ? 0.15 : 0.3, ease: [0.32, 0.72, 0, 1] }}
       onAnimationComplete={(name) => {
-        if (name === "enter" && focus)
+        if (name === "enter" && present && focus)
           (
             ref.current?.querySelector<HTMLElement>("input:not([disabled])") ??
             ref.current?.querySelector<HTMLElement>("button:not([disabled])")

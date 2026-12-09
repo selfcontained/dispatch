@@ -179,6 +179,11 @@ it.each(["installer", "connect-command"])(
         screen.getByRole("button", { name: "Installed · continue" })
       );
     await screen.findByRole("button", { name: "Try again" });
+    expect(
+      screen
+        .getByTestId("runner-wizard-footer")
+        .contains(screen.getByRole("button", { name: "Try again" }))
+    ).toBe(true);
     failed = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(
@@ -297,4 +302,23 @@ it("clears an ended notice when approval wins a refetch race", async () => {
   );
   expect(await screen.findByRole("button", { name: "Done" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+});
+
+it("explains a confirmed wrong-code lockout", async () => {
+  let requests = [request];
+  open([], false, (path) => {
+    if (path === "/api/v1/runners/connect") return { requests };
+    if (path.endsWith("/approve")) {
+      requests = [];
+      return Promise.reject(
+        new Error("Too many incorrect codes; the runner must connect again.")
+      );
+    }
+  });
+  await screen.findByRole("textbox", { name: "Runner name" });
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "Approve runner" }));
+  expect(await screen.findByText("Too many wrong codes.")).toBeTruthy();
+  expect(screen.queryByText("Request ended.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
 });

@@ -65,6 +65,7 @@ export function RunnerApprovalForm({
   request,
   onApproved,
   onDenied,
+  onLockedOut,
   focusName = false,
   actionsTarget,
   onActionsHeight,
@@ -75,6 +76,7 @@ export function RunnerApprovalForm({
   onActionsHeight?: (height: number) => void;
   onApproved?: (runner: { id: string; name: string }) => void;
   onDenied?: () => void;
+  onLockedOut?: () => void;
 }) {
   const formId = useId();
   const reducedMotion = useReducedMotion();
@@ -96,8 +98,16 @@ export function RunnerApprovalForm({
           body: JSON.stringify({ name: name.trim(), code: code.trim() }),
         }
       ),
-    onError: () =>
-      queryClient.invalidateQueries({ queryKey: ["runner-pairing-requests"] }),
+    onError: (error) => {
+      if (
+        error instanceof Error &&
+        error.message.startsWith("Too many incorrect codes")
+      )
+        onLockedOut?.();
+      return queryClient.invalidateQueries({
+        queryKey: ["runner-pairing-requests"],
+      });
+    },
     onSuccess: async (runner) => {
       onApproved?.(runner);
       setCode("");
@@ -255,6 +265,15 @@ function RunnerWizardActions({
   const reduced = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (!present && node.contains(document.activeElement))
+      node
+        .closest<HTMLElement>('[role="dialog"]')
+        ?.focus({ preventScroll: true });
+    node.inert = !present;
+  }, [present]);
+  useLayoutEffect(() => {
     if (!present || !ref.current) return;
     const node = ref.current;
     const measure = () => onHeight?.(node.getBoundingClientRect().height);
@@ -387,38 +406,12 @@ export function useRunnerInstaller(enabled: boolean) {
 }
 
 function usePairingRequests(enabled = true) {
-  const query = useQuery({
+  return useQuery({
     enabled,
     queryKey: ["runner-pairing-requests"],
-    queryFn: () =>
-      api<{ requests: PairRequest[]; serverTime?: number }>(
-        "/api/v1/runners/connect"
-      ),
+    queryFn: () => api<{ requests: PairRequest[] }>("/api/v1/runners/connect"),
     retry: false,
   });
-  const expiry = query.data?.requests.reduce(
-    (earliest, request) => Math.min(earliest, Date.parse(request.expiresAt)),
-    Infinity
-  );
-  // Translate the server deadline to this browser's clock once per response.
-  const localExpiry =
-    expiry === undefined
-      ? undefined
-      : expiry +
-        (query.data?.serverTime === undefined
-          ? 0
-          : query.dataUpdatedAt - query.data.serverTime);
-  const { refetch } = query;
-  useEffect(() => {
-    if (!enabled || !Number.isFinite(localExpiry)) return;
-    // One deadline, not a polling loop; reconnects may outlive server timers.
-    const timer = setTimeout(
-      () => void refetch(),
-      Math.max(0, localExpiry! - Date.now()) + 1
-    );
-    return () => clearTimeout(timer);
-  }, [enabled, localExpiry, refetch]);
-  return query;
 }
 
 export function RunnerPairingRequests() {
@@ -511,6 +504,12 @@ export function RunnerOnboarding() {
     "Online",
   ];
   const stageKey = `${current}:${current === 3 ? notice || active?.id || "pending" : current === 4 ? (online ? "online" : "connecting") : ""}`;
+  const retryQuery =
+    current === 1 && installer.isError
+      ? installer
+      : current === 2 && instructions.isError
+        ? instructions
+        : null;
   const reduced = useReducedMotion();
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(
     null
@@ -591,14 +590,6 @@ export function RunnerOnboarding() {
                         : "Install command unavailable."}
                     </p>
                   )}
-                  {installer.isError && (
-                    <Button
-                      variant="secondary"
-                      onClick={() => void installer.refetch()}
-                    >
-                      Try again
-                    </Button>
-                  )}
                 </>
               )}
               {current === 2 && (
@@ -617,12 +608,6 @@ export function RunnerOnboarding() {
                       <p role="alert" className="text-body-sm text-danger">
                         Couldn’t load connect command.
                       </p>
-                      <Button
-                        variant="secondary"
-                        onClick={() => void instructions.refetch()}
-                      >
-                        Try again
-                      </Button>
                     </div>
                   ) : (
                     <div
@@ -676,6 +661,13 @@ export function RunnerOnboarding() {
                           setNotice("");
                           setApproved(runner);
                         }}
+                        onLockedOut={() => {
+                          if (!opened || session.current !== renderedSession)
+                            return;
+                          setHandled((ids) => [...ids, active.id]);
+                          if (requests.length === 1)
+                            setNotice("Too many wrong codes.");
+                        }}
                         onDenied={() => {
                           if (!opened || session.current !== renderedSession)
                             return;
@@ -706,9 +698,24 @@ export function RunnerOnboarding() {
             </div>
           </WizardStage>
         </DialogBody>
-        <DialogFooter className="-mt-4 flex-nowrap justify-between gap-1 pt-0">
+        <DialogFooter
+          data-testid="runner-wizard-footer"
+          className="-mt-4 flex-nowrap justify-between gap-1 pt-0"
+        >
+          <motion.div
+            animate={{ opacity: online ? 0 : 1 }}
+            transition={{ duration: reduced ? 0.15 : 0.3 }}
+            aria-hidden={!!online}
+            style={{ pointerEvents: online ? "none" : undefined }}
+          >
+            <DialogClose asChild>
+              <Button variant="ghost" tabIndex={online ? -1 : undefined}>
+                Close
+              </Button>
+            </DialogClose>
+          </motion.div>
           <div
-            className="order-last ml-auto min-w-0 flex-1 relative"
+            className="ml-auto min-w-0 flex-1 relative"
             style={{
               height: actionsHeight,
               transition: reduced
@@ -719,8 +726,18 @@ export function RunnerOnboarding() {
             <div ref={setActionsTarget} className="absolute inset-0" />
             <AnimatePresence initial={false}>
               {(current !== 3 || notice) && (
-                <RunnerWizardActions key={stageKey} onHeight={setActionsHeight}>
-                  {current === 1 ? (
+                <RunnerWizardActions
+                  key={`${stageKey}:${retryQuery ? "retry" : "ready"}`}
+                  onHeight={setActionsHeight}
+                >
+                  {retryQuery ? (
+                    <Button
+                      variant="primary"
+                      onClick={() => void retryQuery.refetch()}
+                    >
+                      Try again
+                    </Button>
+                  ) : current === 1 ? (
                     <Button
                       variant="primary"
                       onClick={() => setInstalled(true)}
@@ -740,19 +757,6 @@ export function RunnerOnboarding() {
               )}
             </AnimatePresence>
           </div>
-          <motion.div
-            className="order-first"
-            animate={{ opacity: online ? 0 : 1 }}
-            transition={{ duration: reduced ? 0.15 : 0.3 }}
-            aria-hidden={!!online}
-            style={{ pointerEvents: online ? "none" : undefined }}
-          >
-            <DialogClose asChild>
-              <Button variant="ghost" tabIndex={online ? -1 : undefined}>
-                Close
-              </Button>
-            </DialogClose>
-          </motion.div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
