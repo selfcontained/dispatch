@@ -174,8 +174,7 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
 
   async function launchReviewer(
     parent: AgentRecord,
-    opts: PersonaLaunchOptions,
-    useWorktreeOf?: string
+    opts: PersonaLaunchOptions
   ): Promise<{
     agentId: string;
     name: string;
@@ -208,12 +207,12 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
         role: "review",
         parentAgentId: displayParentId,
         launchedByAgentId: parentId,
-        ...(useWorktreeOf ? { projectId: parent.projectId } : {}),
+        projectId: parent.projectId,
         personaContext: opts.context,
         initialPrompt: buildPersonaKickoffPrompt(parentId),
         launchContext: { prompt: opts.context },
       },
-      { detachLaunch: true, ...(useWorktreeOf ? { useWorktreeOf } : {}) }
+      { detachLaunch: true, useWorktreeOf: parentId }
     );
     const fresh = await agentManager.getAgent(agent.id);
     publishUiEvent({
@@ -320,18 +319,14 @@ export function createPersonaHandlers(deps: CreatePersonaHandlersDeps) {
       plan,
       opts.context,
       (persona, context) => {
-        return launchReviewer(
-          author,
-          {
-            persona,
-            context,
-            agentType: opts.agentType,
-            model: opts.model,
-            effort: opts.effort,
-            resolvedPersona: selectedPersonas.get(persona)!,
-          },
-          author.id
-        );
+        return launchReviewer(author, {
+          persona,
+          context,
+          agentType: opts.agentType,
+          model: opts.model,
+          effort: opts.effort,
+          resolvedPersona: selectedPersonas.get(persona)!,
+        });
       }
     );
     return { ...result, ...selection };

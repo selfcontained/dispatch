@@ -2751,6 +2751,19 @@ export class AgentManager {
       if (!input.parentAgentId) input.projectId = checkoutOwner.projectId;
       input.cwd = checkoutOwner.cwd;
     }
+    // An independent cross-runner launch onto a runner without bare folders
+    // inherits the launcher's project the same way a child launch does.
+    if (
+      !directorySource &&
+      !input.projectId &&
+      !input.parentAgentId &&
+      !checkoutOwner &&
+      launcher &&
+      folder === undefined &&
+      input.repository === undefined
+    ) {
+      input.projectId = launcher.projectId;
+    }
     // The named folder, resolved on that runner as its account with main's
     // rules and errors, before anything is recorded.
     const launcherDirectory =

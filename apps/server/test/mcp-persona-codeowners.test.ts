@@ -615,12 +615,13 @@ describe("code owner launches through the checkout boundary", () => {
     expect(agentManager.createAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({
         fullAccess: true,
+        projectId: "project",
         agentArgs: expect.arrayContaining([
           "--dangerously-bypass-approvals-and-sandbox",
           expect.stringContaining(instructions),
         ]),
       }),
-      { detachLaunch: true }
+      { detachLaunch: true, useWorktreeOf: "parent" }
     );
     expect(readFile).not.toHaveBeenCalled();
     expect(runCommand).not.toHaveBeenCalled();

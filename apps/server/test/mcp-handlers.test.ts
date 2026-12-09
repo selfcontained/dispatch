@@ -698,6 +698,7 @@ describe("createMcpHandlers", () => {
       // workspace and engine start run on.
       expect(deps.agentManager.createAgent.mock.calls.at(-1)?.[1]).toEqual({
         detachLaunch: true,
+        useWorktreeOf: "agt_test1",
       });
       expect(deps.agentManager.createAgent.mock.calls.at(-1)?.[0]).toEqual(
         expect.objectContaining({
@@ -755,7 +756,7 @@ describe("createMcpHandlers", () => {
           fullAccess: false,
           initialPrompt: expect.stringContaining('to: "agt_child"'),
         }),
-        { detachLaunch: true }
+        { detachLaunch: true, useWorktreeOf: "agt_child" }
       );
     });
 
@@ -1582,7 +1583,10 @@ describe("createMcpHandlers", () => {
             cwd,
             role: "review",
           });
-          expect(lastLaunch()[1]).toEqual({ detachLaunch: true });
+          expect(lastLaunch()[1]).toEqual({
+            detachLaunch: true,
+            useWorktreeOf: "agt_test1",
+          });
         }
       }
     );
