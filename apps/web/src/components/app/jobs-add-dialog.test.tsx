@@ -472,7 +472,7 @@ describe("agent type and model", () => {
     // clicking too early would never open the list.
     await waitFor(() =>
       expect(screen.getByTestId("jobs-add-dialog-model").textContent).toContain(
-        "Default"
+        "Use engine setting"
       )
     );
     fireEvent.click(screen.getByTestId("jobs-add-dialog-model"));

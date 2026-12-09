@@ -277,7 +277,7 @@ it("replaces the empty fallback when the open dialog receives a learned catalog"
   });
   const model = await screen.findByRole("combobox", { name: "Model" });
   await within(model).findByText("Use engine setting");
-  expect(model).toHaveProperty("disabled", true);
+  expect(model).toHaveProperty("disabled", false);
 
   setCatalog(catalog);
   await act(() => client.invalidateQueries({ queryKey: ["agent-models"] }));

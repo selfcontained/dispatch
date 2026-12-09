@@ -235,6 +235,7 @@ const settle = async (_expectModel: boolean, missing = false) => {
   });
   // Engines arrive on their own query; only a missing one says anything.
   if (missing) await screen.findByText(/isn.t installed on/);
+  else await screen.findByText(/\/(opt|usr)\//);
 };
 
 const blockIn = async (

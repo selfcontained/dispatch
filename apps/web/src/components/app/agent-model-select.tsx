@@ -44,10 +44,7 @@ export function AgentModelSelect({
     (value === savedOption?.id || options.some((option) => option.id === value))
       ? value
       : fallback;
-  const fallbackLabel =
-    catalogDefault === null && options.length > 0
-      ? "Use engine setting"
-      : "Default";
+  const fallbackLabel = "Use engine setting";
   const selectedLabel =
     options.find((option) => option.id === selectedValue)?.label ??
     (savedOption?.id === selectedValue ? savedOption.label : fallbackLabel);
