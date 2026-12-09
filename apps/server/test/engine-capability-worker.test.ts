@@ -87,11 +87,15 @@ if (args === "models") {
       return JSON.parse((await child).stdout.trim());
     }
     const plugin = { engine: "codex", plugin: "dispatch@dispatch" } as const;
-    const [first, second, installed, absent] = await Promise.all([
+    const [first, second, listed, installed, absent] = await Promise.all([
       worker(homes[0]!, { op: "engine.models", request: { engine: "codex" } }),
       worker(homes[1]!, {
         op: "engine.models",
         request: { engine: "opencode", model: "second/alternate" },
+      }),
+      worker(homes[1]!, {
+        op: "engine.models",
+        request: { engine: "opencode" },
       }),
       worker(homes[0]!, { op: "engine.plugin.status", request: plugin }),
       worker(homes[1]!, { op: "engine.plugin.status", request: plugin }),
@@ -109,6 +113,14 @@ if (args === "models") {
       ],
     });
     expect(second.data).toMatchObject({
+      defaultModel: "second/default",
+      current: "second/alternate",
+      models: [
+        { id: "second/default" },
+        { id: "second/alternate", effort: [{ value: "second" }] },
+      ],
+    });
+    expect(listed.data).toMatchObject({
       defaultModel: null,
       models: [
         { id: "second/default", label: "second/default" },

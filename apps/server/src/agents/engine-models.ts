@@ -201,16 +201,15 @@ async function learnEngineCatalog(
       namespaced(catalog.settings, `agent_models_refresh:${agent.type}`),
       JSON.stringify({ refreshedAt: observedAt })
     );
-    if (report.choices.length === 0) {
-      return { result: false, publish() {} };
-    }
     // Before the list is published, so a model that starts off is never offered.
-    const availability = await prepareListedModels(
-      client,
-      agent.type,
-      report.choices.map(({ id }) => id),
-      catalog
-    );
+    const availability = report.choices.length
+      ? await prepareListedModels(
+          client,
+          agent.type,
+          report.choices.map(({ id }) => id),
+          catalog
+        )
+      : { changed: false, writes: [], publish() {} };
     const previous = getAgentModelOptions(agent.type, catalog.runnerId);
     const effort = engineEffortOption(options);
     report.choices = report.choices.map((choice) => {

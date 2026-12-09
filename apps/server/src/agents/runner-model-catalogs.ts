@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Res } from "@dispatch/runner-protocol/contract";
 import type { RunnerSnapshots } from "../runners/host.js";
 import type { AgentType } from "../shared/agent-types.js";
 import {
   getLearnedAgentModels,
   onStoredModelCatalogSource,
+  onLearnedAgentModels,
 } from "../shared/agent-models.js";
 import type { ModelCatalogRefresh } from "./model-catalog-refresh.js";
 
@@ -12,7 +14,8 @@ type Catalogs = Partial<Record<AgentType, Res<"engine.models">>>;
 /** Server-owned catalogs use the same runner snapshot notifications as inventory. */
 export function runnerModelCatalogs(
   snapshots: RunnerSnapshots,
-  engines: readonly AgentType[]
+  engines: readonly AgentType[],
+  changed?: (engine: AgentType) => void
 ) {
   return {
     report(runnerId: string, engine: AgentType, catalog: Res<"engine.models">) {
@@ -26,7 +29,7 @@ export function runnerModelCatalogs(
       });
       snapshots.set(runnerId, "model-catalogs", {
         ...snapshots.get<Catalogs>(runnerId, "model-catalogs"),
-        [engine]: { ...catalog, models },
+        [engine]: { defaultModel: catalog.defaultModel, models },
       });
     },
     watch(refresh: Pick<ModelCatalogRefresh, "invalidate">) {
@@ -34,8 +37,24 @@ export function runnerModelCatalogs(
         (runnerId, engine) =>
           snapshots.get<Catalogs>(runnerId, "model-catalogs")?.[engine]
       );
+      const learned = onLearnedAgentModels((runnerId, engine, catalog) => {
+        this.report(runnerId, engine, {
+          defaultModel: catalog.defaultModel,
+          models: [...catalog.models],
+        });
+      });
+      const catalogReports = new Map<string, Catalogs>();
       const observed = new Map<string, string>();
       const inventory = snapshots.onChange((runnerId, kind) => {
+        if (kind === "model-catalogs") {
+          const previous = catalogReports.get(runnerId) ?? {};
+          const next = snapshots.get<Catalogs>(runnerId, kind) ?? {};
+          catalogReports.set(runnerId, next);
+          for (const engine of engines)
+            if (!isDeepStrictEqual(previous[engine], next[engine]))
+              changed?.(engine);
+          return;
+        }
         if (kind !== "engines" && kind !== "engine-status") return;
         const rows =
           snapshots.get<
@@ -62,6 +81,7 @@ export function runnerModelCatalogs(
         }
       });
       return () => {
+        learned();
         source();
         inventory();
       };

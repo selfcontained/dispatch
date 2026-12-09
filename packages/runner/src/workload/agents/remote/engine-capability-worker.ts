@@ -36,10 +36,13 @@ export async function readCatalog(
   bins: EngineBins,
   model?: string
 ): Promise<EngineModelCatalog> {
-  if (engine === "opencode") {
+  if (engine === "opencode" && !model) {
     if (!bins.opencodeBin) throw new Error("OpenCode unavailable");
     const result = await runEngineProbe(bins.opencodeBin, ["models"], {
-      env: childProcessEnv(),
+      env: {
+        ...childProcessEnv(),
+        PATH: withEngineBinDir(process.env.PATH, bins.opencodeBin),
+      },
       timeoutMs: 15_000,
     });
     if (result.code !== 0) throw new Error("OpenCode model listing failed");
@@ -52,7 +55,6 @@ export async function readCatalog(
       ),
     ];
     const models = ids.map((id) => ({ id, label: id }));
-    if (model && !ids.includes(model)) throw new Error("Model unavailable");
     return { defaultModel: null, models };
   }
   const spec = engineSpecFor(engine, bins, false);

@@ -6,8 +6,6 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
   const client = new QueryClient();
   const keys = [
     ["runners"],
-    ["runner-engine-catalog", "runner-a", "opencode"],
-    ["agent-models"],
     ["runners", "includeCleared"],
     ["launch-targets"],
     ["runner-engines", "runner-a"],
@@ -16,13 +14,20 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
     ["plugin", "status", "runner-a"],
     ["runner-github-account", "runner-a"],
   ];
-  for (const key of [...keys, ["templates"]])
+  const untouched = [
+    ["templates"],
+    ["agent-models"],
+    ["agent-models", "settings"],
+    ["runner-engine-catalog", "runner-a", "opencode"],
+  ];
+  for (const key of [...keys, ...untouched])
     client.setQueryData(key, { saved: true });
   refreshRunnerQueries(client);
   for (const key of keys) {
     expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     expect(client.getQueryData(key)).toEqual({ saved: true });
   }
-  expect(client.getQueryState(["templates"])?.isInvalidated).toBe(false);
+  for (const key of untouched)
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   client.clear();
 });

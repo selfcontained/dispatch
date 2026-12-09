@@ -119,3 +119,44 @@ it("retains reported effort metadata only for models in the runner list", () => 
   });
   expect(readStoredModelCatalog("ubu", "codex").models[0]?.effort).toEqual([]);
 });
+
+it("publishes model changes only for changed catalog snapshots, and learns live model reports", async () => {
+  const snapshots = createTestSnapshots(null);
+  const changed = vi.fn();
+  const catalogs = runnerModelCatalogs(snapshots, ["codex"], changed);
+  const refresh = { invalidate: vi.fn() };
+  close = catalogs.watch(refresh);
+  catalogs.connected(refresh, "local");
+  catalogs.connected(refresh, "local");
+  expect(refresh.invalidate).toHaveBeenCalledTimes(2);
+  catalogs.report("local", "codex", {
+    defaultModel: null,
+    models: [{ id: "first", label: "First" }],
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+  catalogs.report("local", "codex", {
+    defaultModel: null,
+    models: [{ id: "first", label: "First" }],
+  });
+  snapshots.set("local", "health", { receivedAt: "later" });
+  expect(changed).toHaveBeenCalledTimes(1);
+  const effort = [{ value: "high", name: "High" }];
+  setLearnedAgentModels(
+    "codex",
+    [
+      { id: "first", label: "First", effort },
+      { id: "new", label: "New", effort },
+    ],
+    "first",
+    "local"
+  );
+  expect(changed).toHaveBeenCalledTimes(2);
+  const scope = await modelScopeFor(placementForRunner("local"), "codex");
+  expect(scope.models).toEqual(readStoredModelCatalog("local", "codex").models);
+  expect(scope.models?.find((model) => model.id === "new")?.effort).toEqual(
+    effort
+  );
+  expect(validateAgentModel("codex", "new", scope)).toBe("new");
+  setLearnedAgentModels("codex", [], undefined, "local");
+  expect(readStoredModelCatalog("local", "codex").models).toEqual([]);
+});
