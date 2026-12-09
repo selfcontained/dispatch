@@ -111,7 +111,9 @@ case "$1 $2" in
         if [ -n "\${FIXTURE_ON_DESTROY_WAIT:-}" ]; then
           eval "$FIXTURE_ON_DESTROY_WAIT"
         fi
-        printf 'destroy\\n'
+        if [ "\${FIXTURE_OMIT_DESTROY_EVENT:-0}" != "1" ]; then
+          printf 'destroy\\n'
+        fi
         ;;
       *) exit 42 ;;
     esac
@@ -236,7 +238,7 @@ describe("dev teardown from a minimal service environment", () => {
       FIXTURE_INSPECT_FILE: inspectFile,
       FIXTURE_EVENT_CID: cid,
       // Release the volume only when the script subscribes to Docker's destroy event.
-      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${psFile}" "${inspectFile}"`,
+      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${psFile}"`,
     });
 
     expect(result.status).toBe(0);
@@ -259,6 +261,61 @@ describe("dev teardown from a minimal service environment", () => {
     ]);
   });
 
+  it("proceeds immediately when re-check finds the container already gone", () => {
+    const { dir, run, state, volume, volumeFile, readCalls } =
+      fixture(ownedDocker);
+    const cid =
+      "9282376e55556666777788889999000011112222333344445555666677778888";
+    const psFile = path.join(dir, "ps-present");
+    writeFileSync(psFile, "");
+    // Listed by `docker ps` snapshot, but already gone when inspected and no live event arrives.
+    rmSync(state);
+
+    const result = run(true, undefined, {
+      FIXTURE_PS_CID: cid,
+      FIXTURE_PS_FILE: psFile,
+      FIXTURE_EVENT_CID: cid,
+      FIXTURE_OMIT_DESTROY_EVENT: "1",
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`Removed database volume '${volume}'`);
+    expect(existsSync(volumeFile)).toBe(false);
+    expect(readCalls().filter((line) => line.startsWith("volume rm "))).toEqual(
+      [`volume rm ${volume}`]
+    );
+  });
+
+  it("fails cleanly and keeps the volume when a stuck container exceeds the wait budget", () => {
+    const { dir, project, run, state, volumeFile, readCalls } =
+      fixture(ownedDocker);
+    const cid =
+      "9282376e0000111122223333444455556666777788889999aaaabbbbccccdddd";
+    const psFile = path.join(dir, "ps-present");
+    const inspectFile = path.join(dir, "inspect-state");
+    writeFileSync(psFile, "");
+    writeFileSync(inspectFile, `removing ${project}\n`);
+    writeFileSync(volumeFile, `${cid}\n`);
+    rmSync(state);
+
+    const result = run(true, undefined, {
+      DISPATCH_DEV_WIPE_WAIT_SECONDS: "1",
+      FIXTURE_PS_CID: cid,
+      FIXTURE_PS_FILE: psFile,
+      FIXTURE_INSPECT_FILE: inspectFile,
+      FIXTURE_EVENT_CID: cid,
+      FIXTURE_OMIT_DESTROY_EVENT: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(cid);
+    expect(result.stderr).toContain("retry down --wipe");
+    expect(existsSync(volumeFile)).toBe(true);
+    const calls = readCalls();
+    expect(calls.filter((line) => line.startsWith("events "))).toHaveLength(1);
+    expect(calls.some((line) => line.startsWith("volume rm "))).toBe(false);
+  });
+
   it("waits on Docker's destroy signal when volume rm races with a container omitted from docker ps", () => {
     const { dir, project, run, state, volume, volumeFile, readCalls } =
       fixture(ownedDocker);
@@ -274,7 +331,7 @@ describe("dev teardown from a minimal service environment", () => {
     const result = run(true, undefined, {
       FIXTURE_INSPECT_FILE: inspectFile,
       FIXTURE_EVENT_CID: cid,
-      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${inspectFile}"`,
+      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"`,
     });
 
     expect(result.status).toBe(0);
@@ -311,7 +368,7 @@ describe("dev teardown from a minimal service environment", () => {
       FIXTURE_EVENT_CID: cid,
       // `compose down` leaves the container transitioning through `removing`.
       FIXTURE_ON_COMPOSE_DOWN: `printf 'removing %s\\n' "$FIXTURE_PROJECT" > "${inspectFile}"`,
-      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${psFile}" "${inspectFile}"`,
+      FIXTURE_ON_DESTROY_WAIT: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${psFile}"`,
     });
 
     expect(result.status).toBe(0);
@@ -330,7 +387,7 @@ describe("dev teardown from a minimal service environment", () => {
     ).toBe(true);
   });
 
-  it("does not wait on or remove an unrelated stopped container holding the volume", () => {
+  it("does not touch or wait on an unrelated stopped container holding the volume and names it", () => {
     const { dir, run, state, volumeFile, readCalls } = fixture(ownedDocker);
     const otherCid =
       "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678";
@@ -348,11 +405,13 @@ describe("dev teardown from a minimal service environment", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain(`volume is in use - [${otherCid}]`);
+    expect(result.stderr).toContain(`unrelated container '${otherCid}'`);
+    expect(result.stderr).toContain("volume is in use");
     expect(result.stderr).toContain("retry down --wipe");
     expect(existsSync(volumeFile)).toBe(true);
     const calls = readCalls();
     expect(calls.some((line) => line.startsWith("events "))).toBe(false);
     expect(calls.some((line) => line.includes(" down"))).toBe(false);
+    expect(calls.some((line) => line.startsWith("volume rm "))).toBe(false);
   });
 });
