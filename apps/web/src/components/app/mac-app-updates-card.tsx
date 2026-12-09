@@ -266,21 +266,21 @@ function cardState({
     install?.installing && state.version !== install.target
       ? `Dispatch is still ${state.version}`
       : null;
-  const error = state.error ?? (state.phase === "error" ? "Try again" : stuck);
-  if (error) {
-    // The failed card stays until the app reports the retry.
-    const starting = Boolean(install?.retrying);
+  // While retrying, the error on show is the last attempt's: it reads as
+  // starting, like a first attempt.
+  const error = install?.retrying
+    ? null
+    : (state.error ?? (state.phase === "error" ? "Try again" : stuck));
+  if (error)
     return {
       key: "failed",
       title: "Update didn’t finish",
-      line: starting ? "Starting update…" : error,
+      line: error,
       tone: "danger",
-      bar: starting ? {} : null,
       button: state.availableVersion
-        ? { label: "Try again", onClick: confirm, pending: starting }
+        ? { label: "Try again", onClick: confirm }
         : retry,
     };
-  }
   if (install && state.version === install.target)
     return {
       key: "updated",

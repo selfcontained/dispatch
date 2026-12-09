@@ -124,6 +124,7 @@ export function UpdatesCheckPanel({
 }: UpdatesCheckPanelProps): JSX.Element {
   const [confirmTag, setConfirmTag] = useState<string | null>(null);
   const latest = displayInfo?.updateAvailable ? displayInfo.latestTag : null;
+  const target = latest ?? updateJob?.tag;
 
   const update = (tag: string) => {
     if (isV2Crossing(displayInfo?.currentTag, tag)) setConfirmTag(tag);
@@ -133,7 +134,24 @@ export function UpdatesCheckPanel({
   const check = { label: "Check for updates", onClick: onCheckForUpdates };
 
   let state: UpdateCardState;
-  if (updateJob) {
+  // The same for a first attempt and a retry: nothing of a failure carries over.
+  const starting = (tag: string): UpdateCardState => ({
+    key: "available",
+    title: "Update available",
+    line: "Starting update…",
+    tone: "info",
+    bar: {},
+    button: {
+      label: `Update to ${tag}`,
+      pending: true,
+      testId: "update-button",
+    },
+  });
+  const retryTag =
+    updateJob?.phase === "failed" && updateStarting ? updateJob.tag : null;
+  if (retryTag) {
+    state = starting(retryTag);
+  } else if (updateJob) {
     state = jobState(updateJob, () => {
       // The failed job stays on the card until the retry replaces it.
       if (updateJob.tag) void onUpdate(updateJob.tag);
@@ -142,13 +160,9 @@ export function UpdatesCheckPanel({
         onCheckForUpdates();
       }
     });
-    if (state.key === "failed" && (updateStarting || updateError))
-      state = {
-        ...state,
-        line: updateStarting ? "Starting update…" : updateError!,
-        bar: updateStarting ? {} : null,
-        button: state.button && { ...state.button, pending: updateStarting },
-      };
+    // A retry the server refused is a failure again.
+    if (state.key === "failed" && updateError)
+      state = { ...state, line: updateError };
   } else if (updateError) {
     state = {
       key: "start-failed",
@@ -176,20 +190,18 @@ export function UpdatesCheckPanel({
       tone: "danger",
       button: { label: "Try again", onClick: onCheckForUpdates },
     };
+  } else if (latest && updateStarting) {
+    state = starting(latest);
   } else if (latest) {
     const published = displayInfo?.latestRelease?.publishedAt;
     state = {
       key: "available",
       title: "Update available",
-      line: updateStarting
-        ? "Starting update…"
-        : `${latest}${published ? ` · ${formatShortDateTime(published)}` : ""}`,
+      line: `${latest}${published ? ` · ${formatShortDateTime(published)}` : ""}`,
       tone: "info",
-      bar: updateStarting ? {} : null,
       button: {
         label: `Update to ${latest}`,
         onClick: () => update(latest),
-        pending: updateStarting,
         testId: "update-button",
       },
     };
@@ -225,7 +237,7 @@ export function UpdatesCheckPanel({
         buttonLabels={[
           "Check for updates",
           "Try again",
-          ...(latest ? [`Update to ${latest}`] : []),
+          ...(target ? [`Update to ${target}`] : []),
         ]}
         log={updateJob?.log.filter(
           (line) => line.trim() !== "DISPATCH_RESTARTING"

@@ -392,3 +392,21 @@ describe("preferences and reload", () => {
     expect(handlers.handleAutoUpdateModeChange).toHaveBeenCalledWith("off");
   });
 });
+
+it("shows a retry as starting, with nothing of the failure left", () => {
+  stubHook({
+    updateJob: { ...UPDATE_JOB, phase: "failed", error: "Download failed" },
+    updateStarting: true,
+  });
+  renderSection();
+
+  const card = screen.getByTestId("update-card");
+  expect(card.dataset.updateState).toBe("available");
+  expect(card.textContent).toContain("Update available");
+  expect(card.textContent).toContain("Starting update…");
+  expect(card.textContent).not.toContain("Update didn’t finish");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("update-button").hasAttribute("disabled")).toBe(
+    true
+  );
+});
