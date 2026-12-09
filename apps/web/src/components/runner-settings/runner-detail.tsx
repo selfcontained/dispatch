@@ -8,9 +8,9 @@ import { useNavigate } from "react-router-dom";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import type { Agent } from "@/components/app/types";
 import {
-  ActionFeedbackBar,
-  ActionFeedbackRetry,
-  ActionFeedbackStatus,
+  ActionBar,
+  ActionButton,
+  ActionLine,
   useActionFeedback,
 } from "@/components/ui/action-feedback";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +47,7 @@ import {
 import { formatRelativeTime } from "@/lib/format";
 import { runnerUpdatePresentation } from "@/lib/runner-update-state";
 import {
+  engineFailureLabel,
   engineOperationFeedback,
   runnerEngineScope,
   useRunnerEngines,
@@ -251,84 +252,61 @@ function EngineRow({
   const liveEvent = useEngineActionEvent(runner.id, engine.id, "engine");
   const summary = summarizeEngine(engine);
   const operation = engine.status?.update?.operation;
+  const kindRef = useRef<"install" | "update">("install");
   const { server, serverVersion } = engineOperationFeedback(engine, liveEvent);
   const feedback = useActionFeedback({
     server,
     holdPendingUntilServer: true,
     serverVersion,
-    formatError: (error) => runnerError(error),
+    formatError: (error) =>
+      engineFailureLabel(kindRef.current, runnerError(error)),
   });
   // Offline, the last-known action stays in place, disabled.
   const action = summary.action;
   const run = (type: "install" | "update") => {
+    kindRef.current = type;
     void feedback.run(() => start.mutateAsync({ type, engine: engine.id }), {
       pendingLabel:
         type === "install" ? "Starting install…" : "Starting update…",
       step: 0,
       totalSteps: 4,
-      retryLabel: "Try again",
     });
   };
+  const retryKind =
+    operation?.action ?? (engine.installed ? "update" : "install");
 
-  const trailing = feedback.isBusy ? (
-    <div className="w-24">
-      <ActionFeedbackBar
-        state={feedback.state}
-        label={`${engine.label}: ${
-          feedback.state.phase === "pending" ||
-          feedback.state.phase === "progress"
-            ? feedback.state.label
-            : "working"
-        }`}
-      />
-    </div>
-  ) : feedback.state.phase === "failed" && feedback.state.onRetry ? (
-    <ActionFeedbackRetry
-      state={feedback.state}
-      disabled={!live}
-      testId={`runner-engine-${engine.id}-retry`}
-    />
-  ) : action === "sign-in" ? (
-    <Button
-      size="sm"
-      variant="primary"
-      disabled={!live}
-      onClick={() =>
-        navigate(href({ engine: engine.id, signin: "1" }), {
-          viewTransition: true,
-          state: OPENED_FROM_PARENT,
-        })
-      }
-    >
-      Sign in
-    </Button>
-  ) : action === "install" || action === "update" || action === "retry" ? (
-    <Button
-      size="sm"
-      variant={action === "retry" ? "primary" : "secondary"}
-      disabled={!live}
-      onClick={() =>
-        run(
-          action === "retry"
-            ? (operation?.action ?? (engine.installed ? "update" : "install"))
-            : action
-        )
-      }
-      data-testid={`runner-engine-${engine.id}-${action}`}
-    >
-      {action === "install"
-        ? "Install"
-        : action === "update"
-          ? "Update"
-          : "Try again"}
-    </Button>
-  ) : null;
+  const label = feedback.isBusy
+    ? engine.installed
+      ? "Update"
+      : "Install"
+    : feedback.state.phase === "failed" || action === "retry"
+      ? "Try again"
+      : action === "sign-in"
+        ? "Sign in"
+        : action === "install"
+          ? "Install"
+          : action === "update"
+            ? "Update"
+            : null;
 
-  const showFeedbackStatus = feedback.state.phase !== "idle";
+  const onAction = () => {
+    if (action === "sign-in" && feedback.state.phase !== "failed") {
+      navigate(href({ engine: engine.id, signin: "1" }), {
+        viewTransition: true,
+        state: OPENED_FROM_PARENT,
+      });
+      return;
+    }
+    if (feedback.state.phase === "failed")
+      return feedback.state.onRetry ? feedback.state.onRetry() : run(retryKind);
+    if (action === "install" || action === "update") run(action);
+    else if (action === "retry") run(retryKind);
+  };
 
   return (
     <Row
       data-testid={`runner-engine-${engine.id}`}
+      keepTrailingInline
       icon={
         <span style={sharedName("engine-icon", engine.id)}>
           <AgentTypeIcon
@@ -345,29 +323,43 @@ function EngineRow({
       viewTransition
       linkId={`engine-select-${encodeURIComponent(engine.id)}`}
       meta={
-        showFeedbackStatus ? (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            {engine.installed && engine.version && !feedback.isBusy && (
-              <span className="text-muted-foreground">{engine.version} ·</span>
-            )}
-            <ActionFeedbackStatus state={feedback.state} />
-            {feedback.state.phase === "done" && action === "sign-in" && (
-              <span className={TONE_TEXT[summary.tone]}>· {summary.text}</span>
-            )}
-          </span>
-        ) : (
-          <>
-            {engine.installed && engine.version && (
-              <span className="text-muted-foreground">
-                {engine.version}
-                {summary.text && " · "}
-              </span>
-            )}
-            <span className={TONE_TEXT[summary.tone]}>{summary.text}</span>
-          </>
-        )
+        <ActionLine
+          state={feedback.state}
+          rest={
+            <>
+              {engine.installed && engine.version && (
+                <span className="text-muted-foreground">
+                  {engine.version}
+                  {summary.text && " · "}
+                </span>
+              )}
+              <span className={TONE_TEXT[summary.tone]}>{summary.text}</span>
+            </>
+          }
+          restKey={summary.text}
+        />
       }
-      trailing={trailing}
+      trailing={
+        // Above the row's stretched link.
+        <span className="relative z-sticky flex">
+          <ActionButton
+            label={label}
+            labels={["Install", "Update", "Sign in", "Try again"]}
+            variant={
+              label === "Sign in" || label === "Try again"
+                ? "primary"
+                : "secondary"
+            }
+            pending={feedback.isBusy}
+            disabled={!live}
+            onClick={onAction}
+            data-testid={`runner-engine-${engine.id}-${action ?? "action"}`}
+          />
+        </span>
+      }
+      bar={
+        <ActionBar state={feedback.state} label={`${engine.label} progress`} />
+      }
     />
   );
 }

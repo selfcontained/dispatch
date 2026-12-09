@@ -20,6 +20,12 @@ vi.mock("@/lib/api", async () => ({
   ...(await vi.importActual("@/lib/api")),
   api: vi.fn(),
 }));
+vi.mock("framer-motion", async (importOriginal) => {
+  const { createFramerMotionMock } =
+    await import("@/test-utils/framer-motion-mock");
+  return createFramerMotionMock(importOriginal);
+});
+
 afterEach(() => {
   cleanup();
   vi.mocked(api).mockReset();

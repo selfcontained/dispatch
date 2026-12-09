@@ -16,6 +16,12 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   }),
 }));
 
+vi.mock("framer-motion", async (importOriginal) => {
+  const { createFramerMotionMock } =
+    await import("@/test-utils/framer-motion-mock");
+  return createFramerMotionMock(importOriginal);
+});
+
 afterEach(cleanup);
 
 function makeRunner(overrides: Partial<Runner> = {}): Runner {

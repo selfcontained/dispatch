@@ -1,10 +1,4 @@
 import { runnerError } from "@/lib/runner-error";
-import { ChevronRight } from "lucide-react";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { useEffect, useState } from "react";
 
 import {
@@ -12,13 +6,13 @@ import {
   RunnerDownloadsBlocked,
 } from "@/components/app/runner-onboarding";
 import {
-  ActionFeedbackBar,
-  ActionFeedbackRetry,
-  ActionFeedbackStatus,
+  ActionBar,
+  ActionButton,
+  ActionDetails,
+  ActionLine,
   useActionFeedback,
   type ActionFeedbackState,
 } from "@/components/ui/action-feedback";
-import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Switch } from "@/components/ui/switch";
@@ -52,8 +46,9 @@ export function RunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       >
         <RowList>
           <Row
+            keepTrailingInline
             title={runner.health?.version ?? "Version not reported yet"}
-            meta="Updates with Dispatch"
+            meta={<ActionLine rest="Updates with Dispatch" />}
           />
         </RowList>
       </Group>
@@ -130,7 +125,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         : "Starting update…",
       step: 0,
       totalSteps: RUNNER_UPDATE_STEPS,
-      retryLabel: "Try again",
     });
   };
 
@@ -140,7 +134,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       () => start.mutateAsync({ action: "cancel", attemptId: attempt.id }),
       {
         pendingLabel: "Cancelling update…",
-        retryLabel: "Try again",
       }
     );
   };
@@ -172,95 +165,55 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
     }
   };
 
-  let meta: React.ReactNode = software?.upToDate ? "Up to date" : null;
-  let metaTone: Tone = "neutral";
-  let trailing: React.ReactNode = null;
+  const outcome =
+    !attempt && failed ? describeResult(result, runner.automaticUpdates) : null;
+  const maintenanceFailed = Boolean(failure && failure.exitCode !== 75);
+  const refusal = error ? runnerError(error) : null;
+  const busy = feedback.state.phase === "pending";
+
+  let rest = software?.upToDate ? "Up to date" : "";
+  let tone: Tone = "neutral";
+  let label: string | null = null;
+  let onClick: () => void = () => {};
   const notes: string[] = [];
 
-  if (feedback.state.phase === "pending") {
-    meta = <ActionFeedbackStatus state={feedback.state} />;
-    metaTone = "info";
-    trailing = (
-      <div className="w-24">
-        <ActionFeedbackBar state={feedback.state} label="Runner update" />
-      </div>
-    );
-  } else if (attempt) {
-    meta = <ActionFeedbackStatus state={serverFeedback} />;
-    metaTone = "info";
-    trailing =
-      attempt.phase === "draining" ? (
-        <>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={start.isPending}
-            onClick={triggerCancel}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={start.isPending}
-            onClick={() => setConfirmNow(true)}
-          >
-            Update now
-          </Button>
-        </>
-      ) : (
-        <div className="w-24">
-          <ActionFeedbackBar state={serverFeedback} label="Runner update" />
-        </div>
-      );
-    if (
-      attempt.held &&
-      !["draining", "interrupting", "resuming"].includes(attempt.phase)
-    )
-      notes.push("New work waits until the update finishes.");
-  } else if (error && feedback.state.phase === "failed") {
-    meta = <ActionFeedbackStatus state={feedback.state} />;
-    metaTone = "danger";
-    trailing = (
-      <ActionFeedbackRetry
-        state={feedback.state}
-        disabled={!online}
-        testId={`runner-update-${runner.id}`}
-      />
-    );
-  } else if (available && online) {
-    // A failure above already names its own build.
-    meta =
-      failed && available.version === result.version
-        ? null
-        : `${available.version} available`;
-    metaTone = "info";
-    trailing = (
-      <Button
-        size="sm"
-        variant={available.action === "retry" ? "primary" : "secondary"}
-        onClick={() => triggerUpdate(available.action)}
-        data-testid={`runner-update-${runner.id}`}
-      >
-        {available.action === "retry" ? "Try again" : "Update"}
-      </Button>
-    );
+  if (available && online) {
+    rest = `${available.version} available`;
+    tone = "info";
+    label = available.action === "retry" ? "Try again" : "Update";
+    onClick = () => triggerUpdate(available.action);
     if (available.action === "retry" && result?.reason !== "suppressed")
       notes.push("This build is blocked on this runner until you retry.");
   } else if (result?.state === "updated") {
-    meta = (
-      <ActionFeedbackStatus
-        state={{
-          phase: "done",
-          label: describeResult(result, runner.automaticUpdates).title,
-        }}
-      />
-    );
-    metaTone = "success";
+    rest = describeResult(result, runner.automaticUpdates).title;
+    tone = "success";
   } else if (software?.updateAvailable) {
-    meta = `${software.version} available`;
-    metaTone = "info";
+    rest = `${software.version} available`;
+    tone = "info";
   }
+  // A failure is what the line says; the button beside it still offers more.
+  if (maintenanceFailed) {
+    rest = `Runner update failed · ${formatRelativeTime(failure!.at)}`;
+    tone = "danger";
+  }
+  if (outcome) {
+    rest =
+      available && available.version !== result?.version
+        ? `${available.version} available · ${outcome.title}`
+        : outcome.title;
+    tone = "danger";
+  }
+  if (refusal) {
+    rest = refusal;
+    tone = "danger";
+    if (feedback.state.phase === "failed") label = "Try again";
+  }
+
+  if (
+    attempt?.held &&
+    !["draining", "interrupting", "resuming"].includes(attempt.phase)
+  )
+    notes.push("New work waits until the update finishes.");
   if (
     !attempt &&
     runner.automaticUpdates &&
@@ -275,8 +228,6 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   if (failure?.exitCode === 75 && !failed)
     notes.push("The last update waited because an agent was working.");
 
-  const outcome =
-    !attempt && failed ? describeResult(result, runner.automaticUpdates) : null;
   const needsCommand =
     (!attempt && result?.state === "needs_idle") ||
     (error instanceof ApiError &&
@@ -288,33 +239,38 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
     software?.updateAvailable && !updatesItself(runner)
       ? software.command
       : null;
+
+  if (busy) {
+    label = "Update";
+  } else if (attempt) {
+    label = draining ? "Update now" : "Update";
+    onClick = () => setConfirmNow(true);
+  }
+  const working = busy || (Boolean(attempt) && !draining);
+  const shown: ActionFeedbackState = busy
+    ? feedback.state
+    : attempt
+      ? serverFeedback
+      : { phase: "idle" };
+
+  const hasDetails = Boolean(
+    notes.length ||
+    manual ||
+    needsCommand ||
+    maintenanceFailed ||
+    outcome?.detail
+  );
+  const manualOnly =
+    manual && !notes.length && !needsCommand && !maintenanceFailed && !outcome;
+
   return (
     <Group title="Runner software" id="software" data-testid="runner-software">
-      {!attempt && software?.updateAvailable && software.blocked && (
+      {software?.updateAvailable && software.blocked && (
         <RunnerDownloadsBlocked blocked={software.blocked} />
-      )}
-      {outcome && (
-        <Alert title={outcome.title} data-testid="runner-update-outcome">
-          {outcome.detail && <p>{outcome.detail}</p>}
-          {result?.state === "needs_idle" && <UpdateCommand />}
-        </Alert>
-      )}
-      {failure && failure.exitCode !== 75 && (
-        <Alert
-          title={`Runner update failed · ${formatRelativeTime(failure.at)}`}
-          data-testid="runner-maintenance-failure"
-        >
-          <div className="space-y-2">
-            <p>
-              It failed while {maintenanceSteps[failure.step]} (exit{" "}
-              {failure.exitCode}). Read the updater’s log on {runner.name}:
-            </p>
-            <RunnerCommand value={LOG_COMMAND} label="Update log" />
-          </div>
-        </Alert>
       )}
       <RowList data-testid="runner-update">
         <Row
+          keepTrailingInline
           title={
             health ? (
               <span>
@@ -330,38 +286,76 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             )
           }
           meta={
-            error && feedback.state.phase !== "failed" ? (
-              <span role="alert">{runnerError(error)}</span>
-            ) : (
-              meta
-            )
+            <ActionLine
+              state={shown}
+              rest={rest}
+              restKey={rest}
+              tone={tone}
+              data-testid="runner-update-status"
+              action={
+                <>
+                  {draining && !busy && (
+                    <Button
+                      variant="ghost"
+                      size="inline"
+                      className="text-body-sm text-info hover:underline"
+                      disabled={start.isPending}
+                      onClick={triggerCancel}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  {hasDetails && (
+                    <ActionDetails
+                      title="Runner software"
+                      label={manualOnly ? "Update it yourself" : "Details"}
+                    >
+                      {maintenanceFailed && (
+                        <>
+                          <p className="text-body-md">
+                            It failed while {maintenanceSteps[failure!.step]}{" "}
+                            (exit {failure!.exitCode}). Read the updater’s log
+                            on {runner.name}:
+                          </p>
+                          <RunnerCommand
+                            value={LOG_COMMAND}
+                            label="Update log"
+                          />
+                        </>
+                      )}
+                      {outcome?.detail && (
+                        <p className="text-body-md">{outcome.detail}</p>
+                      )}
+                      {notes.map((note) => (
+                        <p key={note} className="text-body-md">
+                          {note}
+                        </p>
+                      ))}
+                      {needsCommand && <UpdateCommand />}
+                      {manual && (
+                        <RunnerCommand value={manual} label="Update" />
+                      )}
+                    </ActionDetails>
+                  )}
+                </>
+              }
+            />
           }
-          metaTone={error ? "danger" : metaTone}
-          trailing={trailing}
-        >
-          {notes.length > 0 || manual || (needsCommand && !outcome) ? (
-            <div className="space-y-2 text-body-sm text-muted-foreground">
-              {notes.map((note) => (
-                <p key={note}>{note}</p>
-              ))}
-              {needsCommand && !outcome && <UpdateCommand />}
-              {manual && (
-                <Collapsible>
-                  <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm hover:text-foreground focus-ring">
-                    <ChevronRight
-                      className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
-                      aria-hidden="true"
-                    />
-                    Update it yourself
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="pt-2">
-                    <RunnerCommand value={manual} label="Update" />
-                  </CollapsibleContent>
-                </Collapsible>
-              )}
-            </div>
-          ) : null}
-        </Row>
+          trailing={
+            <ActionButton
+              label={label}
+              labels={["Update", "Update now", "Try again"]}
+              variant={
+                label === "Try again" && !attempt ? "primary" : "secondary"
+              }
+              pending={working}
+              disabled={!online || (draining && start.isPending)}
+              onClick={onClick}
+              data-testid={`runner-update-${runner.id}`}
+            />
+          }
+          bar={<ActionBar state={shown} label="Runner update" />}
+        />
         {runner.status !== "revoked" &&
           runner.update?.mode !== "with-dispatch" &&
           runner.automaticUpdates !== undefined && (

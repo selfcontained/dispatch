@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useReleaseStream } from "@/hooks/use-release-stream";
-import { OperationTakeover } from "./release-operation-takeover";
-import { UPDATE_PHASES } from "./release-utils";
+import { UpdatesCheckPanel } from "./updates-check-panel";
 
 /** Loaded only by Vite's dev build, behind ?simulateUpdate. */
 export default function UpdatePreview(): JSX.Element {
-  const server = useRef<"old" | "offline" | "trial" | "ready">("old");
+  const server = useRef<"old" | "offline" | "ready">("old");
+  const source = useRef<EventSource | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [running, setRunning] = useState(false);
   const transport = useMemo(
@@ -14,24 +14,65 @@ export default function UpdatePreview(): JSX.Element {
       fetchStatus: (async () => {
         if (server.current === "offline")
           throw new TypeError("Simulated server offline");
-        if (server.current === "trial")
-          return Response.json({ code: "PROBATION" }, { status: 503 });
+        const version = server.current === "ready" ? "9.9.9" : "9.9.8";
         return Response.json({
-          tag: server.current === "ready" ? "v9.9.9" : "v9.9.8",
+          version,
+          tag: `v${version}`,
           deployedAt: new Date().toISOString(),
         });
       }) as typeof fetch,
-      createStream: () =>
-        ({
+      createStream: () => {
+        source.current = {
           onmessage: null,
           onerror: null,
           close() {},
-        }) as unknown as EventSource,
+        } as unknown as EventSource;
+        return source.current;
+      },
     }),
     []
   );
   const stream = useReleaseStream("update", transport);
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const clear = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  };
+  useEffect(() => clear, []);
+
+  const step = (
+    progress: { step: string; label: string; bytes?: number },
+    phase: "deploying" | "restarting"
+  ) =>
+    stream.setJob((prev) =>
+      prev?.jobType === "update"
+        ? {
+            ...prev,
+            phase,
+            log: [...prev.log, `==> ${progress.label}`],
+            progress: {
+              step: progress.step,
+              label: progress.label,
+              bytesReceived: progress.bytes ?? null,
+              totalBytes: progress.bytes === undefined ? null : 100e6,
+            },
+          }
+        : prev
+    );
+  // The new server answers the stream knowing nothing of the old one's job.
+  const finish = () => {
+    clear();
+    server.current = "ready";
+    step({ step: "restarting-service", label: "Restarting" }, "restarting");
+    timers.current.push(
+      setTimeout(
+        () =>
+          source.current?.onmessage?.({
+            data: JSON.stringify({ type: "snapshot", job: null }),
+          } as MessageEvent),
+        1000
+      )
+    );
+  };
   const start = (longWait: boolean) => {
     setRunning(true);
     server.current = "old";
@@ -44,62 +85,39 @@ export default function UpdatePreview(): JSX.Element {
       log: ["==> confirming release v9.9.9"],
       runUrl: null,
       error: null,
-      progress: {
-        step: "download",
-        label: "Downloading release",
-        detail: "Simulated download",
-      },
+      progress: { step: "fetching-tags", label: "Confirming release" },
     });
     const later = (ms: number, action: () => void) =>
       timers.current.push(setTimeout(action, ms));
-    later(2000, () =>
-      stream.setJob((prev) =>
-        prev?.jobType === "update"
-          ? {
-              ...prev,
-              phase: "deploying",
-              log: [
-                ...prev.log,
-                "==> release verified; preparing recovery transaction",
-              ],
-              progress: {
-                step: "validating-artifact",
-                label: "Preparing protected update",
-                detail: "Verifying the artifact and backup before activation.",
-              },
-            }
-          : prev
+    [10, 42, 76, 100].forEach((percent, index) =>
+      later(1000 + index * 800, () =>
+        step(
+          {
+            step: "downloading-artifact",
+            label: "Downloading release package",
+            bytes: percent * 1e6,
+          },
+          "deploying"
+        )
       )
     );
-    later(5000, () => {
+    later(5000, () =>
+      step(
+        { step: "validating-artifact", label: "Verifying the download" },
+        "deploying"
+      )
+    );
+    later(8000, () => {
       server.current = "offline";
-      stream.setJob((prev) =>
-        prev?.jobType === "update"
-          ? {
-              ...prev,
-              phase: "restarting",
-              log: [
-                ...prev.log,
-                "Recovery helper will verify the backup and trial the update before commit.",
-              ],
-            }
-          : prev
-      );
+      step({ step: "restarting-service", label: "Restarting" }, "restarting");
     });
-    later(12000, () => {
-      server.current = "trial";
-    });
-    if (!longWait)
-      later(22000, () => {
-        server.current = "ready";
-      });
+    if (!longWait) later(12000, finish);
   };
   return (
     <div className="flex flex-col">
       <div className="flex flex-wrap items-center gap-3 border-b border-border p-4">
         <span className="text-body-sm text-muted-foreground">
-          Simulated update — no installation changes. Completion reloads this
-          page.
+          Simulated update. Completion reloads this page.
         </span>
         <Button disabled={running} onClick={() => start(false)}>
           Simulate update
@@ -107,42 +125,27 @@ export default function UpdatePreview(): JSX.Element {
         <Button disabled={running} onClick={() => start(true)}>
           Simulate long wait
         </Button>
-        <Button
-          disabled={!running}
-          onClick={() => {
-            timers.current.forEach(clearTimeout);
-            timers.current = [];
-            server.current = "ready";
-            stream.setJob((prev) =>
-              prev?.jobType === "update" &&
-              prev.phase !== "done" &&
-              prev.phase !== "failed"
-                ? { ...prev, phase: "restarting" }
-                : prev
-            );
-          }}
-        >
+        <Button disabled={!running} onClick={finish}>
           Finish simulation
         </Button>
       </div>
-      {running && stream.job ? (
-        <OperationTakeover
-          job={stream.job}
-          phasesOrder={[...UPDATE_PHASES]}
-          isDone={stream.job.phase === "done"}
-          isFailed={stream.job.phase === "failed"}
-          isRestarting={stream.job.phase === "restarting"}
-          postRestartPolling={stream.postRestartPolling}
-          status={stream.status}
+      <div className="p-6">
+        <UpdatesCheckPanel
+          currentTag="v9.9.8"
+          updatedTag={null}
+          releaseUrl={null}
+          updateJob={running ? stream.job : null}
+          infoLoading={false}
+          infoProgress={null}
+          infoError={null}
+          lastCheckMessage={null}
+          displayInfo={null}
+          updateError={null}
+          onCheckForUpdates={() => stream.setJob(null)}
+          onUpdate={() => start(false)}
           onDismiss={() => stream.setJob(null)}
         />
-      ) : (
-        <div className="h-[720px] p-6 text-body-md text-muted-foreground md:h-[560px]">
-          {running
-            ? "Simulation dismissed. Reloading the preview…"
-            : "Start a simulation to watch download, preparation, downtime, startup health checks, completion, and automatic reload."}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

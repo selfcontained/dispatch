@@ -140,6 +140,7 @@ export function Row({
   metaTone = "neutral",
   trailing,
   keepTrailingInline = false,
+  bar,
   to,
   label,
   linkId,
@@ -156,6 +157,8 @@ export function Row({
   trailing?: React.ReactNode;
   /** Keep trailing content inline at the right edge instead of wrapping below. */
   keepTrailingInline?: boolean;
+  /** An edge progress bar; positioned absolutely, so it takes no space. */
+  bar?: React.ReactNode;
   to?: To;
   /** Accessible name of the link when the title is not plain text. */
   label?: string;
@@ -226,6 +229,7 @@ export function Row({
         {children ? (
           <div className="relative z-sticky px-3 pb-3">{children}</div>
         ) : null}
+        {bar}
       </div>
     );
   }
@@ -286,6 +290,7 @@ export function Row({
       {children ? (
         <div className="relative z-sticky px-3 pb-3">{children}</div>
       ) : null}
+      {bar}
     </div>
   );
 }

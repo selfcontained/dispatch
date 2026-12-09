@@ -14,15 +14,8 @@ import { ApiError } from "@/lib/api";
 
 export function ReleasesAdmin(): JSX.Element {
   const stream = useReleaseStream("create");
-  const {
-    job,
-    postRestartPolling,
-    connectStream,
-    setJob,
-    status,
-    infoProgress,
-    streamClientId,
-  } = stream;
+  const { job, connectStream, setJob, status, infoProgress, streamClientId } =
+    stream;
 
   const {
     info,
@@ -137,8 +130,6 @@ export function ReleasesAdmin(): JSX.Element {
             phasesOrder={[...CREATE_PHASES]}
             isDone={isDone}
             isFailed={isFailed}
-            isRestarting={false}
-            postRestartPolling={postRestartPolling}
             status={status}
             onDismiss={dismissJob}
           />
