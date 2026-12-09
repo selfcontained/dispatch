@@ -909,6 +909,30 @@ describe("AgentCardStatus wiring", () => {
     ).not.toBeNull();
   });
 
+  it("counts working and usage-limited sub agents side by side while collapsed", () => {
+    const parent = makeAgent();
+    const working = makeChild({
+      id: "agt_working",
+      role: "standard",
+      persona: null,
+      currentTurn: { blockId: "blk_w", threadId: null },
+    });
+    const limited = makeChild({
+      activity: "blocked",
+      usageLimit: { resetsAt: null },
+    });
+    renderCard({
+      agent: parent,
+      agents: [parent, working, limited],
+      childAgents: [working, limited],
+      expandedAgentId: AGENT_ID,
+    });
+    const toggle = screen.getByTestId("sub-agents-toggle").textContent;
+    expect(toggle).toContain("· 1 working");
+    expect(toggle).toContain("· 1 at usage limit");
+    expect(toggle).not.toContain("idle");
+  });
+
   it("shows the first sub agent with a step while collapsed and idle", async () => {
     const client = new QueryClient();
     const parent = makeAgent();
