@@ -51,6 +51,7 @@ export function UpdateCard({
   state,
   buttonLabels,
   extra,
+  corner,
   log,
 }: {
   state: UpdateCardState;
@@ -58,6 +59,8 @@ export function UpdateCard({
   buttonLabels: string[];
   /** Quiet controls beside the button, such as "What's new". */
   extra?: ReactNode;
+  /** An icon control at the top right, clear of the action row on a phone. */
+  corner?: ReactNode;
   log?: string[];
 }): JSX.Element {
   const reduced = useReducedMotion();
@@ -75,8 +78,12 @@ export function UpdateCard({
       data-update-state={state.key}
     >
       <Collapsible open={open && hasLog} onOpenChange={setOpen}>
+        {corner && <div className="absolute right-2 top-2 z-10">{corner}</div>}
         <div
-          className="relative h-11 overflow-hidden"
+          className={cn(
+            "relative h-11 overflow-hidden",
+            Boolean(corner) && "mr-10"
+          )}
           role={failed ? "alert" : "status"}
         >
           <AnimatePresence initial={false} mode="popLayout">

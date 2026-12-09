@@ -231,30 +231,30 @@ export function UpdatesCheckPanel({
           (line) => line.trim() !== "DISPATCH_RESTARTING"
         )}
         extra={
-          <>
-            {notes && (
-              <a
-                href={notes}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="shrink-0 text-body-sm text-info hover:underline"
-              >
-                What’s new
-              </a>
-            )}
-            {(state.key === "available" || state.key === "failed") && (
-              <IconButton
-                label="Check for updates"
-                disabled={updateStarting}
-                onClick={() => {
-                  onDismiss();
-                  onCheckForUpdates();
-                }}
-              >
-                <RefreshCw aria-hidden="true" />
-              </IconButton>
-            )}
-          </>
+          notes ? (
+            <a
+              href={notes}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 text-body-sm text-info hover:underline"
+            >
+              What’s new
+            </a>
+          ) : null
+        }
+        corner={
+          state.key === "available" || state.key === "failed" ? (
+            <IconButton
+              label="Check for updates"
+              disabled={updateStarting}
+              onClick={() => {
+                onDismiss();
+                onCheckForUpdates();
+              }}
+            >
+              <RefreshCw aria-hidden="true" />
+            </IconButton>
+          ) : null
         }
       />
       <V2UpdateConfirmDialog
