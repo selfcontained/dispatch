@@ -174,6 +174,17 @@ export const AGENT_MODEL_OPTIONS: Partial<
  * type: they are the engine's own words, for this install and this login.
  */
 
+let learnedCatalogListener:
+  | ((runnerId: string, engine: AgentType, catalog: StoredCatalog) => void)
+  | undefined;
+export function onLearnedAgentModels(
+  listener: NonNullable<typeof learnedCatalogListener>
+): () => void {
+  learnedCatalogListener = listener;
+  return () => {
+    if (learnedCatalogListener === listener) learnedCatalogListener = undefined;
+  };
+}
 export function setLearnedAgentModels(
   agentType: AgentType,
   options: readonly AgentModelOption[],
@@ -181,12 +192,16 @@ export function setLearnedAgentModels(
   runnerId = defaultRunnerId()
 ): void {
   const { learned, defaults: learnedDefaults } = catalogFor(runnerId);
-  if (options.length === 0) return;
-  if (defaultModel) learnedDefaults.set(agentType, defaultModel);
+  if (options.length === 0) learnedDefaults.delete(agentType);
+  else if (defaultModel) learnedDefaults.set(agentType, defaultModel);
   learned.set(
     agentType,
     options.map((o) => ({ ...o }))
   );
+  learnedCatalogListener?.(runnerId, agentType, {
+    defaultModel: learnedDefaults.get(agentType) ?? null,
+    models: learned.get(agentType)!,
+  });
 }
 
 /** Tests reset what earlier tests taught. */

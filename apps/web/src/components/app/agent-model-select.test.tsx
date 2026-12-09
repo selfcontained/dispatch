@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentModelSelect } from "./agent-model-select";
@@ -74,4 +74,20 @@ describe("AgentModelSelect", () => {
     expect(trigger.textContent).toBe("Use engine setting");
     expect(trigger).toHaveProperty("disabled", false);
   });
+});
+
+it("shows a saved model while loading and allows clearing it to the engine setting", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const onChange = vi.fn();
+  render(
+    <AgentModelSelect value="sonnet" options={[]} loading onChange={onChange} />
+  );
+  const trigger = screen.getByTestId("create-agent-model");
+  expect(trigger.textContent).toBe("sonnet");
+  expect(trigger).toHaveProperty("disabled", false);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Use engine setting" })
+  );
+  expect(onChange).toHaveBeenCalledWith(null);
 });

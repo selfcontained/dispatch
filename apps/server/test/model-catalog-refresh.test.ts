@@ -1,3 +1,5 @@
+import { createTestSnapshots } from "./helpers/runner-host-public.js";
+import { runnerModelCatalogs } from "../src/agents/runner-model-catalogs.js";
 import { placementForRunner } from "./helpers/runner-host-public.js";
 import { validateAgentEffort } from "../src/shared/agent-effort.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -864,3 +866,59 @@ describe.each(validationTargets)(
     });
   }
 );
+
+it("updates the authoritative snapshot from a committed session report and keeps its effort fresh", async () => {
+  const f = orderingFixture();
+  const snapshots = createTestSnapshots(null);
+  const catalogs = runnerModelCatalogs(snapshots, ["codex"]);
+  const stopSnapshots = catalogs.watch(f.service);
+  try {
+    f.service.request("local", "codex");
+    await f.service.settled("local", "codex");
+    expect(
+      readStoredModelCatalog("local", "codex").models.map((model) => model.id)
+    ).toEqual(["a", "b", "c"]);
+    await recordEngineModels(
+      { pool: f.pool, logger: { info() {} } as never },
+      { id: "agent", type: "codex", model: null },
+      [
+        {
+          id: "model",
+          name: "Model",
+          kind: "select",
+          role: "model",
+          current: "new",
+          choices: [
+            { value: "a", name: "A" },
+            { value: "new", name: "New" },
+          ],
+        },
+        {
+          id: "effort",
+          name: "Effort",
+          kind: "select",
+          role: "effort",
+          current: "high",
+          choices: [{ value: "high", name: "High" }],
+        },
+      ],
+      true,
+      { runnerId: "local", settings: f.settings("local") }
+    );
+    const catalog = readStoredModelCatalog("local", "codex");
+    expect(catalog.models).toEqual(getAgentModelOptions("codex", "local"));
+    expect(catalog.models.find((model) => model.id === "new")?.effort).toEqual([
+      { value: "high", name: "High" },
+    ]);
+    const scope = await modelScopeFor(placementForRunner("local"), "codex");
+    expect(validateAgentModel("codex", "new", scope)).toBe("new");
+    f.service.read("local", "codex", "new");
+    await f.service.settled("local", "codex", "new");
+    expect(f.listing).toHaveBeenCalledTimes(1);
+    catalogs.connected(f.service, "local");
+    await f.service.settled("local", "codex");
+    expect(f.listing).toHaveBeenCalledTimes(2);
+  } finally {
+    stopSnapshots();
+  }
+});

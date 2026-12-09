@@ -35,19 +35,26 @@ export function AgentModelSelect({
   catalogDefault,
   savedOption,
   onChange,
+  loading = false,
   id = "create-agent-model",
   testId = "create-agent-model",
 }: AgentModelSelectProps): JSX.Element {
   const fallback = catalogDefault ?? DEFAULT_VALUE;
   const selectedValue =
     value &&
-    (value === savedOption?.id || options.some((option) => option.id === value))
+    (loading ||
+      value === savedOption?.id ||
+      options.some((option) => option.id === value))
       ? value
       : fallback;
   const fallbackLabel = "Use engine setting";
   const selectedLabel =
     options.find((option) => option.id === selectedValue)?.label ??
-    (savedOption?.id === selectedValue ? savedOption.label : fallbackLabel);
+    (savedOption?.id === selectedValue
+      ? savedOption.label
+      : loading && value
+        ? value
+        : fallbackLabel);
 
   return (
     <Field id={id} label="Model">

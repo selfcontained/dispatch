@@ -1241,7 +1241,12 @@ async function registerRoutes() {
 
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
     appRunners.engines(snapshotRunnerId(scope), liveInventory);
-  const catalogs = runnerModelCatalogs(runnerSnapshots, catalogSpecs);
+  const catalogs = runnerModelCatalogs(
+    runnerSnapshots,
+    catalogSpecs,
+    (agentType) =>
+      uiEventBroker.publish({ type: "agent_models.changed", agentType })
+  );
   const catalogRefresh = new ModelCatalogRefresh({
     pool,
     resolve(runnerId, engine) {
@@ -1589,7 +1594,10 @@ async function registerRoutes() {
     () => void refreshOnline().catch(() => undefined),
     30_000
   );
-  runnerConnectionChanged = () => void refreshOnline().catch(() => undefined);
+  runnerConnectionChanged = () => {
+    catalogs.connected(catalogRefresh, defaultRunnerId());
+    void refreshOnline().catch(() => undefined);
+  };
   healthInterval.unref?.();
   const firstSnapshot = setTimeout(() => {
     void refreshOnline()

@@ -2030,6 +2030,14 @@ describe("useSSE message handling", () => {
     expect(queryClient.isMutating).toHaveBeenCalledWith({
       mutationKey: ["agent-model-availability"],
     });
+    invalidateQueries.mockClear();
+    emit({ type: "runners.changed" });
+    expect(invalidatedKeys(invalidateQueries)).not.toContainEqual([
+      "agent-models",
+    ]);
+    expect(invalidatedKeys(invalidateQueries)).not.toContainEqual([
+      "runner-engine-catalog",
+    ]);
   });
 
   it("invalidates project membership collections when a project changes", () => {

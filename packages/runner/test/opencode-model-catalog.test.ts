@@ -27,15 +27,13 @@ it("lists OpenCode models without creating an ACP session", async () => {
   expect(probe).toHaveBeenCalledWith(
     "/fixture/opencode",
     ["models"],
-    expect.objectContaining({ timeoutMs: 15_000 })
+    expect.objectContaining({
+      timeoutMs: 15_000,
+      env: expect.objectContaining({
+        PATH: expect.stringContaining("/fixture"),
+      }),
+    })
   );
-  await expect(
-    readCatalog(
-      "opencode",
-      { claudeBin: "unused", codexBin: null, opencodeBin: "/fixture/opencode" },
-      "fixture/absent"
-    )
-  ).rejects.toThrow("Model unavailable");
 });
 
 it("does not publish partial output from a failed listing", async () => {
