@@ -193,7 +193,7 @@ function VersionGroup({
     holdPendingUntilServer: true,
     serverVersion,
     formatError: (error) =>
-      engineFailureLabel(kindRef.current, runnerError(error)),
+      engineFailureLabel(kindRef.current, runnerError(error, "")),
   });
   // Offline, the last-known action stays in place, disabled.
   const can = (action: "install" | "update") => engine.actions.includes(action);
@@ -406,7 +406,7 @@ function PluginGroup({
     ) ?? lastKnownPlugin(runner, engine.id);
   const action = status?.installed ? "update" : "install";
   const change = useUpdatePlugin(action, scope);
-  const failureLabel = (reason: string) => engineFailureLabel(action, reason);
+  const failureLabel = (reason?: string) => engineFailureLabel(action, reason);
 
   const serverPluginState: ActionFeedbackState =
     liveEvent?.phase === "starting" ||
@@ -418,9 +418,8 @@ function PluginGroup({
         : liveEvent?.phase === "failed"
           ? {
               phase: "failed",
-              label: failureLabel(
-                runnerError(liveEvent.error, liveEvent.label)
-              ),
+              // The server's text goes to the console, not the line.
+              label: failureLabel(runnerError(liveEvent.error, "")),
             }
           : { phase: "idle" };
 
@@ -429,7 +428,7 @@ function PluginGroup({
     serverVersion: liveEvent
       ? `${liveEvent.action}:${liveEvent.phase}:${liveEvent.label}`
       : `${status?.installed ? "1" : "0"}:${status?.currentVersion ?? ""}`,
-    formatError: (error) => failureLabel(runnerError(error)),
+    formatError: (error) => failureLabel(runnerError(error, "")),
   });
 
   const checkFeedback = useActionFeedback({
