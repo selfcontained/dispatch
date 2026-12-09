@@ -146,7 +146,7 @@ export function MacAppUpdatesCard(): JSX.Element {
           "Try again",
           ...(available ? [`Update to ${available}`] : []),
         ]}
-        extra={
+        corner={
           view.key === "available" || view.key === "failed" ? (
             <IconButton
               label="Check for updates"
