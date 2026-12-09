@@ -107,7 +107,8 @@ export function RunnerAddressSummary({
         <Button
           type="button"
           variant="link"
-          className="h-auto shrink-0 p-0"
+          size="inline"
+          className="shrink-0"
           aria-label="Change address"
           onClick={onChange}
         >
