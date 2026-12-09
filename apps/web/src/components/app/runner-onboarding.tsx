@@ -1,6 +1,9 @@
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { WizardProgress, WizardStage } from "@/components/ui/wizard";
+import { CardDescription, CardTitle } from "@/components/ui/card";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Plus } from "lucide-react";
+import { ExternalLink, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CommandBlock } from "@/components/ui/command-block";
@@ -56,6 +59,7 @@ export function RunnerApprovalForm({
   onApproved?: (runner: { id: string; name: string }) => void;
   onDenied?: () => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (focusName) nameInput.current?.focus();
@@ -142,11 +146,24 @@ export function RunnerApprovalForm({
         </label>
       </div>
       <div className="min-h-5" aria-live="polite">
-        {(approve.error || dismiss.error) && (
-          <p className="text-body-md text-danger" role="alert">
-            {(approve.error ?? dismiss.error)?.message}
-          </p>
-        )}
+        <AnimatePresence initial={false}>
+          {(approve.error || dismiss.error) && (
+            <motion.p
+              role="alert"
+              className="overflow-hidden text-body-md text-danger"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{
+                height: { duration: reducedMotion ? 0 : 0.2 },
+                opacity: { duration: 0.15 },
+                ease: "easeOut",
+              }}
+            >
+              {(approve.error ?? dismiss.error)?.message}
+            </motion.p>
+          )}
+        </AnimatePresence>
       </div>
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <Button
@@ -357,10 +374,6 @@ export function RunnerOnboarding() {
       setNotice("Request expired.");
     previousRequests.current = requests;
   }, [opened, pending.data, ignored]);
-  const status = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (approved) status.current?.focus();
-  }, [approved]);
   const online = runners.data?.some(
     (runner) => runner.id === approved?.id && runner.status === "online"
   );
@@ -385,6 +398,8 @@ export function RunnerOnboarding() {
     "Approve",
     "Online",
   ];
+  const stageKey = `${current}:${current === 3 ? notice || active?.id || "pending" : current === 4 ? (online ? "online" : "connecting") : ""}`;
+  const reduced = useReducedMotion();
   return (
     <Dialog
       open={opened}
@@ -407,227 +422,158 @@ export function RunnerOnboarding() {
         </Button>
       </DialogTrigger>
       <DialogContent
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          document
-            .querySelector<HTMLElement>(
-              '[data-testid="runner-install-command-copy"]'
-            )
-            ?.focus();
-        }}
+        className="focus:outline-none"
+        onOpenAutoFocus={(e) => e.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle>Add runner</DialogTitle>
           <DialogDescription>Set up a Linux runner.</DialogDescription>
         </DialogHeader>
-        <DialogBody className="relative grid grid-cols-1">
-          <div
-            aria-hidden="true"
-            className="invisible pointer-events-none col-start-1 row-start-1 space-y-4"
+        <WizardProgress
+          labels={["Install", "Connect", "Approve", "Online"]}
+          step={current}
+          label="Runner setup progress"
+          compactOnMobile
+        />
+        <DialogBody>
+          <WizardStage
+            step={current}
+            stageKey={stageKey}
+            focusOnArrival={current === 3 && !notice}
           >
-            {titles.map((title) => (
-              <p key={title} className="text-body-md">
-                {"\u00a0"}
-              </p>
-            ))}
-            <RunnerApprovalForm
-              request={{ id: "sizing", createdAt: "", expiresAt: "" }}
-            />
-          </div>
-          <ol
-            className={
-              notice || requests.length > 1
-                ? "absolute inset-0 min-w-0 space-y-4 overflow-y-auto"
-                : "absolute inset-0 flex min-w-0 flex-col gap-4"
-            }
-            aria-label="Runner setup"
-          >
-            {titles.map((title, index) => {
-              const step = index + 1;
-              const complete = step < current || (step === 4 && online);
-              return (
-                <li
-                  key={title}
-                  className={
-                    step === 3 &&
-                    current === 3 &&
-                    !notice &&
-                    requests.length <= 1
-                      ? "flex min-h-0 min-w-0 flex-1 flex-col"
-                      : "min-w-0"
-                  }
-                >
+            <div className="space-y-4 p-0.5">
+              <div className="space-y-1">
+                <CardDescription>Step {current} of 4</CardDescription>
+                <CardTitle>{titles[current - 1]}</CardTitle>
+              </div>
+              {current === 1 && (
+                <>
+                  {installer.data?.command ? (
+                    <RunnerCommand
+                      value={installer.data.command}
+                      label="Install"
+                    />
+                  ) : (
+                    <p className="text-body-sm text-muted-foreground">
+                      {installer.isPending
+                        ? "Preparing installer…"
+                        : "Install command unavailable."}
+                    </p>
+                  )}
+                </>
+              )}
+              {current === 2 && (
+                <>
+                  <p className="text-body-sm text-muted-foreground">
+                    Run on the runner to request a connection.
+                  </p>
+                  {instructions.data && (
+                    <RunnerCommand
+                      value={instructions.data.command}
+                      label="Connect"
+                    />
+                  )}
                   <div
-                    className={`flex items-center gap-2 text-body-md ${step > current ? "text-muted-foreground" : "font-medium"}`}
-                    aria-current={step === current ? "step" : undefined}
+                    role="status"
+                    className="flex items-center gap-2 text-body-sm text-muted-foreground"
                   >
-                    {complete ? (
-                      <Check
-                        className="size-4 text-success"
-                        aria-label="Complete"
+                    <Spinner />
+                    Waiting for the runner…
+                  </div>
+                </>
+              )}
+              {current === 3 &&
+                (notice ? (
+                  <div className="space-y-3">
+                    <p role="status" className="text-body-sm">
+                      {notice}
+                    </p>
+                    <Button
+                      variant="primary"
+                      onClick={() => {
+                        setNotice("");
+                        setIgnored(requests.map((r) => r.id));
+                        previousRequests.current = [];
+                        setInstalled(true);
+                      }}
+                    >
+                      Start again
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {requests.length > 1 && (
+                      <div className="grid gap-1">
+                        {requests.map((request, index) => (
+                          <Button
+                            key={request.id}
+                            size="sm"
+                            variant={
+                              request.id === active?.id ? "secondary" : "ghost"
+                            }
+                            className="w-full justify-start"
+                            aria-expanded={request.id === active?.id}
+                            onClick={() => setSelected(request.id)}
+                          >
+                            Request {index + 1}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                    {active && (
+                      <RunnerApprovalForm
+                        key={active.id}
+                        request={active}
+                        focusName={false}
+                        onApproved={setApproved}
+                        onDenied={() => setNotice("Request denied.")}
                       />
-                    ) : (
-                      <span className="text-muted-foreground">{step}.</span>
-                    )}
-                    <span>{title}</span>
-                    {step === 3 && requests.length > 1 && (
-                      <Badge size="sm">{requests.length} requests</Badge>
-                    )}
-                    {complete && step === 2 && (
-                      <span className="text-body-sm text-muted-foreground">
-                        Request received
-                      </span>
-                    )}
-                    {complete && step === 3 && (
-                      <span className="truncate text-body-sm text-muted-foreground">
-                        {approved?.name}
-                      </span>
                     )}
                   </div>
-                  {step === current && (
-                    <div
-                      className={`ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200 ${step === 3 && !notice && requests.length <= 1 ? "min-h-0 flex-1 overflow-y-auto" : ""}`}
-                    >
-                      {step === 1 && (
-                        <>
-                          {installer.data?.command ? (
-                            <RunnerCommand
-                              value={installer.data.command}
-                              label="Install"
-                            />
-                          ) : (
-                            <p className="text-body-sm text-muted-foreground">
-                              {installer.isPending
-                                ? "Preparing installer…"
-                                : "Install command unavailable."}
-                            </p>
-                          )}
-                          <Button onClick={() => setInstalled(true)}>
-                            Installed · continue
-                          </Button>
-                        </>
-                      )}
-                      {step === 2 && (
-                        <>
-                          <p className="text-body-sm text-muted-foreground">
-                            Run on the runner to request a connection.
-                          </p>
-                          {instructions.data && (
-                            <RunnerCommand
-                              value={instructions.data.command}
-                              label="Connect"
-                            />
-                          )}
-                          <div
-                            role="status"
-                            className="flex items-center gap-2 text-body-sm text-muted-foreground"
-                          >
-                            <Spinner />
-                            Waiting for the runner…
-                          </div>
-                        </>
-                      )}
-                      {step === 3 && (
-                        <>
-                          {notice ? (
-                            <>
-                              <p role="status" className="text-body-sm">
-                                {notice}
-                              </p>
-                              <Button
-                                onClick={() => {
-                                  setNotice("");
-                                  setIgnored(
-                                    requests.map((request) => request.id)
-                                  );
-                                  previousRequests.current = [];
-                                  setInstalled(true);
-                                }}
-                              >
-                                Start again
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <div className="space-y-2">
-                                {requests.length > 1 && (
-                                  <div className="grid gap-1">
-                                    {requests.map((request, index) => (
-                                      <Button
-                                        key={request.id}
-                                        variant={
-                                          active?.id === request.id
-                                            ? "secondary"
-                                            : "ghost"
-                                        }
-                                        size="sm"
-                                        className="w-full justify-start"
-                                        aria-expanded={
-                                          active?.id === request.id
-                                        }
-                                        aria-controls={`runner-request-${request.id}`}
-                                        onClick={() => setSelected(request.id)}
-                                      >
-                                        Request {index + 1}
-                                      </Button>
-                                    ))}
-                                  </div>
-                                )}
-                                {active && (
-                                  <div id={`runner-request-${active.id}`}>
-                                    <RunnerApprovalForm
-                                      key={active.id}
-                                      request={active}
-                                      focusName
-                                      onApproved={setApproved}
-                                      onDenied={() =>
-                                        setNotice("Request denied.")
-                                      }
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            </>
-                          )}
-                        </>
-                      )}
-                      {step === 4 && (
-                        <div
-                          role="status"
-                          ref={status}
-                          tabIndex={-1}
-                          className="space-y-2 outline-none"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-body-md">
-                              {approved?.name}
-                            </span>
-                            <Badge
-                              tone={online ? "success" : "neutral"}
-                              dot={online}
-                            >
-                              {!online && <Spinner />}
-                              {online ? "Online" : "Connecting"}
-                            </Badge>
-                          </div>
-                          <p className="text-body-sm text-muted-foreground">
-                            {online
-                              ? "Runner ready."
-                              : "Approved. Finishing setup on the runner."}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+                ))}
+              {current === 4 && (
+                <div role="status" className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-body-md">{approved?.name}</span>
+                    <Badge tone={online ? "success" : "neutral"} dot={online}>
+                      {!online && <Spinner />}
+                      {online ? "Online" : "Connecting"}
+                    </Badge>
+                  </div>
+                  <p className="text-body-sm text-muted-foreground">
+                    {online
+                      ? "Runner ready."
+                      : "Approved. Finishing setup on the runner."}
+                  </p>
+                </div>
+              )}
+            </div>
+          </WizardStage>
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className={current === 1 ? "justify-between" : undefined}>
           <DialogClose asChild>
-            <Button>{online ? "Done" : "Close"}</Button>
+            <Button
+              variant={online ? "primary" : "ghost"}
+              aria-label={online ? "Done" : "Close"}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={online ? "done" : "close"}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.15 }}
+                >
+                  {online ? "Done" : "Close"}
+                </motion.span>
+              </AnimatePresence>
+            </Button>
           </DialogClose>
+          {current === 1 && (
+            <Button variant="primary" onClick={() => setInstalled(true)}>
+              Installed · continue
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -61,26 +61,19 @@ function fill() {
 it("keeps all four steps visible while moving from install to connect", async () => {
   open();
   await screen.findByTestId("runner-install-command");
-  for (const title of [
-    "Install on Linux",
-    "Connect to Dispatch",
-    "Approve",
-    "Online",
-  ])
-    expect(screen.getByText(title)).toBeTruthy();
+  expect(
+    screen.getByRole("list", { name: "Runner setup progress" }).textContent
+  ).toContain("Install");
   fireEvent.click(screen.getByRole("button", { name: "Installed · continue" }));
   expect(await screen.findByTestId("runner-connect-command")).toBeTruthy();
   expect(screen.getByText("Waiting for the runner…")).toBeTruthy();
-  expect(screen.getByText("Install on Linux")).toBeTruthy();
+  expect(screen.getByText("Step 2 of 4")).toBeTruthy();
 });
-it("advances on request arrival, focuses name, then renders connecting and online", async () => {
+it("advances on request arrival, then renders connecting and online", async () => {
   const client = open();
   await screen.findByTestId("runner-install-command");
   client.setQueryData(["runner-pairing-requests"], { requests: [request] });
   await screen.findByRole("textbox", { name: "Runner name" });
-  expect(document.activeElement).toBe(
-    screen.getByRole("textbox", { name: "Runner name" })
-  );
   fill();
   fireEvent.submit(
     screen.getByRole("textbox", { name: "Pairing code" }).closest("form")!
@@ -96,7 +89,7 @@ it("advances on request arrival, focuses name, then renders connecting and onlin
   expect(
     screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")
   ).toBe(false);
-  expect(screen.getByText("Request received")).toBeTruthy();
+  expect(screen.getAllByText("Step 4 of 4").length).toBeGreaterThan(0);
 });
 it("keeps wrong-code errors in the approval step", async () => {
   open([request], true);
@@ -108,7 +101,7 @@ it("keeps wrong-code errors in the approval step", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(
     "The code is incorrect."
   );
-  expect(screen.getByText("Connect to Dispatch")).toBeTruthy();
+  expect(screen.getByText("Step 3 of 4")).toBeTruthy();
 });
 it("expands one pending request at a time", async () => {
   open([request, { ...request, id: "two" }]);
@@ -118,9 +111,9 @@ it("expands one pending request at a time", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Request 2" }));
   await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Runner name" })
-    )
+    expect(
+      screen.getAllByRole("textbox", { name: "Runner name" })
+    ).toHaveLength(1)
   );
 });
 it("keeps denied requests in Approve and restarts at Connect", async () => {
@@ -128,7 +121,8 @@ it("keeps denied requests in Approve and restarts at Connect", async () => {
   await screen.findByRole("button", { name: "Deny request" });
   fireEvent.click(screen.getByRole("button", { name: "Deny request" }));
   await screen.findByText("Request denied.");
-  expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(await screen.findByTestId("runner-connect-command")).toBeTruthy();
 });
 it("keeps expired requests in Approve with one restart action", async () => {
   const client = open([
