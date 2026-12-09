@@ -152,8 +152,14 @@ it("shows a retry starting instead of the previous failure", async () => {
   );
   await screen.findByText("Starting update…");
   expect(posted).toEqual(["install"]);
+  expect(screen.getByText("Update available")).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: "Try again" }).hasAttribute("disabled")
+    screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
   ).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  // The failed state slides out.
+  await waitFor(() =>
+    expect(screen.queryByText("Update didn’t finish")).toBeNull()
+  );
   expect(screen.queryByText("Signature check failed")).toBeNull();
 });
