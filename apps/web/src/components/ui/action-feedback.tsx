@@ -1,14 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 /** Shared easing matching the approved wizard choreography (`wizard.tsx`). */
-const ACTION_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
+export const ACTION_EASE: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 export type ActionFeedbackPhase =
   | "idle"
@@ -35,12 +49,7 @@ export type ActionFeedbackState =
       percent?: number | null;
     }
   | { phase: "done"; label: string }
-  | {
-      phase: "failed";
-      label: string;
-      retryLabel?: string;
-      onRetry?: () => void;
-    };
+  | { phase: "failed"; label: string; onRetry?: () => void };
 
 export type ActionFeedbackRunOptions<T> = {
   /** Short text shown on the same frame as the click. */
@@ -50,8 +59,6 @@ export type ActionFeedbackRunOptions<T> = {
   totalSteps?: number;
   /** Short text shown on completion (for request/response actions). */
   doneLabel?: string | ((result: T) => string | null | undefined);
-  /** Button label on failure (defaults to "Try again"). */
-  retryLabel?: string;
   /** Override hook-level holdPendingUntilServer for this run. */
   holdPendingUntilServer?: boolean;
 };
@@ -188,7 +195,6 @@ export function useActionFeedback(options?: {
         setLocal({
           phase: "failed",
           label: formatErrorRef.current(error),
-          retryLabel: runOptions.retryLabel ?? "Try again",
           onRetry: () => {
             void run(fn, runOptions);
           },
@@ -234,191 +240,252 @@ export function useActionFeedback(options?: {
   };
 }
 
-/**
- * Inline status line for pending, progress, done, or failed states.
- * Never renders a bare spinner — always pairs motion with a concise text line.
+/*
+ * Presentation: nothing here changes a row's or card's height. Status takes
+ * the secondary line that is already there, progress is drawn on the bottom
+ * edge inside existing padding, and buttons reserve their widest label.
  */
-export function ActionFeedbackStatus({
+
+export type ActionLineTone =
+  | "neutral"
+  | "info"
+  | "success"
+  | "warning"
+  | "danger";
+
+const LINE_TONE: Record<ActionLineTone, string> = {
+  neutral: "text-muted-foreground",
+  info: "text-info-ink",
+  success: "text-success-ink",
+  warning: "text-warning-ink",
+  danger: "text-danger",
+};
+
+/**
+ * One fixed-height line that cross-fades between what is at rest (`rest`)
+ * and what an action is doing (`state`). `action` is a short inline control
+ * such as "Details", kept beside the truncated text.
+ */
+export function ActionLine({
   state,
+  rest,
+  restKey = "rest",
+  tone = "neutral",
+  action,
   className,
   "data-testid": testId,
 }: {
-  state: ActionFeedbackState;
+  state?: ActionFeedbackState;
+  rest?: ReactNode;
+  /** Changes when `rest` says something new, so it cross-fades. */
+  restKey?: string;
+  /** Tone of `rest`. */
+  tone?: ActionLineTone;
+  action?: ReactNode;
   className?: string;
   "data-testid"?: string;
-}): JSX.Element | null {
+}): JSX.Element {
   const reduced = useReducedMotion();
-  if (state.phase === "idle") return null;
-
-  const isBusy = state.phase === "pending" || state.phase === "progress";
-  const isDone = state.phase === "done";
-  const isFailed = state.phase === "failed";
-
+  const active = state && state.phase !== "idle" ? state : null;
+  const busy = active?.phase === "pending" || active?.phase === "progress";
+  const failed = active ? active.phase === "failed" : tone === "danger";
+  const shownTone: ActionLineTone = !active
+    ? tone
+    : busy
+      ? "info"
+      : active.phase === "done"
+        ? "success"
+        : "danger";
+  // Digits don't key the swap: "2 of 4" → "3 of 4" updates in place.
+  const key = active
+    ? `${active.phase}:${active.label.replace(/\d+/g, "#")}`
+    : restKey;
   return (
-    <motion.span
-      key={state.phase}
-      role={isFailed ? "alert" : "status"}
-      aria-live={isFailed ? "assertive" : "polite"}
-      data-testid={testId}
-      data-action-phase={state.phase}
-      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 2 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: reduced ? 0.12 : 0.2, ease: ACTION_EASE }}
+    <span
       className={cn(
-        "inline-flex min-w-0 items-center gap-1.5 text-body-sm",
-        isBusy && "text-info-ink",
-        isDone && "text-success-ink",
-        isFailed && "text-danger",
+        "flex h-[1lh] min-w-0 items-center gap-2 text-body-sm",
         className
       )}
     >
-      {isBusy && <Spinner className="size-3.5 shrink-0 text-info" />}
-      {isDone && (
-        <CheckCircle2
-          className="size-3.5 shrink-0 text-success"
-          aria-hidden="true"
-        />
-      )}
-      {isFailed && (
-        <AlertCircle
-          className="size-3.5 shrink-0 text-danger"
-          aria-hidden="true"
-        />
-      )}
-      <span className="min-w-0 break-words">{state.label}</span>
-    </motion.span>
+      <span
+        role={failed ? "alert" : "status"}
+        data-testid={testId}
+        data-action-phase={active?.phase ?? "idle"}
+        className="relative h-[1lh] min-w-0 overflow-hidden"
+      >
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.span
+            key={key}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: ACTION_EASE }}
+            className={cn(
+              "flex h-[1lh] max-w-full items-center gap-1.5",
+              LINE_TONE[shownTone]
+            )}
+          >
+            {busy && <Spinner className="size-3 shrink-0 text-info" />}
+            {active?.phase === "done" && (
+              <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
+            )}
+            {active?.phase === "failed" && (
+              <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0 truncate">
+              {active ? active.label : rest}
+            </span>
+          </motion.span>
+        </AnimatePresence>
+      </span>
+      {action ? (
+        <span className="relative z-sticky flex shrink-0 items-center">
+          {action}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
 /**
- * Honest progress bar matching the active state:
- * - discrete segments when `totalSteps` is known
- * - determinate fill when `percent` is known
- * - gentle indeterminate pulse when the underlying work has no sub-step signal
+ * A 2px bar on the bottom edge of the nearest positioned ancestor. Absolutely
+ * placed, so showing it moves nothing. Determinate when the server reports a
+ * percent or a step; otherwise a gentle sweep.
  */
-export function ActionFeedbackBar({
+export function ActionBar({
   state,
   label,
-  className,
 }: {
   state: ActionFeedbackState;
   label: string;
-  className?: string;
-}): JSX.Element | null {
+}): JSX.Element {
   const reduced = useReducedMotion();
-  if (state.phase !== "pending" && state.phase !== "progress") return null;
-
-  const totalSteps = state.totalSteps;
-  const currentStep = state.step ?? null;
-  const percent =
-    state.phase === "progress" && typeof state.percent === "number"
-      ? Math.max(0, Math.min(100, state.percent))
-      : null;
-
-  if (totalSteps && totalSteps > 1) {
-    return (
-      <div
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={totalSteps}
-        {...(currentStep === null ? {} : { "aria-valuenow": currentStep })}
-        className={cn("flex h-1.5 w-full gap-1", className)}
-      >
-        {Array.from({ length: totalSteps }, (_, index) => (
-          <div
-            key={index}
-            className={cn(
-              "h-full flex-1 rounded-full transition-colors duration-200",
-              currentStep === null
-                ? "animate-pulse bg-primary/line-strong motion-reduce:animate-none"
-                : index < currentStep
-                  ? "bg-primary"
-                  : index === currentStep
-                    ? "animate-pulse bg-primary/line-strong motion-reduce:animate-none"
-                    : "bg-muted"
-            )}
-          />
-        ))}
-      </div>
-    );
+  const busy = state.phase === "pending" || state.phase === "progress";
+  let value: number | null = null;
+  if (state.phase === "progress" && typeof state.percent === "number") {
+    value = state.percent;
+  } else if (busy && state.totalSteps && typeof state.step === "number") {
+    // Halfway into the reported step: steps aren't measured any finer.
+    value = ((state.step + 0.5) / state.totalSteps) * 100;
   }
-
-  if (percent !== null) {
-    return (
-      <div
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-        className={cn(
-          "h-1.5 w-full overflow-hidden rounded-full bg-muted",
-          className
-        )}
-      >
-        <div
-          className="h-full rounded-full bg-primary transition-[width] duration-200 motion-reduce:transition-none"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-    );
-  }
-
+  const percent = value === null ? null : Math.max(0, Math.min(100, value));
   return (
-    <div
-      role="progressbar"
-      aria-label={label}
-      className={cn(
-        "relative h-1.5 w-full overflow-hidden rounded-full bg-muted",
-        className
+    <AnimatePresence initial={false}>
+      {busy && (
+        <motion.span
+          role="progressbar"
+          aria-label={label}
+          {...(percent === null
+            ? {}
+            : {
+                "aria-valuemin": 0,
+                "aria-valuemax": 100,
+                "aria-valuenow": Math.round(percent),
+              })}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: ACTION_EASE }}
+          className="pointer-events-none absolute inset-x-3 bottom-0 block h-0.5 overflow-hidden rounded-full bg-muted"
+        >
+          {percent !== null ? (
+            <span
+              className="block h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none"
+              style={{ width: `${percent}%` }}
+            />
+          ) : reduced ? (
+            <span className="block h-full w-full rounded-full bg-primary/line-strong" />
+          ) : (
+            <motion.span
+              className="block h-full w-2/5 rounded-full bg-primary"
+              initial={{ x: "-100%" }}
+              animate={{ x: "250%" }}
+              transition={{
+                duration: 1.4,
+                repeat: Infinity,
+                ease: ACTION_EASE,
+              }}
+            />
+          )}
+        </motion.span>
       )}
-    >
-      {reduced ? (
-        <div className="h-full w-1/2 rounded-full bg-primary/line-strong" />
-      ) : (
-        <motion.div
-          className="h-full w-2/5 rounded-full bg-primary/line-strong"
-          initial={{ x: "-100%" }}
-          animate={{ x: "250%" }}
-          transition={{
-            duration: 1.4,
-            repeat: Infinity,
-            ease: ACTION_EASE,
-          }}
-        />
-      )}
-    </div>
+    </AnimatePresence>
   );
 }
 
 /**
- * Standard single-action failure button for inline rows and cards.
+ * A button that keeps one width whatever it says: every label it can show is
+ * laid in the same grid cell. With no `label` it holds its space, unseen.
  */
-export function ActionFeedbackRetry({
-  state,
+export function ActionButton({
+  label,
+  labels,
+  className,
+  disabled,
   size = "sm",
-  variant = "primary",
-  disabled = false,
-  testId,
-}: {
-  state: ActionFeedbackState;
-  size?: "xs" | "sm";
-  variant?: "primary" | "secondary" | "ghost";
-  disabled?: boolean;
-  testId?: string;
-}): JSX.Element | null {
-  if (state.phase !== "failed" || !state.onRetry) return null;
+  ...props
+}: Omit<ButtonProps, "children"> & {
+  label: string | null;
+  /** Every label this button can show. */
+  labels: string[];
+}): JSX.Element {
+  const hidden = label === null;
   return (
     <Button
       type="button"
       size={size}
-      variant={variant}
-      disabled={disabled}
-      onClick={state.onRetry}
-      data-testid={testId}
+      {...props}
+      disabled={disabled || hidden}
+      aria-hidden={hidden || undefined}
+      className={cn("shrink-0", hidden && "invisible", className)}
     >
-      {state.retryLabel ?? "Try again"}
+      <span className="grid justify-items-center">
+        <span className="col-start-1 row-start-1">{label ?? labels[0]}</span>
+        {labels.map((other) => (
+          // Drawn from an attribute, so sizers add no text to the page.
+          <span
+            key={other}
+            aria-hidden="true"
+            data-label={other}
+            className="invisible col-start-1 row-start-1 after:content-[attr(data-label)]"
+          />
+        ))}
+      </span>
     </Button>
+  );
+}
+
+/** Logs, commands and long errors: behind "Details", over the page. */
+export function ActionDetails({
+  title,
+  label = "Details",
+  testId,
+  children,
+}: {
+  title: string;
+  label?: string;
+  testId?: string;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="inline"
+          className="text-body-sm text-info hover:underline"
+          data-testid={testId}
+        >
+          {label}
+        </Button>
+      </DialogTrigger>
+      <DialogContent size="md" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-3">{children}</DialogBody>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -42,8 +42,6 @@ type RenderOverrides = {
   phasesOrder?: string[];
   isDone?: boolean;
   isFailed?: boolean;
-  isRestarting?: boolean;
-  postRestartPolling?: boolean;
   status?: { tag: string | null; deployedAt: string | null } | null;
 };
 
@@ -58,8 +56,6 @@ function renderTakeover(overrides: RenderOverrides = {}): {
       phasesOrder={overrides.phasesOrder ?? [...UPDATE_PHASES]}
       isDone={overrides.isDone ?? false}
       isFailed={overrides.isFailed ?? false}
-      isRestarting={overrides.isRestarting ?? false}
-      postRestartPolling={overrides.postRestartPolling ?? false}
       status={
         overrides.status === undefined
           ? { tag: "v1.0.0", deployedAt: null }
@@ -101,26 +97,6 @@ describe("the current step card", () => {
     expect(screen.getByText("50% · 512 KB / 1.0 MB")).toBeTruthy();
   });
 
-  // The bar is the one part of the progress card with no text of its own, so
-  // its width is the only thing that can report an overshooting byte count —
-  // and an unclamped width paints the fill straight out of its track.
-  it("clamps the progress bar when more bytes arrive than were announced", () => {
-    const { container } = renderTakeover({
-      job: makeJob({
-        progress: {
-          step: "download",
-          label: "Downloading release",
-          detail: null,
-          bytesReceived: 3 * 1024 * 1024,
-          totalBytes: 2 * 1024 * 1024,
-        },
-      }),
-    });
-
-    const bar = container.querySelector("div[style]");
-    expect(bar?.getAttribute("style")).toBe("width: 100%;");
-  });
-
   it("omits the byte readout for a step that transfers nothing", () => {
     renderTakeover({
       job: makeJob({
@@ -150,70 +126,14 @@ describe("the phase walk", () => {
     const column = screen.getByText("Progress").parentElement;
     expect(column?.textContent).toBe("ProgressFetchingDeployingRestarting");
   });
-
-  it("spins on the restart row only while the restart is under way", () => {
-    renderTakeover({
-      job: makeJob({ phase: "restarting" }),
-      isRestarting: true,
-    });
-    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
-
-    cleanup();
-    renderTakeover({
-      job: makeJob({ phase: "restarting" }),
-      isRestarting: false,
-    });
-    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
-  });
-
-  // useReleaseUpdates raises isRestarting for any update job once the client
-  // starts polling for the server to come back, so it can be true while the
-  // job is still deploying — the restart row must not claim to be running.
-  it("leaves the restart row idle while an earlier phase is current", () => {
-    renderTakeover({
-      job: makeJob({ phase: "deploying" }),
-      isRestarting: true,
-      postRestartPolling: true,
-    });
-
-    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
-  });
 });
 
 describe("the operation log", () => {
-  it("hides the restart sentinel and renders the surrounding lines", () => {
-    renderTakeover({
-      job: makeJob({
-        // The sentinel reaches the client padded by the stream framing, so
-        // it has to be matched after trimming, not by exact equality.
-        log: ["fetching v1.1.0", "  DISPATCH_RESTARTING  ", "deployed"],
-      }),
-    });
+  it("renders the job's lines", () => {
+    renderTakeover({ job: makeCreateJob({ log: ["tagged", "deployed"] }) });
 
-    expect(screen.getByText("fetching v1.1.0")).toBeTruthy();
+    expect(screen.getByText("tagged")).toBeTruthy();
     expect(screen.getByText("deployed")).toBeTruthy();
-    expect(screen.queryByText("DISPATCH_RESTARTING")).toBeNull();
-  });
-
-  it("explains the silence while the server is still coming back", () => {
-    renderTakeover({
-      job: makeJob({ log: [] }),
-      isRestarting: false,
-      postRestartPolling: true,
-    });
-
-    expect(screen.getByText("Waiting for Dispatch to restart...")).toBeTruthy();
-  });
-
-  it("keeps the wait message visible alongside existing logs", () => {
-    renderTakeover({
-      job: makeJob({ log: ["back up"] }),
-      isRestarting: true,
-      postRestartPolling: true,
-    });
-
-    expect(screen.getByText("Waiting for Dispatch to restart...")).toBeTruthy();
-    expect(screen.getByText("back up")).toBeTruthy();
   });
 });
 
@@ -238,20 +158,6 @@ describe("the outcome banners", () => {
     ).toBeNull();
   });
 
-  it("says Updated to for a finished update and dismisses on Done", () => {
-    const { onDismiss } = renderTakeover({
-      job: makeJob({ phase: "done", tag: "v1.1.0" }),
-      isDone: true,
-    });
-
-    expect(screen.getByText("Updated to")).toBeTruthy();
-    expect(screen.getByText("v1.1.0")).toBeTruthy();
-    expect(screen.queryByText("Released")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
   it("says Released for a finished release job", () => {
     renderTakeover({
       job: makeCreateJob({ phase: "done", tag: "v1.1.0" }),
@@ -259,12 +165,11 @@ describe("the outcome banners", () => {
     });
 
     expect(screen.getByText("Released")).toBeTruthy();
-    expect(screen.queryByText("Updated to")).toBeNull();
   });
 
   it("falls back to the deployed status tag when the job carries none", () => {
     renderTakeover({
-      job: makeJob({ phase: "done", tag: null }),
+      job: makeCreateJob({ phase: "done", tag: null }),
       isDone: true,
       status: { tag: "v1.0.9", deployedAt: null },
     });
@@ -272,32 +177,7 @@ describe("the outcome banners", () => {
     expect(screen.getByText("v1.0.9")).toBeTruthy();
   });
 
-  it("offers Try again instead of Dismiss when onRetry is provided", () => {
-    const onRetry = vi.fn();
-    render(
-      <OperationTakeover
-        job={makeJob({
-          phase: "failed",
-          error: "Network error",
-        })}
-        phasesOrder={[...UPDATE_PHASES]}
-        isDone={false}
-        isFailed
-        isRestarting={false}
-        postRestartPolling={false}
-        status={{ tag: "v1.0.0", deployedAt: null }}
-        onDismiss={vi.fn()}
-        onRetry={onRetry}
-      />
-    );
-
-    expect(screen.getByText("Network error")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
-  });
-
-  it("strips the git plumbing off a failure and dismisses on Dismiss when no retry is offered", () => {
+  it("strips the git plumbing off a failure and dismisses on Dismiss ", () => {
     const { onDismiss } = renderTakeover({
       job: makeJob({
         phase: "failed",

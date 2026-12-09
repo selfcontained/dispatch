@@ -52,6 +52,12 @@ vi.mock("@/components/app/runner-onboarding", () => ({
   ),
 }));
 
+vi.mock("framer-motion", async (importOriginal) => {
+  const { createFramerMotionMock } =
+    await import("@/test-utils/framer-motion-mock");
+  return createFramerMotionMock(importOriginal);
+});
+
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -125,6 +131,16 @@ function show(
 }
 
 const text = () => screen.getByTestId("runner-software").textContent;
+/** Opens "Details" (if the row offers it) and returns what's behind it. */
+const details = (name = "Details") => {
+  const trigger = screen.queryByRole("button", { name });
+  if (trigger) fireEvent.click(trigger);
+  return screen.queryByRole("dialog")?.textContent ?? "";
+};
+const buttons = () =>
+  screen
+    .queryAllByRole<HTMLButtonElement>("button")
+    .filter((button) => !button.disabled && button.textContent !== "Details");
 const version = "1.8.0";
 const available = { version, action: "update" } as const;
 
@@ -146,7 +162,7 @@ it.each([
   expect(text()).toContain("Updating to 1.8.0");
   expect(text()).toContain(progress);
   expect(text()).not.toContain("New work waits");
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(buttons()).toEqual([]);
 });
 
 it("replaces the update phase while offline and restores it on reconnect", () => {
@@ -180,9 +196,9 @@ it("shows only the reconnect line, not the agent count, while draining offline",
 
 it("says new work waits once, and only while, it is held", () => {
   const view = show({ attempt: { id: "a", phase: "staging", version } });
-  expect(text()).not.toContain("New work waits");
+  expect(details()).not.toContain("New work waits");
   view.update({ attempt: { id: "a", phase: "settling", version, held: true } });
-  expect(text()).toContain("New work waits until the update finishes.");
+  expect(details()).toContain("New work waits until the update finishes.");
 });
 
 it("asks before Update now, and forces only on the confirm", async () => {
@@ -231,7 +247,7 @@ it.each([
   show({ attempt: { id: "a", phase, version, agents, held: true } });
   expect(text()).toContain(progress);
   expect(text()).not.toContain("New work waits");
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(buttons()).toEqual([]);
 });
 
 it.each([
@@ -240,8 +256,7 @@ it.each([
 ])("counts %d agents on the previous build", (count, words) => {
   show({ result: { state: "updated", version }, previousBuildAgents: count });
   expect(text()).toContain("Updated to 1.8.0");
-  expect(text()).toContain(words);
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(details()).toContain(words);
 });
 
 it("puts a newer update ahead of the last success", () => {
@@ -267,11 +282,12 @@ it.each([
     available: { version, action: "retry" },
   });
   expect(text()).toContain("Update to 1.8.0 rolled back");
-  expect(text()).toContain(words);
-  expect(text()).toContain(
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  const behind = details();
+  expect(behind).toContain(words);
+  expect(behind).toContain(
     "This build is blocked on this runner until you retry."
   );
-  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
 it.each([
@@ -293,15 +309,15 @@ it.each([
 ])("explains a deferral for %s", (reason, words) => {
   show({ result: { state: "deferred", version, reason }, available });
   expect(text()).toContain("Update to 1.8.0 didn’t finish");
-  expect(text()).toContain(words);
   expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  expect(details()).toContain(words);
 });
 
 it.each(RUNNER_UPDATE_RESULT_REASONS)(
   "has copy for a deferral with %s",
   (reason) => {
     show({ result: { state: "deferred", version, reason }, available });
-    expect(text()).not.toContain("The runner stopped the update.");
+    expect(details()).not.toContain("The runner stopped the update.");
   }
 );
 
@@ -322,7 +338,7 @@ it.each([
   "has copy for a rollback with %s",
   (reason) => {
     show({ result: { state: "rolled_back", version, reason } });
-    expect(text()).not.toContain("The runner restored its previous build.");
+    expect(details()).not.toContain("The runner restored its previous build.");
   }
 );
 
@@ -342,10 +358,11 @@ it.each([
     );
     expect(text()).toContain("Update to 1.8.0 was cancelled");
     expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
-    const skip = screen.queryByText(
-      "Automatic updates will skip this build. Select Update to install it."
-    );
-    expect(Boolean(skip)).toBe(automatic === true);
+    expect(
+      details().includes(
+        "Automatic updates will skip this build. Select Update to install it."
+      )
+    ).toBe(automatic === true);
   }
 );
 
@@ -369,12 +386,11 @@ it.each([
       false,
       automatic
     );
-    expect(text()).toContain("Work on the runner didn’t settle in time.");
+    const behind = details();
+    expect(behind).toContain("Work on the runner didn’t settle in time.");
     expect(
-      Boolean(
-        screen.queryByText(
-          "Automatic updates will skip this build. Select Update to install it."
-        )
+      behind.includes(
+        "Automatic updates will skip this build. Select Update to install it."
       )
     ).toBe(explained);
   }
@@ -390,7 +406,7 @@ it("names the floor of a refused downgrade", () => {
     },
   });
   expect(text()).toContain("Update to 1.8.0 was refused");
-  expect(text()).toContain("Its version floor is 1.9.0.");
+  expect(details()).toContain("Its version floor is 1.9.0.");
 });
 
 it("offers Retry for a suppressed build and sends it", async () => {
@@ -400,9 +416,11 @@ it("offers Retry for a suppressed build and sends it", async () => {
     available: { version, action: "retry" },
   });
   expect(text()).toContain("Update to 1.8.0 is blocked");
-  expect(text()).toContain("This build failed on this runner before.");
+  const behind = details();
+  expect(behind).toContain("This build failed on this runner before.");
   // The title already says so.
-  expect(text()).not.toContain("until you retry");
+  expect(behind).not.toContain("until you retry");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await vi.waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: runnersQueryKey })
@@ -427,7 +445,7 @@ it("sends one request while the first is pending", async () => {
   const button = screen.getByRole<HTMLButtonElement>("button");
   fireEvent.click(button);
   await vi.waitFor(() => expect(text()).toContain("Starting update to 1.8.0…"));
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(button.disabled).toBe(true);
   expect(
     screen.getByRole("progressbar", { name: "Runner update" })
   ).toBeTruthy();
@@ -447,8 +465,10 @@ it("shows a refusal, its command, and drops it once an update runs", async () =>
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Couldn’t complete the request"
   );
+  details();
   expect(screen.getByTestId("command").textContent).toBe("update-command");
   expect(view.invalidate).toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   view.update({ attempt: { id: "a", phase: "staging", version } });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByTestId("command")).toBeNull();
@@ -486,21 +506,18 @@ describe("the manual command", () => {
     ["when all agents must be idle", { result: { state: "needs_idle" } }, 1],
   ] as const)("shows %s", (_case, update, count) => {
     show(update as RunnerUpdateView | undefined, true);
-    const yourself = screen.queryByRole("button", {
-      name: "Update it yourself",
-    });
-    if (yourself) fireEvent.click(yourself);
+    details("Update it yourself");
+    details();
     expect(screen.queryAllByTestId("command")).toHaveLength(count);
   });
 
   it("explains needing all agents idle without a button", () => {
     show({ result: { state: "needs_idle", version } });
     expect(text()).toContain("Update to 1.8.0 needs all agents idle");
-    expect(text()).toContain(
+    expect(details()).toContain(
       "This build can’t take over running agents. When they’re idle, run this on the runner."
     );
     expect(screen.getByTestId("command")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says an unchanged runner is up to date, with nothing to do", () => {

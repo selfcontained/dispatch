@@ -100,7 +100,6 @@ export type UseReleaseStreamResult = {
   status: ReleaseStatus | null;
   job: ReleaseJob | null;
   infoProgress: ReleaseProgress | null;
-  postRestartPolling: boolean;
   streamClientId: string;
   connectStream: () => void;
   fetchStatus: () => Promise<void>;
@@ -130,9 +129,10 @@ export function useReleaseStream(
   const [infoProgress, setInfoProgress] = useState<ReleaseProgress | null>(
     null
   );
-  const [postRestartPolling, setPostRestartPolling] = useState(false);
 
   const eventSourceRef = useRef<EventSource | null>(null);
+  const jobRef = useRef<ReleaseJob | null>(null);
+  jobRef.current = job;
   const clientIdRef = useRef<string>(createClientId());
   const restartingTagRef = useRef<string | null>(null);
   const verifyingRestartRef = useRef(false);
@@ -155,46 +155,47 @@ export function useReleaseStream(
     job?.jobType === "update" && job.phase === "restarting" ? job.tag : null;
   restartingTagRef.current = restartingTag;
 
+  /**
+   * A new server process is up and knows nothing of the job. What it is
+   * running says how the update went.
+   */
   const verifyRestarted = useCallback(async () => {
     const targetTag = restartingTagRef.current;
     if (!targetTag || verifyingRestartRef.current) return;
     verifyingRestartRef.current = true;
     try {
-      const res = await statusFetch("/api/v1/release/status", {
+      const res = await statusFetch("/api/v1/app/version", {
         cache: "no-store",
       });
       if (!res.ok) return;
-      const data = (await res.json()) as ReleaseStatus;
+      const { version } = (await res.json()) as { version: string | null };
       if (restartingTagRef.current !== targetTag) return;
-      if (data.tag !== targetTag) return;
       eventSourceRef.current?.close();
       eventSourceRef.current = null;
+      if (`v${version}` !== targetTag) {
+        setJob((prev) =>
+          prev?.jobType === "update"
+            ? {
+                ...prev,
+                phase: "failed",
+                error: `Dispatch came back on v${version}`,
+              }
+            : prev
+        );
+        return;
+      }
       noteServerVersion(res.headers.get("X-Dispatch-Version"));
-      setPostRestartPolling(false);
-      setStatus(data);
       setJob((prev) =>
-        prev ? { ...prev, phase: "done", tag: data.tag } : prev
+        prev ? { ...prev, phase: "done", tag: targetTag } : prev
       );
+      await fetchStatus();
       void reloadApp();
     } catch {
-      /* server still restarting; wait for the next SSE reconnect snapshot */
+      /* not answering yet; the next reconnect asks again */
     } finally {
       verifyingRestartRef.current = false;
     }
-  }, [statusFetch]);
-
-  // Enter waiting-for-restart mode when the update reaches `restarting`, and
-  // confirm completion when the app's SSE stream reconnects with a snapshot.
-  useEffect(() => {
-    if (!restartingTag) {
-      setPostRestartPolling(false);
-      return;
-    }
-    setPostRestartPolling(true);
-    return subscribeServerSnapshot(() => {
-      void verifyRestarted();
-    });
-  }, [restartingTag, verifyRestarted]);
+  }, [statusFetch, fetchStatus]);
 
   const connectStream = useCallback(() => {
     eventSourceRef.current?.close();
@@ -221,17 +222,15 @@ export function useReleaseStream(
     };
 
     es.onerror = () => {
-      let keepForRestart = false;
-      setJob((prev) => {
-        if (
-          prev?.jobType === "update" &&
-          (prev.phase === "restarting" || prev.phase === "deploying")
-        ) {
-          keepForRestart = true;
-          return { ...prev, phase: "restarting" };
-        }
-        return prev;
-      });
+      const current = jobRef.current;
+      const keepForRestart =
+        current?.jobType === "update" &&
+        (current.phase === "restarting" || current.phase === "deploying");
+      if (keepForRestart) {
+        setJob((prev) =>
+          prev?.jobType === "update" ? { ...prev, phase: "restarting" } : prev
+        );
+      }
       // During a server restart, leave EventSource open when it is natively
       // reconnecting (`CONNECTING`) so the fresh snapshot after restart drives
       // completion with zero polling. Only close when it is not restarting or
@@ -242,6 +241,16 @@ export function useReleaseStream(
       }
     };
   }, [kind, createStream, verifyRestarted]);
+
+  // The update stream does not outlive the server. When the app's event
+  // stream comes back mid-update, reopen it: its snapshot says whether the
+  // same process is still working, or a new one has taken over.
+  const updating =
+    job?.jobType === "update" && job.phase !== "done" && job.phase !== "failed";
+  useEffect(() => {
+    if (!updating) return;
+    return subscribeServerSnapshot(connectStream);
+  }, [updating, connectStream]);
 
   useEffect(() => {
     connectStream();
@@ -254,7 +263,6 @@ export function useReleaseStream(
     status,
     job,
     infoProgress,
-    postRestartPolling,
     streamClientId: clientIdRef.current,
     connectStream,
     fetchStatus,

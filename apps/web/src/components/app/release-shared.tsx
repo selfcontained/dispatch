@@ -1,5 +1,4 @@
 import type { ReleaseJob, ReleasePhase } from "@/hooks/use-release-stream";
-import { ActivityBars } from "@/components/ui/activity-bars";
 import { LogStream } from "@/components/ui/log-stream";
 import { StatusDot } from "@/components/ui/status-dot";
 import { cn } from "@/lib/utils";
@@ -19,14 +18,12 @@ type PhaseProgressProps = {
   job: ReleaseJob;
   phasesOrder: string[];
   isFailed: boolean;
-  isRestarting: boolean;
 };
 
 export function PhaseProgress({
   job,
   phasesOrder,
   isFailed,
-  isRestarting,
 }: PhaseProgressProps): JSX.Element {
   const phaseIndex = phasesOrder.indexOf(job.phase);
 
@@ -67,9 +64,6 @@ export function PhaseProgress({
                 >
                   {PHASE_LABELS[phase as ReleasePhase] ?? phase}
                 </span>
-                {current && isRestarting && phase === "restarting" && (
-                  <ActivityBars size={12} />
-                )}
               </div>
             );
           })}
@@ -81,29 +75,15 @@ export function PhaseProgress({
 type OperationLogProps = {
   logRef: React.Ref<HTMLDivElement>;
   job: ReleaseJob;
-  isRestarting: boolean;
-  postRestartPolling: boolean;
 };
 
-export function OperationLog({
-  logRef,
-  job,
-  isRestarting,
-  postRestartPolling,
-}: OperationLogProps): JSX.Element {
+export function OperationLog({ logRef, job }: OperationLogProps): JSX.Element {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
       <LogStream viewportRef={logRef}>
-        {job.log
-          .filter((line) => line.trim() !== "DISPATCH_RESTARTING")
-          .map((line, i) => (
-            <div key={i}>{line || "\u00A0"}</div>
-          ))}
-        {(isRestarting || postRestartPolling) && (
-          <div className="flex items-center gap-2 text-[hsl(var(--log-stream-muted-foreground))]">
-            Waiting for Dispatch to restart...
-          </div>
-        )}
+        {job.log.map((line, i) => (
+          <div key={i}>{line || "\u00A0"}</div>
+        ))}
       </LogStream>
     </div>
   );

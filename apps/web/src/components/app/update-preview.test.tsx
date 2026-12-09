@@ -16,6 +16,12 @@ vi.mock("@/lib/energy-metrics", () => ({
   recordReleaseManagerPollFire: vi.fn(),
 }));
 
+vi.mock("framer-motion", async (importOriginal) => {
+  const { createFramerMotionMock } =
+    await import("@/test-utils/framer-motion-mock");
+  return createFramerMotionMock(importOriginal);
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -41,21 +47,18 @@ describe("finishing a simulation", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
-      expect(screen.getByText("Update complete")).toBeTruthy();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1500);
-      });
+      expect(screen.getByText("Updated to v9.9.9")).toBeTruthy();
       expect(reloadApp).toHaveBeenCalledTimes(1);
-      // The original offline/trial callbacks must not overwrite completion,
+      // The simulation's earlier stages must not overwrite completion,
       // even if navigation is delayed or prevented by the browser.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(12000);
       });
-      expect(screen.getByText("Update complete")).toBeTruthy();
+      expect(screen.getByText("Updated to v9.9.9")).toBeTruthy();
       expect(reloadApp).toHaveBeenCalledTimes(1);
     }
   );
-  it("keeps dismissal inside the simulation without live release controls or requests", async () => {
+  it("keeps the simulation without live release requests", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -65,18 +68,7 @@ describe("finishing a simulation", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(
-      screen.getByText("Simulation dismissed. Reloading the preview…")
-    ).toBeTruthy();
-    expect(screen.queryByText("Current version")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Check for updates" })
-    ).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
-    });
     expect(reloadApp).toHaveBeenCalledTimes(1);
   });
 });

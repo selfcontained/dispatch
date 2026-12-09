@@ -15,7 +15,6 @@ import {
 import type { Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 import { engineScopeQuery } from "@/lib/engine-management";
-import { formatRelativeTime } from "@/lib/format";
 import { runnerError } from "@/lib/runner-error";
 import {
   ENGINE_OPERATION_STEPS,
@@ -105,39 +104,48 @@ export function useStartEngineOperation(scope: EngineScope) {
   });
 }
 
+const doing = (kind: "install" | "update") =>
+  kind === "install" ? "Installing" : "Updating";
+
+export const engineFailureLabel = (
+  kind: "install" | "update",
+  reason: string
+) => `${kind === "install" ? "Install" : "Update"} failed · ${reason}`;
+
 /**
  * Combines the persisted engine operation record with live `engine_action.changed`
- * SSE events into one authoritative `ActionFeedbackState`.
+ * SSE events into one authoritative `ActionFeedbackState`, worded for one line.
  */
 export function engineOperationFeedback(
   engine: EngineView,
-  liveEvent: EngineActionEvent | null,
-  options: { includeCompletedTime?: boolean } = {}
+  liveEvent: EngineActionEvent | null
 ): { server: ActionFeedbackState; serverVersion: string } {
   const operation = engine.status?.update?.operation;
+  const liveKind = liveEvent?.action.endsWith("install") ? "install" : "update";
   if (
     liveEvent &&
     (liveEvent.phase === "starting" ||
       liveEvent.phase === "running" ||
       liveEvent.phase === "verifying")
   ) {
+    const total = liveEvent.totalSteps ?? 4;
+    const step = liveEvent.step ?? 0;
     return {
       server: {
         phase: "progress",
-        label: liveEvent.label,
-        step: liveEvent.step ?? null,
-        totalSteps: liveEvent.totalSteps ?? 4,
+        label: `${doing(liveKind)} · ${step + 1} of ${total}`,
+        step,
+        totalSteps: total,
       },
       serverVersion: `live:${liveEvent.action}:${liveEvent.phase}:${liveEvent.step ?? ""}:${liveEvent.label}`,
     };
   }
   if (operation?.status === "running") {
     const step = ENGINE_OPERATION_STEPS[operation.phase];
-    const kind = operationKind(operation, engine.installed);
     return {
       server: {
         phase: "progress",
-        label: `${kind === "install" ? "Installing" : "Updating"} · ${step.text}`,
+        label: `${doing(operationKind(operation, engine.installed))} · ${step.index + 1} of 4`,
         step: step.index,
         totalSteps: 4,
       },
@@ -148,7 +156,10 @@ export function engineOperationFeedback(
     return {
       server: {
         phase: "failed",
-        label: runnerError(operation.message, "Operation failed"),
+        label: engineFailureLabel(
+          operationKind(operation, engine.installed),
+          runnerError(operation.message, "Operation failed")
+        ),
       },
       serverVersion: `op:${operation.id}:${operation.status}:${operation.finishedAt ?? ""}`,
     };
@@ -157,20 +168,6 @@ export function engineOperationFeedback(
     return {
       server: { phase: "done", label: liveEvent.label },
       serverVersion: `live:done:${liveEvent.action}:${liveEvent.label}`,
-    };
-  }
-  if (
-    options.includeCompletedTime &&
-    operation?.status === "succeeded" &&
-    operation.finishedAt
-  ) {
-    const kind = operationKind(operation, true);
-    return {
-      server: {
-        phase: "done",
-        label: `${kind === "install" ? "Installed" : "Updated"} ${formatRelativeTime(operation.finishedAt)}`,
-      },
-      serverVersion: `op:${operation.id}:succeeded:${operation.finishedAt}`,
     };
   }
   return {

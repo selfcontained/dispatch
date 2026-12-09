@@ -89,14 +89,15 @@ async function engineLoginRequest(
  */
 export function useEngineLogin(
   engine: EngineLoginEngine,
-  requestedScope?: EngineScope
+  requestedScope?: EngineScope,
+  enabled = true
 ) {
   const scope = useDefaultEngineScope(requestedScope);
   const queryClient = useQueryClient();
   const key = engineLoginKey(engine, scope);
   const current = useQuery<{ login: EngineLogin | null }>({
     queryKey: key,
-    enabled: !!scope.runnerId,
+    enabled: enabled && !!scope.runnerId,
     retry: false,
     queryFn: () =>
       engineLoginRequest(scope, engine, { type: "login_status", engine }),

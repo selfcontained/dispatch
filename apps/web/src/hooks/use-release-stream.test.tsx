@@ -248,7 +248,6 @@ describe("useReleaseStream", () => {
     source.readyState = FakeEventSource.CONNECTING;
     act(() => source.onerror?.());
     expect(result.current.job?.phase).toBe("restarting");
-    expect(result.current.postRestartPolling).toBe(true);
     expect(source.close).not.toHaveBeenCalled();
     expect(intervalSpy).not.toHaveBeenCalled();
 
@@ -257,6 +256,7 @@ describe("useReleaseStream", () => {
       ok: true,
       headers: { get: () => "9.9.9" },
       json: async () => ({
+        version: "9.9.9",
         tag: "v9.9.9",
         deployedAt: "2026-08-02T00:00:00Z",
       }),
@@ -265,8 +265,7 @@ describe("useReleaseStream", () => {
       source.emit({ type: "snapshot", job: null });
     });
 
-    expect(result.current.postRestartPolling).toBe(false);
-    expect(result.current.status).toEqual({
+    expect(result.current.status).toMatchObject({
       tag: "v9.9.9",
       deployedAt: "2026-08-02T00:00:00Z",
     });
@@ -275,7 +274,7 @@ describe("useReleaseStream", () => {
     intervalSpy.mockRestore();
   });
 
-  it("finishes when the main app SSE stream reconnects after restart", async () => {
+  it("reopens the update stream when the app's stream reconnects", async () => {
     const { result } = renderHook(() => useReleaseStream("update"));
     const source = lastSource();
     act(() =>
@@ -284,28 +283,30 @@ describe("useReleaseStream", () => {
         job: updateJob({ phase: "restarting", tag: "v9.9.9" }),
       })
     );
-    expect(result.current.postRestartPolling).toBe(true);
 
-    // Simulate a 503 closing the release stream; main SSE reconnects later.
+    // A 503 closes the release stream; the app's stream reconnects later.
     source.readyState = FakeEventSource.CLOSED;
     act(() => source.onerror?.());
     expect(source.close).toHaveBeenCalled();
+    act(() => {
+      for (const listener of snapshotSubscribers) listener();
+    });
+    expect(lastSource()).not.toBe(source);
 
     fetchMock.mockResolvedValue({
       ok: true,
       headers: { get: () => "9.9.9" },
-      json: async () => ({ tag: "v9.9.9", deployedAt: "today" }),
+      json: async () => ({ version: "9.9.9", tag: "v9.9.9" }),
     });
     await act(async () => {
-      for (const listener of snapshotSubscribers) listener();
+      lastSource().emit({ type: "snapshot", job: null });
     });
 
     expect(result.current.job?.phase).toBe("done");
-    expect(result.current.postRestartPolling).toBe(false);
     expect(reloadApp).toHaveBeenCalledTimes(1);
   });
 
-  it("stays in restarting while the server still reports the old tag", async () => {
+  it("fails when a new server comes up on the old version", async () => {
     const { result } = renderHook(() => useReleaseStream("update"));
     const source = lastSource();
 
@@ -319,18 +320,16 @@ describe("useReleaseStream", () => {
     fetchMock.mockResolvedValue({
       ok: true,
       headers: { get: () => "9.9.8" },
-      json: async () => ({
-        tag: "v9.9.8",
-        deployedAt: "2026-08-01T00:00:00Z",
-      }),
+      json: async () => ({ version: "9.9.8" }),
     });
-
     await act(async () => {
       source.emit({ type: "snapshot", job: null });
     });
 
-    expect(result.current.postRestartPolling).toBe(true);
-    expect(result.current.job?.phase).toBe("restarting");
+    expect(result.current.job).toMatchObject({
+      phase: "failed",
+      error: "Dispatch came back on v9.9.8",
+    });
     expect(reloadApp).not.toHaveBeenCalled();
   });
 
@@ -347,7 +346,6 @@ describe("useReleaseStream", () => {
     act(() => source.onerror?.());
 
     expect(result.current.job).toMatchObject({ jobType, phase });
-    expect(result.current.postRestartPolling).toBe(false);
     expect(source.close).toHaveBeenCalled();
   });
 
