@@ -220,13 +220,15 @@ export function SubAgentRows({
                 <span className="text-status-working">
                   · {liveCount} working
                 </span>
-              ) : limitedCount ? (
+              ) : null}
+              {limitedCount ? (
                 <span className="text-status-blocked">
                   · {limitedCount} at usage limit
                 </span>
-              ) : (
+              ) : null}
+              {!liveCount && !limitedCount ? (
                 <span className="text-faint">· idle</span>
-              )}
+              ) : null}
             </span>
             <ChevronDown
               aria-hidden="true"
