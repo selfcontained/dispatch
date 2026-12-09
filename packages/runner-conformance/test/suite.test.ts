@@ -329,9 +329,10 @@ it("covers every read operation's declared target kinds on both lanes", async ()
 });
 
 it.each([false, true])(
-  "closes the lane after scenarios (failure: %s)",
+  "closes the lane and aborts the scenario signal (failure: %s)",
   async (fails) => {
     let closed = false;
+    let observedSignal: AbortSignal | undefined;
     const results = await runLane(
       async () =>
         ({
@@ -344,13 +345,16 @@ it.each([false, true])(
         {
           id: "cleanup",
           op: "runner.describe",
-          async run() {
+          async run({ signal }) {
+            observedSignal = signal;
+            expect(signal?.aborted).toBe(false);
             if (fails) throw new Error("scenario failed");
           },
         },
       ]
     );
     expect(results[0]?.ok).toBe(!fails);
+    expect(observedSignal?.aborted).toBe(true);
     expect(closed).toBe(true);
   }
 );

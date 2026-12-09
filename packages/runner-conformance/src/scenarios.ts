@@ -36,6 +36,8 @@ export type LaneFixture = {
   runner: Runner;
   /** A session whose current checkout `seed` writes into. */
   session: SessionHandle;
+  /** Aborted when the scenario ends or exceeds the lane scenario timeout. */
+  signal?: AbortSignal;
   /** Writes a file at a relative path in the session's checkout. */
   seed(path: string, content: string): Promise<void>;
   github?: { signedIn(value: boolean): Promise<void> };
@@ -1773,7 +1775,7 @@ const fakeGitHub: Scenario[] = [
   {
     op: "github.login.start",
     id: "github.login.start/device-flow-and-signed-in",
-    async run({ runner, github }) {
+    async run({ runner, github, signal }) {
       expect(github, "Missing isolated gh fixture");
       await github.signedIn(false);
       const started = applied(
@@ -1786,9 +1788,14 @@ const fakeGitHub: Scenario[] = [
         `Expected pending GitHub login, got: ${JSON.stringify(started)}`
       );
       try {
-        let account = await runner.call("github.account", {});
-        while (account.status === "pending" && !account.code)
-          account = await runner.call("github.account", {});
+        const account = await waitForState(
+          runner,
+          signal,
+          (callSignal) =>
+            runner.call("github.account", {}, { signal: callSignal }),
+          (current) => current.status === "pending" && !current.code,
+          "GitHub device code"
+        );
         expect(
           account.status === "pending" &&
             account.code === "ABCD-1234" &&
@@ -1981,6 +1988,27 @@ const fakeGitHub: Scenario[] = [
   },
 ];
 
+async function waitForState<T>(
+  runner: Runner,
+  signal: AbortSignal | undefined,
+  read: (signal?: AbortSignal) => Promise<T>,
+  isPending: (value: T) => boolean,
+  description: string
+): Promise<T> {
+  let value = await read(signal);
+  while (isPending(value)) {
+    if (signal?.aborted)
+      throw new ScenarioFailure(`Aborted while waiting for ${description}.`);
+    if (runner.connection.state !== "ready")
+      throw new ScenarioFailure(
+        `Runner disconnected while waiting for ${description}.`
+      );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    value = await read(signal);
+  }
+  return value;
+}
+
 const FALLBACK_UPDATE_TARGET = {
   version: "2.0.0",
   os: "linux",
@@ -1992,16 +2020,23 @@ const FALLBACK_UPDATE_TARGET = {
 async function stageUpdateReady(
   runner: Runner,
   attempt: string,
-  target: Req<"update.offer">["target"]
+  target: Req<"update.offer">["target"],
+  signal?: AbortSignal
 ) {
-  let status = applied(
-    await runner.call("update.offer", { attempt, target, retry: false })
+  const status = await waitForState(
+    runner,
+    signal,
+    (callSignal) =>
+      runner
+        .call(
+          "update.offer",
+          { attempt, target, retry: false },
+          { signal: callSignal }
+        )
+        .then(applied),
+    (current) => current.phase === "deferred" && current.reason === "staging",
+    "update staging to complete"
   );
-  while (status.phase === "deferred" && status.reason === "staging") {
-    status = applied(
-      await runner.call("update.offer", { attempt, target, retry: false })
-    );
-  }
   expect(
     status.attemptId === attempt &&
       status.phase === "deferred" &&
@@ -2015,7 +2050,7 @@ const runnerUpdates: Scenario[] = [
   {
     op: "update.offer",
     id: "update.offer/capability-and-staging",
-    async run({ runner, workspace }) {
+    async run({ runner, workspace, signal }) {
       const advert = runner.describe().capabilities.selfUpdate;
       if (!advert) {
         await rejectsWith(
@@ -2086,19 +2121,21 @@ const runnerUpdates: Scenario[] = [
         revision: advert.revision,
       };
       try {
-        await stageUpdateReady(runner, attempt, target);
+        await stageUpdateReady(runner, attempt, target, signal);
       } finally {
-        await runner.call("update.cancel", {
-          attempt,
-          reason: "policy_changed",
-        });
+        await runner
+          .call("update.cancel", {
+            attempt,
+            reason: "policy_changed",
+          })
+          .catch(() => {});
       }
     },
   },
   {
     op: "update.fence",
     id: "update.fence/gate-and-unknown",
-    async run({ runner, session }) {
+    async run({ runner, session, signal }) {
       const advert = runner.describe().capabilities.selfUpdate;
       if (!advert) {
         await rejectsWith(
@@ -2130,20 +2167,30 @@ const runnerUpdates: Scenario[] = [
         sha256: "2".repeat(64),
         revision: advert.revision,
       };
-      await stageUpdateReady(runner, blockedAttempt, target);
-      const blocked = applied(
-        await runner.call("update.fence", {
-          attempt: blockedAttempt,
-          retained: false,
-        })
-      );
-      expect(
-        blocked.phase === "deferred" && blocked.reason === "operations_pending",
-        `Non-retaining fence with live session did not defer: ${JSON.stringify(blocked)}`
-      );
-      const attempt = randomUUID();
-      await stageUpdateReady(runner, attempt, target);
       try {
+        await stageUpdateReady(runner, blockedAttempt, target, signal);
+        const blocked = applied(
+          await runner.call("update.fence", {
+            attempt: blockedAttempt,
+            retained: false,
+          })
+        );
+        expect(
+          blocked.phase === "deferred" &&
+            blocked.reason === "operations_pending",
+          `Non-retaining fence with live session did not defer: ${JSON.stringify(blocked)}`
+        );
+      } finally {
+        await runner
+          .call("update.cancel", {
+            attempt: blockedAttempt,
+            reason: "policy_changed",
+          })
+          .catch(() => {});
+      }
+      const attempt = randomUUID();
+      try {
+        await stageUpdateReady(runner, attempt, target, signal);
         const fenced = applied(
           await runner.call("update.fence", { attempt, retained: true })
         );
@@ -2160,10 +2207,12 @@ const runnerUpdates: Scenario[] = [
           "fenced"
         );
       } finally {
-        await runner.call("update.cancel", {
-          attempt,
-          reason: "policy_changed",
-        });
+        await runner
+          .call("update.cancel", {
+            attempt,
+            reason: "policy_changed",
+          })
+          .catch(() => {});
       }
       await runner.call("workspace.describe", { session });
     },
@@ -2171,7 +2220,7 @@ const runnerUpdates: Scenario[] = [
   {
     op: "update.activate",
     id: "update.activate/unknown-and-unavailable-trial",
-    async run({ runner, session }) {
+    async run({ runner, session, signal }) {
       const advert = runner.describe().capabilities.selfUpdate;
       if (!advert) {
         await rejectsWith(
@@ -2201,8 +2250,8 @@ const runnerUpdates: Scenario[] = [
         sha256: "3".repeat(64),
         revision: advert.revision,
       };
-      await stageUpdateReady(runner, attempt, target);
       try {
+        await stageUpdateReady(runner, attempt, target, signal);
         const fenced = applied(
           await runner.call("update.fence", { attempt, retained: true })
         );
@@ -2228,7 +2277,7 @@ const runnerUpdates: Scenario[] = [
   {
     op: "update.confirm",
     id: "update.confirm/unknown-and-fenced",
-    async run({ runner }) {
+    async run({ runner, signal }) {
       const advert = runner.describe().capabilities.selfUpdate;
       if (!advert) {
         await rejectsWith(
@@ -2262,8 +2311,8 @@ const runnerUpdates: Scenario[] = [
         sha256: "4".repeat(64),
         revision: advert.revision,
       };
-      await stageUpdateReady(runner, attempt, target);
       try {
+        await stageUpdateReady(runner, attempt, target, signal);
         const fenced = applied(
           await runner.call("update.fence", { attempt, retained: true })
         );
@@ -2283,17 +2332,19 @@ const runnerUpdates: Scenario[] = [
           `Confirm on non-activating fence changed phase: ${JSON.stringify(confirmed)}`
         );
       } finally {
-        await runner.call("update.cancel", {
-          attempt,
-          reason: "policy_changed",
-        });
+        await runner
+          .call("update.cancel", {
+            attempt,
+            reason: "policy_changed",
+          })
+          .catch(() => {});
       }
     },
   },
   {
     op: "update.cancel",
     id: "update.cancel/unknown-and-releases-fence",
-    async run({ runner, session }) {
+    async run({ runner, session, signal }) {
       const advert = runner.describe().capabilities.selfUpdate;
       if (!advert) {
         await rejectsWith(
@@ -2321,8 +2372,8 @@ const runnerUpdates: Scenario[] = [
         sha256: "5".repeat(64),
         revision: advert.revision,
       };
-      await stageUpdateReady(runner, attempt, target);
       try {
+        await stageUpdateReady(runner, attempt, target, signal);
         const fenced = applied(
           await runner.call("update.fence", { attempt, retained: true })
         );
@@ -2447,7 +2498,7 @@ const engineSignIn: Scenario[] = [
   {
     op: "engine.login.submit",
     id: "engine.login.submit/success-and-failure",
-    async run({ runner }) {
+    async run({ runner, signal }) {
       await rejectsWith(
         runner
           .call("engine.login.submit", {
@@ -2477,11 +2528,18 @@ const engineSignIn: Scenario[] = [
           verifying.id === okStart.id && verifying.status === "verifying",
           `Expected verifying status after submit, got: ${JSON.stringify(verifying)}`
         );
-        let settled = verifying;
-        while (settled.status === "verifying")
-          settled = await runner.call("engine.login.status", {
-            loginId: okStart.id,
-          });
+        const settled = await waitForState(
+          runner,
+          signal,
+          (callSignal) =>
+            runner.call(
+              "engine.login.status",
+              { loginId: okStart.id },
+              { signal: callSignal }
+            ),
+          (current) => current.status === "verifying",
+          "engine.login.submit success"
+        );
         expect(
           settled.status === "succeeded" &&
             settled.detail === "fixture@example.invalid" &&
@@ -2514,11 +2572,18 @@ const engineSignIn: Scenario[] = [
           verifying.id === badStart.id && verifying.status === "verifying",
           `Expected verifying status after bad submit, got: ${JSON.stringify(verifying)}`
         );
-        let settled = verifying;
-        while (settled.status === "verifying")
-          settled = await runner.call("engine.login.status", {
-            loginId: badStart.id,
-          });
+        const settled = await waitForState(
+          runner,
+          signal,
+          (callSignal) =>
+            runner.call(
+              "engine.login.status",
+              { loginId: badStart.id },
+              { signal: callSignal }
+            ),
+          (current) => current.status === "verifying",
+          "engine.login.submit failure"
+        );
         expect(
           settled.status === "failed" &&
             settled.error?.includes("Invalid fixture code") &&

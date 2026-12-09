@@ -31,17 +31,25 @@ export type BaselineEntry = {
 
 const SCENARIO_TIMEOUT_MS = 30_000;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  ms: number
+): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   return Promise.race([
-    promise,
+    run(controller.signal),
     new Promise<T>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`Scenario timed out after ${ms} ms.`)),
-        ms
-      );
+      timer = setTimeout(() => {
+        const timeout = new Error(`Scenario timed out after ${ms} ms.`);
+        controller.abort(timeout);
+        reject(timeout);
+      }, ms);
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    controller.abort();
+  });
 }
 
 /** Runs every selected scenario on one lane. Scenarios run in order on one runner. */
@@ -68,7 +76,10 @@ export async function runLane(
       const started = performance.now();
       const startedAt = new Date().toISOString();
       try {
-        await withTimeout(scenario.run(fixture), SCENARIO_TIMEOUT_MS);
+        await withTimeout(
+          (signal) => scenario.run({ ...fixture, signal }),
+          SCENARIO_TIMEOUT_MS
+        );
         results.push({
           id: scenario.id,
           ok: true,
