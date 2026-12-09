@@ -158,8 +158,9 @@ export async function runEngineHostWorker(): Promise<void> {
   const port = localEngineWorkload(bins, { updates, installs });
   installEngineProbeShutdown(() => port.close());
   const lines = createInterface({ input: process.stdin });
+  const pendingCalls = new Set<Promise<void>>();
   lines.on("line", (line) => {
-    void (async () => {
+    const pending = (async () => {
       const message = JSON.parse(line);
       const call: unknown = message.call;
       if (!Number.isSafeInteger(message.id) || !isEngineHostCall(call))
@@ -253,8 +254,11 @@ export async function runEngineHostWorker(): Promise<void> {
       lines.close();
       process.stdin.destroy();
     });
+    pendingCalls.add(pending);
+    void pending.finally(() => pendingCalls.delete(pending));
   });
   await new Promise<void>((resolve) => lines.on("close", resolve));
+  await Promise.all(pendingCalls);
   port.close();
   await stopEngineProbes();
 }

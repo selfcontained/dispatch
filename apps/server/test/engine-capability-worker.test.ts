@@ -50,10 +50,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       cli,
       `#!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 const marker = join(process.env.HOME, "installed");
 const args = process.argv.slice(2).join(" ");
-if (args === "plugin list --json") {
+if (args === "models") {
+  const home = basename(process.env.HOME);
+  console.log(home + "/default");
+  console.log(home + "/alternate");
+} else if (args === "plugin list --json") {
   const installed = existsSync(marker) ? [{
     pluginId: "dispatch@dispatch", version: readFileSync(marker, "utf8"), enabled: true
   }] : [];
@@ -105,10 +109,10 @@ if (args === "plugin list --json") {
       ],
     });
     expect(second.data).toMatchObject({
-      defaultModel: "second/default",
+      defaultModel: null,
       models: [
-        { id: "second/default" },
-        { id: "second/alternate", effort: [{ value: "second" }] },
+        { id: "second/default", label: "second/default" },
+        { id: "second/alternate", label: "second/alternate" },
       ],
     });
     expect(installed.data).toMatchObject({
