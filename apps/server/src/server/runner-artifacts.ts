@@ -147,6 +147,14 @@ export async function openRunnerArtifact(
 const PREPARATION_RETRY_MS = 60_000;
 type PreparationFailure = { error: unknown; retryAt: number; inputs?: string };
 
+/** Both HTTP listeners share the same configured source, regardless of startup order. */
+export function createRunnerArtifactSourceProvider(
+  ...args: Parameters<typeof createRunnerArtifactSource>
+) {
+  let source: RunnerArtifactSource | undefined;
+  return () => (source ??= createRunnerArtifactSource(...args));
+}
+
 export function createRunnerArtifactSource(
   build: { revision: string; version: string; compiled: boolean },
   now: () => number = Date.now,

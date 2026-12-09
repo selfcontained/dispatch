@@ -33,6 +33,7 @@ export const RUNNER_PORT_ROUTES = [
 ] as const;
 
 export function runnerHttpsListener(deps: {
+  changed?: () => void;
   build: { revision: string | null; version: string; compiled: boolean };
   artifacts(): ReturnType<typeof registerRunnerArtifacts>;
   observe?: (app: FastifyInstance) => void;
@@ -138,6 +139,8 @@ export function runnerHttpsListener(deps: {
         runnerPort: true,
       });
       registerRunnerConnectBootstrap(app as unknown as FastifyInstance, {
+        created: deps.changed,
+        expired: deps.changed,
         runners: service,
       });
       app.get("/runner/v1/tunnel", { websocket: true }, (socket, request) => {

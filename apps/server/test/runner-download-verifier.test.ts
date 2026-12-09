@@ -1,3 +1,6 @@
+import Fastify from "fastify";
+import { registerRunnerArtifacts } from "../src/routes/runner-artifacts.js";
+import { createRunnerArtifactSourceProvider } from "../src/server/runner-artifacts.js";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -288,4 +291,71 @@ describe("public health", () => {
       })
     ).toStrictEqual({ verifiable: true });
   });
+});
+it("notifies UI subscribers when verification readiness changes", async () => {
+  let result: RunnerDownloadCheck = {
+    verifiable: true,
+    ghVersion: "2.60.0",
+    checkedAt: new Date().toISOString(),
+  };
+  const changed = vi.fn();
+  const verifier = createRunnerDownloadVerifier({
+    probe: async () => result,
+    changed,
+  });
+  await verifier.check();
+  result = { ...result, checkedAt: new Date(Date.now() + 1000).toISOString() };
+  await verifier.check();
+  expect(changed).toHaveBeenCalledTimes(1);
+  result = {
+    verifiable: false,
+    reason: "gh_missing",
+    ghVersion: null,
+    minimum: "2.57.0",
+    checkedAt: new Date().toISOString(),
+  };
+  await verifier.check();
+  expect(changed).toHaveBeenCalledTimes(2);
+  verifier.stop();
+});
+
+it("shares the configured verifier when API routes initialize before the runner listener", async () => {
+  const changed = vi.fn();
+  const warn = vi.fn();
+  const verifier = createRunnerDownloadVerifier({
+    probe: async () => ({
+      verifiable: false,
+      reason: "gh_missing",
+      ghVersion: null,
+      minimum: "2.57.0",
+      checkedAt,
+    }),
+    changed,
+    log: { warn },
+  });
+  vi.stubEnv("DISPATCH_RUNNER_ARTIFACT_DEV_DIR", "");
+  const build = { revision: "fixture", version: "2.0.0", compiled: true };
+  const getSource = createRunnerArtifactSourceProvider(
+    build,
+    undefined,
+    verifier
+  );
+  const app = Fastify();
+  try {
+    const routesSource = registerRunnerArtifacts(
+      app,
+      build,
+      undefined,
+      getSource()
+    );
+    routesSource.startDownloadChecks();
+    await verifier.check();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(routesSource).toBe(getSource());
+    expect(getSource().downloadCheck()).toMatchObject({ reason: "gh_missing" });
+  } finally {
+    verifier.stop();
+    await app.close();
+  }
 });

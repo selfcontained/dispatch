@@ -16,6 +16,7 @@ import {
 } from "../runners/host.js";
 
 type RunnerRouteDeps = {
+  connectRequestExpired?: () => void;
   directory?: Pick<
     import("../runners/host.js").CheckoutDirectory,
     "managementList"
@@ -102,7 +103,10 @@ export async function registerRunnerRoutes(
   app: FastifyInstance,
   deps: RunnerRouteDeps
 ): Promise<void> {
-  registerRunnerConnectBootstrap(app, deps);
+  registerRunnerConnectBootstrap(app, {
+    runners: deps.runners,
+    expired: deps.connectRequestExpired,
+  });
   for (const base of ["/api/runners", "/api/v1/runners"]) {
     app.get(base, async (request) => {
       const { includeCleared } = request.query as { includeCleared?: string };
@@ -402,6 +406,7 @@ export async function registerRunnerRoutes(
 
     app.get(`${base}/connect`, async () => ({
       requests: (await deps.runners?.listConnectRequests()) ?? [],
+      serverTime: Date.now(),
     }));
 
     app.post(`${base}/connect/:id/approve`, async (request, reply) => {
@@ -413,16 +418,13 @@ export async function registerRunnerRoutes(
         name?: unknown;
       };
       try {
-        return reply
-          .code(201)
-          .send(
-            await deps.runners.approveConnectRequest(
-              id,
-              body.code,
-              body.name,
-              hostHint(request.headers.host)
-            )
-          );
+        const approved = await deps.runners.approveConnectRequest(
+          id,
+          body.code,
+          body.name,
+          hostHint(request.headers.host)
+        );
+        return reply.code(201).send(approved);
       } catch (error) {
         return fail(reply, error);
       }
@@ -482,12 +484,18 @@ export function softwareView(
 export function registerRunnerConnectBootstrap(
   app: FastifyInstance,
   deps: {
+    created?: () => void;
+    expired?: () => void;
     runners?: Pick<
       NonNullable<RunnerRouteDeps["runners"]>,
       "createConnectRequest" | "pollConnectRequest"
     >;
   }
 ) {
+  const expiries = new Set<ReturnType<typeof setTimeout>>();
+  app.addHook("onClose", async () => {
+    for (const timer of expiries) clearTimeout(timer);
+  });
   for (const base of ["/api/runners", "/api/v1/runners"]) {
     app.post(
       `${base}/connect`,
@@ -504,9 +512,21 @@ export function registerRunnerConnectBootstrap(
             .send({ error: "Runner enrollment is disabled." });
         const body = (request.body ?? {}) as { publicKey?: unknown };
         try {
-          return reply
-            .code(201)
-            .send(await deps.runners.createConnectRequest(body.publicKey));
+          const created = await deps.runners.createConnectRequest(
+            body.publicKey
+          );
+          deps.created?.();
+          const expiry = setTimeout(
+            () => {
+              expiries.delete(expiry);
+              deps.expired?.();
+            },
+            Math.max(0, Date.parse(created.expiresAt) - Date.now()) + 1
+          );
+          expiry.unref();
+          expiries.add(expiry);
+
+          return reply.code(201).send(created);
         } catch (error) {
           return fail(reply, error);
         }

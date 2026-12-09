@@ -1,3 +1,4 @@
+import { WizardProgress, WizardStage } from "@/components/ui/wizard";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,7 +27,6 @@ import {
   CollapsibleContent,
 } from "@/components/ui/collapsible";
 import { SettingsGroup } from "@/components/app/settings-layout";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -334,332 +334,295 @@ export function SlackAppSection() {
 
       {showSetup && (
         <>
-          <ol
-            aria-label="Slack setup progress"
-            className="flex items-start gap-3 py-2"
-          >
-            {["Create app", "Connect tokens", "Choose channel"].map(
-              (label, index) => (
-                <li
-                  key={label}
-                  aria-current={step === index + 1 ? "step" : undefined}
-                  className="flex min-w-0 flex-1 items-center gap-2"
-                >
-                  <span
-                    className={cn(
-                      "flex size-6 shrink-0 items-center justify-center rounded-full text-body-sm",
-                      step === index + 1
-                        ? "bg-primary text-primary-foreground"
-                        : step > index + 1
-                          ? "bg-surface-selected text-primary"
-                          : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    {step > index + 1 ? (
-                      <Check className="size-3" aria-label="Complete" />
-                    ) : (
-                      index + 1
-                    )}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-body-sm sm:text-body-md",
-                      step === index + 1
-                        ? "font-medium text-foreground"
-                        : "text-muted-foreground"
-                    )}
-                  >
-                    {label}
-                  </span>
-                  {index < 2 && (
-                    <span
-                      className="hidden h-px flex-1 bg-border sm:block"
-                      aria-hidden="true"
-                    />
-                  )}
-                </li>
-              )
-            )}
-          </ol>
-
-          {step === 1 && (
-            <Card>
-              <CardHeader>
-                <CardDescription>Step 1 of 3</CardDescription>
-                <CardTitle>Your workspace. Your Slack app.</CardTitle>
-                <CardDescription>
-                  Create a private Dispatch app in Slack. We’ve prepared its
-                  configuration for you.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <Panel>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-body-md font-medium">
-                        Copy the app manifest
-                      </p>
-                      <p className="mt-1 text-body-sm text-muted-foreground">
-                        Includes Socket Mode, buttons and forms, and thread
-                        replies under Dispatch’s own messages.
-                      </p>
-                    </div>
-                    <CopyButton
-                      text={manifest}
-                      label="Copy manifest"
-                      copiedLabel="Manifest copied"
-                    />
-                  </div>
-                  <Disclosure label="Preview manifest">
-                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-background/veil p-3 text-label-sm">
-                      {manifest}
-                    </pre>
-                  </Disclosure>
-                </Panel>
-                <div className="space-y-3">
-                  <Button asChild variant="primary">
-                    <a
-                      href="https://api.slack.com/apps"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open Slack app management
-                      <ExternalLink
-                        className="ml-2 size-3.5"
-                        aria-hidden="true"
-                      />
-                    </a>
-                  </Button>
-                  <p className="text-body-md text-muted-foreground">
-                    Choose{" "}
-                    <strong className="font-medium text-foreground">
-                      Create New App → From a manifest
-                    </strong>
-                    , select your workspace, then paste and create. Your
-                    workspace may require admin approval.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                  <span className="text-body-sm text-muted-foreground">
-                    Already have your own app? Continue here.
-                  </span>
-                  <Button variant="primary" onClick={() => setStep(2)}>
-                    App created
-                    <ArrowRight aria-hidden="true" />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {step === 2 && (
-            <Card>
-              <CardHeader>
-                <CardDescription>Step 2 of 3</CardDescription>
-                <CardTitle>Connect with two tokens</CardTitle>
-                <CardDescription>
-                  Copy these from your app’s Slack dashboard. No callback URL or
-                  tunnel is needed.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <Panel className="space-y-3">
-                  <Field
-                    id="slack-app-token"
-                    label={
-                      <span className="flex items-center gap-2">
-                        <KeyRound
-                          className="size-icon-lg text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        App token
-                      </span>
-                    }
-                    labelAction={<Badge className="ml-auto">xapp</Badge>}
-                  >
-                    <Input
-                      aria-label="App token"
-                      disabled={action.isPending}
-                      type="password"
-                      autoComplete="new-password"
-                      value={appToken}
-                      placeholder="xapp-…"
-                      onChange={(e) => {
-                        editToken();
-                        setAppToken(e.target.value);
-                      }}
-                    />
-                  </Field>
-                  <Disclosure label="Where do I find the app token?">
-                    <p>
-                      Basic Information → App-Level Tokens → Generate Token and
-                      Scopes. Add the scope below, then generate and copy the
-                      token.
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-hover px-3 py-2">
-                      <code>connections:write</code>
+          <WizardProgress
+            labels={["Create app", "Connect tokens", "Choose channel"]}
+            step={step}
+            label="Slack setup progress"
+          />
+          <WizardStage step={step} focusOnArrival={step > 1}>
+            {step === 1 && (
+              <Card>
+                <CardHeader>
+                  <CardDescription>Step 1 of 3</CardDescription>
+                  <CardTitle>Your workspace. Your Slack app.</CardTitle>
+                  <CardDescription>
+                    Create a private Dispatch app in Slack. We’ve prepared its
+                    configuration for you.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Panel>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-body-md font-medium">
+                          Copy the app manifest
+                        </p>
+                        <p className="mt-1 text-body-sm text-muted-foreground">
+                          Includes Socket Mode, buttons and forms, and thread
+                          replies under Dispatch’s own messages.
+                        </p>
+                      </div>
                       <CopyButton
-                        text="connections:write"
-                        label="Copy scope"
-                        copiedLabel="Scope copied"
+                        text={manifest}
+                        label="Copy manifest"
+                        copiedLabel="Manifest copied"
                       />
                     </div>
-                  </Disclosure>
-                </Panel>
-                <Panel className="space-y-3">
-                  <Field
-                    id="slack-bot-token"
-                    label={
-                      <span className="flex items-center gap-2">
-                        <KeyRound
-                          className="size-icon-lg text-muted-foreground"
+                    <Disclosure label="Preview manifest">
+                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-background/veil p-3 text-label-sm">
+                        {manifest}
+                      </pre>
+                    </Disclosure>
+                  </Panel>
+                  <div className="space-y-3">
+                    <Button asChild variant="primary">
+                      <a
+                        href="https://api.slack.com/apps"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open Slack app management
+                        <ExternalLink
+                          className="ml-2 size-3.5"
                           aria-hidden="true"
                         />
-                        Bot token
-                      </span>
-                    }
-                    labelAction={<Badge className="ml-auto">xoxb</Badge>}
-                  >
-                    <Input
-                      aria-label="Bot token"
-                      disabled={action.isPending}
-                      type="password"
-                      autoComplete="new-password"
-                      value={botToken}
-                      placeholder="xoxb-…"
-                      onChange={(e) => {
-                        editToken();
-                        setBotToken(e.target.value);
-                      }}
-                    />
-                  </Field>
-                  <Disclosure label="Where do I find the bot token?">
-                    <p>
-                      OAuth &amp; Permissions → Install to Workspace → Allow.
-                      Slack handles installation in its own dashboard. Copy the
-                      Bot User OAuth Token shown afterward.
+                      </a>
+                    </Button>
+                    <p className="text-body-md text-muted-foreground">
+                      Choose{" "}
+                      <strong className="font-medium text-foreground">
+                        Create New App → From a manifest
+                      </strong>
+                      , select your workspace, then paste and create. Your
+                      workspace may require admin approval.
                     </p>
-                  </Disclosure>
-                </Panel>
-                <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
-                  <Button
-                    variant="ghost"
-                    disabled={action.isPending}
-                    onClick={() => setStep(1)}
-                  >
-                    Back
-                  </Button>
-                  <Button
-                    variant="primary"
-                    disabled={action.isPending || !botToken || !appToken}
-                    onClick={() => run("validate", { botToken, appToken })}
-                  >
-                    {action.isPending ? "Validating…" : "Validate tokens"}
-                    <ArrowRight aria-hidden="true" />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                    <span className="text-body-sm text-muted-foreground">
+                      Already have your own app? Continue here.
+                    </span>
+                    <Button variant="primary" onClick={() => setStep(2)}>
+                      App created
+                      <ArrowRight aria-hidden="true" />
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
 
-          {step === 3 && validated && (
-            <Card>
-              <CardHeader>
-                <CardDescription>Step 3 of 3 · {workspace}</CardDescription>
-                <CardTitle>Choose where alerts land</CardTitle>
-                <CardDescription>
-                  Add Dispatch to a Slack channel, then select it here.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    className="text-body-sm font-medium"
-                    id="slack-channel-label"
-                  >
-                    Notification channel
-                  </label>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={action.isPending}
-                    onClick={() => run("refresh")}
-                  >
-                    Refresh channels
-                  </Button>
-                </div>
-                <Select
-                  disabled={action.isPending}
-                  value={channelId}
-                  onValueChange={setChannelId}
-                >
-                  <SelectTrigger aria-label="Notification channel">
-                    <SelectValue placeholder="Choose a joined channel" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {channels.map((channel) => (
-                      <SelectItem key={channel.id} value={channel.id}>
-                        #{channel.name}
-                        {channel.private ? " (private)" : " (public)"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {channels.length === 0 && (
-                  <p className="text-body-sm text-muted-foreground">
-                    No joined channels yet. Use the channel’s Add apps menu in
-                    Slack to invite Dispatch, then refresh.
-                  </p>
-                )}
-                <div className="space-y-2">
-                  <label
-                    className="text-body-sm font-medium"
-                    id="slack-address-label"
-                  >
-                    Dispatch address
-                  </label>
+            {step === 2 && (
+              <Card>
+                <CardHeader>
+                  <CardDescription>Step 2 of 3</CardDescription>
+                  <CardTitle>Connect with two tokens</CardTitle>
+                  <CardDescription>
+                    Copy these from your app’s Slack dashboard. No callback URL
+                    or tunnel is needed.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Panel className="space-y-3">
+                    <Field
+                      id="slack-app-token"
+                      label={
+                        <span className="flex items-center gap-2">
+                          <KeyRound
+                            className="size-icon-lg text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          App token
+                        </span>
+                      }
+                      labelAction={<Badge className="ml-auto">xapp</Badge>}
+                    >
+                      <Input
+                        aria-label="App token"
+                        disabled={action.isPending}
+                        type="password"
+                        autoComplete="new-password"
+                        value={appToken}
+                        placeholder="xapp-…"
+                        onChange={(e) => {
+                          editToken();
+                          setAppToken(e.target.value);
+                        }}
+                      />
+                    </Field>
+                    <Disclosure label="Where do I find the app token?">
+                      <p>
+                        Basic Information → App-Level Tokens → Generate Token
+                        and Scopes. Add the scope below, then generate and copy
+                        the token.
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm bg-surface-hover px-3 py-2">
+                        <code>connections:write</code>
+                        <CopyButton
+                          text="connections:write"
+                          label="Copy scope"
+                          copiedLabel="Scope copied"
+                        />
+                      </div>
+                    </Disclosure>
+                  </Panel>
+                  <Panel className="space-y-3">
+                    <Field
+                      id="slack-bot-token"
+                      label={
+                        <span className="flex items-center gap-2">
+                          <KeyRound
+                            className="size-icon-lg text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          Bot token
+                        </span>
+                      }
+                      labelAction={<Badge className="ml-auto">xoxb</Badge>}
+                    >
+                      <Input
+                        aria-label="Bot token"
+                        disabled={action.isPending}
+                        type="password"
+                        autoComplete="new-password"
+                        value={botToken}
+                        placeholder="xoxb-…"
+                        onChange={(e) => {
+                          editToken();
+                          setBotToken(e.target.value);
+                        }}
+                      />
+                    </Field>
+                    <Disclosure label="Where do I find the bot token?">
+                      <p>
+                        OAuth &amp; Permissions → Install to Workspace → Allow.
+                        Slack handles installation in its own dashboard. Copy
+                        the Bot User OAuth Token shown afterward.
+                      </p>
+                    </Disclosure>
+                  </Panel>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
+                    <Button
+                      variant="ghost"
+                      disabled={action.isPending}
+                      onClick={() => setStep(1)}
+                    >
+                      Back
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={action.isPending || !botToken || !appToken}
+                      onClick={() => run("validate", { botToken, appToken })}
+                    >
+                      {action.isPending ? "Validating…" : "Validate tokens"}
+                      <ArrowRight aria-hidden="true" />
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {step === 3 && validated && (
+              <Card>
+                <CardHeader>
+                  <CardDescription>Step 3 of 3 · {workspace}</CardDescription>
+                  <CardTitle>Choose where alerts land</CardTitle>
+                  <CardDescription>
+                    Add Dispatch to a Slack channel, then select it here.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      className="text-body-sm font-medium"
+                      id="slack-channel-label"
+                    >
+                      Notification channel
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={action.isPending}
+                      onClick={() => run("refresh")}
+                    >
+                      Refresh channels
+                    </Button>
+                  </div>
                   <Select
-                    disabled={action.isPending || !originOptions.length}
-                    value={selectedOrigin}
-                    onValueChange={setBaseUrl}
+                    disabled={action.isPending}
+                    value={channelId}
+                    onValueChange={setChannelId}
                   >
-                    <SelectTrigger aria-label="Dispatch address">
-                      <SelectValue placeholder="No active server addresses" />
+                    <SelectTrigger aria-label="Notification channel">
+                      <SelectValue placeholder="Choose a joined channel" />
                     </SelectTrigger>
                     <SelectContent>
-                      {originOptions.map((option) => (
-                        <SelectItem key={option.url} value={option.url}>
-                          {option.url}
+                      {channels.map((channel) => (
+                        <SelectItem key={channel.id} value={channel.id}>
+                          #{channel.name}
+                          {channel.private ? " (private)" : " (public)"}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-body-sm text-muted-foreground">
-                    Used for links in Slack.
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
-                  <Button
-                    variant="ghost"
-                    disabled={action.isPending}
-                    onClick={() => setStep(2)}
-                  >
-                    Back
-                  </Button>
-                  <Button
-                    variant="primary"
-                    disabled={action.isPending || !channelId || !selectedOrigin}
-                    onClick={() =>
-                      run("enable", { channelId, baseUrl: selectedOrigin })
-                    }
-                  >
-                    {action.isPending ? "Connecting…" : "Enable notifications"}
-                    <ArrowRight aria-hidden="true" />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+                  {channels.length === 0 && (
+                    <p className="text-body-sm text-muted-foreground">
+                      No joined channels yet. Use the channel’s Add apps menu in
+                      Slack to invite Dispatch, then refresh.
+                    </p>
+                  )}
+                  <div className="space-y-2">
+                    <label
+                      className="text-body-sm font-medium"
+                      id="slack-address-label"
+                    >
+                      Dispatch address
+                    </label>
+                    <Select
+                      disabled={action.isPending || !originOptions.length}
+                      value={selectedOrigin}
+                      onValueChange={setBaseUrl}
+                    >
+                      <SelectTrigger aria-label="Dispatch address">
+                        <SelectValue placeholder="No active server addresses" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {originOptions.map((option) => (
+                          <SelectItem key={option.url} value={option.url}>
+                            {option.url}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-body-sm text-muted-foreground">
+                      Used for links in Slack.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
+                    <Button
+                      variant="ghost"
+                      disabled={action.isPending}
+                      onClick={() => setStep(2)}
+                    >
+                      Back
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={
+                        action.isPending || !channelId || !selectedOrigin
+                      }
+                      onClick={() =>
+                        run("enable", { channelId, baseUrl: selectedOrigin })
+                      }
+                    >
+                      {action.isPending
+                        ? "Connecting…"
+                        : "Enable notifications"}
+                      <ArrowRight aria-hidden="true" />
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </WizardStage>
         </>
       )}
 

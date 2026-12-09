@@ -169,10 +169,7 @@ import {
   RunnerUpdateCoordinator,
   createRunnerUpdateCoordinator,
 } from "./runners/host.js";
-import {
-  createRunnerArtifactSource,
-  type RunnerArtifactSource,
-} from "./server/runner-artifacts.js";
+import { createRunnerArtifactSourceProvider } from "./server/runner-artifacts.js";
 import { createRunnerDownloadVerifier } from "./server/runner-download-verifier.js";
 import { registerRunnerRepositorySearch } from "./routes/runner-repositories.js";
 import {
@@ -276,6 +273,18 @@ const serviceResourcesProbePool = createServiceResourcesProbePool(config);
 const routingSettings = new RoutingSettings(pool);
 const steeringDecisions = new SteeringDecisions(pool, routingSettings);
 const approvalHost = config.listenHosts?.[0] ?? config.host;
+const getRunnerUpdateArtifacts = createRunnerArtifactSourceProvider(
+  {
+    revision: gitSha ?? "",
+    version: packageVersion,
+    compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
+  },
+  undefined,
+  createRunnerDownloadVerifier({
+    log: app.log,
+    changed: () => uiEventBroker.publish({ type: "runners.changed" }),
+  })
+);
 const { directory: appRunners, management: runnerManagement } =
   createManagedRunnerDirectory(
     {
@@ -283,22 +292,13 @@ const { directory: appRunners, management: runnerManagement } =
       authorityKeyDirectory: statePath("tls", "runner"),
       sessionReferences: runnerSessionReferences(pool),
       listenerFactory: runnerHttpsListener({
+        changed: () => uiEventBroker.publish({ type: "runners.changed" }),
         build: {
           revision: gitSha,
           version: packageVersion,
           compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
         },
-        artifacts: () => {
-          return (runnerUpdateArtifacts ??= createRunnerArtifactSource(
-            {
-              revision: gitSha ?? "",
-              version: packageVersion,
-              compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
-            },
-            undefined,
-            createRunnerDownloadVerifier({ log: app.log })
-          ));
-        },
+        artifacts: getRunnerUpdateArtifacts,
       }),
       approvalOrigin: runnerApprovalOrigin(
         approvalHost,
@@ -328,8 +328,6 @@ const agentManager = new AgentManager(pool, app.log, config, {
   holds: runnerHolds,
   classifySteering: steeringDecisions.classify,
 });
-// Set with the routes that serve it; the coordinator reads it per request.
-let runnerUpdateArtifacts: RunnerArtifactSource | undefined;
 const runnerUpdates =
   runnerManagement && runnerHolds
     ? createRunnerUpdateCoordinator({
@@ -350,7 +348,7 @@ const runnerUpdates =
             },
           };
         })(),
-        artifacts: () => runnerUpdateArtifacts,
+        artifacts: getRunnerUpdateArtifacts,
         build: { version: packageVersion, revision: buildRevision },
         logger: app.log,
       })
@@ -1482,7 +1480,7 @@ async function registerRoutes() {
     rewriteForColor: (color) => staticTheme.rewriteForColor(color as IconColor),
     localRunnerStatus: () => runnerLifecycle.status(),
     maintenanceMode: () => recoveryMaintenance.mode,
-    runnerDownloads: () => runnerUpdateArtifacts?.downloadCheck(),
+    runnerDownloads: () => getRunnerUpdateArtifacts().downloadCheck(),
   });
   const engineManager = createEngineManager({
     snapshots: runnerSnapshots,
@@ -1806,10 +1804,9 @@ async function registerRoutes() {
       compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
     },
     undefined,
-    runnerUpdateArtifacts
+    getRunnerUpdateArtifacts()
   );
   app.addHook("onClose", async () => runnerArtifacts.stopDownloadChecks());
-  runnerUpdateArtifacts = runnerArtifacts;
   // Know before anyone pairs a runner whether this machine's gh can verify
   // its downloads; screens read this answer.
   runnerArtifacts.startDownloadChecks();
@@ -1844,6 +1841,7 @@ async function registerRoutes() {
     tasks: taskService,
   });
   await registerRunnerRoutes(app, {
+    connectRequestExpired: publishRunnersChanged,
     directory: appRunners,
     runners: runnerManagement,
     updates: runnerUpdates,
