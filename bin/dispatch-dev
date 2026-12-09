@@ -353,6 +353,7 @@ on_up_interrupt() {
 # a detached volume and removing it. Nested restart calls share this lock.
 # After SIGKILL, verify the holder is gone before removing a stale lock.
 CREATE_LOCK_DIR=""
+EVENT_WAIT_PID=""
 acquire_create_lock() {
   local lock_dir="/tmp/dispatch-dev-${SUFFIX}.create-lock"
   local waited=0
@@ -370,6 +371,10 @@ acquire_create_lock() {
 }
 
 release_create_lock() {
+  if [ -n "${EVENT_WAIT_PID:-}" ]; then
+    kill "$EVENT_WAIT_PID" 2>/dev/null || true
+    EVENT_WAIT_PID=""
+  fi
   [ -n "$CREATE_LOCK_DIR" ] && rm -rf "$CREATE_LOCK_DIR" 2>/dev/null
   CREATE_LOCK_DIR=""
   return 0
@@ -687,8 +692,154 @@ find_owned_db_volume() {
   done <<< "$names"
 }
 
+# Block on Docker's own destroy event for a container being removed.
+# `--since 60s` replays the daemon's recent event buffer before streaming live
+# events, closing the window where the container disappears before `docker
+# events` connects. Never polls or sleeps.
+wait_for_container_destroyed() {
+  local cid="${1:-}"
+  [ -n "$cid" ] || return 1
+  local ev_pid="" ev_line=""
+  # Print the child shell's PID before exec replaces it with `docker events`
+  # so line 1 is always the exact PID to terminate and line 2 is the event.
+  exec 9< <(
+    "${BASH:-bash}" -c 'echo "$$"; exec "$@"' _ docker events --since 60s \
+      --filter "type=container" \
+      --filter "container=${cid}" \
+      --filter "event=destroy" \
+      --format '{{.Action}}' 2>/dev/null
+  )
+  IFS= read -r ev_pid <&9 || true
+  EVENT_WAIT_PID="$ev_pid"
+  IFS= read -t 30 -r ev_line <&9 || true
+  if [ -n "$ev_pid" ]; then
+    kill "$ev_pid" 2>/dev/null || true
+    EVENT_WAIT_PID=""
+  fi
+  exec 9<&-
+  [ "$ev_line" = "destroy" ]
+}
+
+# Parse container IDs from Docker's `volume is in use - [<id> ...]` error.
+extract_in_use_containers() {
+  local err="$1"
+  local marker="volume is in use - ["
+  case "$err" in
+    *"$marker"*"]"*)
+      local rest="${err#*"$marker"}"
+      local ids="${rest%%]*}"
+      local cid
+      set -f
+      for cid in $ids; do
+        cid="${cid%,}"
+        [[ "$cid" =~ ^[0-9a-fA-F]+$ ]] && printf '%s\n' "$cid"
+      done
+      ;;
+  esac
+}
+
+# Ensure no container from this stack's Compose project (or any container
+# currently being removed) still holds the verified volume before removal.
+# Unrelated containers are never stopped, removed, or waited on.
+prepare_owned_volume_removal() {
+  local volume="$1"
+  local project="$2"
+  local cids cid inspect status container_project needs_compose_down=0
+
+  if ! cids="$(docker ps -aq --no-trunc --filter "volume=${volume}")"; then
+    return 1
+  fi
+  [ -n "$cids" ] || return 0
+
+  while IFS= read -r cid; do
+    [ -n "$cid" ] || continue
+    if inspect="$(docker container inspect --format '{{.State.Status}} {{with .Config.Labels}}{{index . "com.docker.compose.project"}}{{end}}' "$cid" 2>/dev/null)"; then
+      status="${inspect%% *}"
+      container_project="${inspect#* }"
+      if [ "$status" = "removing" ]; then
+        wait_for_container_destroyed "$cid" || true
+      elif [ "$container_project" = "$project" ]; then
+        if [ "$compose_down_ran" = "0" ]; then
+          needs_compose_down=1
+        else
+          wait_for_container_destroyed "$cid" || true
+        fi
+      fi
+    else
+      # Listed moments ago and no longer inspectable: wait for Docker's destroy signal.
+      wait_for_container_destroyed "$cid" || true
+    fi
+  done <<< "$cids"
+
+  if [ "$needs_compose_down" = "1" ]; then
+    local compose
+    compose="$(detect_compose)"
+    if [ -z "$compose" ]; then
+      echo "Error: Docker Compose is unavailable; retry down --wipe after resolving the error." >&2
+      return 1
+    fi
+    if ! $compose -f "${SCRIPT_DIR}/docker-compose.yml" -p "$project" down; then
+      echo "Error: Database teardown failed; retry down --wipe after resolving the error." >&2
+      return 1
+    fi
+    compose_down_ran=1
+    prepare_owned_volume_removal "$volume" "$project"
+  fi
+}
+
+# Remove the verified database volume without --force and without sleeps.
+remove_owned_db_volume() {
+  local volume="$1"
+  local project="$2"
+
+  if ! prepare_owned_volume_removal "$volume" "$project"; then
+    return 1
+  fi
+
+  local rm_err=""
+  # Docker refuses removal while any container references the volume.
+  # Never force it, including when the other container is stopped.
+  if rm_err="$(docker volume rm "$volume" 2>&1 >/dev/null)"; then
+    return 0
+  fi
+
+  # If Docker's error still names container(s) releasing the volume (e.g. a
+  # removing container omitted from `docker ps`), wait on Docker's destroy
+  # signal for removing/disappearing or just-torn-down project containers,
+  # then retry once without --force.
+  local in_use_cids cid inspect status container_project waited=0
+  in_use_cids="$(extract_in_use_containers "$rm_err")"
+  if [ -n "$in_use_cids" ]; then
+    while IFS= read -r cid; do
+      [ -n "$cid" ] || continue
+      if inspect="$(docker container inspect --format '{{.State.Status}} {{with .Config.Labels}}{{index . "com.docker.compose.project"}}{{end}}' "$cid" 2>/dev/null)"; then
+        status="${inspect%% *}"
+        container_project="${inspect#* }"
+        if [ "$status" = "removing" ] || { [ "$compose_down_ran" = "1" ] && [ "$container_project" = "$project" ]; }; then
+          if wait_for_container_destroyed "$cid"; then
+            waited=1
+          fi
+        fi
+      else
+        if wait_for_container_destroyed "$cid"; then
+          waited=1
+        fi
+      fi
+    done <<< "$in_use_cids"
+  fi
+
+  if [ "$waited" = "1" ]; then
+    if docker volume rm "$volume" >/dev/null; then
+      return 0
+    fi
+  else
+    [ -n "$rm_err" ] && printf '%s\n' "$rm_err" >&2
+  fi
+  return 1
+}
+
 cmd_down() {
-  local has_state=0 volume=""
+  local has_state=0 compose_down_ran=0 volume=""
   if load_state; then
     has_state=1
   elif [ "$OPT_WIPE" = "0" ]; then
@@ -723,6 +874,7 @@ cmd_down() {
         echo "Error: Database teardown failed; retained state for cleanup retry." >&2
         return 1
       fi
+      compose_down_ran=1
       if [ "$OPT_WIPE" = "0" ]; then
         echo "Stopped database container (data kept; --wipe to delete it)"
       fi
@@ -733,9 +885,7 @@ cmd_down() {
 
   if [ "$OPT_WIPE" = "1" ]; then
     if [ -n "$volume" ]; then
-      # Docker refuses removal while any container references the volume.
-      # Never force it, including when the other container is stopped.
-      if ! docker volume rm "$volume" >/dev/null; then
+      if ! remove_owned_db_volume "$volume" "dispatch-dev-${SUFFIX}"; then
         echo "Error: Could not remove database volume '$volume'; retry down --wipe after resolving the error." >&2
         return 1
       fi
