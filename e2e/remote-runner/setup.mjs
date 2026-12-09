@@ -49,7 +49,7 @@ function artifacts(arch, run) {
   const target = `bun-linux-${arch === "arm64" ? "arm64" : "x64"}`;
   for (const [entry, outfile] of [
     ["apps/server/src/main.ts", runner],
-    ["apps/server/test/helpers/remote-acp-fixture.ts", adapter],
+    ["packages/runner/test/helpers/remote-acp-fixture.ts", adapter],
   ]) {
     sh(
       "bun",
