@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Server } from "lucide-react";
 
@@ -193,7 +194,7 @@ function RevokedRunners({ runners }: { runners: Runner[] }) {
           </Button>
           {clear.isError && (
             <p role="alert" className="text-body-sm text-danger">
-              {clear.error.message}
+              {runnerError(clear.error)}
             </p>
           )}
         </div>

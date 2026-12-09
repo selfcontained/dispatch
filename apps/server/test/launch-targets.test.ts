@@ -250,7 +250,13 @@ async function setup(
         call: (op, input) => branches(placement, op, input),
       }),
     } as never,
-    templates: { getTemplate: async () => template } as never,
+    templates: {
+      getTemplate: async () => template,
+      listTemplates: async () => [
+        template,
+        { ...template, id: "second-template" },
+      ],
+    } as never,
     tasks: {
       store: {
         getColumn: async (id: string) => ({
@@ -817,3 +823,16 @@ it.each(["get", "repository"] as const)(
     expect(response.json()).toEqual({ error: "Failed to load project data." });
   }
 );
+
+describe("template location batch", () => {
+  it("returns every template label in one response", async () => {
+    const { get } = await setup();
+    const response = await get("/api/v1/launch-targets/saved/templates");
+    expect(response.statusCode).toBe(200);
+    expect(response.json().map((entry: { id: string }) => entry.id)).toEqual([
+      "template",
+      "second-template",
+    ]);
+    expect(response.json()[0].locationLabel).toBeTruthy();
+  });
+});

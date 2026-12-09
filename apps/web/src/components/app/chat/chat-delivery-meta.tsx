@@ -87,7 +87,7 @@ function useWaitingOnRunner(held: readonly string[]): boolean {
     return agent.runnerId;
   });
   const eligible = runnerIds.length > 0 && runnerIds.every(Boolean);
-  const { data: runners } = useRunners({ enabled: eligible, poll: eligible });
+  const { data: runners } = useRunners({ enabled: eligible });
   return (
     eligible &&
     runnerIds.every(

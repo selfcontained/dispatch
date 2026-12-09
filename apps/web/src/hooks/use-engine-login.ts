@@ -100,8 +100,6 @@ export function useEngineLogin(
     retry: false,
     queryFn: () =>
       engineLoginRequest(scope, engine, { type: "login_status", engine }),
-    refetchInterval: (query) =>
-      isLoginActive(query.state.data?.login) ? 1_500 : false,
   });
   const login = current.data?.login ?? null;
   const set = async (data: { login: EngineLogin | null }) => {

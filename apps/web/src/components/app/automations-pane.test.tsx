@@ -12,7 +12,7 @@ vi.mock("./automations-launch-dialog", () => ({
   LaunchTemplateDialog: () => null,
 }));
 afterEach(cleanup);
-function mount(directory: string) {
+function mount(directory: string, locationLabel = directory) {
   render(
     <QueryClientProvider
       client={
@@ -26,6 +26,7 @@ function mount(directory: string) {
               id: "fixture",
               name: "Builder",
               directory,
+              locationLabel,
               description: "",
             } as Template
           }
@@ -51,8 +52,15 @@ it.each(["Fixture repository", "Fixture runner"])(
   "uses the saved projection label %s without exposing a locator",
   async (label) => {
     vi.mocked(api).mockResolvedValue({ locationLabel: label });
-    mount("/srv/fixture/checkout");
+    mount("/srv/fixture/checkout", label);
     expect(await screen.findByText(label)).toHaveProperty("title", label);
     expect(screen.queryByText(/runner:\/\//)).toBeNull();
   }
 );
+
+it("renders multiple labels without row requests", () => {
+  vi.mocked(api).mockClear();
+  mount("/one");
+  mount("/two");
+  expect(api).not.toHaveBeenCalled();
+});

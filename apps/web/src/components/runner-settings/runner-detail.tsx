@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import { RUNNER_ENGINES } from "@dispatch/shared";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -179,7 +180,7 @@ function EnginesGroup({ runner }: { runner: Runner }) {
         <RowList>
           <Row
             title="Couldn’t load engines"
-            meta={error.message}
+            meta={runnerError(error)}
             metaTone="danger"
             trailing={
               <Button size="sm" variant="secondary" onClick={refetch}>
@@ -278,7 +279,7 @@ function EngineRow({
   ) : null;
 
   const metaText = start.isError
-    ? start.error.message
+    ? runnerError(start.error)
     : running && step
       ? `${summary.text.replace(/…$/, "")} · ${step.text}`
       : summary.text;
@@ -485,7 +486,7 @@ function RunnerMenu({ runner }: { runner: Runner }) {
               />
               {rename.isError && (
                 <p role="alert" className="text-body-sm text-danger">
-                  {rename.error.message}
+                  {runnerError(rename.error)}
                 </p>
               )}
             </DialogBody>

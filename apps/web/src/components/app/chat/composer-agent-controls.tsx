@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 /**
  * The composer's agent controls: model and effort in the box, the runner
  * beside the recipients. All share one quiet shape (see `QUIET`).
@@ -87,7 +88,7 @@ function useAgentControls(agentId: string, agent: Agent, active: boolean) {
     shortLabel,
     running,
     pending: setConfig.isPending,
-    error: setConfig.error?.message,
+    error: setConfig.error ? runnerError(setConfig.error) : undefined,
     reset: () => setConfig.reset(),
     // A failed change shows through `error`; nothing else awaits it.
     apply: async (configId: string, value: string) => {

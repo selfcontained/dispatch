@@ -74,7 +74,7 @@ export async function registerLaunchTargetRoutes(
   deps: {
     runners: Pick<CheckoutDirectory, "for" | "managementList">;
     agents: Pick<AgentManager, "getAgent">;
-    templates: Pick<TemplateService, "getTemplate">;
+    templates: Pick<TemplateService, "getTemplate" | "listTemplates">;
     tasks: Pick<TaskService, "store">;
     projects: {
       list(): Promise<Project[]>;
@@ -295,14 +295,20 @@ export async function registerLaunchTargetRoutes(
     };
   });
 
-  app.get(`${ROOT}/saved/:kind/:id`, async (request) => {
-    const { kind, id } = request.params as { kind: string; id: string };
+  async function savedTarget(
+    kind: string,
+    id: string,
+    savedTemplate?: Awaited<ReturnType<TemplateService["getTemplate"]>>,
+    availableTargets?: Awaited<ReturnType<typeof targets>>
+  ) {
     if (kind === "agent") {
       const agent = await deps.agents.getAgent(id);
       if (!agent)
         throw Object.assign(new Error("Agent not found."), { statusCode: 404 });
       const runner = runnerIdForPlacement(agent.placement);
-      const target = (await targets()).find((t) => t.id === runner);
+      const target = (availableTargets ?? (await targets())).find(
+        (t) => t.id === runner
+      );
       if (!target)
         throw Object.assign(new Error("Runner not found."), {
           statusCode: 404,
@@ -326,7 +332,8 @@ export async function registerLaunchTargetRoutes(
     let saved;
     let inherited = false;
     let projectId: string | null | undefined;
-    if (kind === "template") saved = await deps.templates.getTemplate(id);
+    if (kind === "template")
+      saved = savedTemplate ?? (await deps.templates.getTemplate(id));
     else if (kind === "trigger") {
       const column = await deps.tasks.store.getColumn(id);
       if (!column)
@@ -352,7 +359,9 @@ export async function registerLaunchTargetRoutes(
         statusCode: 404,
       });
     const idOnServer = runnerIdForPlacement(targetPlacement(saved));
-    const target = (await targets()).find((t) => t.id === idOnServer);
+    const target = (availableTargets ?? (await targets())).find(
+      (t) => t.id === idOnServer
+    );
     return {
       targetKey: keyFor(idOnServer),
       inherited,
@@ -369,6 +378,25 @@ export async function registerLaunchTargetRoutes(
           ? fields(target)
           : { runner: idOnServer },
     };
+  }
+
+  app.get(`${ROOT}/saved/templates`, async () => {
+    const templates = await deps.templates.listTemplates({
+      excludeJobBacked: true,
+    });
+    const availableTargets = await targets();
+    return Promise.all(
+      templates.map(async (template) => ({
+        ...template,
+        locationLabel: (
+          await savedTarget("template", template.id, template, availableTargets)
+        ).locationLabel,
+      }))
+    );
+  });
+  app.get(`${ROOT}/saved/:kind/:id`, async (request) => {
+    const { kind, id } = request.params as { kind: string; id: string };
+    return savedTarget(kind, id);
   });
 
   app.get(`${ROOT}/:key/branches`, async (request, reply) => {

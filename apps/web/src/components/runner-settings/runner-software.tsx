@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import { ChevronRight } from "lucide-react";
 import {
   Collapsible,
@@ -235,7 +236,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
               "Version not reported yet"
             )
           }
-          meta={error ? <span role="alert">{error.message}</span> : meta}
+          meta={error ? <span role="alert">{runnerError(error)}</span> : meta}
           metaTone={error ? "danger" : metaTone}
           trailing={trailing}
         >
@@ -278,7 +279,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
                   }
                 >
                   {policy.error
-                    ? policy.error.message
+                    ? runnerError(policy.error)
                     : `Installs new builds when agents on ${runner.name} are idle`}
                 </span>
               </span>

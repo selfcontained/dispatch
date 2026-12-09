@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import {
   PlanLimitsPanel,
   PlanLimitsTableSkeleton,
@@ -455,7 +456,7 @@ export function PlanLimits({
             }
           />
         ) : plans.error ? (
-          <p className="text-danger">{plans.error.message}</p>
+          <p className="text-danger">{runnerError(plans.error)}</p>
         ) : (
           <PlanLimitsTableSkeleton
             visibleEngines={

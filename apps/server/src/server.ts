@@ -332,11 +332,20 @@ const runnerUpdates =
         service: runnerManagement,
         holds: runnerHolds,
         agents: agentManager,
-        store: fileRunnerUpdateStore(
-          process.env.DISPATCH_RUNNER_UPDATES_PATH ??
-            statePath("runner-update", "attempts.json"),
-          app.log
-        ),
+        store: (() => {
+          const store = fileRunnerUpdateStore(
+            process.env.DISPATCH_RUNNER_UPDATES_PATH ??
+              statePath("runner-update", "attempts.json"),
+            app.log
+          );
+          return {
+            read: () => store.read(),
+            write: async (records: Parameters<typeof store.write>[0]) => {
+              await store.write(records);
+              publishRunnersChanged();
+            },
+          };
+        })(),
         artifacts: () => runnerUpdateArtifacts,
         build: { version: packageVersion, revision: buildRevision },
         logger: app.log,
@@ -435,6 +444,21 @@ slackNotifier.setFormNotify((agent, input) =>
 );
 slackNotifier.setFocusCheck((agentId) => focusTracker.isFocused(agentId));
 const uiEventBroker = new UiEventBroker();
+const publishRunnersChanged = () =>
+  uiEventBroker.publish({ type: "runners.changed" });
+const stopRunnerSnapshots = runnerSnapshots.onChange(publishRunnersChanged);
+app.addHook("onClose", async () => {
+  stopRunnerSnapshots();
+});
+// Enrollment, naming and policy changes do not necessarily write a snapshot.
+app.addHook("onResponse", async (request, reply) => {
+  if (
+    reply.statusCode < 400 &&
+    ["POST", "PATCH", "DELETE"].includes(request.method) &&
+    /^\/api\/(?:v1\/)?runners(?:\/|$)/.test(request.url)
+  )
+    publishRunnersChanged();
+});
 agentManager.onAttentionHistoryChanged(() =>
   uiEventBroker.publish({ type: "attention.history_changed" })
 );
@@ -546,6 +570,7 @@ const pullRequests = new PullRequestRefresher({
   warn: (error) => app.log.warn({ err: error }, "PR status refresh failed"),
 });
 runnerManagement?.onConnectionChange((id) => {
+  publishRunnersChanged();
   const runner = runnerDirectory(agentManager.checkoutReadRunners()).for(
     placementForRunner(id)
   );
@@ -1241,7 +1266,8 @@ async function registerRoutes() {
         // The installation changed: the runner's snapshot follows.
         void engineManager.refresh(scope, true).catch(() => undefined);
         catalogRefresh.invalidate(calls.settings.runnerId, engine);
-      }
+      },
+      publishRunnersChanged
     );
   const defaultReportListeners = new Set<
     Parameters<

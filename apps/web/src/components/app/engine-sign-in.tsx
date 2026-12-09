@@ -1,3 +1,4 @@
+import { runnerError } from "@/lib/runner-error";
 import type { EngineScope } from "@dispatch/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
@@ -105,7 +106,7 @@ export function EngineSignIn({
     return (
       <div className="space-y-2" data-testid="engine-sign-in-failed">
         <p role="alert" className="text-body-sm text-danger">
-          {flow.error?.message ?? login?.error ?? "The sign-in failed."}
+          {runnerError(flow.error ?? login?.error, "Sign-in failed")}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button

@@ -36,7 +36,7 @@ export function useWantedBuildRefresh({ health, update }: Runner) {
 }
 
 export function useRunners(
-  options: { poll?: boolean; enabled?: boolean; includeCleared?: boolean } = {}
+  options: { enabled?: boolean; includeCleared?: boolean } = {}
 ) {
   return useQuery({
     queryKey: options.includeCleared
@@ -51,13 +51,6 @@ export function useRunners(
             : "/api/runners"
         )
       ).runners,
-    refetchInterval: (query) => {
-      if (!options.poll) return false;
-      // An update's phases last seconds.
-      return query.state.data?.some((runner) => runner.update?.attempt)
-        ? 2000
-        : 5000;
-    },
   });
 }
 

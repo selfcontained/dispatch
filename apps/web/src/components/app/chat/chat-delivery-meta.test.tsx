@@ -1,3 +1,4 @@
+import { refreshRunnerQueries } from "@/lib/runner-cache";
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Profiler, type ReactNode } from "react";
@@ -86,23 +87,20 @@ afterEach(() => {
 });
 describe("held label reason", () => {
   it("fetches runner status in chat and updates the label after reconnect", async () => {
-    vi.useFakeTimers();
     api
       .mockResolvedValueOnce({ runners: [{ id: "run_1", status: "offline" }] })
       .mockResolvedValueOnce({ runners: [{ id: "run_1", status: "online" }] });
     renderHeld({ ...remote, activity: "idle", currentTurn: null });
 
-    await act(() => vi.advanceTimersByTimeAsync(10));
+    await screen.findByText("Queued until the runner reconnects");
     expect(api).toHaveBeenCalledWith("/api/runners");
     expect(screen.getByTestId("chat-held-hint").textContent).toBe(
       "Queued until the runner reconnects"
     );
 
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await act(async () => refreshRunnerQueries(clients[clients.length - 1]!));
     expect(api).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId("chat-held-hint").textContent).toBe(
-      "Queued until the turn ends"
-    );
+    expect(await screen.findByText("Queued until the turn ends")).toBeTruthy();
   });
 
   it("says the runner when an idle remote agent's runner is offline", () => {

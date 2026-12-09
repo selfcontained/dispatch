@@ -10,6 +10,7 @@ const status = {
   latestVersion: "2.0.0",
   updateAvailable: true,
   detectionError: "Fixture probe failure with detail.",
+  manualCommand: "runner-provided plugin command",
 };
 
 describe("app plugin projection", () => {
