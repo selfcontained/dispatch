@@ -198,6 +198,7 @@ import {
   onModelCatalogValidation,
   readStoredModelCatalog,
 } from "./shared/agent-models.js";
+import { runnerModelCatalogs } from "./agents/runner-model-catalogs.js";
 import { ModelCatalogRefresh } from "./agents/model-catalog-refresh.js";
 import { placementForRunner } from "./runners/host.js";
 import {
@@ -1240,6 +1241,7 @@ async function registerRoutes() {
 
   const engineCalls = (scope: EngineScope, liveInventory = false) =>
     appRunners.engines(snapshotRunnerId(scope), liveInventory);
+  const catalogs = runnerModelCatalogs(runnerSnapshots, catalogSpecs);
   const catalogRefresh = new ModelCatalogRefresh({
     pool,
     resolve(runnerId, engine) {
@@ -1252,11 +1254,11 @@ async function registerRoutes() {
         calls: engineCalls(engineScopeForRunner(runnerId)),
       };
     },
-    changed: (_runnerId, agentType) =>
-      uiEventBroker.publish({ type: "agent_models.changed", agentType }),
+    reported: catalogs.report,
     failed: (details) =>
       app.log.debug(details, "Model catalog refresh deferred"),
   });
+  const stopCatalogSnapshots = catalogs.watch(catalogRefresh);
   const stopCatalogReads = onStoredModelCatalogRead((runnerId, engine, model) =>
     catalogRefresh.read(runnerId, engine, model)
   );
@@ -1265,6 +1267,7 @@ async function registerRoutes() {
       catalogRefresh.validate(runnerId, engine, request)
   );
   app.addHook("onClose", async () => {
+    stopCatalogSnapshots();
     stopCatalogValidation();
     stopCatalogReads();
     catalogRefresh.close();
@@ -1568,6 +1571,7 @@ async function registerRoutes() {
     (id) => {
       engineManager.invalidateInventory(engineScopeForRunner(id));
       refreshSnapshot(id);
+      catalogs.connected(catalogRefresh, id);
     }
   );
   const stopInventoryPushes = runnerManagement?.onInventory((id, entries) =>
@@ -1587,10 +1591,17 @@ async function registerRoutes() {
   );
   runnerConnectionChanged = () => void refreshOnline().catch(() => undefined);
   healthInterval.unref?.();
-  const firstSnapshot = setTimeout(
-    () => void refreshOnline().catch(() => undefined),
-    0
-  );
+  const firstSnapshot = setTimeout(() => {
+    void refreshOnline()
+      .then(async () => {
+        for (const { placement } of await snapshotRunners.list()) {
+          const runner = snapshotRunners.for(placement);
+          if (runner.connection.state === "ready")
+            catalogs.connected(catalogRefresh, runnerIdForPlacement(placement));
+        }
+      })
+      .catch(() => undefined);
+  }, 0);
   const snapshotInterval = setInterval(
     () => void refreshOnline().catch(() => undefined),
     5 * 60_000

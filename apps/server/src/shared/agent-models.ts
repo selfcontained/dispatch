@@ -65,13 +65,28 @@ export function onStoredModelCatalogRead(listener: CatalogRead): () => void {
     if (catalogRead === listener) catalogRead = undefined;
   };
 }
+type StoredCatalog = {
+  defaultModel: string | null;
+  models: readonly AgentModelOption[];
+};
+let storedCatalogSource:
+  | ((runnerId: string, engine: AgentType) => StoredCatalog | undefined)
+  | undefined;
+export function onStoredModelCatalogSource(
+  source: NonNullable<typeof storedCatalogSource>
+): () => void {
+  storedCatalogSource = source;
+  return () => {
+    if (storedCatalogSource === source) storedCatalogSource = undefined;
+  };
+}
 /** These user-facing reads return the snapshot before scheduling any I/O. */
 export function readStoredModelCatalog(
   runnerId: string,
   agentType: AgentType,
   model?: string
 ) {
-  const result = {
+  const result = storedCatalogSource?.(runnerId, agentType) ?? {
     defaultModel: agentModelDefaults(runnerId)[agentType] ?? null,
     models: getAgentModelOptions(agentType, runnerId),
   };
@@ -79,12 +94,15 @@ export function readStoredModelCatalog(
   return result;
 }
 export function readStoredAgentModelCatalog(runnerId = defaultRunnerId()) {
-  const result = {
-    models: agentModelCatalog(runnerId),
-    defaults: agentModelDefaults(runnerId),
-  };
-  for (const agentType of CLI_AGENT_TYPES) catalogRead?.(runnerId, agentType);
-  return result;
+  const models = agentModelCatalog(runnerId);
+  const defaults = agentModelDefaults(runnerId);
+  for (const agentType of CLI_AGENT_TYPES) {
+    const catalog = readStoredModelCatalog(runnerId, agentType);
+    models[agentType] = [...catalog.models];
+    if (catalog.defaultModel) defaults[agentType] = catalog.defaultModel;
+    else delete defaults[agentType];
+  }
+  return { models, defaults };
 }
 
 export function agentModelDefaults(
@@ -402,7 +420,10 @@ export async function modelScopeFor(
   const runnerId = runnerIdForPlacement(placement ?? defaultRunnerPlacement());
   if (catalogValidation) await catalogValidation(runnerId, agentType, request);
   const catalog = readStoredModelCatalog(runnerId, agentType);
-  if (getLearnedAgentModels(agentType, runnerId) === undefined)
+  if (
+    !storedCatalogSource?.(runnerId, agentType) &&
+    getLearnedAgentModels(agentType, runnerId) === undefined
+  )
     return { models: null };
   return catalog;
 }

@@ -6,6 +6,8 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
   const client = new QueryClient();
   const keys = [
     ["runners"],
+    ["runner-engine-catalog", "runner-a", "opencode"],
+    ["agent-models"],
     ["runners", "includeCleared"],
     ["launch-targets"],
     ["runner-engines", "runner-a"],

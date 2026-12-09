@@ -59,6 +59,11 @@ export class ModelCatalogRefresh {
         expectedRevision?: number
       ) => Promise<boolean>;
       changed?: (runnerId: string, engine: AgentType) => void;
+      reported?: (
+        runnerId: string,
+        engine: AgentType,
+        result: Res<"engine.models">
+      ) => void;
       failed?: (details: {
         runnerId: string;
         engine: AgentType;
@@ -261,6 +266,7 @@ export class ModelCatalogRefresh {
         catalogEntry.success = entry.success;
         catalogEntry.retryAt = 0;
       }
+      this.deps.reported?.(runnerId, engine, result);
       if (changed) this.deps.changed?.(runnerId, engine);
     } catch (error) {
       if (error instanceof SupersededModelObservation) {
