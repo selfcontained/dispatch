@@ -10,7 +10,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Agent } from "@/components/app/types";
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
 const { api } = await import("@/lib/api");
 const { ComposerModelControl } = await import("./composer-agent-controls");
 afterEach(cleanup);
@@ -139,7 +142,9 @@ it("edits engine-reported effort independently of model and follows updated capa
   expect(screen.getByRole("radio", { name: "Updated" })).toBeTruthy();
   apiMock.mockRejectedValueOnce(new Error("Session stopped"));
   fireEvent.click(screen.getByRole("radio", { name: "Retry" }));
-  await screen.findByRole("alert");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Couldn’t change model or effort"
+  );
   // Closing the picker clears a failed change.
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await waitFor(() =>

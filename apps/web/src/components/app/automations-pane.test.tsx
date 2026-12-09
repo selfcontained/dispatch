@@ -62,5 +62,7 @@ it("renders multiple labels without row requests", () => {
   vi.mocked(api).mockClear();
   mount("/one");
   mount("/two");
+  expect(screen.getByText("/one")).toBeTruthy();
+  expect(screen.getByText("/two")).toBeTruthy();
   expect(api).not.toHaveBeenCalled();
 });

@@ -114,7 +114,10 @@ export function runnerPluginChecker(
   ): RunnerPluginStatus {
     const manualCommand = (result as { manualCommand?: string }).manualCommand;
     return {
-      ...(manualCommand !== undefined && { manualCommand }),
+      ...(typeof manualCommand === "string" &&
+        manualCommand.trim().length > 0 &&
+        manualCommand.length <= 2048 &&
+        !manualCommand.includes("\0") && { manualCommand }),
       agentType: engine,
       installed: result.installed,
       enabled: result.enabled,

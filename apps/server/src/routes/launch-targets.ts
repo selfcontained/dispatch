@@ -295,20 +295,13 @@ export async function registerLaunchTargetRoutes(
     };
   });
 
-  async function savedTarget(
-    kind: string,
-    id: string,
-    savedTemplate?: Awaited<ReturnType<TemplateService["getTemplate"]>>,
-    availableTargets?: Awaited<ReturnType<typeof targets>>
-  ) {
+  async function savedTarget(kind: string, id: string) {
     if (kind === "agent") {
       const agent = await deps.agents.getAgent(id);
       if (!agent)
         throw Object.assign(new Error("Agent not found."), { statusCode: 404 });
       const runner = runnerIdForPlacement(agent.placement);
-      const target = (availableTargets ?? (await targets())).find(
-        (t) => t.id === runner
-      );
+      const target = (await targets()).find((t) => t.id === runner);
       if (!target)
         throw Object.assign(new Error("Runner not found."), {
           statusCode: 404,
@@ -332,8 +325,7 @@ export async function registerLaunchTargetRoutes(
     let saved;
     let inherited = false;
     let projectId: string | null | undefined;
-    if (kind === "template")
-      saved = savedTemplate ?? (await deps.templates.getTemplate(id));
+    if (kind === "template") saved = await deps.templates.getTemplate(id);
     else if (kind === "trigger") {
       const column = await deps.tasks.store.getColumn(id);
       if (!column)
@@ -359,9 +351,7 @@ export async function registerLaunchTargetRoutes(
         statusCode: 404,
       });
     const idOnServer = runnerIdForPlacement(targetPlacement(saved));
-    const target = (availableTargets ?? (await targets())).find(
-      (t) => t.id === idOnServer
-    );
+    const target = (await targets()).find((t) => t.id === idOnServer);
     return {
       targetKey: keyFor(idOnServer),
       inherited,
@@ -384,14 +374,32 @@ export async function registerLaunchTargetRoutes(
     const templates = await deps.templates.listTemplates({
       excludeJobBacked: true,
     });
-    const availableTargets = await targets();
+    const availableTargets = await targets().catch(() => []);
+    const projects = new Map<string, Promise<Project | null>>();
     return Promise.all(
-      templates.map(async (template) => ({
-        ...template,
-        locationLabel: (
-          await savedTarget("template", template.id, template, availableTargets)
-        ).locationLabel,
-      }))
+      templates.map(async (template) => {
+        const runnerId = runnerIdForPlacement(targetPlacement(template));
+        const target = availableTargets.find((entry) => entry.id === runnerId);
+        let locationLabel = target?.location.folders
+          ? template.directory
+          : target?.name;
+        if (target && !target.location.folders && template.projectId) {
+          let pending = projects.get(template.projectId);
+          if (!pending) {
+            const projectId = template.projectId;
+            pending = Promise.resolve()
+              .then(() => deps.projects.get(projectId))
+              .catch(() => null);
+            projects.set(projectId, pending);
+          }
+          const related = await pending;
+          if (typeof related?.name === "string") locationLabel = related.name;
+        }
+        return {
+          ...template,
+          ...(locationLabel !== undefined && { locationLabel }),
+        };
+      })
     );
   });
   app.get(`${ROOT}/saved/:kind/:id`, async (request) => {

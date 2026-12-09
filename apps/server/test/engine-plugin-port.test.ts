@@ -57,3 +57,14 @@ describe("app plugin projection", () => {
     expect(call).toHaveBeenCalledOnce();
   });
 });
+
+it.each([undefined, null, 42, "", " ", "a".repeat(2049), "cmd\0bad"])(
+  "omits malformed or absent manual command %j",
+  async (manualCommand) => {
+    const call = vi.fn(async () => ({ ...status, manualCommand }));
+    const result = await runnerPluginChecker({
+      call,
+    } as unknown as EngineCalls).getStatus("codex");
+    expect(result).not.toHaveProperty("manualCommand");
+  }
+);
