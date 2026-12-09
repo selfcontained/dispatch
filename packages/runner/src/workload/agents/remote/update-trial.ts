@@ -1,3 +1,4 @@
+import { RUNNER_TRIAL_MS } from "@dispatch/runner-protocol";
 import {
   maintenanceTransaction,
   type ToolTransaction,
@@ -47,7 +48,7 @@ import {
 
 // Covers supervisor startup, reconnect backoff, journal replay and retained-host
 // attachment while leaving eleven minutes of the controller's 15-minute hold.
-export const RUNNER_TRIAL_MS = 4 * 60_000;
+export { RUNNER_TRIAL_MS } from "@dispatch/runner-protocol";
 const POLL_MS = 500;
 const SUPERVISOR = LINUX.service;
 export const TRIAL_UNIT = LINUX.trialService;

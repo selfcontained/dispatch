@@ -1,3 +1,8 @@
+import {
+  UPDATE_SETTLING_MS,
+  UPDATE_SWITCHING_MS,
+  UPDATE_CONFIRMING_MS,
+} from "@dispatch/runner-protocol";
 import type { PrivateStatePort } from "../../ports.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -55,13 +60,13 @@ import { compareRunnerVersions } from "@dispatch/runner-protocol/update-format";
 export const UPDATE_TIMING = {
   stagingMs: 5 * 60_000,
   /** The runner's drain and its own six-minute fence expiry. */
-  settlingMs: 6.5 * 60_000,
+  settlingMs: UPDATE_SETTLING_MS,
   /** Retained hosts must be attached before the switch may happen. */
   attachMs: 30_000,
   /** The runner's four-minute trial, the swap before it and the restore. */
-  switchingMs: 5.5 * 60_000,
+  switchingMs: UPDATE_SWITCHING_MS,
   /** Give up inside the trial, so the runner records why it rolled back. */
-  confirmingMs: 3 * 60_000,
+  confirmingMs: UPDATE_CONFIRMING_MS,
   cancelMs: 15_000,
   rollbackMs: 60_000,
   confirmRetryMs: 5_000,
