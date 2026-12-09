@@ -28,18 +28,31 @@ export type PublishUiEvent = (event: UiEvent) => void;
 export class UiEventBroker {
   /** Each connected stream and the app session (tab) that opened it, if it said. */
   private clients = new Map<NodeJS.WritableStream, string | null>();
+  private readonly pendingSnapshots = new Map<
+    NodeJS.WritableStream,
+    UiEvent[]
+  >();
   private nextId = 1;
   private eventsPublished = 0;
   private writeFailures = 0;
 
   subscribe(
     stream: NodeJS.WritableStream,
-    sessionId: string | null = null
+    sessionId: string | null = null,
+    options: { snapshotPending?: boolean } = {}
   ): () => void {
     this.clients.set(stream, sessionId);
+    if (options.snapshotPending) this.pendingSnapshots.set(stream, []);
     return () => {
       this.clients.delete(stream);
+      this.pendingSnapshots.delete(stream);
     };
+  }
+
+  watchRunnerSnapshots(snapshots: {
+    onChange(listener: () => void): () => void;
+  }): () => void {
+    return snapshots.onChange(() => this.publish({ type: "runners.changed" }));
   }
 
   hasConnectedClient(): boolean {
@@ -80,6 +93,9 @@ export class UiEventBroker {
     agents: StreamedAgentRecord[]
   ): void {
     this.write({ type: "snapshot", agents }, stream);
+    const pending = this.pendingSnapshots.get(stream);
+    this.pendingSnapshots.delete(stream);
+    for (const event of pending ?? []) this.write(event, stream);
   }
 
   private write(
@@ -98,6 +114,13 @@ export class UiEventBroker {
       if (include && !include(sessionId)) continue;
       if ((client as { destroyed?: boolean }).destroyed) {
         this.clients.delete(client);
+        this.pendingSnapshots.delete(client);
+        continue;
+      }
+      const pending = this.pendingSnapshots.get(client);
+      if (pending) {
+        pending.push(event);
+        written += 1;
         continue;
       }
 
@@ -107,6 +130,7 @@ export class UiEventBroker {
       } catch {
         this.writeFailures += 1;
         this.clients.delete(client);
+        this.pendingSnapshots.delete(client);
       }
     }
     return written;

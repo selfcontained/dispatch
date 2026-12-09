@@ -6,6 +6,7 @@ import {
   pathFromWire,
   sessionFromWire,
   type ErrorCode,
+  type Event,
   type OpName,
   type Req,
   type Runner,
@@ -2411,8 +2412,45 @@ const runnerUpdates: Scenario[] = [
   },
 ];
 
-// engine.login.start stays /pending (Observed failure: remote drops context and never emits login_update).
 const engineSignIn: Scenario[] = [
+  {
+    op: "engine.login.start",
+    id: "engine.login.start/events-and-waiting",
+    async run({ runner }) {
+      const events: Event<"engine.login.start">[] = [];
+      const started = applied(
+        await runner.call(
+          "engine.login.start",
+          {
+            engine: "claude",
+            restart: true,
+            requestId: "login-start-events",
+          },
+          { onEvent: (event) => events.push(event) }
+        )
+      );
+      try {
+        expect(
+          started.engine === "claude" &&
+            started.status === "waiting" &&
+            started.needsCode &&
+            typeof started.url === "string",
+          `Unexpected sign-in start result: ${JSON.stringify(started)}`
+        );
+        expect(
+          events.some(
+            (event) =>
+              event.type === "login_update" &&
+              event.login.id === started.id &&
+              event.login.status === "starting"
+          ),
+          "Sign-in start did not emit the starting login_update before its reply."
+        );
+      } finally {
+        await runner.call("engine.login.cancel", { loginId: started.id });
+      }
+    },
+  },
   {
     op: "engine.login.status",
     id: "engine.login.status/waiting-and-missing",

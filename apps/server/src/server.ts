@@ -450,7 +450,7 @@ slackNotifier.setFocusCheck((agentId) => focusTracker.isFocused(agentId));
 const uiEventBroker = new UiEventBroker();
 const publishRunnersChanged = () =>
   uiEventBroker.publish({ type: "runners.changed" });
-const stopRunnerSnapshots = runnerSnapshots.onChange(publishRunnersChanged);
+const stopRunnerSnapshots = uiEventBroker.watchRunnerSnapshots(runnerSnapshots);
 app.addHook("onClose", async () => {
   stopRunnerSnapshots();
 });
@@ -1753,7 +1753,7 @@ async function registerRoutes() {
     agentManager,
     publishUiEvent: (event) => uiEventBroker.publish(event),
     subscribeUiEvents: (stream, sessionId) =>
-      uiEventBroker.subscribe(stream, sessionId),
+      uiEventBroker.subscribe(stream, sessionId, { snapshotPending: true }),
     sendUiSnapshot: (stream, agents) =>
       uiEventBroker.sendSnapshot(stream, agents),
     ackWebNotification: (notificationId) =>

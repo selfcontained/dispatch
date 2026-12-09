@@ -1,3 +1,11 @@
+import { PassThrough } from "node:stream";
+import type {
+  CallerChannel,
+  Runner,
+  RunnerSignInEvent,
+} from "@dispatch/runner-protocol/contract";
+import { createRunnerSignInReports } from "../src/runners/host.js";
+import { UiEventBroker } from "../src/server/ui-events.js";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -132,3 +140,99 @@ it("serves pending device state from the snapshot without asking the runner", as
     await app.close();
   }
 });
+
+it.each(["engine", "github"] as const)(
+  "publishes runners.changed when the runner pushes a %s sign-in transition",
+  async (kind) => {
+    const snapshots = createTestSnapshots(null);
+    const manager = createTestEngineManager({
+      snapshots,
+      engineActions: {
+        calls: () => {
+          throw new Error("No status polling");
+        },
+        models: () => ({ defaultModel: null, models: [] }),
+        usage: () => {
+          throw new Error("unused");
+        },
+        updates: () => ({ read: async () => ({}) }) as never,
+      },
+    });
+    const accounts = new RunnerGitHubAccounts(snapshots);
+    const broker = new UiEventBroker();
+    const stream = new PassThrough();
+    const disconnect = broker.subscribe(stream);
+    const stopSnapshots = broker.watchRunnerSnapshots(snapshots);
+    let push: ((event: RunnerSignInEvent) => void) | undefined;
+    const subscribed = Promise.withResolvers<void>();
+    const recorded = Promise.withResolvers<void>();
+    const channel: CallerChannel<"runner.signin.watch"> = {
+      write(message) {
+        expect(message).toEqual({ type: "subscribe" });
+        subscribed.resolve();
+      },
+      onData(listener) {
+        push = listener;
+        return () => {
+          push = undefined;
+        };
+      },
+      onClose() {
+        return () => {};
+      },
+      close() {},
+    };
+    const reports = createRunnerSignInReports(async (id, event) => {
+      if (event.type === "login_update")
+        await manager.recordSignIn({ runnerId: id }, event.login);
+      else {
+        accounts.act(id);
+        accounts.record(id, event.account);
+        snapshots.set(id, "github-login", event);
+      }
+      recorded.resolve();
+    });
+    try {
+      reports.watch("runner", {
+        connection: { state: "ready", epoch: 1 },
+        open: async () => ({ info: {}, channel }),
+      } as unknown as Runner);
+      await subscribed.promise;
+      push!(
+        kind === "engine"
+          ? {
+              type: "login_update",
+              login: {
+                id: "push-login",
+                engine: "claude",
+                status: "waiting",
+                needsCode: false,
+                url: "https://example.com/device",
+              },
+            }
+          : {
+              type: "github_login_update",
+              phase: "waiting",
+              account: {
+                status: "pending",
+                code: "ABCD-1234",
+                verificationUrl: "https://github.com/login/device",
+              },
+            }
+      );
+      await recorded.promise;
+      expect(
+        snapshots.get("runner", kind === "engine" ? "engine-logins" : "github")
+      ).toBeDefined();
+      const bytes: unknown = stream.read();
+      expect(Buffer.isBuffer(bytes) && bytes.toString()).toContain(
+        'data: {"type":"runners.changed"}'
+      );
+    } finally {
+      reports.close();
+      stopSnapshots();
+      disconnect();
+      stream.destroy();
+    }
+  }
+);
