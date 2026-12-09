@@ -113,6 +113,7 @@ export const RECHECK_VERIFIABLE_MS = 10 * 60_000;
  */
 export function createRunnerDownloadVerifier(
   options: {
+    changed?: () => void;
     probe?: () => Promise<RunnerDownloadCheck | null>;
     log?: { warn(obj: unknown, msg: string): void };
   } = {}
@@ -136,7 +137,9 @@ export function createRunnerDownloadVerifier(
               { check: result },
               "Runner downloads cannot be verified on this machine"
             );
+          const changed = JSON.stringify(current) !== JSON.stringify(result);
           current = result;
+          if (changed) options.changed?.();
         }
         return current;
       })

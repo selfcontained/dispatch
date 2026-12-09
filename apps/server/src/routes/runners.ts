@@ -16,6 +16,7 @@ import {
 } from "../runners/host.js";
 
 type RunnerRouteDeps = {
+  changed?: () => void;
   directory?: Pick<
     import("../runners/host.js").CheckoutDirectory,
     "managementList"
@@ -413,16 +414,14 @@ export async function registerRunnerRoutes(
         name?: unknown;
       };
       try {
-        return reply
-          .code(201)
-          .send(
-            await deps.runners.approveConnectRequest(
-              id,
-              body.code,
-              body.name,
-              hostHint(request.headers.host)
-            )
-          );
+        const approved = await deps.runners.approveConnectRequest(
+          id,
+          body.code,
+          body.name,
+          hostHint(request.headers.host)
+        );
+        deps.changed?.();
+        return reply.code(201).send(approved);
       } catch (error) {
         return fail(reply, error);
       }
@@ -434,6 +433,7 @@ export async function registerRunnerRoutes(
         return reply.code(404).send({ error: "Connect request not found." });
       try {
         await deps.runners.denyConnectRequest(id);
+        deps.changed?.();
         return { ok: true };
       } catch (error) {
         return fail(reply, error);
@@ -482,12 +482,17 @@ export function softwareView(
 export function registerRunnerConnectBootstrap(
   app: FastifyInstance,
   deps: {
+    changed?: () => void;
     runners?: Pick<
       NonNullable<RunnerRouteDeps["runners"]>,
       "createConnectRequest" | "pollConnectRequest"
     >;
   }
 ) {
+  const expiries = new Set<ReturnType<typeof setTimeout>>();
+  app.addHook("onClose", async () => {
+    for (const timer of expiries) clearTimeout(timer);
+  });
   for (const base of ["/api/runners", "/api/v1/runners"]) {
     app.post(
       `${base}/connect`,
@@ -504,9 +509,21 @@ export function registerRunnerConnectBootstrap(
             .send({ error: "Runner enrollment is disabled." });
         const body = (request.body ?? {}) as { publicKey?: unknown };
         try {
-          return reply
-            .code(201)
-            .send(await deps.runners.createConnectRequest(body.publicKey));
+          const created = await deps.runners.createConnectRequest(
+            body.publicKey
+          );
+          deps.changed?.();
+          const expiry = setTimeout(
+            () => {
+              expiries.delete(expiry);
+              deps.changed?.();
+            },
+            Math.max(0, Date.parse(created.expiresAt) - Date.now()) + 1
+          );
+          expiry.unref();
+          expiries.add(expiry);
+
+          return reply.code(201).send(created);
         } catch (error) {
           return fail(reply, error);
         }

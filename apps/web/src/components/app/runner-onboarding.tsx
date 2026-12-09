@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Plus } from "lucide-react";
+import { Check, ExternalLink, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CommandBlock } from "@/components/ui/command-block";
@@ -15,6 +15,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from "@/components/ui/collapsible";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
@@ -141,6 +146,13 @@ export function RunnerApprovalForm({
           />
         </label>
       </div>
+      <div className="min-h-12" aria-live="polite">
+        {(approve.error || dismiss.error) && (
+          <p className="text-body-md text-danger" role="alert">
+            {(approve.error ?? dismiss.error)?.message}
+          </p>
+        )}
+      </div>
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <Button
           type="button"
@@ -162,13 +174,6 @@ export function RunnerApprovalForm({
         >
           {approve.isPending ? "Approving…" : "Approve runner"}
         </Button>
-      </div>
-      <div className="min-h-12" aria-live="polite">
-        {(approve.error || dismiss.error) && (
-          <p className="text-body-md text-danger" role="alert">
-            {(approve.error ?? dismiss.error)?.message}
-          </p>
-        )}
       </div>
     </form>
   );
@@ -273,10 +278,9 @@ export function useRunnerInstaller(enabled: boolean) {
     queryKey: runnerInstallerQueryKey,
     queryFn: () => api<RunnerInstaller>("/api/v1/runners/installer"),
     enabled,
-    // While blocked, look again soon: the fix happens off-screen (a gh
-    // update, a retried download), and the server's check follows it.
+    // Server events invalidate this query when download readiness changes.
     staleTime: (query) => (query.state.data?.blocked ? 0 : 300_000),
-    refetchInterval: (query) => (query.state.data?.blocked ? 15_000 : false),
+
     retry: false,
   });
 }
@@ -287,7 +291,7 @@ function usePairingRequests(enabled = true) {
 
     queryKey: ["runner-pairing-requests"],
     queryFn: () => api<{ requests: PairRequest[] }>("/api/v1/runners/connect"),
-    refetchInterval: 5000,
+
     retry: false,
   });
 }
@@ -331,20 +335,23 @@ export function RunnerPairingRequests() {
 export function RunnerOnboarding() {
   const [opened, setOpened] = useState(false);
   const pending = usePairingRequests(opened);
-  const runners = useRunners({ enabled: opened, poll: opened });
+  const runners = useRunners({ enabled: opened });
   const [approved, setApproved] = useState<{ id: string; name: string } | null>(
     null
   );
-  const status = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (approved) status.current?.focus();
-  }, [approved]);
+  const [installed, setInstalled] = useState(false);
   const [notice, setNotice] = useState("");
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
   const previousRequests = useRef<PairRequest[]>([]);
-  const requests = pending.data?.requests ?? [];
+  const requests = (pending.data?.requests ?? []).filter(
+    (request) => !ignored.includes(request.id)
+  );
   useEffect(() => {
     if (!opened) return;
-    const requests = pending.data?.requests ?? [];
+    const requests = (pending.data?.requests ?? []).filter(
+      (request) => !ignored.includes(request.id)
+    );
     if (
       previousRequests.current.some(
         (request) =>
@@ -352,9 +359,13 @@ export function RunnerOnboarding() {
           Date.parse(request.expiresAt) <= Date.now()
       )
     )
-      setNotice("Request expired. Run the connect command again.");
+      setNotice("Request expired.");
     previousRequests.current = requests;
-  }, [opened, pending.data]);
+  }, [opened, pending.data, ignored]);
+  const status = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (approved) status.current?.focus();
+  }, [approved]);
   const online = runners.data?.some(
     (runner) => runner.id === approved?.id && runner.status === "online"
   );
@@ -365,6 +376,20 @@ export function RunnerOnboarding() {
     retry: false,
   });
   const installer = useRunnerInstaller(opened);
+  const current = approved
+    ? 4
+    : requests.length || notice
+      ? 3
+      : installed
+        ? 2
+        : 1;
+  const active = requests.find((r) => r.id === selected) ?? requests[0];
+  const titles = [
+    "Install on Linux",
+    "Connect to Dispatch",
+    "Approve",
+    "Online",
+  ];
   return (
     <Dialog
       open={opened}
@@ -373,22 +398,24 @@ export function RunnerOnboarding() {
         if (!open) {
           setApproved(null);
           setNotice("");
+          setSelected(null);
+          setInstalled(false);
           previousRequests.current = [];
         }
       }}
     >
       <DialogTrigger asChild>
-        <Button type="button" variant="primary" className="shrink-0 gap-1.5">
-          <Plus className="size-4" aria-hidden="true" />
+        <Button variant="primary">
+          <Plus aria-hidden="true" />
           Add runner
         </Button>
       </DialogTrigger>
       <DialogContent
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
           document
-            .querySelector<HTMLButtonElement>(
-              '[aria-hidden="false"] input, [data-testid="runner-connect-command-copy"]'
+            .querySelector<HTMLElement>(
+              '[data-testid="runner-install-command-copy"]'
             )
             ?.focus();
         }}
@@ -397,140 +424,191 @@ export function RunnerOnboarding() {
           <DialogTitle>Add runner</DialogTitle>
           <DialogDescription>Set up a Linux runner.</DialogDescription>
         </DialogHeader>
-        <DialogBody className="relative grid grid-cols-1 p-0.5">
-          {approved && (
-            <div
-              className="col-start-1 row-start-1 min-w-0 space-y-3 outline-none"
-              role="status"
-              ref={status}
-              tabIndex={-1}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-body-md font-medium">
-                  {approved.name}
-                </span>
-                <Badge tone={online ? "success" : "neutral"} dot={online}>
-                  {!online && <Spinner />}
-                  {online ? "Online" : "Connecting"}
-                </Badge>
-              </div>
-              <p className="text-body-sm text-muted-foreground">
-                {online
-                  ? "Runner ready."
-                  : "Approved. Finishing setup on the runner."}
-              </p>
-            </div>
-          )}
-          <section
-            className={`col-start-1 row-start-1 min-w-0 space-y-3 ${approved || !requests.length ? "invisible pointer-events-none" : ""} ${requests.length > 1 ? "absolute inset-0 overflow-y-auto" : ""}`}
-            aria-hidden={!!approved || !requests.length}
-          >
-            <h4 className="text-body-md font-medium">
-              A runner is waiting to connect
-            </h4>
-            {(requests.length
-              ? requests
-              : [{ id: "sizing", createdAt: "", expiresAt: "" }]
-            ).map((request, index) => (
-              <div key={request.id} className="space-y-2">
-                {requests.length > 1 && (
-                  <p className="text-body-sm text-muted-foreground">
-                    Request {index + 1} ·{" "}
-                    {new Date(request.createdAt).toLocaleTimeString()}
-                  </p>
-                )}
-                <RunnerApprovalForm
-                  request={request}
-                  focusName={!approved && !!requests.length && index === 0}
-                  onApproved={setApproved}
-                  onDenied={() => setNotice("Request denied.")}
-                />
-              </div>
-            ))}
-          </section>
-          {requests.length > 1 && (
-            <div
-              aria-hidden="true"
-              className="invisible pointer-events-none col-start-1 row-start-1 min-w-0 space-y-3"
-            >
-              <h4 className="text-body-md font-medium">
-                A runner is waiting to connect
-              </h4>
-              <RunnerApprovalForm
-                request={{ id: "sizing", createdAt: "", expiresAt: "" }}
-              />
-            </div>
-          )}
+        <DialogBody className="relative grid grid-cols-1">
           <div
-            className={`col-start-1 row-start-1 min-w-0 ${approved || requests.length ? "invisible pointer-events-none" : ""}`}
-            aria-hidden={!!approved || !!requests.length}
+            aria-hidden="true"
+            className="invisible pointer-events-none col-start-1 row-start-1 space-y-4"
           >
-            {notice && (
-              <p role="status" className="mb-3 text-body-md">
-                {notice}
+            {titles.map((title) => (
+              <p key={title} className="text-body-md">
+                {"\u00a0"}
               </p>
-            )}
-            <section className="space-y-2 pb-4">
-              <h4 className="text-body-md font-medium">1. Install on Linux</h4>
-              <p className="text-body-sm text-muted-foreground">
-                Requires Linux x86-64 or ARM64, systemd, Git, sudo, and GitHub
-                CLI 2.57.0+.
-              </p>
-              {installer.isError ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void installer.refetch()}
-                >
-                  Retry installer check
-                </Button>
-              ) : installer.isPending ? (
-                <p role="status" className="text-body-md text-muted-foreground">
-                  Preparing command…
-                </p>
-              ) : installer.data?.blocked ? (
-                <RunnerDownloadsBlocked blocked={installer.data.blocked} />
-              ) : installer.data?.command ? (
-                <RunnerCommand value={installer.data.command} label="Install" />
-              ) : (
-                <p className="text-body-sm text-muted-foreground">
-                  Installer unavailable. Connect an installed runner below.
-                </p>
-              )}
-            </section>
-            <section className="space-y-2 pt-4">
-              <h4 className="text-body-md font-medium">
-                2. Connect to Dispatch
-              </h4>
-              <p className="text-body-sm text-muted-foreground">
-                Run this on the runner. Enter its code here next.
-              </p>
-              {instructions.data ? (
-                <RunnerCommand
-                  value={instructions.data.command}
-                  label="Connect"
-                />
-              ) : instructions.isError ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => void instructions.refetch()}
-                >
-                  Retry connection instructions
-                </Button>
-              ) : (
-                <p role="status" className="text-body-md text-muted-foreground">
-                  Preparing command…
-                </p>
-              )}
-            </section>
+            ))}
+            <div className="space-y-2">
+              <Button size="sm">Request</Button>
+              <Button size="sm">Request</Button>
+            </div>
+            <RunnerApprovalForm
+              request={{ id: "sizing", createdAt: "", expiresAt: "" }}
+            />
           </div>
+          <ol
+            className="absolute inset-0 min-w-0 space-y-4 overflow-y-auto"
+            aria-label="Runner setup"
+          >
+            {titles.map((title, index) => {
+              const step = index + 1;
+              const complete = step < current || (step === 4 && online);
+              return (
+                <li
+                  key={title}
+                  className={
+                    step === 4 && current !== 4
+                      ? "sticky bottom-0 min-w-0"
+                      : "min-w-0"
+                  }
+                >
+                  <div
+                    className={`flex items-center gap-2 text-body-md ${step > current ? "text-muted-foreground" : "font-medium"}`}
+                    aria-current={step === current ? "step" : undefined}
+                  >
+                    {complete ? (
+                      <Check
+                        className="size-4 text-success"
+                        aria-label="Complete"
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">{step}.</span>
+                    )}
+                    <span>{title}</span>
+                    {complete && step === 2 && (
+                      <span className="text-body-sm text-muted-foreground">
+                        Request received
+                      </span>
+                    )}
+                    {complete && step === 3 && (
+                      <span className="truncate text-body-sm text-muted-foreground">
+                        {approved?.name}
+                      </span>
+                    )}
+                  </div>
+                  {step === current && (
+                    <div className="ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
+                      {step === 1 && (
+                        <>
+                          {installer.data?.command ? (
+                            <RunnerCommand
+                              value={installer.data.command}
+                              label="Install"
+                            />
+                          ) : (
+                            <p className="text-body-sm text-muted-foreground">
+                              {installer.isPending
+                                ? "Preparing installer…"
+                                : "Install command unavailable."}
+                            </p>
+                          )}
+                          <Button onClick={() => setInstalled(true)}>
+                            Installed · continue
+                          </Button>
+                        </>
+                      )}
+                      {step === 2 && (
+                        <>
+                          <p className="text-body-sm text-muted-foreground">
+                            Run on the runner to request a connection.
+                          </p>
+                          {instructions.data && (
+                            <RunnerCommand
+                              value={instructions.data.command}
+                              label="Connect"
+                            />
+                          )}
+                        </>
+                      )}
+                      {step === 3 && (
+                        <>
+                          {notice ? (
+                            <>
+                              <p role="status" className="text-body-sm">
+                                {notice}
+                              </p>
+                              <Button
+                                onClick={() => {
+                                  setNotice("");
+                                  setIgnored(
+                                    requests.map((request) => request.id)
+                                  );
+                                  previousRequests.current = [];
+                                  setInstalled(true);
+                                }}
+                              >
+                                Start again
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <div className="space-y-2">
+                                {requests.map((request, index) => (
+                                  <Collapsible
+                                    key={request.id}
+                                    open={active?.id === request.id}
+                                    onOpenChange={() => setSelected(request.id)}
+                                  >
+                                    {requests.length > 1 && (
+                                      <CollapsibleTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          className="w-full justify-start"
+                                        >
+                                          Request {index + 1}
+                                        </Button>
+                                      </CollapsibleTrigger>
+                                    )}
+                                    <CollapsibleContent>
+                                      <RunnerApprovalForm
+                                        request={request}
+                                        focusName={active?.id === request.id}
+                                        onApproved={setApproved}
+                                        onDenied={() =>
+                                          setNotice("Request denied.")
+                                        }
+                                      />
+                                    </CollapsibleContent>
+                                  </Collapsible>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        </>
+                      )}
+                      {step === 4 && (
+                        <div
+                          role="status"
+                          ref={status}
+                          tabIndex={-1}
+                          className="space-y-2 outline-none"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-body-md">
+                              {approved?.name}
+                            </span>
+                            <Badge
+                              tone={online ? "success" : "neutral"}
+                              dot={online}
+                            >
+                              {!online && <Spinner />}
+                              {online ? "Online" : "Connecting"}
+                            </Badge>
+                          </div>
+                          <p className="text-body-sm text-muted-foreground">
+                            {online
+                              ? "Runner ready."
+                              : "Approved. Finishing setup on the runner."}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
         </DialogBody>
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button" disabled={!!approved && !online}>
-              {approved ? "Done" : "Close"}
-            </Button>
+            <Button>{online ? "Done" : "Close"}</Button>
           </DialogClose>
         </DialogFooter>
       </DialogContent>

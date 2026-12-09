@@ -289,3 +289,28 @@ describe("public health", () => {
     ).toStrictEqual({ verifiable: true });
   });
 });
+it("notifies UI subscribers when verification readiness changes", async () => {
+  let result: RunnerDownloadCheck = {
+    verifiable: true,
+    ghVersion: "2.60.0",
+    checkedAt: new Date().toISOString(),
+  };
+  const changed = vi.fn();
+  const verifier = createRunnerDownloadVerifier({
+    probe: async () => result,
+    changed,
+  });
+  await verifier.check();
+  await verifier.check();
+  expect(changed).toHaveBeenCalledTimes(1);
+  result = {
+    verifiable: false,
+    reason: "gh_missing",
+    ghVersion: null,
+    minimum: "2.57.0",
+    checkedAt: new Date().toISOString(),
+  };
+  await verifier.check();
+  expect(changed).toHaveBeenCalledTimes(2);
+  verifier.stop();
+});

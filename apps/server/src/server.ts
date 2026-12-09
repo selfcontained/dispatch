@@ -283,6 +283,7 @@ const { directory: appRunners, management: runnerManagement } =
       authorityKeyDirectory: statePath("tls", "runner"),
       sessionReferences: runnerSessionReferences(pool),
       listenerFactory: runnerHttpsListener({
+        changed: () => uiEventBroker.publish({ type: "runners.changed" }),
         build: {
           revision: gitSha,
           version: packageVersion,
@@ -296,7 +297,10 @@ const { directory: appRunners, management: runnerManagement } =
               compiled: import.meta.url.startsWith("file:///$bunfs/root/"),
             },
             undefined,
-            createRunnerDownloadVerifier({ log: app.log })
+            createRunnerDownloadVerifier({
+              log: app.log,
+              changed: () => uiEventBroker.publish({ type: "runners.changed" }),
+            })
           ));
         },
       }),
