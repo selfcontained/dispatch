@@ -6,6 +6,7 @@ import {
 import { runnerModelCatalogs } from "../src/agents/runner-model-catalogs.js";
 import {
   forgetLearnedAgentModels,
+  setLearnedAgentModels,
   modelScopeFor,
   readStoredModelCatalog,
   validateAgentModel,
@@ -89,4 +90,32 @@ it("accepts Default before any report and after an authoritative empty catalog",
   expect(() => validateAgentModel("opencode", "stale/model", scope)).toThrow(
     "not supported"
   );
+});
+
+it("retains reported effort metadata only for models in the runner list", () => {
+  const snapshots = createTestSnapshots(null);
+  const catalogs = runnerModelCatalogs(snapshots, ["codex"]);
+  close = catalogs.watch({ invalidate: vi.fn() });
+  const effort = [{ value: "high", name: "High" }];
+  setLearnedAgentModels(
+    "codex",
+    [
+      { id: "listed", label: "Listed", effort },
+      { id: "removed", label: "Removed", effort },
+    ],
+    undefined,
+    "ubu"
+  );
+  catalogs.report("ubu", "codex", {
+    defaultModel: null,
+    models: [{ id: "listed", label: "Updated label" }],
+  });
+  expect(readStoredModelCatalog("ubu", "codex").models).toEqual([
+    { id: "listed", label: "Updated label", effort },
+  ]);
+  catalogs.report("ubu", "codex", {
+    defaultModel: null,
+    models: [{ id: "listed", label: "Updated label", effort: [] }],
+  });
+  expect(readStoredModelCatalog("ubu", "codex").models[0]?.effort).toEqual([]);
 });
