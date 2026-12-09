@@ -57,8 +57,14 @@ curl -fsSk --pinnedpubkey 'sha256//<key hash>' https://<host>:<port>/install | s
 curl accepts only the listener key named by the pin, so the script it fetches
 comes from this controller. When runner enrollment is disabled, Settings
 copies `curl -fsSL http://<dispatch origin>/api/v1/runner-artifacts/install | sudo bash`
-instead. The pin changes when the controller reissues its listener
-certificate, so copy the command again rather than reusing an old one.
+instead.
+
+The listener keeps its key when its certificate is reissued (a new address,
+or renewal), so the pin, and every command copied with it, stays valid. To
+retire the key, for instance after a copy of it may have leaked, delete
+`tls/runner/server.key.pem` under the controller's state directory and
+restart Dispatch. The CA and enrolled runners are unaffected; copy the
+install command again.
 
 The script downloads the bootstrap and runner archive from the controller
 for its own build revision. Over the listener, every download trusts only
