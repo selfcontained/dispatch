@@ -26,10 +26,18 @@ const INSTALL_KEY = "dispatch:updates:mac-app-install";
 
 type Install = {
   target: string;
+  /** The version it started from; any other means it updated. */
+  from: string;
   /** The Mac app got as far as installing, so an old version means failure. */
   installing: boolean;
   /** Retrying: the error still on show belongs to the previous attempt. */
   retrying?: boolean;
+  /** The app began downloading, and so can call it off. */
+  started?: boolean;
+  /** The app reported this attempt's failure. */
+  failed?: boolean;
+  /** Updated: only remembered to say so. */
+  done?: boolean;
 };
 
 function readInstall(): Install | null {
@@ -78,18 +86,34 @@ export function MacAppUpdatesCard(): JSX.Element {
   // Any state without an error means the app has left the last failure behind.
   const movedOn = Boolean(state && !state.error && state.phase !== "error");
   useEffect(() => {
-    if (!install) return;
-    const installing = install.installing || Boolean(tookHold);
+    if (!install || install.done) return;
+    if (state && state.version !== install.from) {
+      setInstall({ ...install, retrying: false, done: true });
+      return;
+    }
     const retrying = Boolean(install.retrying) && !movedOn;
+    const next = {
+      ...install,
+      retrying,
+      installing: install.installing || Boolean(tookHold),
+      started: Boolean(install.started) || state?.phase === "downloading",
+      failed:
+        Boolean(install.failed) ||
+        (!retrying && Boolean(state?.error || state?.phase === "error")),
+    };
+    // The attempt is over: its failure has passed, or it was called off on
+    // the Mac before installing.
     if (
-      installing !== install.installing ||
-      retrying !== Boolean(install.retrying)
+      state?.phase === "idle" &&
+      !state.error &&
+      (next.failed || (next.started && !next.installing))
     )
-      setInstall({ ...install, installing, retrying });
-  }, [install, tookHold, movedOn, setInstall]);
+      setInstall(null);
+    else if (JSON.stringify(next) !== JSON.stringify(install)) setInstall(next);
+  }, [install, state, tookHold, movedOn, setInstall]);
 
   // Not connected, and no install it could be restarting for.
-  if (!state && !install) {
+  if (!state && (!install || install.done)) {
     return (
       <Card>
         <CardHeader>
@@ -123,7 +147,13 @@ export function MacAppUpdatesCard(): JSX.Element {
     const retrying = Boolean(state?.error) || state?.phase === "error";
     // A refused request is the dialog's to show.
     await action.mutateAsync("install");
-    if (target) setInstall({ target, installing: false, retrying });
+    if (target && state)
+      setInstall({
+        target,
+        from: state.version,
+        installing: false,
+        retrying,
+      });
   };
 
   const view = cardState({
@@ -208,7 +238,12 @@ function cardState({
     testId: "mac-app-check-button",
   };
   const retry = { label: "Try again", onClick: startCheck };
-  const target = install?.target ?? state?.availableVersion ?? "the update";
+  // The install under way, and whether one has just landed.
+  const updated = Boolean(
+    install && state && (install.done || state.version !== install.from)
+  );
+  const pending = install && !install.done && !updated ? install : null;
+  const target = pending?.target ?? state?.availableVersion ?? "the update";
   if (!state)
     return {
       key: "restarting",
@@ -262,13 +297,12 @@ function cardState({
       tone: "danger",
       button: retry,
     };
-  const stuck =
-    install?.installing && state.version !== install.target
-      ? `Dispatch is still ${state.version}`
-      : null;
+  const stuck = pending?.installing
+    ? `Dispatch is still ${state.version}`
+    : null;
   // While retrying, the error on show is the last attempt's: it reads as
   // starting, like a first attempt.
-  const error = install?.retrying
+  const error = pending?.retrying
     ? null
     : (state.error ?? (state.phase === "error" ? "Try again" : stuck));
   if (error)
@@ -281,7 +315,7 @@ function cardState({
         ? { label: "Try again", onClick: confirm }
         : retry,
     };
-  if (install && state.version === install.target)
+  if (updated && !state.availableVersion)
     return {
       key: "updated",
       title: `Updated to ${state.version}`,
@@ -293,15 +327,15 @@ function cardState({
     return {
       key: "available",
       title: "Update available",
-      line: install
+      line: pending
         ? "Starting update…"
         : `${state.availableVersion} · you have ${state.version}`,
       tone: "info",
-      bar: install ? {} : null,
+      bar: pending ? {} : null,
       button: {
         label: `Update to ${state.availableVersion}`,
         onClick: confirm,
-        pending: Boolean(install),
+        pending: Boolean(pending),
         testId: "mac-app-install-button",
       },
     };

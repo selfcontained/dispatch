@@ -104,6 +104,9 @@ export function useActionFeedback(options?: {
   const inFlightRef = useRef(false);
   const runIdRef = useRef(0);
   const startedSigRef = useRef<string | null>(null);
+  const failedSigRef = useRef<string | null>(null);
+  const serverPhaseRef = useRef(server?.phase);
+  serverPhaseRef.current = server?.phase;
   const holdActiveRef = useRef(false);
   const mountedRef = useRef(true);
   const latestSigRef = useRef(currentSig);
@@ -138,6 +141,17 @@ export function useActionFeedback(options?: {
     }
   }, [local.phase, serverAdvanced, server?.phase]);
 
+  // A local failure (a lost or timed-out request) gives way once the server
+  // shows the action running or finished after all.
+  const failureSuperseded =
+    local.phase === "failed" &&
+    currentSig !== failedSigRef.current &&
+    (server?.phase === "progress" || server?.phase === "done");
+
+  useEffect(() => {
+    if (failureSuperseded) setLocal({ phase: "idle" });
+  }, [failureSuperseded]);
+
   const reset = useCallback(() => {
     runIdRef.current += 1;
     inFlightRef.current = false;
@@ -155,7 +169,8 @@ export function useActionFeedback(options?: {
       const hold = runOptions.holdPendingUntilServer ?? holdDefault;
       inFlightRef.current = true;
       holdActiveRef.current = hold;
-      startedSigRef.current = latestSigRef.current;
+      const startSig = latestSigRef.current;
+      startedSigRef.current = startSig;
       // Same-frame pending transition on click.
       setLocal({
         phase: "pending",
@@ -192,6 +207,16 @@ export function useActionFeedback(options?: {
         inFlightRef.current = false;
         holdActiveRef.current = false;
         startedSigRef.current = null;
+        // The server already moved on: the action did start.
+        const phase = serverPhaseRef.current;
+        if (
+          latestSigRef.current !== startSig &&
+          (phase === "progress" || phase === "done")
+        ) {
+          setLocal({ phase: "idle" });
+          return undefined;
+        }
+        failedSigRef.current = latestSigRef.current;
         setLocal({
           phase: "failed",
           label: formatErrorRef.current(error),
@@ -222,7 +247,7 @@ export function useActionFeedback(options?: {
       state = local;
     }
   } else if (local.phase === "failed") {
-    state = server && server.phase === "progress" ? server : local;
+    state = failureSuperseded && server ? server : local;
   } else if (local.phase === "done") {
     state =
       server && (server.phase === "progress" || server.phase === "failed")

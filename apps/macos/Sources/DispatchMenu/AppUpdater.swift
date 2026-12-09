@@ -348,7 +348,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     /// Runs a check or install without showing Sparkle's windows, since the person
     /// asking may not be at this Mac.
     func perform(remote action: String) {
-        guard started, !controlsLocked, !needsRecovery, !checking, !installing else { return }
+        // Report even when ignoring the command: the server has assumed it started.
+        guard started, !controlsLocked, !needsRecovery, !checking, !installing else {
+            onChange?(); return
+        }
         guard !updater.sessionInProgress else {
             remoteError = "An update window is open on the Mac. Close it, then try again."
             onChange?(); return

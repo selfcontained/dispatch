@@ -267,3 +267,22 @@ describe("ActionButton", () => {
     );
   });
 });
+
+it("drops a local failure once the server shows the action ran", async () => {
+  const { result, rerender } = renderHook(
+    ({ server }: { server: ActionFeedbackState }) =>
+      useActionFeedback({ server, holdPendingUntilServer: true }),
+    { initialProps: { server: { phase: "idle" } as ActionFeedbackState } }
+  );
+  await act(async () => {
+    await result.current.run(() => Promise.reject(new Error("Timed out")), {
+      pendingLabel: "Starting install…",
+    });
+  });
+  expect(result.current.state.phase).toBe("failed");
+
+  rerender({ server: { phase: "progress", label: "Installing · 1 of 4" } });
+  expect(result.current.state.phase).toBe("progress");
+  rerender({ server: { phase: "idle" } });
+  expect(result.current.state).toEqual({ phase: "idle" });
+});

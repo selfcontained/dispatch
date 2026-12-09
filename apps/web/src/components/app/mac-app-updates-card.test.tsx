@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -11,6 +12,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { MacAppUpdateSnapshot, MacAppUpdateState } from "@dispatch/shared";
 
 import { MacAppUpdatesCard } from "./mac-app-updates-card";
+import { MAC_APP_UPDATE_QUERY_KEY } from "@/hooks/use-mac-app-update";
 
 const IDLE: MacAppUpdateState = {
   version: "1.0.1",
@@ -162,4 +164,63 @@ it("shows a retry starting instead of the previous failure", async () => {
     expect(screen.queryByText("Update didn’t finish")).toBeNull()
   );
   expect(screen.queryByText("Signature check failed")).toBeNull();
+});
+
+/** Renders with `state`, and returns a way to have the app report anew. */
+function report(state: MacAppUpdateState) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({}), { status: 202 }))
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity } },
+  });
+  const set = (next: MacAppUpdateState) =>
+    client.setQueryData(MAC_APP_UPDATE_QUERY_KEY, {
+      connected: true,
+      state: next,
+    });
+  set(state);
+  render(
+    <QueryClientProvider client={client}>
+      <MacAppUpdatesCard />
+    </QueryClientProvider>
+  );
+  return (next: MacAppUpdateState) => act(() => void set(next));
+}
+
+const record = (extra: object) =>
+  sessionStorage.setItem(
+    "dispatch:updates:mac-app-install",
+    JSON.stringify({
+      target: "1.0.2",
+      from: "1.0.1",
+      installing: false,
+      ...extra,
+    })
+  );
+
+it("forgets a failed install once the app moves on", async () => {
+  record({});
+  const offered = { ...IDLE, availableVersion: "1.0.2" };
+  const push = report({ ...offered, phase: "error", error: "No network" });
+  await screen.findByText("No network");
+  await push(offered);
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("mac-app-install-button").hasAttribute("disabled")
+    ).toBe(false)
+  );
+});
+
+it("counts any newer version as updated, and still offers the next", async () => {
+  record({ installing: true });
+  const push = report({ ...IDLE, version: "1.0.3" });
+  await screen.findByText("Updated to 1.0.3");
+  await push({ ...IDLE, version: "1.0.3", availableVersion: "1.0.4" });
+  expect(
+    (await screen.findByTestId("mac-app-install-button")).hasAttribute(
+      "disabled"
+    )
+  ).toBe(false);
 });

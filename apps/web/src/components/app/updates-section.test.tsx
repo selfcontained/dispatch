@@ -410,3 +410,19 @@ it("shows a retry as starting, with nothing of the failure left", () => {
     true
   );
 });
+
+it("asks again before retrying a failed update onto v2", () => {
+  stubHook({
+    updateJob: {
+      ...UPDATE_JOB,
+      phase: "failed",
+      tag: "v2.0.0-beta.1",
+      error: "Download failed",
+    },
+  });
+  renderSection();
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(handlers.handleUpdate).not.toHaveBeenCalled();
+  expect(screen.getByTestId("v2-update-confirm")).toBeTruthy();
+});
