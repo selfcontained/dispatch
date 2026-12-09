@@ -64,25 +64,27 @@ test("GitHub sign-in, private checkout and sign-out belong to the selected runne
   await page.reload({ waitUntil: "domcontentloaded" });
   let account = page.getByTestId("runner-detail").getByTestId("runner-github");
   await account.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await expect(account.getByText("B123-C456", { exact: true })).toBeVisible();
+  // The steps open over the page, so the account row keeps its height.
+  const signIn = page.getByRole("dialog", { name: "Sign in to GitHub" });
+  await expect(signIn.getByText("B123-C456", { exact: true })).toBeVisible();
   await expect(
-    account.getByRole("link", { name: "Open GitHub" })
+    signIn.getByRole("link", { name: "Open GitHub" })
   ).toHaveAttribute("href", "https://github.com/login/device");
   await testInfo.attach(
     "GitHub asks for approval on the selected test runner",
     {
-      body: await page.getByTestId("runner-detail").screenshot(),
+      body: await signIn.screenshot(),
       contentType: "image/png",
     }
   );
-  await account.getByRole("button", { name: "Cancel sign-in" }).click();
+  await signIn.getByRole("button", { name: "Cancel sign-in" }).click();
   await expect(
     account.getByRole("button", { name: "Sign in to GitHub" })
   ).toBeVisible();
   for (const name of ["beta", "scratch"] as const) {
     account = await openAccount(name);
     await account.getByRole("button", { name: "Sign in to GitHub" }).click();
-    await expect(account.getByText("B123-C456", { exact: true })).toBeVisible();
+    await expect(signIn.getByText("B123-C456", { exact: true })).toBeVisible();
     guest(name, "touch /tmp/github-fixture-approved");
     await expect(
       account.getByText("@fixture-" + name, { exact: true })
