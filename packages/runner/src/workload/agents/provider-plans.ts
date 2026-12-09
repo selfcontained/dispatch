@@ -75,6 +75,13 @@ export type ProviderPlanOptions = {
   onBackgroundReport?: (report: ProviderPlansResponse) => unknown;
   /** Test seam: probe Antigravity's status-line payload. */
   probeAntigravity?: (bin: string) => Promise<AntigravityStatusLine | null>;
+  /**
+   * The engine's own sign-in answer, asked only when the status line is still
+   * authenticating with no account: on a busy machine that is startup, not a
+   * sign-out. False confirms signed out; true or null keeps the last report.
+   * Omitted, the status line's word stands.
+   */
+  antigravitySignedIn?: () => Promise<boolean | null>;
   /** Told why a refresh failed. Never given a token or a provider body. */
   log?: { warn: (fields: Record<string, unknown>, message: string) => void };
 };
@@ -201,6 +208,16 @@ type AntigravityLoadOutcome = {
   ok: boolean;
 };
 
+/** No account and no quota yet: signed out, or `agy` still starting up. */
+function looksSignedOut(status: AntigravityStatusLine | null): boolean {
+  return (
+    !!status &&
+    status.agentState === "authenticating" &&
+    !status.email &&
+    Object.keys(status.quota).length === 0
+  );
+}
+
 function antigravityUnavailable(
   unavailableReason: string,
   plan: string | null = null
@@ -226,11 +243,7 @@ export function parseAntigravityStatusLinePlan(
     const diff = antigravityWindowRank(a) - antigravityWindowRank(b);
     return diff !== 0 ? diff : a.localeCompare(b);
   });
-  if (
-    status.agentState === "authenticating" &&
-    !status.email &&
-    quotaEntries.length === 0
-  ) {
+  if (looksSignedOut(status)) {
     return antigravityUnavailable(ANTIGRAVITY_NOT_SIGNED_IN);
   }
   const windows: PlanWindow[] = [];
@@ -298,12 +311,21 @@ async function loadAntigravityOutcome(
           env: agyEnv,
           now,
         });
+    if (
+      looksSignedOut(status) &&
+      options.antigravitySignedIn &&
+      (await options.antigravitySignedIn().catch(() => null)) !== false
+    ) {
+      // Signed in, but `agy` had not finished starting: keep the last report.
+      return {
+        plan: antigravityUnavailable(ANTIGRAVITY_REFRESH_FAILED),
+        status: null,
+        clearPrevious: false,
+        ok: false,
+      };
+    }
     const plan = parseAntigravityStatusLinePlan(status, now.toISOString());
-    const clearPrevious =
-      Boolean(status) &&
-      status!.agentState === "authenticating" &&
-      !status!.email &&
-      Object.keys(status!.quota).length === 0;
+    const clearPrevious = looksSignedOut(status);
     return {
       plan,
       status,

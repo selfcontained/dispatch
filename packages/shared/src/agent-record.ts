@@ -110,6 +110,12 @@ export type AgentRecord = {
   } | null;
   activity: AgentActivity;
   /**
+   * The provider's usage limit stopped the newest turn (activity is then
+   * `blocked`): when it lifts, as the engine said, or null when it did not
+   * say. Absent or null when no limit is in the way.
+   */
+  usageLimit?: { resetsAt: string | null } | null;
+  /**
    * The turn the agent is running right now, while `activity` is
    * `working`: its block, and the thread that block sits in (null when it
    * is in the main column). Null otherwise.

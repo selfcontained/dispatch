@@ -11,6 +11,7 @@ import {
 } from "./mcp-file-storage.js";
 
 import type { FastifyBaseLogger } from "fastify";
+import { usageLimitLabel } from "@dispatch/shared";
 import type { Pool } from "pg";
 
 import type { AgentManager, AgentRecord } from "../agents/manager.js";
@@ -147,6 +148,8 @@ type CreateMcpHandlersDeps = {
     cleanupWorktree?: WorktreeCleanupMode,
     opts?: { startAfter?: () => Promise<void> }
   ) => Promise<AgentRecord>;
+  /** Clock for relative labels ("resets in 4h"); tests pin it. */
+  now?: () => number;
 };
 
 function normalizePersonalityDuplicateName(error: unknown): never {
@@ -887,6 +890,8 @@ async function handleListAgentsForAgent(
     launchedByAgentId?: string;
     launchedByName?: string;
     relation: AgentRelation;
+    /** Set while the provider's usage limit holds the agent; status stays running. */
+    blocked?: { reason: "usage_limit"; resetsAt: string | null; label: string };
   }>
 > {
   // Listing stays scoped to the caller's repo and lineage; posting is not.
@@ -942,6 +947,8 @@ async function handleListAgentsForAgent(
     launchedByAgentId?: string;
     launchedByName?: string;
     relation: AgentRelation;
+    /** Set while the provider's usage limit holds the agent; status stays running. */
+    blocked?: { reason: "usage_limit"; resetsAt: string | null; label: string };
   }> = [];
   for (const a of agents) {
     const rawParentId = a.parentAgentId ?? null;
@@ -966,6 +973,18 @@ async function handleListAgentsForAgent(
         ? { launchedByAgentId: rawLauncherId, launchedByName: launcherName }
         : {}),
       relation: relationTo(lineage, agentId, a.id),
+      ...(a.usageLimit
+        ? {
+            blocked: {
+              reason: "usage_limit" as const,
+              resetsAt: a.usageLimit.resetsAt,
+              label: usageLimitLabel(
+                a.usageLimit.resetsAt,
+                deps.now?.() ?? Date.now()
+              ),
+            },
+          }
+        : {}),
     });
   }
   return result;

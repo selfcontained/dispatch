@@ -47,6 +47,7 @@ import { AttentionHistory } from "../notifications/attention-history.js";
 import { matchProjectIdentity } from "../projects/matching.js";
 import {
   attentionPreview,
+  usageLimitLabel,
   type AgentArchivePreview,
   type Effort,
   type FileDiffResponse,
@@ -202,6 +203,7 @@ import {
   StreamRecorder,
   type TurnBlocks,
 } from "./acp/stream-recorder.js";
+import { QUOTA_EXHAUSTED } from "./acp/usage-limit.js";
 import { OPEN_INPUT_SQL } from "../chat/store.js";
 import { StreamStore } from "./acp/stream-store.js";
 import {
@@ -1101,11 +1103,15 @@ export class AgentManager {
   ): Promise<void> {
     const agent = await this.getAgent(agentId);
     if (!agent || agent.status !== "running") return;
-    if (event.state === "settled" && event.error) {
+    if (event.state === "settled" && (event.error || agent.usageLimit)) {
       await this.emitAttention(
         agentId,
         "blocked",
-        attentionPreview(event.error)
+        attentionPreview(
+          agent.usageLimit
+            ? usageLimitLabel(agent.usageLimit.resetsAt)
+            : event.error!
+        )
       );
     }
     this.eventBus.publish(await this.getRequiredAgent(agentId));
@@ -5535,6 +5541,7 @@ export class AgentManager {
         last_error AS "lastError",
         ${ACTIVITY_SQL} AS activity,
         ${CURRENT_TURN_SQL} AS "currentTurn",
+        ${USAGE_LIMIT_SQL} AS "usageLimit",
         git_context AS "gitContext",
         git_context_stale AS "gitContextStale",
         git_context_updated_at AS "gitContextUpdatedAt",
@@ -5663,6 +5670,21 @@ const CURRENT_TURN_SQL = `(
             ) newest
             JOIN blocks b ON b.id = (newest.payload->>'blockId')::uuid
            WHERE newest.payload->>'state' = 'started'
+        )`;
+
+/**
+ * The provider's usage limit stopped the newest turn: when it lifts, as the
+ * engine said. Null otherwise, and once a later turn starts.
+ */
+const USAGE_LIMIT_SQL = `(
+          SELECT json_build_object('resetsAt', newest.payload->>'resetsAt')
+            FROM (
+              SELECT t.payload FROM agent_stream_events t
+               WHERE t.agent_id = agents.id AND t.kind = 'turn'
+               ORDER BY t.seq DESC LIMIT 1
+            ) newest
+           WHERE newest.payload->>'errorKind' = '${QUOTA_EXHAUSTED}'
+             AND agents.status = 'running'
         )`;
 
 const ACTIVITY_SQL = `CASE

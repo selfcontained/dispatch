@@ -187,7 +187,14 @@ export class EngineWorkload {
   >;
 
   constructor(private readonly platform: EngineWorkloadPlatform) {
-    this.providerPlans = createProviderPlansReporter(platform.providerOptions);
+    this.providerPlans = createProviderPlansReporter({
+      ...platform.providerOptions,
+      antigravitySignedIn:
+        platform.providerOptions?.antigravitySignedIn ??
+        (async () =>
+          (await this.logins.status("antigravity", { force: true })).signedIn ??
+          null),
+    });
     this.logins = new EngineLogins({
       ...platform.logins,
       cachedAntigravityStatus: () => this.providerPlans.antigravityStatus(),

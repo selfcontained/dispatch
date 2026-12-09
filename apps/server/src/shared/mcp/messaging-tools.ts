@@ -52,7 +52,9 @@ export function registerMessagingTools(
           "the session, and appear only when that is not already the parent — i.e. the agent was launched with " +
           "launch_agent's child: false, so it is top-level and reports as unrelated to you even though you " +
           "may have launched it. Build the delegation tree from parentAgentId rather than assuming the list is flat " +
-          "— a 'descendant' is a grandchild or deeper, not something you launched yourself.",
+          "— a 'descendant' is a grandchild or deeper, not something you launched yourself. " +
+          "blocked (reason usage_limit, resetsAt, label) means the provider's usage limit stopped the agent: " +
+          "its status stays running but it does no work until the limit resets.",
         inputSchema: {},
       },
       async () => {

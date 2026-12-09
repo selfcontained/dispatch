@@ -500,23 +500,8 @@ export class EngineLogins {
           };
           return fromPlans;
         }
-        if (
-          shared &&
-          shared.agentState === "authenticating" &&
-          !shared.email &&
-          Object.keys(shared.quota).length === 0
-        ) {
-          const fromPlansSignedOut: EngineAuthStatus = {
-            engine,
-            installed: true,
-            signedIn: false,
-          };
-          this.agyStatusCache = {
-            checkedAt: this.now(),
-            status: fromPlansSignedOut,
-          };
-          return fromPlansSignedOut;
-        }
+        // No account in the shared status is not proof of a sign-out: `agy`
+        // may still be starting. `agy models` below decides.
         if (
           this.agyStatusCache &&
           this.now() - this.agyStatusCache.checkedAt < this.statusCacheMs

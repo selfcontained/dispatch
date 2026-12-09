@@ -8,6 +8,7 @@ import { AUTHENTICATION_REQUIRED } from "@dispatch/shared";
 
 import type { DriverEvent } from "@dispatch/runner-protocol/host";
 import { systemPromptSource, type PromptSource } from "./prompt-source.js";
+import { QUOTA_EXHAUSTED, usageLimitStop } from "./usage-limit.js";
 import type {
   CompactionPayload,
   NoticePayload,
@@ -245,6 +246,11 @@ export class StreamRecorder {
    * agent is here, that error is the stop and is recorded as one.
    */
   private readonly stopping = new Set<string>();
+  /**
+   * The open turn's reply since its last tool call, bounded: an engine that
+   * answers a spent quota with a notice, not an error, is read from it.
+   */
+  private readonly replyTail = new Map<string, string>();
   private turnBlocks: TurnBlocks | null = null;
 
   constructor(
@@ -440,6 +446,7 @@ export class StreamRecorder {
           // reply starts a row of its own.
           await this.closeText(event.agentId);
           this.stopping.delete(event.agentId);
+          this.replyTail.delete(event.agentId);
           // A retry still offered on an earlier failed turn no longer
           // applies once the conversation moves on; its entry drops it.
           const passed = await this.store.closeOpenRetries(event.agentId);
@@ -474,14 +481,27 @@ export class StreamRecorder {
         const cut = !!event.error && this.stopping.has(event.agentId);
         const error = cut ? STOPPED_ON_REQUEST : event.error;
         const open = this.openTurn.get(event.agentId);
+        const endedAt = new Date().toISOString();
+        const reply = this.replyTail.get(event.agentId);
+        this.replyTail.delete(event.agentId);
+        const limit =
+          cut || event.stopReason === "cancelled"
+            ? null
+            : usageLimitStop({
+                error: event.error,
+                errorKind: event.errorKind,
+                reply,
+                endedAt,
+              });
         if (open) {
           const retryable =
             !cut &&
+            !limit &&
             !!event.error &&
             RETRYABLE_ERROR_KINDS.has(event.errorKind ?? "");
           // Only a clean finish: an error or a cancel (which the turn
           // reads as interrupted) gets no extra settle data.
-          const clean = !error && event.stopReason !== "cancelled";
+          const clean = !error && !limit && event.stopReason !== "cancelled";
           const extra = clean
             ? await this.beforeSettled(event.agentId, open)
             : null;
@@ -492,11 +512,15 @@ export class StreamRecorder {
             ...extra,
             state: "settled",
             ...(event.stopReason ? { stopReason: event.stopReason } : {}),
-            ...(error ? { error } : {}),
-            ...(event.errorKind && !cut ? { errorKind: event.errorKind } : {}),
+            ...(error ? { error } : limit ? { error: limit.message } : {}),
+            ...(limit
+              ? { errorKind: QUOTA_EXHAUSTED, resetsAt: limit.resetsAt }
+              : event.errorKind && !cut
+                ? { errorKind: event.errorKind }
+                : {}),
             ...(retryable ? { retry: "open" as const } : {}),
             ...(event.usage ? { tokens: turnTokens(event.usage) } : {}),
-            endedAt: new Date().toISOString(),
+            endedAt,
           } satisfies Partial<TurnPayload>);
           this.openTurn.delete(event.agentId);
           open.payload = updated.payload;
@@ -510,6 +534,7 @@ export class StreamRecorder {
         return;
       }
       case "exit": {
+        this.replyTail.delete(event.agentId);
         await this.closeText(event.agentId);
         this.cwd.delete(event.agentId);
         // The child is gone, so the turn it was running can never settle
@@ -662,6 +687,7 @@ export class StreamRecorder {
           update.messageId
         );
       case "tool_call": {
+        this.replyTail.delete(agentId);
         await this.closeText(agentId);
         const { diff, terminalOutput, truncated } = projectToolContent(
           update.content
@@ -877,7 +903,13 @@ export class StreamRecorder {
     messageId?: string
   ): Promise<void> {
     if (!delta) return;
-    if (kind === "assistant") await this.startResponse(agentId);
+    if (kind === "assistant") {
+      await this.startResponse(agentId);
+      this.replyTail.set(
+        agentId,
+        ((this.replyTail.get(agentId) ?? "") + delta).slice(-4_096)
+      );
+    }
     const state = this.open.get(agentId) ?? {};
     const other: TextKind = kind === "assistant" ? "thought" : "assistant";
     if (state[other]) await this.closeText(agentId, other);
