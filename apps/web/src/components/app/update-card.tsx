@@ -78,7 +78,9 @@ export function UpdateCard({
       data-update-state={state.key}
     >
       <Collapsible open={open && hasLog} onOpenChange={setOpen}>
-        {corner && <div className="absolute right-2 top-2 z-10">{corner}</div>}
+        {corner && (
+          <div className="absolute right-2 top-2 z-sticky">{corner}</div>
+        )}
         <div
           className={cn(
             "relative h-11 overflow-hidden",
