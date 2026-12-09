@@ -295,6 +295,54 @@ export async function agentMcpHeaders(
   }
 }
 
+/** Observe the same launch-completion signal as the UI before probing its host. */
+async function agentLaunchReady(request: APIRequestContext, agentId: string) {
+  const response = await request.get(`${API}/agents/${agentId}`, {
+    headers: authHeaders(),
+  });
+  if (!response.ok())
+    throw new Error(`Agent lookup failed: ${response.status()}`);
+  const controller = new AbortController();
+  const stream = await fetch(new URL(`${API}/events`, response.url()), {
+    headers: authHeaders(),
+    signal: controller.signal,
+  });
+  try {
+    if (!stream.ok || !stream.body)
+      throw new Error(`Agent events failed: ${stream.status}`);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("Agent events ended before launch completed");
+      buffer += value;
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        for (const line of frame.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const event = JSON.parse(line.slice(6));
+          const agent =
+            event.type === "snapshot"
+              ? event.agents.find((item: AgentResult) => item.id === agentId)
+              : event.type === "agent.upsert" && event.agent.id === agentId
+                ? event.agent
+                : undefined;
+          if (!agent) continue;
+          if (agent.status === "running") return;
+          if (agent.status !== "creating")
+            throw new Error(
+              `Agent launch ended in ${agent.status}: ${agent.lastError ?? ""}`
+            );
+        }
+      }
+    }
+  } finally {
+    controller.abort();
+  }
+}
+
 /** A probe runs on the same machine as its agent's loopback endpoint. */
 export async function agentMcpRequest(
   request: APIRequestContext,
@@ -314,6 +362,7 @@ export async function agentMcpRequest(
     Authorization:
       authorization ?? (await agentMcpHeaders(agentId)).Authorization!,
   };
+  await agentLaunchReady(request, agentId);
   const root = process.env.DISPATCH_AGENT_STATE_ROOT;
   if (root) {
     try {
