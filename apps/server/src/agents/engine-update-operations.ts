@@ -320,18 +320,22 @@ export async function engineStatusPresentation(
 /** Observe transitions only after the operation store has durably committed. */
 export function observeModelUpdates(
   store: EngineOperationStore,
-  succeeded: (engine: AcpEngineId) => void
+  succeeded: (engine: AcpEngineId) => void,
+  changed?: () => void
 ): EngineOperationStore {
   return {
     async exclusive(work) {
       const completed: AcpEngineId[] = [];
+      let didChange = false;
       const result = await store.exclusive(async (records) => {
         const before = new Set(
           Object.entries(records)
             .filter(([, row]) => row?.status === "succeeded")
             .map(([engine, row]) => `${engine}:${row!.id}`)
         );
+        const prior = JSON.stringify(records);
         const value = await work(records);
+        didChange = prior !== JSON.stringify(records);
         for (const [engine, row] of Object.entries(records)) {
           if (row?.status === "succeeded" && !before.has(`${engine}:${row.id}`))
             completed.push(engine as AcpEngineId);
@@ -339,6 +343,7 @@ export function observeModelUpdates(
         return value;
       });
       for (const engine of completed) succeeded(engine);
+      if (didChange) changed?.();
       return result;
     },
   };

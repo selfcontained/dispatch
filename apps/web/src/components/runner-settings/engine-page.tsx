@@ -1,8 +1,7 @@
+import { runnerError } from "@/lib/runner-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-
-import { ENGINE_INSTALL_COMMANDS } from "@dispatch/shared";
 
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { EngineSignIn } from "@/components/app/engine-sign-in";
@@ -182,10 +181,7 @@ function Output({
 function engineCommand(engine: EngineView, kind: "install" | "update") {
   if (kind === "update" && engine.status?.update?.command)
     return engine.status.update.command;
-  return (
-    engine.status?.install ??
-    ENGINE_INSTALL_COMMANDS[engine.id as keyof typeof ENGINE_INSTALL_COMMANDS]
-  );
+  return engine.status?.install;
 }
 
 function VersionGroup({
@@ -261,16 +257,20 @@ function VersionGroup({
         >
           <div className="space-y-2">
             <p>
-              {start.isError ? start.error.message : operation.message}
+              {runnerError(
+                start.isError ? start.error : operation.message,
+                "Operation failed"
+              )}
               {operation.finishedAt &&
                 ` · ${formatRelativeTime(operation.finishedAt)}`}
             </p>
             <Output text={operation.output} open={false} />
-            <p className="text-muted-foreground">Or run it on {runner.name}:</p>
-            <CommandBlock
-              text={engineCommand(engine, kind)}
-              label="Copy command"
-            />
+            {engineCommand(engine, kind) && (
+              <CommandBlock
+                text={engineCommand(engine, kind)!}
+                label="Copy command"
+              />
+            )}
           </div>
         </Alert>
       </Group>
@@ -284,7 +284,7 @@ function VersionGroup({
         <RowList>
           <Row
             title="Not installed"
-            meta={start.isError ? start.error.message : reason}
+            meta={start.isError ? runnerError(start.error) : reason}
             metaTone={start.isError ? "danger" : "neutral"}
             trailing={
               can("install") ? (
@@ -310,7 +310,7 @@ function VersionGroup({
   let meta: React.ReactNode = null;
   let tone: Tone = "neutral";
   if (start.isError) {
-    meta = start.error.message;
+    meta = runnerError(start.error);
     tone = "danger";
   } else if (engine.compatibilityError) {
     meta = engine.compatibilityError;
@@ -453,43 +453,6 @@ function AccountGroup({
 
 // ---- Dispatch plugin ------------------------------------------------------
 
-const MANUAL_COMMANDS: Record<
-  PluginStatus["agentType"],
-  Record<"install" | "update", readonly string[]>
-> = {
-  claude: {
-    install: [
-      "claude plugin marketplace add selfcontained/dispatch",
-      "claude plugin marketplace update dispatch",
-      "claude plugin install dispatch@dispatch",
-    ],
-    update: [
-      "claude plugin marketplace update dispatch",
-      "claude plugin update dispatch@dispatch",
-    ],
-  },
-  codex: {
-    install: [
-      "codex plugin marketplace add selfcontained/dispatch",
-      "codex plugin marketplace upgrade dispatch",
-      "codex plugin add dispatch@dispatch",
-    ],
-    update: [
-      "codex plugin marketplace upgrade dispatch",
-      "codex plugin add dispatch@dispatch",
-    ],
-  },
-  // agy installs a plugin folder; installing again replaces it.
-  antigravity: {
-    install: [
-      'dir="$(mktemp -d)" && git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" && agy plugin install "$dir/plugins/dispatch"',
-    ],
-    update: [
-      'dir="$(mktemp -d)" && git clone --depth 1 https://github.com/selfcontained/dispatch.git "$dir" && agy plugin install "$dir/plugins/dispatch"',
-    ],
-  },
-};
-
 /** The plugin as the runner last reported it. */
 function lastKnownPlugin(runner: Runner, engine: string) {
   return runner.lastKnown?.plugins?.find(
@@ -509,7 +472,7 @@ function PluginGroup({
   const scope = runnerEngineScope(runner);
   const plugins = usePluginStatus(scope, live);
   const refresh = useRefreshPluginStatus(scope);
-  const status =
+  const status: PluginStatus | undefined =
     plugins.data?.statuses.find(
       (candidate) => candidate.agentType === engine.id
     ) ?? lastKnownPlugin(runner, engine.id);
@@ -524,15 +487,15 @@ function PluginGroup({
   let meta: string | undefined;
   let tone: Tone = "neutral";
   if (plugins.isError || refresh.isError) {
-    meta = (plugins.error ?? refresh.error)!.message;
+    meta = runnerError(plugins.error ?? refresh.error);
     tone = "danger";
   } else if (change.isError) {
-    meta = change.error.message;
+    meta = runnerError(change.error);
     tone = "danger";
   } else if (!status) {
     meta = "Checking…";
   } else if (status.detectionError) {
-    meta = status.detectionError;
+    meta = runnerError(status.detectionError, "Couldn’t check the plugin");
     tone = "warning";
   } else if (!status.installed) {
     meta = `Adds Dispatch’s skills to ${engine.label}`;
@@ -589,7 +552,7 @@ function PluginGroup({
             )
           }
         >
-          {offered && status && (
+          {offered && status?.manualCommand && (
             <Collapsible>
               <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm text-body-sm text-muted-foreground hover:text-foreground focus-ring">
                 <ChevronRight
@@ -600,7 +563,7 @@ function PluginGroup({
               </CollapsibleTrigger>
               <CollapsibleContent className="space-y-2 pt-2">
                 <CommandBlock
-                  text={MANUAL_COMMANDS[status.agentType][action].join("\n")}
+                  text={status.manualCommand}
                   label="Copy commands"
                 />
                 <p className="text-body-sm text-muted-foreground">
@@ -646,10 +609,7 @@ function LimitsGroup({
 
 function installerName(engine: EngineView): string | null {
   const source = engine.status?.update?.source;
-  if (source === "native")
-    return engine.id === "antigravity"
-      ? "Antigravity installer"
-      : "Claude installer";
+  if (source === "native") return `${engine.label} installer`;
   if (source === "npm") return "npm";
   if (source?.startsWith("homebrew-")) return "Homebrew";
   return null;

@@ -1,5 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { SidebarTop } from "./sidebar-top";
 import { useProjectScope } from "@/hooks/use-projects";
 import { useProjectNavigate } from "@/hooks/use-projects";
@@ -179,14 +177,6 @@ export function TemplateListItem({
   onSelect: () => void;
 }): JSX.Element {
   const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
-  const { data: location } = useQuery({
-    queryKey: ["saved-launch-target", "template", template.id],
-    enabled: !template.description,
-    queryFn: () =>
-      api<{ locationLabel: string }>(
-        `/api/v1/launch-targets/saved/template/${encodeURIComponent(template.id)}`
-      ),
-  });
 
   const handleLaunch = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -222,9 +212,9 @@ export function TemplateListItem({
             ) : (
               <div
                 className="truncate font-mono text-label-sm text-muted-foreground"
-                title={location?.locationLabel}
+                title={template.locationLabel}
               >
-                {shortPath(location?.locationLabel ?? "")}
+                {shortPath(template.locationLabel ?? "")}
               </div>
             )}
           </div>

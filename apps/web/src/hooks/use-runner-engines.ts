@@ -1,18 +1,15 @@
 import { pluginStatusKey } from "@/hooks/use-plugin-status";
 import { providerPlansKey, useProviderPlans } from "@/hooks/use-agent-usage";
 import type { RunnerEngine } from "@dispatch/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import {
   engineScopeKey,
   type EngineInventoryEntry,
-  type EngineOperation,
-  type EngineOperationAck,
   type EngineScope,
 } from "@dispatch/shared";
 
-import type { EngineUpdateOperation } from "@/hooks/use-engines";
 import { engineStatusKey } from "@/hooks/use-engines";
 import { api } from "@/lib/api";
 
@@ -37,27 +34,12 @@ export function runnerEnginesKey(scope: EngineScope) {
   return ["runner-engines", engineScopeKey(scope)] as const;
 }
 
-/** Whether an operation leaves something still running, worth polling for. */
-function hasPendingWork(
-  entries: EngineInventoryEntry[] | null | undefined
-): boolean {
-  // Sign-in is the only state this inventory can't settle on its own; an
-  // install/update's completion is the inventory's own version/installed
-  // change, so no separate "pending" flag is needed here.
-  return (
-    entries?.some((entry) => entry.signedIn === null && entry.installed) ??
-    false
-  );
-}
-
 export function useRunnerEngineInventory(scope: EngineScope, enabled = true) {
   return useQuery<{ entries: EngineInventoryEntry[] | null }>({
     queryKey: runnerEnginesKey(scope),
     enabled: enabled && !!scope.runnerId,
     queryFn: () =>
       api(`/api/v1/engine-management/inventory?${scopeQuery(scope)}`),
-    refetchInterval: (query) =>
-      hasPendingWork(query.state.data?.entries) ? 2_000 : 10_000,
   });
 }
 
@@ -82,51 +64,6 @@ export function useEnginesRefreshAfterUpdate(
         void queryClient.invalidateQueries({ queryKey });
     };
   }, [queryClient, runnerId, updating]);
-}
-
-/** Run one operation against a scope and refresh its inventory on completion. */
-export function useRunnerEngineOperation(scope: EngineScope) {
-  const queryClient = useQueryClient();
-  const key = runnerEnginesKey(scope);
-  return useMutation<{ ack: EngineOperationAck }, Error, EngineOperation>({
-    mutationFn: async (operation) => {
-      const response = await api<{ ack: EngineOperationAck }>(
-        `/api/v1/engine-management/operations`,
-        {
-          method: "POST",
-          body: JSON.stringify({ scope, operation }),
-        }
-      );
-      if (!response.ack.ok || !response.ack.operationId) return response;
-      const id = response.ack.operationId;
-      // Acknowledgement means started, not completed. Keep the mutation pending
-      // until the coordinator has verified the installed binary.
-      for (;;) {
-        const { operations } = await api<{
-          operations: Record<string, EngineUpdateOperation>;
-        }>(`/api/v1/engine-management/operations?${scopeQuery(scope)}`);
-        const result = Object.values(operations).find(
-          (entry) => entry.id === id
-        );
-        if (!result)
-          throw new Error(
-            "Engine operation is no longer available. Recheck the runner status."
-          );
-        if (result.status !== "running")
-          return {
-            ack:
-              result.status === "succeeded"
-                ? { ok: true, message: result.message }
-                : { ok: false, error: result.message },
-          };
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
-      }
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: key });
-      void queryClient.invalidateQueries({ queryKey: engineStatusKey(scope) });
-    },
-  });
 }
 
 export { runnerEngineCapability } from "@/lib/engine-management";

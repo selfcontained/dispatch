@@ -23,8 +23,7 @@ export function enginesReachable(runner: Runner): boolean {
 
 /**
  * A runner's engines: what it last reported, from the runner list, updated in
- * place while it can be asked. Polls while an install or update runs so its
- * steps show.
+ * place while it can be asked. Updates from server events while work runs.
  */
 export function useRunnerEngines(runner: Runner): {
   engines: EngineView[];
@@ -42,21 +41,6 @@ export function useRunnerEngines(runner: Runner): {
     queryFn: () =>
       api(`/api/v1/engine-management/status?${engineScopeQuery(scope)}`),
     staleTime: 60_000,
-    // Fast while an install or update runs; slower while a blocked retry or
-    // a latest-version lookup may clear on its own.
-    refetchInterval: (query) => {
-      const engines = query.state.data?.engines ?? [];
-      if (
-        engines.some((engine) => engine.update?.operation?.status === "running")
-      )
-        return 1_500;
-      return engines.some(
-        (engine) =>
-          engine.update?.operation?.retryBlocked || engine.update?.latestPending
-      )
-        ? 5_000
-        : false;
-    },
   });
   // The runner's last report renders at once; live reads update it in place.
   const entries = live

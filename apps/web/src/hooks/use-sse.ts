@@ -1,3 +1,4 @@
+import { refreshRunnerQueries } from "@/lib/runner-cache";
 import { liveIdentityFields } from "./use-agent-tree";
 import { isUserInputBlock, isFailedParentInput } from "@dispatch/shared";
 import { useEffect } from "react";
@@ -872,6 +873,10 @@ export function useSSE(authState: AuthState): void {
           return;
         }
 
+        if (payload.type === "runners.changed") {
+          refreshRunnerQueries(queryClient);
+          return;
+        }
         if (payload.type === "usage_plans.changed") {
           void queryClient.invalidateQueries({ queryKey: ["usage-plans"] });
           return;
@@ -988,6 +993,7 @@ export function useSSE(authState: AuthState): void {
       // by an internal retry would clear the backoff — the exact event the
       // gate exists to discount.
       opened.onopen = () => {
+        refreshRunnerQueries(queryClient);
         connectionAliveSince = Date.now();
       };
       opened.onmessage = (event) => {

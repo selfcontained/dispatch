@@ -61,7 +61,7 @@ export function DashboardLayout(): JSX.Element {
     handleSetLeftPanelOpen,
   } = useLayout();
   const { apiState, dbState } = useHealth(true);
-  useRunners({ poll: true });
+  useRunners();
 
   const [enabledAgentTypes, setEnabledAgentTypes] = useState<AgentType[]>([
     ...AGENT_TYPES,

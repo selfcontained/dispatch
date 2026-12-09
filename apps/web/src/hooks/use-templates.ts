@@ -18,7 +18,7 @@ import type {
 export type { TemplateArg };
 export { templateArgDefaults } from "../../../server/src/templates/arg-parser";
 
-export type Template = TemplateRecord;
+export type Template = TemplateRecord & { locationLabel?: string };
 
 export type AddTemplateConfig = AddTemplateInput;
 
@@ -40,7 +40,7 @@ export function substituteArgs(
 export function useTemplates(enabled = true) {
   return useQuery<Template[]>({
     queryKey: ["templates"],
-    queryFn: () => api<Template[]>("/api/v1/templates"),
+    queryFn: () => api<Template[]>("/api/v1/launch-targets/saved/templates"),
     enabled,
     refetchOnWindowFocus: false,
   });

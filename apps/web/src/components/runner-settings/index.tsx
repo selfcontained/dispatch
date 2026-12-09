@@ -16,7 +16,7 @@ import { RunnerList } from "./runner-list";
 import { useRunnerHref } from "./use-runner-href";
 
 export function RunnerSettings(): JSX.Element {
-  const runners = useRunners({ poll: true });
+  const runners = useRunners();
   const [params] = useSearchParams();
   const href = useRunnerHref();
   const runnerId = params.get("runner");

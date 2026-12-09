@@ -74,7 +74,7 @@ export async function registerLaunchTargetRoutes(
   deps: {
     runners: Pick<CheckoutDirectory, "for" | "managementList">;
     agents: Pick<AgentManager, "getAgent">;
-    templates: Pick<TemplateService, "getTemplate">;
+    templates: Pick<TemplateService, "getTemplate" | "listTemplates">;
     tasks: Pick<TaskService, "store">;
     projects: {
       list(): Promise<Project[]>;
@@ -295,8 +295,7 @@ export async function registerLaunchTargetRoutes(
     };
   });
 
-  app.get(`${ROOT}/saved/:kind/:id`, async (request) => {
-    const { kind, id } = request.params as { kind: string; id: string };
+  async function savedTarget(kind: string, id: string) {
     if (kind === "agent") {
       const agent = await deps.agents.getAgent(id);
       if (!agent)
@@ -369,6 +368,43 @@ export async function registerLaunchTargetRoutes(
           ? fields(target)
           : { runner: idOnServer },
     };
+  }
+
+  app.get(`${ROOT}/saved/templates`, async () => {
+    const templates = await deps.templates.listTemplates({
+      excludeJobBacked: true,
+    });
+    const availableTargets = await targets().catch(() => []);
+    const projects = new Map<string, Promise<Project | null>>();
+    return Promise.all(
+      templates.map(async (template) => {
+        const runnerId = runnerIdForPlacement(targetPlacement(template));
+        const target = availableTargets.find((entry) => entry.id === runnerId);
+        let locationLabel = target?.location.folders
+          ? template.directory
+          : target?.name;
+        if (target && !target.location.folders && template.projectId) {
+          let pending = projects.get(template.projectId);
+          if (!pending) {
+            const projectId = template.projectId;
+            pending = Promise.resolve()
+              .then(() => deps.projects.get(projectId))
+              .catch(() => null);
+            projects.set(projectId, pending);
+          }
+          const related = await pending;
+          if (typeof related?.name === "string") locationLabel = related.name;
+        }
+        return {
+          ...template,
+          ...(locationLabel !== undefined && { locationLabel }),
+        };
+      })
+    );
+  });
+  app.get(`${ROOT}/saved/:kind/:id`, async (request) => {
+    const { kind, id } = request.params as { kind: string; id: string };
+    return savedTarget(kind, id);
   });
 
   app.get(`${ROOT}/:key/branches`, async (request, reply) => {

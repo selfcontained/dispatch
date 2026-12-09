@@ -441,7 +441,7 @@ it("shows a refusal, its command, and drops it once an update runs", async () =>
   const view = show({ available });
   fireEvent.click(screen.getByRole("button"));
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "No signed build."
+    "Couldn’t complete the request"
   );
   expect(screen.getByTestId("command").textContent).toBe("update-command");
   expect(view.invalidate).toHaveBeenCalled();

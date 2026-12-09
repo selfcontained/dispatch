@@ -1,11 +1,9 @@
+import type { RunnerPluginStatus as PluginStatus } from "../../../server/src/routes/plugin";
 import { useDefaultEngineScope } from "./use-default-engine-scope";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
-import type {
-  PluginEngine as PluginAgentType,
-  PluginStatus,
-} from "@dispatch/shared";
+import type { PluginEngine as PluginAgentType } from "@dispatch/shared";
 import type { EngineScope } from "@dispatch/shared";
 
 import { engineScopeQuery } from "@/lib/engine-management";
