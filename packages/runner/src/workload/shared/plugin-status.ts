@@ -1113,6 +1113,41 @@ export async function applyPluginUpdate(
 const SUCCESS_TTL_MS = 60 * 60 * 1000;
 const FAILURE_TTL_MS = 60 * 1000;
 
+/** Commands use the same embedding descriptor and ordering as managed installation. */
+export function pluginManualCommand(
+  plugin: PluginDescriptor,
+  engine: PluginAgentType,
+  installed: boolean
+): string {
+  const quote = (value: string) =>
+    /^[a-zA-Z0-9_./:@-]+$/.test(value)
+      ? value
+      : "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  if (engine === "antigravity")
+    return (
+      'dir="$(mktemp -d)" && git clone --depth 1 ' +
+      quote(plugin.source.repo) +
+      ' "$dir" && agy plugin install "$dir"/' +
+      quote(plugin.source.directory)
+    );
+  const prefix = engine + " plugin ";
+  const commands = installed
+    ? []
+    : [prefix + "marketplace add " + quote(plugin.marketplace.source)];
+  commands.push(
+    prefix +
+      "marketplace " +
+      (engine === "codex" ? "upgrade " : "update ") +
+      quote(plugin.marketplace.name)
+  );
+  commands.push(
+    prefix +
+      (engine === "codex" ? "add " : installed ? "update " : "install ") +
+      quote(plugin.id)
+  );
+  return commands.join("\n");
+}
+
 /**
  * Owns the status cache and the per-agent-type serialization — the seam
  * this belongs at, not in the route handler, since both are properties of
@@ -1185,6 +1220,13 @@ export function createPluginStatusChecker(deps: {
         logger,
         source
       );
+      outcome.status.manualCommand = outcome.status.detectionError
+        ? undefined
+        : pluginManualCommand(
+            source.plugin,
+            agentType,
+            outcome.status.installed
+          );
       cache.set(agentType, {
         status: outcome.status,
         expiresAt:
@@ -1207,6 +1249,13 @@ export function createPluginStatusChecker(deps: {
         action,
         source
       );
+      result.status.manualCommand = result.status.detectionError
+        ? undefined
+        : pluginManualCommand(
+            source.plugin,
+            agentType,
+            result.status.installed
+          );
       cache.set(agentType, {
         status: result.status,
         // The post-update re-check is the probe most likely to fail (it

@@ -9,6 +9,7 @@ export function isPluginEngine(value: unknown): value is PluginEngine {
 }
 
 export type PluginStatus = {
+  manualCommand?: string;
   agentType: PluginEngine;
   installed: boolean;
   enabled: boolean;
