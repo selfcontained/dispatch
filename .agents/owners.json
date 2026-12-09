@@ -633,6 +633,7 @@
         "apps/server/src/mac-app-update-bridge.ts",
         "apps/server/src/server/update-recovery-runtime.ts",
         "apps/server/src/routes/mac-app.ts",
+        "apps/server/test/mac-app-routes.test.ts",
         "apps/server/src/routes/update-recovery.ts",
         "apps/server/src/db/migrate.ts",
         "apps/server/test/db/*migrat*",
