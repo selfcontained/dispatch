@@ -58,9 +58,6 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   const key = ["runner-github-account", runner.id] as const;
   const account = useQuery<GitHubStatus>({
     queryKey: key,
-    // Device-code transitions are runner-local until a terminal account snapshot.
-    refetchInterval: (query) =>
-      query.state.data?.status === "pending" ? 2_000 : false,
     queryFn: ({ signal }) =>
       api<GitHubStatus>(path, { signal, cache: "no-store" }),
     enabled: live,

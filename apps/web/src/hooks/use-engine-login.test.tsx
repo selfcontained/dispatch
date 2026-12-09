@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { refreshRunnerQueries } from "@/lib/runner-cache";
 import { api } from "@/lib/api";
 import { engineLoginKey, useEngineLogin } from "./use-engine-login";
 
@@ -15,7 +16,7 @@ afterEach(() => {
   vi.mocked(api).mockReset();
 });
 
-it("reads runner-local active login transitions automatically and stops on completion", async () => {
+it("refreshes active login on a runner event without polling", async () => {
   vi.useFakeTimers();
   const scope = { runnerId: "fixture" };
   const client = new QueryClient({
@@ -42,7 +43,11 @@ it("reads runner-local active login transitions automatically and stops on compl
     expect(view.result.current.login?.status).toBe("waiting");
     expect(api).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(api).not.toHaveBeenCalled();
+    await act(async () => {
+      await refreshRunnerQueries(client);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);

@@ -97,9 +97,6 @@ export function useEngineLogin(
   const current = useQuery<{ login: EngineLogin | null }>({
     queryKey: key,
     enabled: !!scope.runnerId,
-    // Login transitions have no server push signal. Stop when this flow settles.
-    refetchInterval: (query) =>
-      isLoginActive(query.state.data?.login) ? 1_500 : false,
     retry: false,
     queryFn: () =>
       engineLoginRequest(scope, engine, { type: "login_status", engine }),
