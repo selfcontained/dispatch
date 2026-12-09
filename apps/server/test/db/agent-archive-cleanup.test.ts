@@ -448,6 +448,48 @@ describe("durable archive cleanup retries", () => {
     scheduler.stop();
   });
 
+  it("waits for hold release without consuming attempts when the ready runner fences cleanup", async () => {
+    const agent = makeArchivedAgent("agt_fenced");
+    await insertArchivedAgentRow(agent.id);
+    await recordPendingArchiveCleanup(pool, {
+      agentId: agent.id,
+      hook: "archive",
+      command: ["true"],
+      cwd: agent.cwd,
+      runnerId: defaultRunnerId(),
+      checkoutPhase: null,
+      error: "initial",
+    });
+    const runHook = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new RunnerCallError({ code: "fenced", message: "updating" })
+      )
+      .mockResolvedValue(undefined);
+    const finish = vi.fn(async () => {});
+    const scheduler = new ArchiveCleanupRunner({
+      pool,
+      logger: noopLogger,
+      runners: () => makeRunnerDir({ ready: true }) as never,
+      getArchivedAgent: async () => agent,
+      finishArchivedCheckout: finish,
+      onChanged: vi.fn(),
+      runHook,
+    });
+    await scheduler.attemptOne(agent.id);
+    expect(
+      (
+        await pool.query(
+          "SELECT attempts, next_retry_at FROM pending_archive_cleanups WHERE agent_id=$1",
+          [agent.id]
+        )
+      ).rows[0]
+    ).toMatchObject({ attempts: 1, next_retry_at: null });
+    await scheduler.onRunnerReady();
+    expect(finish).toHaveBeenCalledOnce();
+    scheduler.stop();
+  });
+
   it("does not burn attempts while runner is offline and runs immediately on runner reconnect", async () => {
     const fakeClock = createFakeClock();
     const runnerId = "remote-mac-1";
@@ -590,7 +632,6 @@ describe("durable archive cleanup retries", () => {
       runnerId: defaultRunnerId(),
       checkoutPhase: null,
       error: "broken script",
-      unknownOutcome: true,
       now: fakeClock.clock.now,
     });
 
@@ -690,7 +731,6 @@ describe("durable archive cleanup retries", () => {
       runnerId: defaultRunnerId(),
       checkoutPhase: null,
       error: "volume in use",
-      unknownOutcome: true,
     });
 
     const retryArchiveCleanup = vi.fn(async () => ({

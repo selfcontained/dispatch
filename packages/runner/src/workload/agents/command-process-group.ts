@@ -7,21 +7,27 @@ type ProcessGroup = {
 
 /** Wait for all descendants, including ones that close their inherited pipes. */
 export function terminateCommandGroup(group: ProcessGroup): Promise<void> {
-  group.signal("SIGTERM");
   return new Promise((resolve, reject) => {
+    group.signal("SIGTERM");
     let elapsed = 0;
     const check = () => {
-      if (!group.alive()) {
-        resolve();
-        return;
+      try {
+        if (!group.alive()) {
+          resolve();
+          return;
+        }
+        if (elapsed === COMMAND_TERMINATION_GRACE_MS) group.signal("SIGKILL");
+        if (elapsed >= COMMAND_TERMINATION_GRACE_MS + 1_000) {
+          reject(
+            new Error("Checkout process group did not exit after SIGKILL.")
+          );
+          return;
+        }
+        elapsed += 10;
+        setTimeout(check, 10);
+      } catch (error) {
+        reject(error);
       }
-      if (elapsed === COMMAND_TERMINATION_GRACE_MS) group.signal("SIGKILL");
-      if (elapsed >= COMMAND_TERMINATION_GRACE_MS + 1_000) {
-        reject(new Error("Checkout process group did not exit after SIGKILL."));
-        return;
-      }
-      elapsed += 10;
-      setTimeout(check, 10);
     };
     check();
   });

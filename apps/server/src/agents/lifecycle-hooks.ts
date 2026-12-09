@@ -141,7 +141,7 @@ export async function runLifecycleHook(
   whileFenced: WhileFenced = requestNow
 ): Promise<void> {
   if (hookName === "archive") {
-    // On reconciliation a started command with no acknowledgement must never be replayed.
+    // Surface an unacknowledged command to the durable archive retry policy.
     if (agent.archivePhase === "archive-hook-running")
       throw new RunnerCallError({
         code: "unknown_outcome",

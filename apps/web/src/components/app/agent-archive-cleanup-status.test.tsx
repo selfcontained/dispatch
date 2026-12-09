@@ -106,3 +106,31 @@ describe("AgentArchiveCleanupStatus", () => {
     });
   });
 });
+
+it("exposes the full detailed error and disables Retry during background execution", () => {
+  const error = "volume is in use " + "detail ".repeat(40);
+  render(
+    <TooltipProvider>
+      <AgentArchiveCleanupStatus
+        agentId="agt_long"
+        detailed
+        cleanup={{
+          status: "failed",
+          running: true,
+          hook: "archive",
+          command: null,
+          cwd: "/tmp/wt",
+          attempts: 6,
+          maxAttempts: 6,
+          lastError: error,
+          nextRetryAt: null,
+          updatedAt: "2026-12-09T00:00:00Z",
+        }}
+      />
+    </TooltipProvider>
+  );
+  expect(screen.getByText(`Cleanup failed · ${error.trim()}`)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Retry" }).hasAttribute("disabled")
+  ).toBe(true);
+});

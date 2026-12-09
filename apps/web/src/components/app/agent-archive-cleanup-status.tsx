@@ -23,17 +23,21 @@ export function AgentArchiveCleanupStatus({
   agentId,
   cleanup,
   className,
+  detailed = false,
 }: {
   agentId: string;
   cleanup: HistoryArchiveCleanup;
   className?: string;
+  detailed?: boolean;
 }) {
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const retryMutation = useRetryArchiveCleanup();
   const discardMutation = useDiscardArchiveCleanup();
 
   const isFailed = cleanup.status === "failed";
-  const shortError = summarizeCleanupError(cleanup.lastError);
+  const shortError = detailed
+    ? cleanup.lastError?.trim() || "Archive hook failed"
+    : summarizeCleanupError(cleanup.lastError);
   const label = isFailed ? `Cleanup failed · ${shortError}` : "Cleanup pending";
   const detailTooltip = cleanup.lastError
     ? `${cleanup.lastError} (${cleanup.attempts}/${cleanup.maxAttempts})`
@@ -61,8 +65,12 @@ export function AgentArchiveCleanupStatus({
     >
       <Hint label={detailTooltip}>
         <span
+          tabIndex={0}
           className={cn(
-            "inline-flex min-w-0 flex-1 items-center gap-1 truncate",
+            "inline-flex min-w-0 flex-1 gap-1",
+            detailed
+              ? "max-h-32 items-start overflow-y-auto break-words"
+              : "items-center truncate",
             isFailed ? "text-destructive" : "text-warning"
           )}
         >
@@ -71,17 +79,27 @@ export function AgentArchiveCleanupStatus({
           ) : (
             <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
-          <span className="truncate">{label}</span>
+          <span
+            className={
+              detailed ? "whitespace-pre-wrap break-words" : "truncate"
+            }
+          >
+            {label}
+          </span>
         </span>
       </Hint>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-2">
         <Button
           type="button"
           variant="ghost"
-          size="xs"
-          className="h-5 px-1.5 text-label-xs"
-          pending={retryMutation.isPending}
-          disabled={retryMutation.isPending || discardMutation.isPending}
+          size="inline"
+          className="text-label-xs"
+          pending={retryMutation.isPending || cleanup.running}
+          disabled={
+            retryMutation.isPending ||
+            discardMutation.isPending ||
+            cleanup.running
+          }
           onClick={handleRetry}
         >
           Retry
@@ -90,9 +108,13 @@ export function AgentArchiveCleanupStatus({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
-            className="h-5 px-1.5 text-label-xs text-muted-foreground hover:text-destructive"
-            disabled={retryMutation.isPending || discardMutation.isPending}
+            size="inline"
+            className="text-label-xs text-muted-foreground hover:text-destructive"
+            disabled={
+              retryMutation.isPending ||
+              discardMutation.isPending ||
+              cleanup.running
+            }
             onClick={handleDiscardOpen}
           >
             Discard

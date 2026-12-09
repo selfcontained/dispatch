@@ -131,7 +131,7 @@ export function useRetryArchiveCleanup() {
         `/api/v1/history/agents/${encodeURIComponent(agentId)}/retry-cleanup`,
         { method: "POST" }
       ),
-    onSuccess: (_data, agentId) => {
+    onSettled: (_data, _error, agentId) => {
       void queryClient.invalidateQueries({ queryKey: ["history", "agents"] });
       void queryClient.invalidateQueries({
         queryKey: ["history", "agent", agentId],
@@ -149,7 +149,7 @@ export function useDiscardArchiveCleanup() {
         `/api/v1/history/agents/${encodeURIComponent(agentId)}/discard-cleanup`,
         { method: "POST" }
       ),
-    onSuccess: (_data, agentId) => {
+    onSettled: (_data, _error, agentId) => {
       void queryClient.invalidateQueries({ queryKey: ["history", "agents"] });
       void queryClient.invalidateQueries({
         queryKey: ["history", "agent", agentId],

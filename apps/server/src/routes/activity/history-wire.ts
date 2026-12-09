@@ -10,6 +10,7 @@ import type { AgentRole, FileMedia } from "@dispatch/shared";
 
 export type HistoryArchiveCleanup = {
   status: "pending" | "failed";
+  running?: boolean;
   hook: string;
   command: string[] | null;
   cwd: string;

@@ -4857,8 +4857,6 @@ export class AgentManager {
     id: string,
     input: StopAgentInput = {}
   ): Promise<AgentRecord> {
-    const active = this.activeStops.get(id);
-    if (active) return active;
     const stop = this.terminateLifecycle(id, () =>
       this.stopContext.run(id, () => this.stopAgentSerialized(id, input))
     );
@@ -5127,6 +5125,10 @@ export class AgentManager {
           "Could not retry archive cleanups on runner reconnect"
         )
       );
+  }
+
+  isArchiveCleanupRunning(agentId: string): boolean {
+    return this.archiveCleanup.isRunning(agentId);
   }
 
   async retryArchiveCleanup(agentId: string): Promise<HistoryArchiveCleanup> {

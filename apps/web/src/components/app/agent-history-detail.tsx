@@ -104,6 +104,7 @@ function HistoryDetail({
           <AgentArchiveCleanupStatus
             agentId={agent.id}
             cleanup={agent.archiveCleanup}
+            detailed
             className="mt-2"
           />
         )}

@@ -2062,7 +2062,7 @@ function startRunnerSupervision(command?: string[]) {
         "built-in runner connected"
       );
       agentManager.retryStopsOnReconnect();
-      agentManager.retryArchiveCleanupsOnReconnect(defaultRunnerId());
+      agentManager.retryArchiveCleanupsOnReconnect();
       updateRecoveryRuntime.runnerReady();
       backfillRepositoriesWhenReady();
       runnerConnectionChanged?.();

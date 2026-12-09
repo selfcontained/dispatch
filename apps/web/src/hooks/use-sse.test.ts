@@ -1300,6 +1300,7 @@ describe("useSSE message handling", () => {
     emit({ type: "snapshot", agents: [] });
 
     expectInvalidatedSet(invalidateQueries, [
+      ["history"],
       ["workspace-files"],
       ["agent-diff-content"],
       ["agent-diff-file"],
@@ -2145,6 +2146,22 @@ describe("useSSE message handling", () => {
     // A poisoned frame must not wedge the stream.
     emit({ type: "agent.deleted", agentId: "keep" });
     expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([]);
+  });
+
+  it("invalidates history list and detail after missed cleanup events on reconnect", () => {
+    const { queryClient, emit } = renderMessages();
+    queryClient.setQueryData(["history", "agents", {}], { agents: [] });
+    queryClient.setQueryData(["history", "agent", "agt_cleanup"], {
+      agent: {},
+    });
+    emit({ type: "snapshot", agents: [] });
+    expect(
+      queryClient.getQueryState(["history", "agents", {}])?.isInvalidated
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["history", "agent", "agt_cleanup"])
+        ?.isInvalidated
+    ).toBe(true);
   });
 
   it("invalidates history list and detail on archive_cleanup.changed", () => {

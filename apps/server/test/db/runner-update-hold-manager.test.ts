@@ -767,6 +767,37 @@ describe("launches on a runner held for an update", () => {
     expect(runtime.stop).not.toHaveBeenCalled();
   });
 
+  it("queues a force stop behind an ordinary stop instead of swallowing its input", async () => {
+    const runtime = spyRuntime();
+    const manager = new AgentManager(pool, noopLogger, testConfig(dir), {
+      runtime,
+      remote,
+    });
+    const agent = await manager.createAgent({ ...HELD });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let finish!: () => void;
+    runtime.stop.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+          entered();
+        })
+    );
+    const ordinary = manager.stopAgent(agent.id);
+    await started;
+    const forced = manager.stopAgent(agent.id, { force: true });
+    finish();
+    await ordinary;
+    await forced;
+    expect(runtime.stop.mock.calls.map(([, force]) => force)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
   it.each([false, true])(
     "archives past a hung stop and fences its late write (reject=%s)",
     async (rejectStop) => {

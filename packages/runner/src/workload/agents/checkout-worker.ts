@@ -617,6 +617,8 @@ async function execCheckoutCommand(
           } catch (err) {
             if (err instanceof Error && "code" in err && err.code === "ESRCH")
               return false;
+            if (err instanceof Error && "code" in err && err.code === "EPERM")
+              return true;
             throw err;
           }
         },

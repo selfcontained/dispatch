@@ -1,3 +1,4 @@
+import { RunnerUpdateFenced } from "@dispatch/runner-host";
 import {
   RunnerCallError,
   sessionFromWire,
@@ -156,7 +157,6 @@ export type RecordArchiveCleanupFailureInput = {
   checkoutPhase: "archive-launch-complete" | null;
   error: string;
   unavailable?: boolean;
-  unknownOutcome?: boolean;
   now?: () => Date;
 };
 
@@ -414,6 +414,10 @@ export class ArchiveCleanupRunner {
     await this.scheduleNext();
   }
 
+  isRunning(agentId: string): boolean {
+    return this.inFlight.has(agentId);
+  }
+
   /** Run one specific agent's pending cleanup (awaited; deduplicated per agent). */
   async attemptOne(agentId: string): Promise<void> {
     const active = this.inFlight.get(agentId);
@@ -421,6 +425,7 @@ export class ArchiveCleanupRunner {
     const promise = this.executeAttempt(agentId).finally(() => {
       if (this.inFlight.get(agentId) === promise) {
         this.inFlight.delete(agentId);
+        this.onChanged(agentId);
       }
       if (!this.stopped) {
         void this.scheduleNext().catch((err) =>
@@ -429,6 +434,7 @@ export class ArchiveCleanupRunner {
       }
     });
     this.inFlight.set(agentId, promise);
+    this.onChanged(agentId);
     return promise;
   }
 
@@ -587,7 +593,11 @@ export class ArchiveCleanupRunner {
       const message =
         err instanceof Error ? err.message : "Archive hook failed";
 
-      if (err instanceof RunnerCallError && err.code === "unavailable") {
+      if (
+        (err instanceof RunnerCallError &&
+          (err.code === "unavailable" || err.code === "fenced")) ||
+        err instanceof RunnerUpdateFenced
+      ) {
         // Runner dropped mid-retry: wait for reconnect without burning an attempt.
         await this.pool.query(
           `UPDATE pending_archive_cleanups

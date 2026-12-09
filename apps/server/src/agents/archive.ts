@@ -347,7 +347,7 @@ async function runArchiveHookOrRecord(
   whileFenced?: <T>(request: () => Promise<T>) => Promise<T>
 ): Promise<boolean> {
   if (await skipArchiveHook(deps.pool, agent)) return false;
-  let lastPhase: ArchivePhase = agent.archivePhase;
+  let launchComplete = agent.archivePhase === "archive-launch-complete";
   const attempt: { value: { command: string[]; cwd: string } | null } = {
     value: null,
   };
@@ -359,7 +359,7 @@ async function runArchiveHookOrRecord(
       {
         ...deps.runners,
         recordArchivePhase: async (phase) => {
-          lastPhase = phase;
+          if (phase === "archive-launch-complete") launchComplete = true;
           await deps.setArchivePhase(id, phase);
         },
         onArchiveHookAttempt: ({ command, cwd }) => {
@@ -377,10 +377,7 @@ async function runArchiveHookOrRecord(
       error instanceof RunnerCallError && error.code === "unknown_outcome";
     const message =
       error instanceof Error ? error.message : "Archive hook failed";
-    const checkoutPhase =
-      lastPhase === "archive-launch-complete"
-        ? "archive-launch-complete"
-        : null;
+    const checkoutPhase = launchComplete ? "archive-launch-complete" : null;
     deps.logger.warn(
       { err: error, agentId: id, unavailable, unknownOutcome },
       "Archive hook failed; recording pending cleanup and finishing archive"
@@ -394,7 +391,6 @@ async function runArchiveHookOrRecord(
       checkoutPhase,
       error: message,
       unavailable,
-      unknownOutcome,
       now: deps.now,
     });
     return true;

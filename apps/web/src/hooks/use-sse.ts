@@ -552,6 +552,7 @@ export function useSSE(authState: AuthState): void {
           return;
         }
         if (payload.type === "snapshot") {
+          void queryClient.invalidateQueries({ queryKey: ["history"] });
           for (const query of queryClient.getQueryCache().findAll({
             queryKey: ["message-metadata"],
           })) {

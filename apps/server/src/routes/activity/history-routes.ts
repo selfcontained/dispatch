@@ -31,7 +31,8 @@ type CleanupQueryRow = {
 
 async function readArchiveCleanupsByAgentIds(
   pool: ActivityRouteDeps["pool"],
-  agentIds: string[]
+  agentIds: string[],
+  isRunning?: (id: string) => boolean
 ): Promise<Map<string, HistoryArchiveCleanup>> {
   const byId = new Map<string, HistoryArchiveCleanup>();
   if (agentIds.length === 0) return byId;
@@ -43,7 +44,10 @@ async function readArchiveCleanupsByAgentIds(
     [agentIds]
   );
   for (const row of rows) {
-    byId.set(row.agent_id, toHistoryArchiveCleanup(row));
+    byId.set(row.agent_id, {
+      ...toHistoryArchiveCleanup(row),
+      running: isRunning?.(row.agent_id) ?? false,
+    });
   }
   return byId;
 }
@@ -249,7 +253,8 @@ async function handleHistoryAgents(
   ];
   const cleanupsByAgentId = await readArchiveCleanupsByAgentIds(
     deps.pool,
-    allIds
+    allIds,
+    (id) => deps.agentManager.isArchiveCleanupRunning?.(id) ?? false
   );
 
   const agents = agentsResult.rows.map(
@@ -331,7 +336,12 @@ async function handleHistoryAgentDetail(
            FROM files WHERE agent_id = $1 ORDER BY created_at`,
         [id]
       ),
-      readArchiveCleanupsByAgentIds(deps.pool, [id]),
+      readArchiveCleanupsByAgentIds(
+        deps.pool,
+        [id],
+        (agentId) =>
+          deps.agentManager.isArchiveCleanupRunning?.(agentId) ?? false
+      ),
     ]);
 
   return {
