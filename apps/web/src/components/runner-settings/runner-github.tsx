@@ -209,7 +209,7 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
     trailing = (
       <Button
         size="sm"
-        variant="secondary"
+        variant="primary"
         disabled={account.isFetching}
         onClick={startRecheck}
       >

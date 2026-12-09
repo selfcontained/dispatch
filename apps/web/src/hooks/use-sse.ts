@@ -81,6 +81,20 @@ import { runnerEnginesKey } from "@/hooks/use-runner-engines";
 const routingPendingKey = (streamId: string) =>
   ["routing-pending", streamId] as const;
 
+const snapshotListeners = new Set<() => void>();
+
+/**
+ * Subscribe to fresh SSE `snapshot` deliveries (initial connect or reconnect
+ * after a server restart). Lets update flows react to server recovery with
+ * zero polling.
+ */
+export function subscribeServerSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener);
+  return () => {
+    snapshotListeners.delete(listener);
+  };
+}
+
 function invalidateCheckoutViews(client: QueryClient, agentId?: string) {
   for (const key of [
     "workspace-files",
@@ -622,6 +636,7 @@ export function useSSE(authState: AuthState): void {
           void queryClient.invalidateQueries({
             queryKey: upcomingSchedulesKey,
           });
+          for (const listener of snapshotListeners) listener();
           return;
         }
 

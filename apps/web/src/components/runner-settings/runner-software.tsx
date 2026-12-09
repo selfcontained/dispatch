@@ -238,11 +238,11 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
     trailing = (
       <Button
         size="sm"
-        variant="secondary"
+        variant={available.action === "retry" ? "primary" : "secondary"}
         onClick={() => triggerUpdate(available.action)}
         data-testid={`runner-update-${runner.id}`}
       >
-        {available.action === "retry" ? "Retry" : "Update"}
+        {available.action === "retry" ? "Try again" : "Update"}
       </Button>
     );
     if (available.action === "retry" && result?.reason !== "suppressed")

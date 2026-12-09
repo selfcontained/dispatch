@@ -173,7 +173,8 @@ export function EngineSignIn({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            {...lead}
+            size={primary ? "sm" : "xs"}
+            variant="primary"
             onClick={() => startLogin(true)}
             disabled={feedback.isBusy || flow.starting}
           >
