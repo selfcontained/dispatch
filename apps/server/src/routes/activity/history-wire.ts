@@ -8,6 +8,18 @@
 
 import type { AgentRole, FileMedia } from "@dispatch/shared";
 
+export type HistoryArchiveCleanup = {
+  status: "pending" | "failed";
+  hook: string;
+  command: string[] | null;
+  cwd: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  nextRetryAt: string | null;
+  updatedAt: string;
+};
+
 export type HistoryChildAgent = {
   id: string;
   name: string;
@@ -17,6 +29,7 @@ export type HistoryChildAgent = {
   totalTokens: number;
   createdAt: string;
   updatedAt: string;
+  archiveCleanup?: HistoryArchiveCleanup | null;
 };
 
 export type HistoryTokenTotals = {

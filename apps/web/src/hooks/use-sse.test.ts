@@ -2147,6 +2147,20 @@ describe("useSSE message handling", () => {
     expect(queryClient.getQueryData<Agent[]>(["agents"])).toEqual([]);
   });
 
+  it("invalidates history list and detail on archive_cleanup.changed", () => {
+    const { emit, invalidateQueries } = renderMessages();
+
+    emit({ type: "archive_cleanup.changed", agentId: "agt_cleanup" });
+
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["history", "agents"],
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["history", "agent", "agt_cleanup"],
+      exact: true,
+    });
+  });
+
   it("ignores an event type it does not know", () => {
     const { queryClient, emit, invalidateQueries } = renderMessages();
     queryClient.setQueryData<Agent[]>(["agents"], [agent("keep")]);

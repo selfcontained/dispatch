@@ -749,7 +749,7 @@ describe("executeArchive", () => {
     );
 
     it.each(["unavailable", "unknown_outcome", "failed"] as const)(
-      "retains an enrolled agent when its hook returns %s",
+      "finishes archiving an enrolled agent and records cleanup when its hook returns %s",
       async (code) => {
         const failure = new RunnerCallError({
           code,
@@ -757,36 +757,42 @@ describe("executeArchive", () => {
         });
         const agent = makeAgent("a1", {
           cwd: "/runner/checkout",
+          worktreePath: "/runner/checkout",
           placement: placementForRunner("test"),
         });
         const pool = makePool();
+        const onArchiveCleanupChanged = vi.fn();
+        const scheduleArchiveCleanup = vi.fn();
         const deps = makeDeps({
           pool: pool as never,
           getRequiredAgent: vi.fn().mockResolvedValue(agent),
+          onArchiveCleanupChanged,
+          scheduleArchiveCleanup,
         });
         const callbacks = makeCallbacks();
         vi.mocked(runLifecycleHook)
           .mockResolvedValueOnce(undefined)
           .mockRejectedValueOnce(failure);
         await executeArchive(deps, agent.id, callbacks);
-        expect(callbacks.onComplete).not.toHaveBeenCalled();
-        expect(
-          pool.query.mock.calls.some(([sql]) =>
-            String(sql).includes("SET deleted_at = NOW()")
-          )
-        ).toBe(false);
-        if (code === "unavailable") {
-          expect(deps.setAgentStatus).not.toHaveBeenCalled();
-          await executeArchive(deps, agent.id, callbacks);
-          expect(callbacks.onComplete).toHaveBeenCalledOnce();
-        } else {
-          expect(deps.setAgentStatus).toHaveBeenCalledWith(
-            agent.id,
-            "error",
-            failure.message
-          );
-          expect(callbacks.onError).toHaveBeenCalledWith(failure);
-        }
+        expect(callbacks.onComplete).toHaveBeenCalledWith([agent.id]);
+        expect(callbacks.onError).not.toHaveBeenCalled();
+        expect(deps.setAgentStatus).not.toHaveBeenCalled();
+        expect(removeOwnedCheckout).not.toHaveBeenCalled();
+        expect(pool.query).toHaveBeenCalledWith(
+          expect.stringContaining("runner_cleanup_pending = $2"),
+          [agent.id, true]
+        );
+        const cleanupInsert = pool.query.mock.calls.find(([sql]) =>
+          String(sql).includes("INSERT INTO pending_archive_cleanups")
+        );
+        expect(cleanupInsert).toBeDefined();
+        const params = cleanupInsert![1] as unknown[];
+        expect(params[0]).toBe(agent.id);
+        expect(params[6]).toBe(code === "unknown_outcome" ? "failed" : "pending");
+        expect(params[7]).toBe(code === "unavailable" ? 0 : 1);
+        expect(params[8]).toBe(failure.message);
+        expect(onArchiveCleanupChanged).toHaveBeenCalledWith(agent.id);
+        expect(scheduleArchiveCleanup).toHaveBeenCalledOnce();
       }
     );
 
@@ -809,37 +815,40 @@ describe("executeArchive", () => {
       expect(callbacks.onComplete).toHaveBeenCalledOnce();
     });
 
-    it("surfaces a cleanup failure and leaves the agent available for a retry", async () => {
+    it("finishes archive, records pending cleanup, and defers worktree removal when archive hook fails", async () => {
       const failure = new Error("database volume is in use");
       vi.mocked(runLifecycleHook)
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(failure);
-      const agent = makeAgent("a1");
+      const agent = makeAgent("a1", { worktreePath: "/tmp/wt-a1" });
       const pool = makePool();
+      const onArchiveCleanupChanged = vi.fn();
+      const scheduleArchiveCleanup = vi.fn();
       const deps = makeDeps({
         pool: pool as never,
         getRequiredAgent: vi.fn().mockResolvedValue(agent),
         getAgent: vi.fn().mockResolvedValue(agent),
+        onArchiveCleanupChanged,
+        scheduleArchiveCleanup,
       });
       const callbacks = makeCallbacks();
 
       await executeArchive(deps, "a1", callbacks);
 
-      expect(deps.setAgentStatus).toHaveBeenCalledWith(
-        "a1",
-        "error",
-        failure.message
-      );
-      expect(deps.setArchivePhase).toHaveBeenCalledWith("a1", null);
-      expect(callbacks.onError).toHaveBeenCalledWith(failure);
-      expect(callbacks.onComplete).not.toHaveBeenCalled();
-      expect(pool.query).not.toHaveBeenCalledWith(
-        expect.stringContaining("SET deleted_at"),
-        expect.anything()
-      );
-
-      await executeArchive(deps, "a1", callbacks);
+      expect(deps.setAgentStatus).not.toHaveBeenCalled();
+      expect(callbacks.onError).not.toHaveBeenCalled();
       expect(callbacks.onComplete).toHaveBeenCalledWith(["a1"]);
+      expect(removeOwnedCheckout).not.toHaveBeenCalled();
+      expect(pool.query).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO pending_archive_cleanups"),
+        expect.arrayContaining(["a1", "archive", "pending", 1, failure.message])
+      );
+      expect(pool.query).toHaveBeenCalledWith(
+        expect.stringContaining("runner_cleanup_pending = $2"),
+        ["a1", true]
+      );
+      expect(onArchiveCleanupChanged).toHaveBeenCalledWith("a1");
+      expect(scheduleArchiveCleanup).toHaveBeenCalledOnce();
     });
   });
 
@@ -1215,7 +1224,10 @@ describe("executeArchive", () => {
       });
 
       const pool = makePool(async (sql: string, params?: unknown[]) => {
-        if (sql.includes("SELECT id FROM agents WHERE deleted_at")) {
+        if (
+          sql.includes("SELECT id FROM agents WHERE") &&
+          sql.includes("runner_worktree_owner")
+        ) {
           // A second live row points at the same worktree.
           return { rows: [{ id: "other" }], rowCount: 1 };
         }
@@ -1242,7 +1254,7 @@ describe("executeArchive", () => {
     });
 
     it.each(["cwd", "launch_cwd"] as const)(
-      "preserves the parent's checkout for a failed standard child that references it through %s",
+      "finishes archiving parent and child, records child cleanup, and preserves parent's checkout referenced via %s",
       async (column) => {
         const checkout = "/tmp/wt-parent";
         const parent = makeAgent("parent", {
@@ -1256,8 +1268,12 @@ describe("executeArchive", () => {
             ? { launchCwd: checkout, worktreePath: "/tmp/wt-child" }
             : {}),
         });
-        let childFailed = false;
+        let childRecordedCleanup = false;
         const pool = makePool(async (sql: string, params?: unknown[]) => {
+          if (sql.includes("INSERT INTO pending_archive_cleanups")) {
+            if (params?.[0] === child.id) childRecordedCleanup = true;
+            return { rows: [], rowCount: 1 };
+          }
           if (
             sql.includes("parent_agent_id") &&
             sql.includes("FROM agents") &&
@@ -1266,9 +1282,9 @@ describe("executeArchive", () => {
             return { rows: [{ id: child.id }], rowCount: 1 };
           }
           if (
-            childFailed &&
+            childRecordedCleanup &&
             params?.[0] === parent.id &&
-            sql.includes("SELECT id FROM agents WHERE deleted_at")
+            sql.includes("pending_archive_cleanups pac")
           ) {
             return { rows: [{ id: child.id }], rowCount: 1 };
           }
@@ -1285,27 +1301,15 @@ describe("executeArchive", () => {
           .mockResolvedValueOnce(undefined)
           .mockResolvedValueOnce(undefined)
           .mockRejectedValueOnce(failure);
-        vi.mocked(deps.setAgentStatus).mockImplementation(
-          async (id, status) => {
-            if (id === child.id && status === "error") childFailed = true;
-          }
-        );
 
         const callbacks = makeCallbacks();
         await executeArchive(deps, parent.id, callbacks);
 
-        expect(deps.setAgentStatus).toHaveBeenCalledWith(
-          child.id,
-          "error",
-          failure.message
-        );
+        expect(deps.setAgentStatus).not.toHaveBeenCalled();
+        expect(childRecordedCleanup).toBe(true);
         expect(removeOwnedCheckout).not.toHaveBeenCalled();
-        expect(callbacks.onComplete).toHaveBeenCalledWith([parent.id]);
-        expect(deletedAgentIds(pool)).toEqual([parent.id]);
-
-        await executeArchive(deps, child.id, callbacks);
-        expect(callbacks.onComplete).toHaveBeenCalledWith([child.id]);
-        expect(deletedAgentIds(pool)).toEqual([parent.id, child.id]);
+        expect(callbacks.onComplete).toHaveBeenCalledWith([parent.id, child.id]);
+        expect(deletedAgentIds(pool)).toEqual([child.id, parent.id]);
       }
     );
 

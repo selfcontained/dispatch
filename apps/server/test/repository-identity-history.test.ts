@@ -21,7 +21,7 @@ beforeAll(async () => {
     name text DEFAULT 'fixture', type text DEFAULT 'codex', status text DEFAULT 'done',
     deleted_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
     worktree_path text, worktree_branch text, persona text, role text
-  ); CREATE TABLE projects (id text PRIMARY KEY, repo_root text, repository text); CREATE TABLE agent_token_usage (agent_id text, input_tokens bigint, cache_creation_tokens bigint, cache_read_tokens bigint, output_tokens bigint)`);
+  ); CREATE TABLE projects (id text PRIMARY KEY, repo_root text, repository text); CREATE TABLE agent_token_usage (agent_id text, input_tokens bigint, cache_creation_tokens bigint, cache_read_tokens bigint, output_tokens bigint); CREATE TABLE pending_archive_cleanups (agent_id text PRIMARY KEY, hook text, command jsonb, cwd text, runner_id text, checkout_phase text, status text, attempts integer, last_error text, next_retry_at timestamptz, created_at timestamptz, updated_at timestamptz)`);
   await registerActivityHistoryRoutes(app, {
     pool,
     parseActivityQuery: () => ({}),

@@ -9,6 +9,7 @@ import {
   shortProjectName,
 } from "@/lib/format";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
+import { AgentArchiveCleanupStatus } from "@/components/app/agent-archive-cleanup-status";
 import { StatGrid } from "@/components/ui/dashboard";
 import { StatCard } from "@/components/app/stat-card";
 import {
@@ -99,6 +100,13 @@ function HistoryDetail({
           <span>{formatDateTime(agent.createdAt)}</span>
           <span>{formatDuration(durationMs)}</span>
         </div>
+        {agent.archiveCleanup && (
+          <AgentArchiveCleanupStatus
+            agentId={agent.id}
+            cleanup={agent.archiveCleanup}
+            className="mt-2"
+          />
+        )}
 
         {/* Agent details */}
         <div className="mt-3 space-y-1 text-body-sm text-muted-foreground">

@@ -125,13 +125,18 @@ export async function* resolveArchiveHooks(
   }
 }
 
-/** Stop is best-effort. Archive propagates failures so cleanup can be retried. */
+/** Stop is best-effort. Archive propagates failures so callers can record and retry cleanup. */
 export async function runLifecycleHook(
   hookName: LifecycleHookName,
   agent: AgentRecord,
   logger: FastifyBaseLogger,
   runners: CheckoutCommandRunners & {
     recordArchivePhase?: (phase: ArchivePhase) => Promise<void>;
+    onArchiveHookAttempt?: (info: {
+      command: string[];
+      cwd: string;
+      checkout: "launch" | "moved";
+    }) => void;
   },
   whileFenced: WhileFenced = requestNow
 ): Promise<void> {
@@ -172,6 +177,11 @@ export async function runLifecycleHook(
         },
         "Running lifecycle hook"
       );
+      runners.onArchiveHookAttempt?.({
+        command: [...hook.command],
+        cwd: displayPath(root),
+        checkout,
+      });
       const [command, ...args] = hook.command;
       await runners.recordArchivePhase?.("archive-hook-running");
       const result = await whileFenced(() =>

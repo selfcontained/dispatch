@@ -32,6 +32,7 @@ import {
   shortProjectName,
 } from "@/lib/format";
 import { AgentTypeIcon } from "@/components/app/agent-type-icon";
+import { AgentArchiveCleanupStatus } from "@/components/app/agent-archive-cleanup-status";
 import { AgentHistoryDetail } from "@/components/app/agent-history-detail";
 import {
   useHistoryAgents,
@@ -331,6 +332,13 @@ function AgentHistoryList({
                                 <CountBubble count={agent.children.length} />
                               )}
                             </div>
+                            {agent.archiveCleanup && (
+                              <AgentArchiveCleanupStatus
+                                agentId={agent.id}
+                                cleanup={agent.archiveCleanup}
+                                className="mt-1 pl-8 pointer-coarse:pl-12"
+                              />
+                            )}
                           </td>
                           <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
                             <span
@@ -396,6 +404,13 @@ function AgentHistoryList({
                                     />
                                   </span>
                                 </div>
+                                {child.archiveCleanup && (
+                                  <AgentArchiveCleanupStatus
+                                    agentId={child.id}
+                                    cleanup={child.archiveCleanup}
+                                    className="mt-1"
+                                  />
+                                )}
                               </td>
                               {/* The columns only its parent fills. */}
                               <td className="hidden sm:table-cell" />

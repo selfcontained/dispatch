@@ -6,13 +6,47 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import { fileMedia } from "@dispatch/shared";
+import { toHistoryArchiveCleanup } from "../../agents/archive-cleanup.js";
+import { AgentError } from "../../agents/errors.js";
 import type {
+  HistoryArchiveCleanup,
   HistoryChildAgent,
   HistoryFile,
   HistoryTokenByModel,
   HistoryTokenTotals,
 } from "./history-wire.js";
 import type { ActivityRouteDeps } from "./shared.js";
+
+type CleanupQueryRow = {
+  agent_id: string;
+  status: "pending" | "failed";
+  hook: string;
+  command: unknown;
+  cwd: string;
+  attempts: number;
+  last_error: string | null;
+  next_retry_at: Date | string | null;
+  updated_at: Date | string;
+};
+
+async function readArchiveCleanupsByAgentIds(
+  pool: ActivityRouteDeps["pool"],
+  agentIds: string[]
+): Promise<Map<string, HistoryArchiveCleanup>> {
+  const byId = new Map<string, HistoryArchiveCleanup>();
+  if (agentIds.length === 0) return byId;
+  const { rows } = await pool.query<CleanupQueryRow>(
+    `SELECT agent_id, status, hook, command, cwd, attempts,
+            last_error, next_retry_at, updated_at
+     FROM pending_archive_cleanups
+     WHERE agent_id = ANY($1::text[])`,
+    [agentIds]
+  );
+  for (const row of rows) {
+    byId.set(row.agent_id, toHistoryArchiveCleanup(row));
+  }
+  return byId;
+}
 
 export async function readHistoryProjects(
   deps: Pick<ActivityRouteDeps, "pool">,
@@ -207,6 +241,17 @@ async function handleHistoryAgents(
     }
   }
 
+  const allIds = [
+    ...parentIds,
+    ...[...childrenByParent.values()].flatMap((list) =>
+      list.map((child) => child.id)
+    ),
+  ];
+  const cleanupsByAgentId = await readArchiveCleanupsByAgentIds(
+    deps.pool,
+    allIds
+  );
+
   const agents = agentsResult.rows.map(
     (row: {
       id: string;
@@ -215,7 +260,10 @@ async function handleHistoryAgents(
       historyProject: string | null;
     }) => {
       const { historyRunner, historyProject, ...agent } = row;
-      const children = childrenByParent.get(agent.id) ?? [];
+      const children = (childrenByParent.get(agent.id) ?? []).map((child) => ({
+        ...child,
+        archiveCleanup: cleanupsByAgentId.get(child.id) ?? null,
+      }));
       const childTokens = children.reduce(
         (sum, child) => sum + child.totalTokens,
         0
@@ -226,6 +274,7 @@ async function handleHistoryAgents(
           placementForRunner(historyRunner),
           historyProject
         ),
+        archiveCleanup: cleanupsByAgentId.get(agent.id) ?? null,
         children,
         groupTotalTokens: agent.totalTokens + childTokens,
       };
@@ -256,7 +305,8 @@ async function handleHistoryAgentDetail(
     return reply.code(404).send({ error: "Agent not found" });
   }
 
-  const [tokenResult, tokenByModelResult, filesResult] = await Promise.all([
+  const [tokenResult, tokenByModelResult, filesResult, cleanupsByAgentId] =
+    await Promise.all([
     deps.pool.query<HistoryTokenTotals>(
       `SELECT
             COALESCE(SUM(input_tokens), 0) AS total_input,
@@ -281,10 +331,14 @@ async function handleHistoryAgentDetail(
            FROM files WHERE agent_id = $1 ORDER BY created_at`,
       [id]
     ),
+    readArchiveCleanupsByAgentIds(deps.pool, [id]),
   ]);
 
   return {
-    agent: agentResult.rows[0],
+    agent: {
+      ...agentResult.rows[0],
+      archiveCleanup: cleanupsByAgentId.get(id) ?? null,
+    },
     tokenUsage: { ...tokenResult.rows[0], by_model: tokenByModelResult.rows },
     files: filesResult.rows.map((file) => ({
       ...file,
@@ -304,4 +358,28 @@ export async function registerActivityHistoryRoutes(
   app.get("/api/v1/history/agents/:id", (req, reply) =>
     handleHistoryAgentDetail(deps, req, reply)
   );
+  app.post("/api/v1/history/agents/:id/retry-cleanup", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const cleanup = await deps.agentManager.retryArchiveCleanup(id);
+      return reply.code(202).send({ ok: true, cleanup });
+    } catch (error) {
+      if (error instanceof AgentError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+  app.post("/api/v1/history/agents/:id/discard-cleanup", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      await deps.agentManager.discardArchiveCleanup(id);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof AgentError) {
+        return reply.code(error.statusCode).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
 }

@@ -468,6 +468,9 @@ app.addHook("onResponse", async (request, reply) => {
 agentManager.onAttentionHistoryChanged(() =>
   uiEventBroker.publish({ type: "attention.history_changed" })
 );
+agentManager.onArchiveCleanupChanged((agentId) =>
+  uiEventBroker.publish({ type: "archive_cleanup.changed", agentId })
+);
 slackNotifier.setPresence({
   isPresent: () => presenceTracker.isPresent(),
   isViewing: (agentId) => presenceTracker.isViewing(agentId),
@@ -588,8 +591,10 @@ runnerManagement?.onConnectionChange((id) => {
     "runner connection changed"
   );
   pullRequests.invalidateRunner(id, false);
-  if (runnerManagement.connectionEpoch(id) !== undefined)
+  if (runnerManagement.connectionEpoch(id) !== undefined) {
     agentManager.retryStopsOnReconnect();
+    agentManager.retryArchiveCleanupsOnReconnect(id);
+  }
 });
 const diffStatsRefresher = new DiffStatsRefresher({
   getAgent: (id) => agentManager.getAgent(id),
@@ -1007,6 +1012,7 @@ const updateRecoveryRuntime = createUpdateRecoveryRuntime({
   stopWriters: async () => {
     jobService.stopAllSchedulers();
     agentLifecycleRuntime.stopReconcileLoop();
+    agentManager.stopArchiveCleanup();
     stopRetentionSweep?.();
     stopRetentionSweep = null;
     // Only a process that swept at start (and so owns the root) sweeps
@@ -2002,6 +2008,7 @@ export async function initializeApp(options?: {
     questionAlerts.start();
     pullRequests.start();
     agentLifecycleRuntime.startReconcileLoop();
+    agentManager.startArchiveCleanup();
     stopRetentionSweep = startRetentionSweep({
       pool,
       logger: app.log,
@@ -2055,6 +2062,7 @@ function startRunnerSupervision(command?: string[]) {
         "built-in runner connected"
       );
       agentManager.retryStopsOnReconnect();
+      agentManager.retryArchiveCleanupsOnReconnect(defaultRunnerId());
       updateRecoveryRuntime.runnerReady();
       backfillRepositoriesWhenReady();
       runnerConnectionChanged?.();
@@ -2158,6 +2166,7 @@ async function cleanupAppResources(): Promise<void> {
   await stage("additional-listeners", async () => closeAdditionalListeners?.());
   closeAdditionalListeners = undefined;
   agentLifecycleRuntime.stopReconcileLoop();
+  agentManager.stopArchiveCleanup();
   stopRetentionSweep?.();
   stopRetentionSweep = null;
   const ownsSecrets = stopSecretExpiry !== null;

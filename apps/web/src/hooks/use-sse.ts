@@ -802,6 +802,20 @@ export function useSSE(authState: AuthState): void {
           // An archived reviewer's outcome keeps counting on its parent's
           // card, flagged archived; the cached entry still says live.
           invalidateReviewSummary(queryClient);
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agents"],
+          });
+          return;
+        }
+
+        if (payload.type === "archive_cleanup.changed") {
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agents"],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["history", "agent", payload.agentId],
+            exact: true,
+          });
           return;
         }
 
