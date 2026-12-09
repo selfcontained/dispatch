@@ -15,11 +15,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
-} from "@/components/ui/collapsible";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
@@ -440,7 +435,11 @@ export function RunnerOnboarding() {
             />
           </div>
           <ol
-            className="absolute inset-0 flex min-w-0 flex-col gap-4"
+            className={
+              notice || requests.length > 1
+                ? "absolute inset-0 min-w-0 space-y-4 overflow-y-auto"
+                : "absolute inset-0 flex min-w-0 flex-col gap-4"
+            }
             aria-label="Runner setup"
           >
             {titles.map((title, index) => {
@@ -450,7 +449,10 @@ export function RunnerOnboarding() {
                 <li
                   key={title}
                   className={
-                    step === 3 && current === 3
+                    step === 3 &&
+                    current === 3 &&
+                    !notice &&
+                    requests.length <= 1
                       ? "flex min-h-0 min-w-0 flex-1 flex-col"
                       : "min-w-0"
                   }
@@ -484,7 +486,7 @@ export function RunnerOnboarding() {
                   </div>
                   {step === current && (
                     <div
-                      className={`ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200 ${step === 3 ? "min-h-0 flex-1 overflow-y-auto" : ""}`}
+                      className={`ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200 ${step === 3 && !notice && requests.length <= 1 ? "min-h-0 flex-1 overflow-y-auto" : ""}`}
                     >
                       {step === 1 && (
                         <>
@@ -548,35 +550,42 @@ export function RunnerOnboarding() {
                           ) : (
                             <>
                               <div className="space-y-2">
-                                {requests.map((request, index) => (
-                                  <Collapsible
-                                    key={request.id}
-                                    open={active?.id === request.id}
-                                    onOpenChange={() => setSelected(request.id)}
-                                  >
-                                    {requests.length > 1 && (
-                                      <CollapsibleTrigger asChild>
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          className="w-full justify-start"
-                                        >
-                                          Request {index + 1}
-                                        </Button>
-                                      </CollapsibleTrigger>
-                                    )}
-                                    <CollapsibleContent>
-                                      <RunnerApprovalForm
-                                        request={request}
-                                        focusName={active?.id === request.id}
-                                        onApproved={setApproved}
-                                        onDenied={() =>
-                                          setNotice("Request denied.")
+                                {requests.length > 1 && (
+                                  <div className="grid gap-1">
+                                    {requests.map((request, index) => (
+                                      <Button
+                                        key={request.id}
+                                        variant={
+                                          active?.id === request.id
+                                            ? "secondary"
+                                            : "ghost"
                                         }
-                                      />
-                                    </CollapsibleContent>
-                                  </Collapsible>
-                                ))}
+                                        size="sm"
+                                        className="w-full justify-start"
+                                        aria-expanded={
+                                          active?.id === request.id
+                                        }
+                                        aria-controls={`runner-request-${request.id}`}
+                                        onClick={() => setSelected(request.id)}
+                                      >
+                                        Request {index + 1}
+                                      </Button>
+                                    ))}
+                                  </div>
+                                )}
+                                {active && (
+                                  <div id={`runner-request-${active.id}`}>
+                                    <RunnerApprovalForm
+                                      key={active.id}
+                                      request={active}
+                                      focusName
+                                      onApproved={setApproved}
+                                      onDenied={() =>
+                                        setNotice("Request denied.")
+                                      }
+                                    />
+                                  </div>
+                                )}
                               </div>
                             </>
                           )}
