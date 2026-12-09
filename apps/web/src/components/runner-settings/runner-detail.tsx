@@ -259,7 +259,7 @@ function EngineRow({
     holdPendingUntilServer: true,
     serverVersion,
     formatError: (error) =>
-      engineFailureLabel(kindRef.current, runnerError(error)),
+      engineFailureLabel(kindRef.current, runnerError(error, "")),
   });
   // Offline, the last-known action stays in place, disabled.
   const action = summary.action;
