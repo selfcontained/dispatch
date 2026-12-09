@@ -24,6 +24,9 @@
         },
         "config": {
           "object": {
+            "baseDirectory": {
+              "optional": "string"
+            },
             "runnerId": "string",
             "displayName": "string",
             "engines": {

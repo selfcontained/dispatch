@@ -1,3 +1,4 @@
+import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -23,12 +24,13 @@ export async function resolvePath(
   projectRootOf?: (input: string) => Promise<string>
 ): Promise<Res<"path.resolve">> {
   const home = process.env.HOME ?? "/";
-  const cwd =
+  const expanded =
     raw === "~"
       ? home
       : raw.startsWith("~/")
         ? path.join(home, raw.slice(2))
         : raw;
+  const cwd = options.absolute ? path.resolve(resolveTilde(raw)) : expanded;
   const requestedProjectRoot = (input: string) =>
     options.projectRoot && projectRootOf
       ? projectRootOf(input).then(

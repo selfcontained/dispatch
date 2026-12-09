@@ -405,6 +405,8 @@ export const operations = {
     kind: "call",
     request: object({
       path: string,
+      /** Normalize a saved folder using the runner home and working directory. */
+      absolute: optional(boolean),
       /** Automatic launch-form probe of the typed path with privacy checks. */
       automatic: optional(literal(true)),
       /** False: no Git probe of `path` (`git` stays null). */

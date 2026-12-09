@@ -1100,6 +1100,10 @@
         "apps/server/vitest.config.ts"
       ],
       "personas": ["release-update-owner"]
+    },
+    {
+      "paths": ["apps/server/test/saved-directory-offline.test.ts"],
+      "personas": ["agent-runtime-owner", "jobs-owner"]
     }
   ],
   "fallback": ["code-review"]

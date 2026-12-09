@@ -1,3 +1,4 @@
+import { withPathContext } from "../core/path-context.js";
 import { fencedMcpEndpoint } from "./mcp-lifecycle.js";
 import type { createMcpEndpoint } from "./mcp-endpoint.js";
 import { readFile } from "node:fs/promises";
@@ -276,7 +277,14 @@ export async function runLocalRunner(
   };
   const extra = options.handlers?.(message, fence!);
   const workspace = options.platform?.workspace
-    ? workspaceHandlers(message.roots.state, store!, options.platform.workspace)
+    ? workspaceHandlers(
+        message.roots.state,
+        store!,
+        withPathContext(
+          options.platform.workspace,
+          message.config.baseDirectory
+        )
+      )
     : {};
   // Host directories are named under the root exactly as the app names
   // them in each host's command line, which identifies the host.

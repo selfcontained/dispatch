@@ -3380,6 +3380,9 @@
       "request": {
         "object": {
           "path": "string",
+          "absolute": {
+            "optional": "boolean"
+          },
           "automatic": {
             "optional": {
               "literal": [true]

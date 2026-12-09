@@ -1,3 +1,5 @@
+import path from "node:path";
+import os from "node:os";
 import { loadRunnerDirectory } from "../helpers/runner-host-public.js";
 
 import { testCheckoutRunners } from "../helpers/public-checkout-runner.js";
@@ -958,6 +960,41 @@ describe("JobService", () => {
       expect(rows[0].use_worktree).toBe(true);
 
       await service.shutdown();
+    });
+
+    it.each([
+      " ~ ",
+      " ~/saved/../space name/ ",
+      " relative/../folder ",
+      "/tmp/a//b/../c/",
+      "/",
+      "/tmp/backslash\\",
+    ])("stores job path bytes exactly as main for %j", async (directory) => {
+      const service = new JobService(
+        pool,
+        mockAgentManager,
+        mockLog,
+        mockConfig
+      );
+      try {
+        const job = await service.addJob({
+          name: "directory-parity",
+          directory,
+          prompt: "p",
+        });
+        const trimmed = directory.trim();
+        const expanded =
+          trimmed === "~"
+            ? os.homedir()
+            : trimmed.startsWith("~/")
+              ? path.join(os.homedir(), trimmed.slice(2))
+              : trimmed;
+        const resolved = path.resolve(expanded);
+        const mainStored = resolved.replace(/[\\/]+$/, "") || resolved;
+        expect(Buffer.from(job.directory)).toEqual(Buffer.from(mainStored));
+      } finally {
+        await service.shutdown();
+      }
     });
 
     it("uses provided defaults for optional fields", async () => {

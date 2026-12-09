@@ -5,10 +5,9 @@ import { CLI_AGENT_TYPES } from "../agent-type-settings.js";
 import { type JobService, WebhookNotFoundError } from "../jobs/service.js";
 import { errorMessage } from "../shared/lib/error-message.js";
 import { parseInput } from "../shared/lib/parse-input.js";
-import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import type { PublishUiEvent } from "../server/ui-events.js";
 
-const directoryField = z.string().trim().transform(resolveTilde);
+const directoryField = z.string().trim();
 const JobIdentitySchema = z.object({
   jobId: z.string().min(1, "Job ID is required."),
 });

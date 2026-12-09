@@ -1,3 +1,5 @@
+import path from "node:path";
+import { resolveSavedDirectory } from "../runners/saved-directory.js";
 import { defaultRunnerId } from "../runners/host.js";
 import {
   defaultRunnerPlacement,
@@ -8,7 +10,6 @@ import {
   pathFromWire,
   sameRunner,
 } from "@dispatch/runner-protocol/contract";
-import path from "node:path";
 import {
   runnerDirectory,
   supportsDirectory,
@@ -52,7 +53,6 @@ import {
   resolveAgentModelForUpdate,
 } from "../shared/agent-models.js";
 import { errorMessage } from "../shared/lib/error-message.js";
-import { resolveTilde } from "../shared/lib/resolve-tilde.js";
 import { sleep } from "../shared/lib/sleep.js";
 import { BrainStore } from "../brain/store.js";
 import {
@@ -597,7 +597,7 @@ export class JobService {
             .catch(() => null);
           return roots?.repositoryRoot
             ? displayPath(roots.repositoryRoot)
-            : normalizePath(directory);
+            : path.posix.resolve(directory).replace(/[\\/]+$/, "") || directory;
         },
         project: async () => {
           const projectId = (await this.agentManager.getAgent(agentId))
@@ -713,7 +713,7 @@ export class JobService {
   ): Promise<JobRecord> {
     input = {
       ...input,
-      directory: normalizeJobDirectory(
+      directory: await normalizeJobDirectory(
         input.directory,
         input,
         this.agentManager.checkoutReadRunners()
@@ -904,7 +904,7 @@ export class JobService {
     const requestedDirectory =
       input.directory === undefined
         ? previousDirectory
-        : normalizeJobDirectory(
+        : await normalizeJobDirectory(
             input.directory,
             { ...input, runner, projectId },
             this.agentManager.checkoutReadRunners()
@@ -1670,11 +1670,11 @@ function normalizeNullableString(
   return trimmed ? trimmed : null;
 }
 
-function normalizeJobDirectory(
+async function normalizeJobDirectory(
   directory: string,
   target: { runner?: string; projectId?: string | null },
   runners: CheckoutCommandRunners
-): string {
+): Promise<string> {
   if (
     !supportsDirectory(
       requestedRunnerPlacement(target) ?? defaultRunnerPlacement(),
@@ -1687,12 +1687,10 @@ function normalizeJobDirectory(
     throw new Error("Job directory is required.");
   }
   const trimmed = directory.trim();
-  return normalizePath(resolveTilde(trimmed));
-}
-
-/** Saved folder/key normalization on the controller; it performs no machine read. */
-function normalizePath(value: string): string {
-  const resolved = path.resolve(value);
-  const trimmed = resolved.replace(/[\\/]+$/, "");
-  return trimmed.length > 0 ? trimmed : resolved;
+  const resolved = await resolveSavedDirectory(
+    trimmed,
+    requestedRunnerPlacement(target) ?? defaultRunnerPlacement(),
+    runners
+  );
+  return resolved.replace(/[\\/]+$/, "") || resolved;
 }
