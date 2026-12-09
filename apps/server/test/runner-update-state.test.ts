@@ -101,12 +101,49 @@ describe("computeRunnerUpdateState", () => {
             id: "att_2",
             phase: "switching",
             version: "2.0.0-beta.16",
+            held: true,
           },
         },
       })
     ).toEqual({
       updateState: "updating",
       updateDetail: { targetVersion: "2.0.0-beta.16" },
+    });
+
+    // Compatible runner in unheld staging still accepts work -> current.
+    expect(
+      computeRunnerUpdateState({
+        status: "online",
+        updateMode: "self",
+        updateRequired: false,
+        update: {
+          attempt: {
+            id: "att_stage",
+            phase: "staging",
+            version: "2.0.0-beta.16",
+          },
+        },
+      })
+    ).toEqual({ updateState: "current" });
+
+    // Compatible runner in draining / interrupting / held phase blocks new work -> updating.
+    expect(
+      computeRunnerUpdateState({
+        status: "online",
+        updateMode: "self",
+        updateRequired: false,
+        update: {
+          attempt: {
+            id: "att_drain",
+            phase: "draining",
+            agents: 1,
+            version: "2.0.0-beta.16",
+          },
+        },
+      })
+    ).toEqual({
+      updateState: "updating",
+      updateDetail: { workingAgents: 1, targetVersion: "2.0.0-beta.16" },
     });
 
     expect(
@@ -485,6 +522,25 @@ describe("runner and launch-target routes expose server-computed updateState", (
     );
     expect(search.statusCode).toBe(200);
     expect(callSpy).toHaveBeenCalledTimes(1);
+
+    // Working-agent count changes update updateDetail without churning launch target revision.
+    const initialDraining = targets.find(
+      (t: { name: string }) => t.name === "Draining"
+    );
+    entries[1]!.health = {
+      ...entries[1]!.health!,
+      working: 2,
+    };
+    const nextTargetsReply = await app.inject("/api/v1/launch-targets");
+    expect(nextTargetsReply.statusCode).toBe(200);
+    const nextDraining = nextTargetsReply
+      .json()
+      .targets.find((t: { name: string }) => t.name === "Draining");
+    expect(nextDraining.updateDetail).toEqual({
+      workingAgents: 2,
+      targetVersion: "2.0.0-beta.16",
+    });
+    expect(nextDraining.revision).toBe(initialDraining.revision);
   });
 
   it("publishes runners.changed over SSE when health snapshot working count changes", () => {

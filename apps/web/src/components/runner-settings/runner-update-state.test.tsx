@@ -130,11 +130,15 @@ describe("RunnerList and RunnerDetail updateState presentation", () => {
       screen.getByTestId("runner-update-reason-rnr_newer").textContent
     ).toBe("Update Dispatch to match this runner");
 
-    // Update badges sit in the trailing slot at the right edge, not inline inside the title link.
+    // Update badges sit in the trailing slot at the right edge, not inline inside the title link,
+    // and neither the badge wrapper nor chevron wrapper stacks above the stretched row link.
     for (const id of ["rnr_wait", "rnr_upd", "rnr_manual", "rnr_newer"]) {
       const link = screen.getByTestId(`runner-select-${id}`);
       const badge = screen.getByTestId(`runner-status-${id}`);
       expect(link.contains(badge)).toBe(false);
+      expect(badge.parentElement?.className).not.toContain("z-sticky");
+      const row = screen.getByTestId(`runner-${id}`);
+      expect(row.querySelector(".z-sticky")).toBeNull();
     }
 
     // No duplicate trailing update attention items on rows already displaying updateState

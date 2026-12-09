@@ -200,7 +200,7 @@ export function Row({
             )}
           </div>
           {trailing ? (
-            <div className="relative z-sticky col-start-3 row-start-1 ml-2 flex shrink-0 items-center justify-self-end sm:row-end-3 sm:ml-3 sm:self-center">
+            <div className="col-start-3 row-start-1 ml-2 flex shrink-0 items-center justify-self-end sm:row-end-3 sm:ml-3 sm:self-center">
               {trailing}
             </div>
           ) : null}
@@ -215,7 +215,7 @@ export function Row({
             </div>
           ) : null}
           {to ? (
-            <div className="relative z-sticky col-start-4 row-start-1 row-end-3 ml-2 flex shrink-0 items-center self-center">
+            <div className="col-start-4 row-start-1 row-end-3 ml-2 flex shrink-0 items-center self-center">
               <ChevronRight
                 className="pointer-events-none size-4 text-muted-foreground"
                 aria-hidden="true"

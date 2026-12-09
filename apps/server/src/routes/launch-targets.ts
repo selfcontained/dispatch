@@ -174,7 +174,6 @@ export async function registerLaunchTargetRoutes(
               JSON.stringify([
                 entry.status,
                 updateState,
-                updateDetail,
                 runner.connection?.state,
                 runner.connection?.epoch,
                 runner.describe(),

@@ -119,7 +119,11 @@ export function useLaunchTargets(
   enabled = true
 ) {
   const [choice, setChoice] = useState<string | null>(null);
-  const reset = useCallback(() => setChoice(null), []);
+  const [initialDefault, setInitialDefault] = useState<string | null>(null);
+  const reset = useCallback(() => {
+    setChoice(null);
+    setInitialDefault(null);
+  }, []);
   const list = useQuery({ ...launchTargetsQuery, enabled });
   const projection = useQuery({
     queryKey: ["saved-launch-target", saved?.kind, saved?.id],
@@ -140,11 +144,31 @@ export function useLaunchTargets(
   const resolved = projection.data?.inherited
     ? (inherited.data ?? projection.data)
     : projection.data;
-  const defaultKey =
+  const computedDefault =
     list.data?.find((candidate) => isLaunchTargetReady(candidate))?.key ??
     list.data?.[0]?.key;
+  const latchedDefault =
+    initialDefault !== null &&
+    list.data?.some((candidate) => candidate.key === initialDefault)
+      ? initialDefault
+      : undefined;
+  const defaultKey = latchedDefault ?? computedDefault;
+  useEffect(() => {
+    if (
+      !saved &&
+      latchedDefault === undefined &&
+      computedDefault !== undefined
+    ) {
+      setInitialDefault(computedDefault);
+    }
+  }, [saved, latchedDefault, computedDefault]);
   const key = choice ?? (saved ? resolved?.targetKey : defaultKey);
   const target = list.data?.find((candidate) => candidate.key === key);
+  const nonDefaultSelection =
+    !saved &&
+    key !== undefined &&
+    list.data?.[0]?.key !== undefined &&
+    key !== list.data[0].key;
   return {
     list,
     projection,
@@ -153,7 +177,10 @@ export function useLaunchTargets(
     choose: setChoice,
     reset,
     changed: choice !== null,
-    fields: choice !== null ? (target?.selectionFields ?? {}) : {},
+    fields:
+      choice !== null || nonDefaultSelection
+        ? (target?.selectionFields ?? {})
+        : {},
     selectionReady: choice === null || Boolean(target),
   };
 }

@@ -45,7 +45,14 @@ export function computeRunnerUpdateState(
     };
 
   const attempt = input.update?.attempt;
-  if (attempt && attempt.phase !== "cancelling") {
+  if (
+    attempt &&
+    attempt.phase !== "cancelling" &&
+    (input.updateRequired ||
+      attempt.held ||
+      attempt.phase === "draining" ||
+      attempt.phase === "interrupting")
+  ) {
     const workingAgents =
       attempt.phase === "draining"
         ? (attempt.agents ?? input.health?.working ?? 0)

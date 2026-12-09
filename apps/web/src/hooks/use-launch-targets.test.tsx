@@ -251,3 +251,80 @@ it("ends model loading after a cold directory failure", async () => {
   await waitFor(() => expect(result.current.launch.list.isError).toBe(true));
   expect(result.current.data.catalogLoading).toBe(false);
 });
+
+it("submits selectionFields when the initial default skips an unready first runner", async () => {
+  const unreadyDefault: LaunchTarget[] = [
+    {
+      ...targets[0]!,
+      key: "opaque-unready",
+      name: "Updating default",
+      status: "online",
+      updateState: "updating",
+      updateDetail: { targetVersion: "2.0.0-beta.16" },
+      selectionFields: { runner: "default-updating" },
+    },
+    {
+      ...targets[1]!,
+      key: "opaque-ready",
+      name: "Ready peer",
+      status: "online",
+      updateState: "current",
+      selectionFields: { runner: "ready-peer" },
+    },
+  ];
+  request.mockImplementation(async (url) => {
+    if (url === "/api/v1/launch-targets") return { targets: unreadyDefault };
+    throw Error(url);
+  });
+  const { Wrapper } = wrapper();
+  const { result } = renderHook(() => useLaunchTargets(), { wrapper: Wrapper });
+  await waitFor(() => expect(result.current.target?.key).toBe("opaque-ready"));
+  expect(result.current.fields).toEqual({ runner: "ready-peer" });
+});
+
+it("keeps the latched initial default when readiness changes under an open form", async () => {
+  let currentTargets: LaunchTarget[] = [
+    {
+      ...targets[0]!,
+      key: "opaque-a",
+      status: "online",
+      updateState: "current",
+    },
+    {
+      ...targets[1]!,
+      key: "opaque-b",
+      status: "online",
+      updateState: "current",
+    },
+  ];
+  request.mockImplementation(async (url) => {
+    if (url === "/api/v1/launch-targets") return { targets: currentTargets };
+    throw Error(url);
+  });
+  const { client, Wrapper } = wrapper();
+  const { result } = renderHook(() => useLaunchTargets(), { wrapper: Wrapper });
+  await waitFor(() => expect(result.current.target?.key).toBe("opaque-a"));
+  expect(result.current.fields).toEqual({});
+
+  // Default runner starts updating while the form stays open: selection stays put.
+  currentTargets = [
+    {
+      ...currentTargets[0]!,
+      updateState: "updating",
+      updateDetail: { targetVersion: "2.0.0-beta.16" },
+    },
+    currentTargets[1]!,
+  ];
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["launch-targets"] });
+  });
+  await waitFor(() =>
+    expect(result.current.target?.updateState).toBe("updating")
+  );
+  expect(result.current.target?.key).toBe("opaque-a");
+
+  // Resetting for a fresh opening picks the currently ready runner and submits it.
+  act(() => result.current.reset());
+  await waitFor(() => expect(result.current.target?.key).toBe("opaque-b"));
+  expect(result.current.fields).toEqual({ runner: "runner-fixture" });
+});
