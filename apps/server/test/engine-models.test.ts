@@ -918,3 +918,47 @@ it("keeps the CLI default when validation fetches another model's effort", async
   ).toBe("a");
   forgetLearnedAgentModels();
 });
+
+it("keeps the first real list as the baseline after an empty discovery", async () => {
+  forgetLearnedAgentModels();
+  const rows = new Map<string, string>();
+  const pool = withClient({
+    query: vi.fn(async (sql: string, args: string[] = []) => {
+      if (sql.includes("FROM runner_registrations")) return { rows: [] };
+      if (sql.includes("INSERT INTO settings")) rows.set(args[0]!, args[1]!);
+      return {
+        rows: rows.has(args[0]!) ? [{ value: rows.get(args[0]!) }] : [],
+      };
+    }),
+  }) as never;
+  const context = {
+    runnerId: "first",
+    settings: enrolledRunnerSettings("first"),
+  };
+  await updateModelAvailability(pool, "opencode", { autoEnable: false });
+  await recordDiscoveredModels(
+    pool,
+    "opencode",
+    { defaultModel: null, models: [] },
+    context,
+    "2026-01-01T00:00:00Z"
+  );
+  expect(getAgentModelOptions("opencode", "first")).toEqual([]);
+  expect(getAgentModelAvailability("opencode").known).toBeNull();
+  expect(getReportedModelHistory("first", "opencode").known).toBeNull();
+  await recordDiscoveredModels(
+    pool,
+    "opencode",
+    {
+      defaultModel: "first/model",
+      models: [{ id: "first/model", label: "First" }],
+    },
+    context,
+    "2026-01-01T01:00:00Z"
+  );
+  expect(getReportedModelHistory("first", "opencode")).toEqual({
+    known: ["first/model"],
+    unseen: [],
+  });
+  expect(getAgentModelAvailability("opencode").disabled).toEqual([]);
+});

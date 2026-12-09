@@ -192,9 +192,15 @@ describe("learned models", () => {
     ]);
   });
 
-  it("an empty list teaches nothing", () => {
+  it("an authoritative empty list clears learned models", () => {
+    setLearnedAgentModels(
+      "claude",
+      [{ id: "previous", label: "Previous" }],
+      "previous"
+    );
     setLearnedAgentModels("claude", []);
-    expect(getAgentModelOptions("claude")).toEqual(AGENT_MODEL_OPTIONS.claude);
+    expect(getAgentModelOptions("claude")).toEqual([]);
+    expect(agentModelDefaults().claude).toBeUndefined();
   });
 });
 

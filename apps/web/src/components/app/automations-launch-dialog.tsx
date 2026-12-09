@@ -168,11 +168,12 @@ function LaunchTemplateDialogContent({
     if (effortError) return;
     setFailure(undefined);
     const launchArgs = args.length > 0 ? argValues : undefined;
-    // Until the catalog arrives we cannot tell a valid selection from a
-    // retired model id, so send nothing and let the template's saved model
-    // stand.
+    // Preserve an untouched saved model while loading, but honor an
+    // explicit clear even before the catalog arrives.
     const launchModel = !modelCatalogLoaded
-      ? undefined
+      ? model === null
+        ? null
+        : undefined
       : savedOption(model)
         ? model
         : null;

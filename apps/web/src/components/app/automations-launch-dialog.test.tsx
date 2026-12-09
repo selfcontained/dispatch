@@ -76,7 +76,7 @@ function LocationProbe(): JSX.Element {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-async function renderDialog(template: Template) {
+async function renderDialog(template: Template, waitForCatalog = true) {
   const onOpenChange = vi.fn();
   const client = new QueryClient();
   render(
@@ -92,8 +92,8 @@ async function renderDialog(template: Template) {
       </MemoryRouter>
     </QueryClientProvider>
   );
-  // The launch payload only carries a model once the catalog has arrived, so
-  // every test starts from the settled state the user actually sees.
+  if (!waitForCatalog) return { onOpenChange };
+  // Most cases start with catalog data; loading interactions opt out.
   await waitFor(() => {
     const trigger = modelSelect();
     expect(trigger.disabled).toBe(false);
@@ -768,4 +768,24 @@ it("allows a supported override to resolve inherited max effort for Codex", asyn
       effort: "medium",
     })
   );
+});
+
+it("honors an explicit engine-setting clear when launching before the catalog arrives", async () => {
+  const original = apiMock.getMockImplementation()!;
+  apiMock.mockImplementation(((path: string, init?: RequestInit) =>
+    path.startsWith("/fixture/data")
+      ? new Promise(() => {})
+      : original(path, init)) as typeof api);
+  queueLaunchedAgent("agt_loading_clear");
+  await renderDialog(makeTemplate({ model: "sonnet" }), false);
+  await waitFor(() => expect(modelSelect().textContent).toBe("sonnet"));
+  await pickModel(/^Use engine setting/);
+  expect(modelSelect().textContent).toBe("Use engine setting");
+  fireEvent.click(launchButton());
+  await waitFor(() => expect(launchCalls()).toHaveLength(1));
+  expect(lastJsonBody()).toEqual({
+    effort: null,
+    agentType: "claude",
+    model: null,
+  });
 });
