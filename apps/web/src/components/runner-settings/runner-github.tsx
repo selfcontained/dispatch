@@ -310,7 +310,7 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
               </ol>
             )}
             <div className="flex justify-end gap-2">
-              {(failedLocal || state?.status === "failed") && (
+              {(failedLocal || state?.status === "failed") && !busy && (
                 <Button size="sm" variant="primary" onClick={startLogin}>
                   Try again
                 </Button>
