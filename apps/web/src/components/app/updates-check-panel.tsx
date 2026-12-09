@@ -135,11 +135,20 @@ export function UpdatesCheckPanel({
   let state: UpdateCardState;
   if (updateJob) {
     state = jobState(updateJob, () => {
-      const tag = updateJob.tag;
-      onDismiss();
-      if (tag) void onUpdate(tag);
-      else onCheckForUpdates();
+      // The failed job stays on the card until the retry replaces it.
+      if (updateJob.tag) void onUpdate(updateJob.tag);
+      else {
+        onDismiss();
+        onCheckForUpdates();
+      }
     });
+    if (state.key === "failed" && (updateStarting || updateError))
+      state = {
+        ...state,
+        line: updateStarting ? "Starting update…" : updateError!,
+        bar: updateStarting ? {} : null,
+        button: state.button && { ...state.button, pending: updateStarting },
+      };
   } else if (updateError) {
     state = {
       key: "start-failed",
