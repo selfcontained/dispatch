@@ -220,6 +220,22 @@ Hand the agent the folder; its `RESTORE.md` has these commands with the real pat
 
 Never run both databases with the same instance identity at once.
 
+## Rotate the runner update signing key
+
+Runners trust every key in `productionRunnerUpdateKeys` (compiled into the binary) and accept a signature from any one. Releases sign with one key. Key custody and loss/leak cases: [runner-update-signing.md](runner-update-signing.md).
+
+Moving signing from key A to a new key C. A stays trusted until step 5.
+
+1. Create C with `scripts/provision-runner-update-keys.sh --standby <new-id>`, then commit its public key in `productionRunnerUpdateKeys` next to A. Check: `node --experimental-strip-types scripts/check-runner-update-keys.mjs --keys-only` and `scripts/verify-runner-update-key.mjs <C.private.pem> <new-id>` pass.
+2. Release N, still signed with A. Every runner trusts A, so it accepts N and now also trusts C. Check: the release's publish job verifies the signature against the committed keys.
+3. Wait until every runner reports version N or later. A runner still below N does not trust C yet.
+4. Switch the Actions secret and `RUNNER_UPDATE_SIGNING_KEY_ID` to C together, then release N+1. Check: a runner on N updates to N+1 and reports it.
+5. Only after every runner is on N+1 or later, remove A's public key in a later release. Skip this step if any runner cannot be accounted for.
+
+A runner that never took N rejects N+1 (`verify_failed`), pauses automatic updates and keeps running its installed version. The release signer emits one signature and nothing serves a bridge release automatically, so that runner needs the installer re-run on it (it verifies the release by attestation, not by these keys). Never reset `floor.json` or bypass verification.
+
+The Mac app has one Sparkle key (`SUPublicEDKey`), with no second key: losing `MACOS_SPARKLE_PRIVATE_KEY` means installed apps never see another update.
+
 ## CI Pipeline
 
 Every PR to `main` triggers `.github/workflows/ci.yml`:
