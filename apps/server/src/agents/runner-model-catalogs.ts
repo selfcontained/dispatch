@@ -1,7 +1,10 @@
 import type { Res } from "@dispatch/runner-protocol/contract";
 import type { RunnerSnapshots } from "../runners/host.js";
 import type { AgentType } from "../shared/agent-types.js";
-import { onStoredModelCatalogSource } from "../shared/agent-models.js";
+import {
+  getLearnedAgentModels,
+  onStoredModelCatalogSource,
+} from "../shared/agent-models.js";
 import type { ModelCatalogRefresh } from "./model-catalog-refresh.js";
 
 type Catalogs = Partial<Record<AgentType, Res<"engine.models">>>;
@@ -13,9 +16,17 @@ export function runnerModelCatalogs(
 ) {
   return {
     report(runnerId: string, engine: AgentType, catalog: Res<"engine.models">) {
+      const learned = getLearnedAgentModels(engine, runnerId);
+      // A list may omit effort for models other than the one it inspected.
+      // Keep that engine's observed metadata without adding any unlisted IDs.
+      const models = catalog.models.map((model) => {
+        const effort =
+          model.effort ?? learned?.find((old) => old.id === model.id)?.effort;
+        return effort === undefined ? model : { ...model, effort };
+      });
       snapshots.set(runnerId, "model-catalogs", {
         ...snapshots.get<Catalogs>(runnerId, "model-catalogs"),
-        [engine]: catalog,
+        [engine]: { ...catalog, models },
       });
     },
     watch(refresh: Pick<ModelCatalogRefresh, "invalidate">) {
