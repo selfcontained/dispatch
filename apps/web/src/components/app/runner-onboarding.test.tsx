@@ -70,6 +70,7 @@ it("keeps all four steps visible while moving from install to connect", async ()
     expect(screen.getByText(title)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Installed · continue" }));
   expect(await screen.findByTestId("runner-connect-command")).toBeTruthy();
+  expect(screen.getByText("Waiting for the runner…")).toBeTruthy();
   expect(screen.getByText("Install on Linux")).toBeTruthy();
 });
 it("advances on request arrival, focuses name, then renders connecting and online", async () => {

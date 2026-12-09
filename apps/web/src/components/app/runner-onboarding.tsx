@@ -146,7 +146,7 @@ export function RunnerApprovalForm({
           />
         </label>
       </div>
-      <div className="min-h-12" aria-live="polite">
+      <div className="min-h-5" aria-live="polite">
         {(approve.error || dismiss.error) && (
           <p className="text-body-md text-danger" role="alert">
             {(approve.error ?? dismiss.error)?.message}
@@ -435,16 +435,12 @@ export function RunnerOnboarding() {
                 {"\u00a0"}
               </p>
             ))}
-            <div className="space-y-2">
-              <Button size="sm">Request</Button>
-              <Button size="sm">Request</Button>
-            </div>
             <RunnerApprovalForm
               request={{ id: "sizing", createdAt: "", expiresAt: "" }}
             />
           </div>
           <ol
-            className="absolute inset-0 min-w-0 space-y-4 overflow-y-auto"
+            className="absolute inset-0 flex min-w-0 flex-col gap-4"
             aria-label="Runner setup"
           >
             {titles.map((title, index) => {
@@ -454,8 +450,8 @@ export function RunnerOnboarding() {
                 <li
                   key={title}
                   className={
-                    step === 4 && current !== 4
-                      ? "sticky bottom-0 min-w-0"
+                    step === 3 && current === 3
+                      ? "flex min-h-0 min-w-0 flex-1 flex-col"
                       : "min-w-0"
                   }
                 >
@@ -472,6 +468,9 @@ export function RunnerOnboarding() {
                       <span className="text-muted-foreground">{step}.</span>
                     )}
                     <span>{title}</span>
+                    {step === 3 && requests.length > 1 && (
+                      <Badge size="sm">{requests.length} requests</Badge>
+                    )}
                     {complete && step === 2 && (
                       <span className="text-body-sm text-muted-foreground">
                         Request received
@@ -484,7 +483,9 @@ export function RunnerOnboarding() {
                     )}
                   </div>
                   {step === current && (
-                    <div className="ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200">
+                    <div
+                      className={`ml-6 mt-3 min-w-0 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200 ${step === 3 ? "min-h-0 flex-1 overflow-y-auto" : ""}`}
+                    >
                       {step === 1 && (
                         <>
                           {installer.data?.command ? (
@@ -515,6 +516,13 @@ export function RunnerOnboarding() {
                               label="Connect"
                             />
                           )}
+                          <div
+                            role="status"
+                            className="flex items-center gap-2 text-body-sm text-muted-foreground"
+                          >
+                            <Spinner />
+                            Waiting for the runner…
+                          </div>
                         </>
                       )}
                       {step === 3 && (
