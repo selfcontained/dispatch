@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { atomWithLocalStorage } from "@/lib/store";
+import { useViewportWidth } from "@/hooks/use-viewport-width";
 
 type Choice = { address: string; custom: boolean };
 
@@ -132,6 +133,8 @@ export function RunnerAddressSelect({
   const [invalid, setInvalid] = useState(false);
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  // The full placeholder would be cut off below the `sm` breakpoint.
+  const narrow = useViewportWidth(1024) < 640;
   // "Show all" is an item, and picking one closes the list unless told not to.
   const keepOpen = useRef(false);
   if (!address) return pending ? <Field /> : null;
@@ -163,7 +166,9 @@ export function RunnerAddressSelect({
             autoFocus
             aria-label="Hostname or IP address"
             aria-invalid={invalid}
-            placeholder="Hostname or IP this runner can reach"
+            placeholder={
+              narrow ? "Hostname or IP" : "Hostname or IP this runner can reach"
+            }
             autoCapitalize="none"
             autoComplete="off"
             spellCheck={false}
