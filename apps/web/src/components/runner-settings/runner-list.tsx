@@ -136,11 +136,7 @@ function RunnerRow({ runner, to }: { runner: Runner; to: string }) {
       linkTestId={`runner-select-${runner.id}`}
       meta={
         updateState ? (
-          <span
-            className="block truncate"
-            title={updateState.line}
-            data-testid={`runner-update-reason-${runner.id}`}
-          >
+          <span data-testid={`runner-update-reason-${runner.id}`}>
             {updateState.line}
           </span>
         ) : (
