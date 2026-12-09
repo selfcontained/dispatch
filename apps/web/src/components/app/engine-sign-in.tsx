@@ -1,12 +1,16 @@
 import { runnerError } from "@/lib/runner-error";
 import type { EngineScope } from "@dispatch/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
 
 import type { EngineLogin, EngineLoginEngine } from "@dispatch/shared";
 
+import {
+  ActionFeedbackBar,
+  ActionFeedbackStatus,
+  useActionFeedback,
+  type ActionFeedbackState,
+} from "@/components/ui/action-feedback";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { CommandBlock } from "@/components/ui/command-block";
 import { Input } from "@/components/ui/input";
 import { isLoginActive, useEngineLogin } from "@/hooks/use-engine-login";
@@ -68,54 +72,112 @@ export function EngineSignIn({
     onSignedInRef.current?.(signedIn);
   }, [signedIn]);
 
+  const serverFeedback: ActionFeedbackState = signedIn
+    ? {
+        phase: "done",
+        label: `Signed in${signedIn.detail ? ` (${signedIn.detail})` : ""}`,
+      }
+    : login?.status === "verifying"
+      ? { phase: "progress", label: "Checking the code…" }
+      : login?.status === "starting" ||
+          (login?.status === "waiting" && !login.url)
+        ? { phase: "progress", label: "Starting sign-in…" }
+        : login?.status === "failed" && recent
+          ? {
+              phase: "failed",
+              label: runnerError(login.error, "Sign-in failed"),
+            }
+          : { phase: "idle" };
+
+  const feedback = useActionFeedback({
+    server: serverFeedback,
+    serverVersion: `${login?.id ?? ""}:${login?.status ?? ""}:${login?.url ?? ""}:${login?.finishedAt ?? ""}`,
+    formatError: (error) => runnerError(error, "Sign-in failed"),
+  });
+
+  const startLogin = (restart = false) => {
+    if (restart) setCode("");
+    void feedback.run(() => flow.startAsync(restart), {
+      pendingLabel: "Starting sign-in…",
+      retryLabel: "Try again",
+    });
+  };
+
+  const submitCode = (value: string) => {
+    void feedback.run(() => flow.submitCodeAsync(value), {
+      pendingLabel: "Checking the code…",
+      retryLabel: "Try again",
+    });
+  };
+
+  const cancelLogin = () => {
+    void feedback.run(() => flow.cancelAsync(), {
+      pendingLabel: "Cancelling sign-in…",
+    });
+  };
+
   const autoStarted = useRef(false);
+  const startLoginRef = useRef(startLogin);
+  startLoginRef.current = startLogin;
   useEffect(() => {
     if (!autoStart || autoStarted.current || !flow.loaded) return;
     autoStarted.current = true;
     onAutoStarted?.();
-    if (!isLoginActive(login)) flow.start();
-  }, [autoStart, flow, login, onAutoStarted]);
+    if (!isLoginActive(login)) startLoginRef.current(false);
+  }, [autoStart, flow.loaded, login, onAutoStarted]);
 
   const lead = primary
     ? ({ size: "sm", variant: "primary" } as const)
     : ({ size: "xs", variant: "secondary" } as const);
-  const startOver = () => {
-    setCode("");
-    flow.start(true);
-  };
 
   if (signedIn) {
     return (
-      <p
-        className="flex items-start gap-2 text-body-sm text-foreground"
+      <ActionFeedbackStatus
+        state={{
+          phase: "done",
+          label: `Signed in${signedIn.detail ? ` (${signedIn.detail})` : ""}.`,
+        }}
         data-testid="engine-sign-in-done"
-      >
-        <CheckCircle2
-          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success"
-          aria-hidden="true"
-        />
-        <span>Signed in{signedIn.detail ? ` (${signedIn.detail})` : ""}.</span>
-      </p>
+      />
+    );
+  }
+
+  // Arriving from a row "Sign in" button: immediately show progress instead of
+  // a dead disabled "Sign in" button while `login_status` resolves.
+  if (autoStart && !flow.loaded && !autoStarted.current) {
+    const startingState: ActionFeedbackState = {
+      phase: "pending",
+      label: "Starting sign-in…",
+    };
+    return (
+      <div className="space-y-2">
+        <ActionFeedbackStatus state={startingState} />
+        <ActionFeedbackBar state={startingState} label="Starting sign-in" />
+      </div>
     );
   }
 
   const failed =
-    (login?.status === "failed" && recent) ||
-    (flow.error && !isLoginActive(login));
+    (login?.status === "failed" && recent && !feedback.isBusy) ||
+    (feedback.state.phase === "failed" && !isLoginActive(login)) ||
+    (flow.error && !isLoginActive(login) && !feedback.isBusy);
+
   if (failed) {
+    const message =
+      feedback.state.phase === "failed"
+        ? feedback.state.label
+        : runnerError(flow.error ?? login?.error, "Sign-in failed");
     return (
       <div className="space-y-2" data-testid="engine-sign-in-failed">
-        <p role="alert" className="text-body-sm text-danger">
-          {runnerError(flow.error ?? login?.error, "Sign-in failed")}
-        </p>
+        <ActionFeedbackStatus state={{ phase: "failed", label: message }} />
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             {...lead}
-            onClick={startOver}
-            disabled={flow.starting}
+            onClick={() => startLogin(true)}
+            disabled={feedback.isBusy || flow.starting}
           >
-            Start over
+            Try again
           </Button>
           {extra}
         </div>
@@ -123,51 +185,86 @@ export function EngineSignIn({
     );
   }
 
-  if (!isLoginActive(login)) {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          {...lead}
-          onClick={() => flow.start()}
-          disabled={flow.starting || !flow.loaded}
-          data-testid="engine-sign-in-start"
-        >
-          {flow.starting ? "Starting…" : "Sign in"}
-        </Button>
-        {extra}
-      </div>
-    );
-  }
+  const cancelling =
+    flow.cancelling ||
+    (feedback.state.phase === "pending" &&
+      feedback.state.label === "Cancelling sign-in…");
 
   const cancel = (
     <Button
       type="button"
       size="xs"
       variant="ghost"
-      onClick={flow.cancel}
+      disabled={cancelling || flow.submitting}
+      onClick={cancelLogin}
       data-testid="engine-sign-in-cancel"
     >
       Cancel
     </Button>
   );
 
-  if (login?.status !== "waiting" || !login.url) {
+  if (!isLoginActive(login)) {
+    if (feedback.isBusy || flow.starting) {
+      const pendingState: ActionFeedbackState =
+        feedback.state.phase === "pending" ||
+        feedback.state.phase === "progress"
+          ? feedback.state
+          : { phase: "pending", label: "Starting sign-in…" };
+      return (
+        <div className="space-y-2" data-testid="engine-sign-in-pending">
+          <ActionFeedbackStatus state={pendingState} />
+          <ActionFeedbackBar state={pendingState} label={pendingState.label} />
+        </div>
+      );
+    }
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p
-          role="status"
-          className="flex items-center gap-2 text-body-sm text-muted-foreground"
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          {...lead}
+          disabled={!flow.loaded}
+          onClick={() => startLogin(false)}
+          data-testid="engine-sign-in-start"
         >
-          <Spinner className="size-3.5" />
-          {login?.status === "verifying"
-            ? "Checking the code…"
-            : "Starting the sign-in…"}
-        </p>
-        {cancel}
+          Sign in
+        </Button>
+        {extra}
       </div>
     );
   }
+
+  if (login?.status !== "waiting" || !login.url) {
+    const activeState: ActionFeedbackState = feedback.isBusy
+      ? feedback.state
+      : {
+          phase: "progress",
+          label:
+            login?.status === "verifying"
+              ? "Checking the code…"
+              : "Starting sign-in…",
+        };
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ActionFeedbackStatus state={activeState} />
+          {cancel}
+        </div>
+        <ActionFeedbackBar
+          state={activeState}
+          label={
+            activeState.phase === "pending" || activeState.phase === "progress"
+              ? activeState.label
+              : "Signing in"
+          }
+        />
+      </div>
+    );
+  }
+
+  const submitting =
+    flow.submitting ||
+    (feedback.state.phase === "pending" &&
+      feedback.state.label === "Checking the code…");
 
   return (
     <div className="min-w-0 space-y-3" data-testid="engine-sign-in-steps">
@@ -192,15 +289,21 @@ export function EngineSignIn({
             textClassName="text-body-lg leading-7 tracking-widest"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="flex items-center gap-2 text-label-sm text-muted-foreground">
-              <Spinner className="size-3" />
-              Waiting for you to finish in the browser…
-            </p>
+            <ActionFeedbackStatus
+              state={
+                cancelling
+                  ? { phase: "pending", label: "Cancelling sign-in…" }
+                  : {
+                      phase: "progress",
+                      label: "Waiting for you to finish in the browser…",
+                    }
+              }
+            />
             {cancel}
           </div>
         </div>
       ) : (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <p className="text-body-sm text-foreground">
             2. Sign in, then paste the code the page shows.
           </p>
@@ -208,7 +311,9 @@ export function EngineSignIn({
             className="flex gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (code.trim()) flow.submitCode(code);
+              if (code.trim() && !submitting && !cancelling) {
+                submitCode(code);
+              }
             }}
           >
             <Input
@@ -218,6 +323,7 @@ export function EngineSignIn({
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
+              disabled={submitting || cancelling}
               aria-label="Sign-in code"
               className="h-8 text-body-sm"
               data-testid="engine-sign-in-code"
@@ -226,12 +332,38 @@ export function EngineSignIn({
               type="submit"
               size="sm"
               className="shrink-0 text-body-sm"
-              disabled={!code.trim() || flow.submitting}
+              disabled={!code.trim() || submitting || cancelling}
               data-testid="engine-sign-in-submit"
             >
               Sign in
             </Button>
           </form>
+          {(submitting || cancelling || feedback.state.phase === "failed") && (
+            <div className="space-y-1.5">
+              <ActionFeedbackStatus
+                state={
+                  submitting
+                    ? { phase: "progress", label: "Checking the code…" }
+                    : cancelling
+                      ? { phase: "pending", label: "Cancelling sign-in…" }
+                      : feedback.state
+                }
+              />
+              {(submitting || cancelling) && (
+                <ActionFeedbackBar
+                  state={{
+                    phase: "progress",
+                    label: submitting
+                      ? "Checking the code…"
+                      : "Cancelling sign-in…",
+                  }}
+                  label={
+                    submitting ? "Checking the code" : "Cancelling sign-in"
+                  }
+                />
+              )}
+            </div>
+          )}
           <div className="flex justify-end">{cancel}</div>
         </div>
       )}

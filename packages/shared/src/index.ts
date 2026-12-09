@@ -185,7 +185,12 @@ export type {
   DiffTotals,
   FileDiffResponse,
 } from "./diff-types.js";
-export type { SharedUiEvent } from "./ui-event-types.js";
+export type {
+  EngineActionEvent,
+  EngineActionKind,
+  EngineActionPhase,
+  SharedUiEvent,
+} from "./ui-event-types.js";
 export {
   MAC_APP_UPDATE_ACTIONS,
   MAC_APP_UPDATE_PHASES,

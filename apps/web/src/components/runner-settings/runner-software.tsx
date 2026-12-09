@@ -12,13 +12,12 @@ import {
   RunnerDownloadsBlocked,
 } from "@/components/app/runner-onboarding";
 import {
-  describeResult,
-  maintenanceSteps,
-  PHASES,
-  SKIPPED,
-  UpdateCommand,
-  updatesItself,
-} from "./update-text";
+  ActionFeedbackBar,
+  ActionFeedbackRetry,
+  ActionFeedbackStatus,
+  useActionFeedback,
+  type ActionFeedbackState,
+} from "@/components/ui/action-feedback";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -30,8 +29,16 @@ import {
 } from "@/hooks/use-runners";
 import { ApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import { Group, Row, RowList, StepBar, type Tone } from "./parts";
+import { Group, Row, RowList, type Tone } from "./parts";
 import { RUNNER_UPDATE_STEPS, runnerUpdateStep } from "./summary";
+import {
+  describeResult,
+  maintenanceSteps,
+  PHASES,
+  SKIPPED,
+  UpdateCommand,
+  updatesItself,
+} from "./update-text";
 
 const LOG_COMMAND = "sudo cat /opt/dispatch-runner/last-maintenance.log";
 
@@ -70,27 +77,11 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
   const health = runner.health;
   const failure = health?.maintenanceFailure;
   const online = runner.status === "online";
-  const pending =
-    start.isPending && typeof start.variables === "object"
-      ? start.variables.action
-      : undefined;
-  // A refusal is stale once an update is running or has landed.
-  const error =
-    (attempt && attempt.phase !== "draining") ||
-    (!available && result?.state === "updated")
-      ? null
-      : start.error;
-  const failed = result !== undefined && result.state !== "updated";
 
-  let meta: React.ReactNode = software?.upToDate ? "Up to date" : null;
-  let metaTone: Tone = "neutral";
-  let trailing: React.ReactNode = null;
-  const notes: string[] = [];
-
-  if (attempt) {
-    const count = attempt.agents ?? 0;
-    const agents = `${count} ${count === 1 ? "agent" : "agents"}`;
-    const phase = !online
+  const count = attempt?.agents ?? 0;
+  const agents = `${count} ${count === 1 ? "agent" : "agents"}`;
+  const attemptPhaseText = attempt
+    ? !online
       ? "Waiting for the runner to reconnect…"
       : attempt.phase === "draining"
         ? `Waiting on ${agents}`
@@ -100,8 +91,102 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
             : "Interrupting agents…"
           : attempt.phase === "resuming"
             ? `Resuming ${agents}`
-            : PHASES[attempt.phase];
-    meta = `${attempt.version ? `Updating to ${attempt.version}` : "Updating"} · ${phase}`;
+            : PHASES[attempt.phase]
+    : null;
+
+  const serverFeedback: ActionFeedbackState = attempt
+    ? {
+        phase: "progress",
+        label: `${attempt.version ? `Updating to ${attempt.version}` : "Updating"} · ${attemptPhaseText}`,
+        step: runnerUpdateStep(attempt.phase),
+        totalSteps: RUNNER_UPDATE_STEPS,
+      }
+    : result?.state === "updated" && !available
+      ? {
+          phase: "done",
+          label: describeResult(result, runner.automaticUpdates).title,
+        }
+      : { phase: "idle" };
+
+  const feedback = useActionFeedback({
+    server: serverFeedback,
+    holdPendingUntilServer: true,
+    serverVersion: `${attempt?.id ?? ""}:${attempt?.phase ?? ""}:${result?.state ?? ""}:${result?.version ?? ""}:${available?.version ?? ""}`,
+    formatError: (error) => runnerError(error),
+  });
+
+  // A refusal is stale once an update is running or has landed.
+  const error =
+    (attempt && attempt.phase !== "draining") ||
+    (!available && result?.state === "updated")
+      ? null
+      : start.error;
+  const failed = result !== undefined && result.state !== "updated";
+
+  const triggerUpdate = (action: "update" | "retry") => {
+    void feedback.run(() => start.mutateAsync(action), {
+      pendingLabel: available?.version
+        ? `Starting update to ${available.version}…`
+        : "Starting update…",
+      step: 0,
+      totalSteps: RUNNER_UPDATE_STEPS,
+      retryLabel: "Try again",
+    });
+  };
+
+  const triggerCancel = () => {
+    if (!attempt) return;
+    void feedback.run(
+      () => start.mutateAsync({ action: "cancel", attemptId: attempt.id }),
+      {
+        pendingLabel: "Cancelling update…",
+        retryLabel: "Try again",
+      }
+    );
+  };
+
+  const triggerForce = async () => {
+    if (!attempt) return;
+    let failedError: unknown = null;
+    await feedback.run(
+      async () => {
+        try {
+          return await start.mutateAsync({
+            action: "force",
+            attemptId: attempt.id,
+          });
+        } catch (err) {
+          failedError = err;
+          throw err;
+        }
+      },
+      {
+        pendingLabel: "Interrupting agents…",
+        step: 0,
+        totalSteps: RUNNER_UPDATE_STEPS,
+      }
+    );
+    if (failedError) {
+      feedback.reset();
+      throw failedError;
+    }
+  };
+
+  let meta: React.ReactNode = software?.upToDate ? "Up to date" : null;
+  let metaTone: Tone = "neutral";
+  let trailing: React.ReactNode = null;
+  const notes: string[] = [];
+
+  if (feedback.state.phase === "pending") {
+    meta = <ActionFeedbackStatus state={feedback.state} />;
+    metaTone = "info";
+    trailing = (
+      <div className="w-24">
+        <ActionFeedbackBar state={feedback.state} label="Runner update" />
+      </div>
+    );
+  } else if (attempt) {
+    meta = <ActionFeedbackStatus state={serverFeedback} />;
     metaTone = "info";
     trailing =
       attempt.phase === "draining" ? (
@@ -109,18 +194,14 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
           <Button
             size="sm"
             variant="ghost"
-            pending={pending === "cancel"}
             disabled={start.isPending}
-            onClick={() =>
-              start.mutate({ action: "cancel", attemptId: attempt.id })
-            }
+            onClick={triggerCancel}
           >
             Cancel
           </Button>
           <Button
             size="sm"
             variant="secondary"
-            pending={pending === "force"}
             disabled={start.isPending}
             onClick={() => setConfirmNow(true)}
           >
@@ -129,11 +210,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         </>
       ) : (
         <div className="w-24">
-          <StepBar
-            steps={RUNNER_UPDATE_STEPS}
-            current={runnerUpdateStep(attempt.phase)}
-            label="Runner update"
-          />
+          <ActionFeedbackBar state={serverFeedback} label="Runner update" />
         </div>
       );
     if (
@@ -141,6 +218,16 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       !["draining", "interrupting", "resuming"].includes(attempt.phase)
     )
       notes.push("New work waits until the update finishes.");
+  } else if (error && feedback.state.phase === "failed") {
+    meta = <ActionFeedbackStatus state={feedback.state} />;
+    metaTone = "danger";
+    trailing = (
+      <ActionFeedbackRetry
+        state={feedback.state}
+        disabled={!online}
+        testId={`runner-update-${runner.id}`}
+      />
+    );
   } else if (available && online) {
     // A failure above already names its own build.
     meta =
@@ -152,8 +239,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
       <Button
         size="sm"
         variant="secondary"
-        pending={start.isPending}
-        onClick={() => start.mutate(available.action)}
+        onClick={() => triggerUpdate(available.action)}
         data-testid={`runner-update-${runner.id}`}
       >
         {available.action === "retry" ? "Retry" : "Update"}
@@ -162,7 +248,14 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
     if (available.action === "retry" && result?.reason !== "suppressed")
       notes.push("This build is blocked on this runner until you retry.");
   } else if (result?.state === "updated") {
-    meta = describeResult(result, runner.automaticUpdates).title;
+    meta = (
+      <ActionFeedbackStatus
+        state={{
+          phase: "done",
+          label: describeResult(result, runner.automaticUpdates).title,
+        }}
+      />
+    );
     metaTone = "success";
   } else if (software?.updateAvailable) {
     meta = `${software.version} available`;
@@ -236,7 +329,13 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
               "Version not reported yet"
             )
           }
-          meta={error ? <span role="alert">{runnerError(error)}</span> : meta}
+          meta={
+            error && feedback.state.phase !== "failed" ? (
+              <span role="alert">{runnerError(error)}</span>
+            ) : (
+              meta
+            )
+          }
           metaTone={error ? "danger" : metaTone}
           trailing={trailing}
         >
@@ -299,10 +398,7 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         confirmLabel="Update now"
         errorTitle="Couldn’t start the update."
         tone="danger"
-        onConfirm={async () => {
-          if (attempt)
-            await start.mutateAsync({ action: "force", attemptId: attempt.id });
-        }}
+        onConfirm={triggerForce}
       />
     </Group>
   );

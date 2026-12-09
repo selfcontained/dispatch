@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import * as z from "zod/v4";
 
 import { EngineManager, type EngineScope } from "../runners/host.js";
+import type { PublishUiEvent } from "../server/ui-events.js";
 
 const scopeSchema = z
   .object({ runnerId: z.string().min(1).max(128) })
@@ -86,6 +87,7 @@ export async function registerEngineManagementRoutes(
   options: {
     enabledAgentTypes?: () => Promise<readonly string[]>;
     canManageEngineUpdates?: (request: FastifyRequest) => Promise<boolean>;
+    publishUiEvent?: PublishUiEvent;
   } = {}
 ): Promise<void> {
   await registerLegacyEngineUpdateRoutes(
@@ -144,7 +146,8 @@ export async function registerEngineManagementRoutes(
       return await executeEngineOperation(
         manager,
         request.body,
-        options.enabledAgentTypes
+        options.enabledAgentTypes,
+        options.publishUiEvent
       );
     } catch (error) {
       if ((error as { statusCode?: number }).statusCode === 400)
@@ -171,7 +174,8 @@ export async function readEngineInventory(
 export async function executeEngineOperation(
   manager: EngineManager,
   input: unknown,
-  enabledAgentTypes?: () => Promise<readonly string[]>
+  enabledAgentTypes?: () => Promise<readonly string[]>,
+  publishUiEvent?: PublishUiEvent
 ) {
   const current = currentLoginSchema.safeParse(input);
   if (current.success) {
@@ -203,6 +207,52 @@ export async function executeEngineOperation(
         new Error(`${operation.engine} is not an enabled agent type.`),
         { statusCode: 400 }
       );
+    if (
+      operation.type === "plugin_install" ||
+      operation.type === "plugin_update"
+    ) {
+      const installing = operation.type === "plugin_install";
+      publishUiEvent?.({
+        type: "engine_action.changed",
+        runnerId: scope.data.runnerId,
+        engine: operation.engine,
+        action: operation.type,
+        phase: "running",
+        label: installing ? "Installing plugin…" : "Updating plugin…",
+      });
+      try {
+        const ack = await manager.rpc(scope.data, operation);
+        publishUiEvent?.({
+          type: "engine_action.changed",
+          runnerId: scope.data.runnerId,
+          engine: operation.engine,
+          action: operation.type,
+          phase: ack.ok ? "done" : "failed",
+          label: ack.ok
+            ? installing
+              ? "Plugin installed"
+              : "Plugin updated"
+            : installing
+              ? "Couldn’t install plugin"
+              : "Couldn’t update plugin",
+          ...(ack.ok ? {} : { error: ack.error }),
+        });
+        return { ack };
+      } catch (error) {
+        publishUiEvent?.({
+          type: "engine_action.changed",
+          runnerId: scope.data.runnerId,
+          engine: operation.engine,
+          action: operation.type,
+          phase: "failed",
+          label: installing
+            ? "Couldn’t install plugin"
+            : "Couldn’t update plugin",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    }
     return { ack: await manager.rpc(scope.data, operation) };
   }
   const body = operationBodySchema.safeParse(input);
@@ -210,6 +260,48 @@ export async function executeEngineOperation(
     throw Object.assign(new Error("Invalid scope or operation."), {
       statusCode: 400,
     });
+  }
+  if (
+    body.data.operation.type === "install" ||
+    body.data.operation.type === "update"
+  ) {
+    const installing = body.data.operation.type === "install";
+    publishUiEvent?.({
+      type: "engine_action.changed",
+      runnerId: body.data.scope.runnerId,
+      engine: body.data.operation.engine,
+      action: body.data.operation.type,
+      phase: "starting",
+      label: installing ? "Starting install…" : "Starting update…",
+      step: 0,
+      totalSteps: 4,
+    });
+    try {
+      const ack = await manager.rpc(body.data.scope, body.data.operation);
+      if (!ack.ok) {
+        publishUiEvent?.({
+          type: "engine_action.changed",
+          runnerId: body.data.scope.runnerId,
+          engine: body.data.operation.engine,
+          action: body.data.operation.type,
+          phase: "failed",
+          label: installing ? "Install failed" : "Update failed",
+          error: ack.error,
+        });
+      }
+      return { ack };
+    } catch (error) {
+      publishUiEvent?.({
+        type: "engine_action.changed",
+        runnerId: body.data.scope.runnerId,
+        engine: body.data.operation.engine,
+        action: body.data.operation.type,
+        phase: "failed",
+        label: installing ? "Install failed" : "Update failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   }
   const ack = await manager.rpc(body.data.scope, body.data.operation);
   return { ack };

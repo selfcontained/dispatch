@@ -189,6 +189,7 @@ import { registerEngineManagementRoutes } from "./routes/engine-management.js";
 import { engineUpdatePort } from "./agents/engine-update-operations.js";
 import {
   EngineUpdateOperations,
+  engineActionEventFromOperation,
   engineOperationStore,
   observeModelUpdates,
 } from "./agents/engine-update-operations.js";
@@ -1273,7 +1274,11 @@ async function registerRoutes() {
         void engineManager.refresh(scope, true).catch(() => undefined);
         catalogRefresh.invalidate(calls.settings.runnerId, engine);
       },
-      publishRunnersChanged
+      publishRunnersChanged,
+      (operation) =>
+        uiEventBroker.publish(
+          engineActionEventFromOperation(calls.settings.runnerId, operation)
+        )
     );
   const defaultReportListeners = new Set<
     Parameters<
@@ -1608,6 +1613,7 @@ async function registerRoutes() {
   await registerEngineManagementRoutes(app, engineManager, {
     canManageEngineUpdates,
     enabledAgentTypes: () => getEnabledAgentTypes(pool),
+    publishUiEvent: (event) => uiEventBroker.publish(event),
   });
   await registerUpdateRecoveryRoutes(app, updateRecoveryRuntime.routeDeps);
   await registerResourceRoutes(app, { pool, resources: serviceResources });
@@ -1835,8 +1841,11 @@ async function registerRoutes() {
     enabledAgentTypes: () => getEnabledAgentTypes(pool),
     inventory: (scope) => readEngineInventory(engineManager, scope),
     operate: (input) =>
-      executeEngineOperation(engineManager, input, () =>
-        getEnabledAgentTypes(pool)
+      executeEngineOperation(
+        engineManager,
+        input,
+        () => getEnabledAgentTypes(pool),
+        (event) => uiEventBroker.publish(event)
       ),
     history: (query) => readHistoryProjects({ pool }, query),
     agents: agentManager,

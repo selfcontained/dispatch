@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { EngineOperationAck, EngineScope } from "@dispatch/shared";
+import type {
+  EngineActionEvent,
+  EngineOperationAck,
+  EngineScope,
+} from "@dispatch/shared";
 
+import type { ActionFeedbackState } from "@/components/ui/action-feedback";
 import { engineStatusKey, type EngineStatus } from "@/hooks/use-engines";
 import {
   runnerEnginesKey,
@@ -10,7 +15,14 @@ import {
 import type { Runner } from "@/hooks/use-runners";
 import { api } from "@/lib/api";
 import { engineScopeQuery } from "@/lib/engine-management";
-import { engineViews, type EngineView } from "./summary";
+import { formatRelativeTime } from "@/lib/format";
+import { runnerError } from "@/lib/runner-error";
+import {
+  ENGINE_OPERATION_STEPS,
+  engineViews,
+  operationKind,
+  type EngineView,
+} from "./summary";
 
 export function runnerEngineScope(runner: Runner): EngineScope {
   return { runnerId: runner.id };
@@ -91,4 +103,78 @@ export function useStartEngineOperation(scope: EngineScope) {
         queryClient.invalidateQueries({ queryKey: runnerEnginesKey(scope) }),
       ]),
   });
+}
+
+/**
+ * Combines the persisted engine operation record with live `engine_action.changed`
+ * SSE events into one authoritative `ActionFeedbackState`.
+ */
+export function engineOperationFeedback(
+  engine: EngineView,
+  liveEvent: EngineActionEvent | null,
+  options: { includeCompletedTime?: boolean } = {}
+): { server: ActionFeedbackState; serverVersion: string } {
+  const operation = engine.status?.update?.operation;
+  if (
+    liveEvent &&
+    (liveEvent.phase === "starting" ||
+      liveEvent.phase === "running" ||
+      liveEvent.phase === "verifying")
+  ) {
+    return {
+      server: {
+        phase: "progress",
+        label: liveEvent.label,
+        step: liveEvent.step ?? null,
+        totalSteps: liveEvent.totalSteps ?? 4,
+      },
+      serverVersion: `live:${liveEvent.action}:${liveEvent.phase}:${liveEvent.step ?? ""}:${liveEvent.label}`,
+    };
+  }
+  if (operation?.status === "running") {
+    const step = ENGINE_OPERATION_STEPS[operation.phase];
+    const kind = operationKind(operation, engine.installed);
+    return {
+      server: {
+        phase: "progress",
+        label: `${kind === "install" ? "Installing" : "Updating"} · ${step.text}`,
+        step: step.index,
+        totalSteps: 4,
+      },
+      serverVersion: `op:${operation.id}:${operation.status}:${operation.phase}:${operation.updatedAt}`,
+    };
+  }
+  if (operation?.status === "failed" || operation?.status === "interrupted") {
+    return {
+      server: {
+        phase: "failed",
+        label: runnerError(operation.message, "Operation failed"),
+      },
+      serverVersion: `op:${operation.id}:${operation.status}:${operation.finishedAt ?? ""}`,
+    };
+  }
+  if (liveEvent?.phase === "done") {
+    return {
+      server: { phase: "done", label: liveEvent.label },
+      serverVersion: `live:done:${liveEvent.action}:${liveEvent.label}`,
+    };
+  }
+  if (
+    options.includeCompletedTime &&
+    operation?.status === "succeeded" &&
+    operation.finishedAt
+  ) {
+    const kind = operationKind(operation, true);
+    return {
+      server: {
+        phase: "done",
+        label: `${kind === "install" ? "Installed" : "Updated"} ${formatRelativeTime(operation.finishedAt)}`,
+      },
+      serverVersion: `op:${operation.id}:succeeded:${operation.finishedAt}`,
+    };
+  }
+  return {
+    server: { phase: "idle" },
+    serverVersion: `idle:${engine.installed ? (engine.version ?? "1") : "0"}:${operation?.id ?? ""}:${operation?.status ?? ""}`,
+  };
 }
