@@ -90,6 +90,8 @@ export type TurnPayload = {
   error?: string;
   /** The adapter's category for `error`, when it gave one. */
   errorKind?: string;
+  /** When a usage-limit stop (`quota_exhausted`) lifts, as the engine said; null when it did not. */
+  resetsAt?: string | null;
   /** Set on a failed turn a later attempt could clear. */
   retry?: TurnRetryState;
   endedAt?: string;

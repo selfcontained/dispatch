@@ -549,6 +549,89 @@ describe("StreamRecorder", () => {
     expect(auth.retry).toBeUndefined();
   });
 
+  describe("a provider usage limit", () => {
+    const AGY =
+      "transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h8m12s.: RESOURCE_EXHAUSTED (code 429)";
+    const settle = async (
+      rec: StreamRecorder,
+      end: Partial<Extract<DriverEvent, { type: "turn" }>>,
+      reply?: string
+    ) => {
+      await rec.handle({
+        origin: "prompt",
+        type: "turn",
+        agentId: A,
+        state: "started",
+        text: "x",
+      });
+      if (reply) await rec.handle(chunk(reply));
+      await rec.handle({
+        type: "turn",
+        agentId: A,
+        state: "settled",
+        ...end,
+      } as DriverEvent);
+      const turns = (await store.list(A, 50)).filter((r) => r.kind === "turn");
+      return turns.reduce((a, b) => (b.seq > a.seq ? b : a)).payload;
+    };
+    const resetsAfterEnd = (payload: Record<string, unknown>) =>
+      Date.parse(String(payload.resetsAt)) -
+      Date.parse(String(payload.endedAt));
+
+    it("blocks a turn agy failed on its quota, with the reset it named, and offers no retry", async () => {
+      const turn = await settle(new StreamRecorder(store), { error: AGY });
+      expect(turn).toMatchObject({ errorKind: "quota_exhausted", error: AGY });
+      expect(turn.retry).toBeUndefined();
+      expect(resetsAfterEnd(turn)).toBe((4 * 3600 + 8 * 60 + 12) * 1000);
+    });
+
+    it("blocks a turn that ended normally on the engine's quota notice", async () => {
+      const turn = await settle(
+        new StreamRecorder(store),
+        { stopReason: "end_turn" },
+        "You have reached your quota limits. Resets in 4h7m."
+      );
+      expect(turn).toMatchObject({
+        errorKind: "quota_exhausted",
+        error: "You have reached your quota limits. Resets in 4h7m.",
+      });
+      expect(resetsAfterEnd(turn)).toBe((4 * 3600 + 7 * 60) * 1000);
+    });
+
+    it("keeps an adapter's quota category without a reset time", async () => {
+      const turn = await settle(new StreamRecorder(store), {
+        error: "You've hit your limit",
+        errorKind: "quota_exhausted",
+      });
+      expect(turn).toMatchObject({
+        errorKind: "quota_exhausted",
+        resetsAt: null,
+      });
+    });
+
+    it("leaves ordinary replies and other failures alone", async () => {
+      const rec = new StreamRecorder(store);
+      const talk = await settle(
+        rec,
+        { stopReason: "end_turn" },
+        "Done. The cache TTL resets in 4h; nothing else changed."
+      );
+      expect(talk.errorKind).toBeUndefined();
+      expect(talk.error).toBeUndefined();
+      const rate = await settle(rec, {
+        error: "quota of requests per minute exceeded",
+        errorKind: "rate_limited",
+      });
+      expect(rate.errorKind).toBe("rate_limited");
+      const cancelled = await settle(
+        rec,
+        { stopReason: "cancelled" },
+        "Individual quota reached. Resets in 1h."
+      );
+      expect(cancelled.errorKind).toBeUndefined();
+    });
+  });
+
   it("a turn the engine started itself gets its own rows, usage and answer beside the previous one", async () => {
     const rec = new StreamRecorder(store);
     const started = vi.fn(async (input: { prompt: unknown }) =>

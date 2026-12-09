@@ -35,6 +35,27 @@ export const USAGE_WATCH_TICK_MS = 2 * 60_000;
 
 export type RemainingWindow = PlanWindow & { remainingPercent: number };
 
+/**
+ * The model a window is limited to, from the provider's window id
+ * (`weekly_scoped:Fable`); null for an engine-wide window.
+ */
+export function windowModel(id: string): string | null {
+  const at = id.indexOf(":");
+  const model = at > 0 ? id.slice(at + 1).trim() : "";
+  return model || null;
+}
+
+/**
+ * The windows that bound every model: a spent model-scoped window leaves
+ * the engine's other models running. All windows when none is engine-wide.
+ */
+export function engineWideWindows<W extends { id: string }>(
+  windows: readonly W[]
+): W[] {
+  const shared = windows.filter((window) => !windowModel(window.id));
+  return shared.length > 0 ? shared : [...windows];
+}
+
 /** The same per-window remaining percentage get_usage reports. */
 export function withRemaining(
   windows: readonly PlanWindow[]
@@ -82,8 +103,9 @@ export function usageReading(
   const windows = withRemaining(plan?.windows ?? []).filter((window) =>
     Number.isFinite(window.remainingPercent)
   );
-  const tightest = windows.length
-    ? windows.reduce((a, b) =>
+  const bounding = engineWideWindows(windows);
+  const tightest = bounding.length
+    ? bounding.reduce((a, b) =>
         b.remainingPercent < a.remainingPercent ? b : a
       )
     : null;

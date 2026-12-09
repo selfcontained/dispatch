@@ -33,6 +33,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   parseAntigravityStatusLine,
   probeAntigravityStatusLine,
+  withTerminal,
 } from "../src/workload/agents/antigravity-statusline.js";
 
 const dirs: string[] = [];
@@ -237,5 +238,31 @@ describe("probeAntigravityStatusLine", () => {
     probe = await start();
     child.emit("exit", 1);
     expect(await probe.result).toBeNull();
+  });
+});
+
+describe("withTerminal", () => {
+  const agy = { bin: "/opt/agy", args: ["--settings", `{"a":"it's $X"}`] };
+  it("runs agy under util-linux script on Linux, quoted for /bin/sh", () => {
+    const wrapped = withTerminal(agy, "linux", () => true);
+    expect(wrapped).toEqual({
+      bin: "/usr/bin/env",
+      args: [
+        "SHELL=/bin/sh",
+        "/usr/bin/script",
+        "-q",
+        "-e",
+        "-c",
+        `'/opt/agy' '--settings' '{"a":"it'\\''s $X"}'`,
+        "/dev/null",
+      ],
+    });
+  });
+  it("uses BSD script on macOS and leaves agy alone without script", () => {
+    expect(withTerminal(agy, "darwin", () => true)).toEqual({
+      bin: "/usr/bin/script",
+      args: ["-q", "/dev/null", "/opt/agy", ...agy.args],
+    });
+    expect(withTerminal(agy, "linux", () => false)).toBe(agy);
   });
 });

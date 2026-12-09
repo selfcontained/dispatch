@@ -4390,6 +4390,49 @@ describe("AgentManager", () => {
       expect(await activityOf(agent.id)).toBe("idle");
     });
 
+    it("reads blocked by usage limit, with the engine's reset, until another turn runs", async () => {
+      const agent = await running();
+      await runtime.emit(
+        agent.id,
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "x",
+        },
+        1
+      );
+      await runtime.emit(
+        agent.id,
+        {
+          type: "turn",
+          agentId: agent.id,
+          state: "settled",
+          error:
+            "Individual quota reached. Resets in 4h7m.: RESOURCE_EXHAUSTED (code 429)",
+        },
+        2
+      );
+      const blocked = (await manager.getAgent(agent.id))!;
+      expect(blocked.activity).toBe("blocked");
+      expect(blocked.status).toBe("running");
+      expect(blocked.usageLimit?.resetsAt).toEqual(expect.any(String));
+
+      await runtime.emit(
+        agent.id,
+        {
+          origin: "prompt",
+          type: "turn",
+          agentId: agent.id,
+          state: "started",
+          text: "again",
+        },
+        3
+      );
+      expect((await manager.getAgent(agent.id))!.usageLimit).toBeNull();
+    });
+
     it("does not read a turn cut by a restart as blocked", async () => {
       const agent = await running();
       await runtime.emit(

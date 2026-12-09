@@ -371,6 +371,40 @@ if (mode === "fail") {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
+  it("asks agy instead of trusting a status line that is still authenticating", async () => {
+    const probe = vi.fn(async () => ({
+      email: "probed@example.com",
+      planTier: "Pro",
+      agentState: "initializing",
+      quota: {},
+    }));
+    const command = vi.fn((bin: string, args: string[]) => ({
+      bin: process.execPath,
+      args: [fake, ...args],
+    }));
+    const startingLogins = new EngineLogins({
+      resolveBin: async () => "fake",
+      command,
+      env: { ...process.env, FAKE_LOGIN_MODE: "" },
+      cachedAntigravityStatus: () => ({
+        email: null,
+        planTier: null,
+        agentState: "authenticating",
+        quota: {},
+      }),
+      probeAntigravity: probe,
+    });
+    expect(await startingLogins.status("antigravity")).toEqual({
+      engine: "antigravity",
+      installed: true,
+      signedIn: true,
+      detail: "probed@example.com",
+    });
+    expect(command).toHaveBeenCalledWith("fake", ["models"], {
+      engine: "antigravity",
+    });
+  });
+
   it("confirms an already signed-in Antigravity CLI that exits before printing a link", async () => {
     logins = make("fake", { mode: "already-signed-in", linkTimeoutMs: 600 });
     expect(await clockedStart("antigravity", 900)).toMatchObject({

@@ -351,6 +351,126 @@ describe("get_usage", () => {
     });
   });
 
+  it("rates models apart when a window is model-scoped (Fable weekly spent, weekly open)", async () => {
+    const fableSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            { id: "session", label: "5-hour", usedPercent: 10, resetsAt: null },
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 67,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Fable",
+              label: "Fable weekly",
+              usedPercent: 100,
+              resetsAt: "2026-09-25T00:00:00Z",
+            },
+          ],
+        },
+        {
+          engine: "codex",
+          plan: "Pro",
+          observedAt: report.checkedAt,
+          windows: [
+            { id: "primary", label: "5-hour", usedPercent: 92, resetsAt: null },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [
+      { id: "opus", label: "Opus" },
+      { id: "claude-fable-5-2", label: "Fable 5.2" },
+    ]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => fableSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: {},
+        });
+        expect(result.structuredContent).toMatchObject({
+          suggestedType: "claude",
+          summary:
+            "Prefer claude: codex is low. " +
+            "claude: 33% headroom (ok; claude-fable-5-2 exhausted); codex: 8% headroom (low); opencode: unknown; antigravity: unknown.",
+          providers: [
+            {
+              type: "claude",
+              status: "ok",
+              headroomPercent: 33,
+              models: [
+                { id: "opus", status: "ok", headroomPercent: 33 },
+                {
+                  id: "claude-fable-5-2",
+                  status: "exhausted",
+                  headroomPercent: 0,
+                },
+              ],
+            },
+            { type: "codex", status: "low", headroomPercent: 8 },
+            { type: "opencode" },
+            { type: "antigravity" },
+          ],
+        });
+      }
+    );
+  });
+
+  it("is exhausted only when no model has headroom", async () => {
+    const allSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 50,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Fable",
+              label: "Fable weekly",
+              usedPercent: 100,
+              resetsAt: null,
+            },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [{ id: "fable", label: "Fable" }]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => allSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "claude" },
+        });
+        expect(result.structuredContent).toMatchObject({
+          providers: [
+            {
+              type: "claude",
+              status: "exhausted",
+              headroomPercent: 0,
+              models: [{ id: "fable", status: "exhausted" }],
+            },
+          ],
+        });
+      }
+    );
+  });
+
   it("keeps zero headroom low when credits remain and the provider says the limit is not reached", async () => {
     const plans: ProviderPlansResponse = {
       checkedAt: report.checkedAt,

@@ -67,6 +67,20 @@ describe("usageReading", () => {
     expect(reading.windows).toHaveLength(2);
   });
 
+  it("leaves model-scoped windows out of the engine's headroom", () => {
+    const scoped = plan("claude", [40, 67]);
+    scoped.windows.push({
+      id: "weekly_scoped:Fable",
+      label: "Fable weekly",
+      usedPercent: 100,
+      resetsAt: null,
+    });
+    expect(usageReading(report(scoped), "claude", NOW)).toMatchObject({
+      headroomPercent: 33,
+      tightestWindow: { id: "w1" },
+    });
+  });
+
   it("never treats missing, windowless, undated or stale reports as a value", () => {
     expect(usageReading(report(), "claude", NOW)).toMatchObject({
       usable: false,

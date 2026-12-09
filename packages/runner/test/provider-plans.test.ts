@@ -999,6 +999,66 @@ describe("loadProviderPlans", () => {
       expect(afterSwitch?.windows[0]?.usedPercent).toBe(60);
     });
 
+    it.each([
+      { signedIn: true, keeps: true },
+      { signedIn: null, keeps: true },
+      { signedIn: false, keeps: false },
+    ])(
+      "asks the engine before reading a slow start as signed out (engine says $signedIn)",
+      async ({ signedIn, keeps }) => {
+        let starting = false;
+        const antigravitySignedIn = vi.fn(async () => signedIn);
+        const reporter = createProviderPlansReporter(
+          {
+            homeDir: "/nobody",
+            env: {},
+            platform: "linux",
+            antigravityBin: "agy",
+            read: async () => {
+              throw new Error("ENOENT");
+            },
+            codexFiles: async () => [],
+            antigravitySignedIn,
+            probeAntigravity: async (): ReturnType<AntigravityProbe> =>
+              starting
+                ? {
+                    email: null,
+                    planTier: null,
+                    agentState: "authenticating",
+                    quota: {},
+                  }
+                : {
+                    email: "a@example.com",
+                    planTier: "Pro",
+                    agentState: "initializing",
+                    quota: {
+                      "gemini-5h": {
+                        remainingFraction: 0.75,
+                        resetsAt: "2026-12-08T20:14:19Z",
+                      },
+                    },
+                  },
+          },
+          0
+        );
+        await reporter();
+        expect(antigravitySignedIn).not.toHaveBeenCalled();
+        starting = true;
+        const agy = (await reporter()).providers.find(
+          (p) => p.engine === "antigravity"
+        );
+        expect(antigravitySignedIn).toHaveBeenCalledTimes(1);
+        if (keeps) {
+          expect(agy?.unavailableReason).not.toMatch(/not signed in/i);
+          expect(agy?.windows[0]?.usedPercent).toBe(25);
+          expect(reporter.antigravityStatus()?.email).toBe("a@example.com");
+        } else {
+          expect(agy?.unavailableReason).toMatch(/not signed in/i);
+          expect(agy?.windows).toEqual([]);
+        }
+      }
+    );
+
     it("preserves cached Antigravity windows when a probe times out or fails", async () => {
       let fail = false;
       const probe = vi.fn(async () =>

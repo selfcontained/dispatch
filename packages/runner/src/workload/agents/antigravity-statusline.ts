@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +35,11 @@ export type AntigravityStatusLineOptions = {
   authSettleMs?: number;
   /** Test seam: wrap the CLI invocation. */
   command?: (bin: string, args: string[]) => { bin: string; args: string[] };
+  /** Test seam: give the invocation a terminal (default withTerminal). */
+  terminal?: (command: { bin: string; args: string[] }) => {
+    bin: string;
+    args: string[];
+  };
 };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -125,11 +131,45 @@ function defaultCommand(
     path.dirname(bin),
     ...args,
   ];
-  return loginShellCommand(
-    process.platform === "darwin"
-      ? ["/usr/bin/script", "-q", "/dev/null", ...inner]
-      : inner
-  );
+  return loginShellCommand(inner);
+}
+
+const SCRIPT = "/usr/bin/script";
+
+function shellQuote(word: string): string {
+  return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * `agy` draws its status line only on a terminal: without one it writes a
+ * first "authenticating" frame and exits, which read as signed out. Run it
+ * under `script` (BSD on macOS, util-linux elsewhere) so it reaches its
+ * account and quota; unchanged where there is no `script`.
+ */
+export function withTerminal(
+  command: { bin: string; args: string[] },
+  platform: NodeJS.Platform = process.platform,
+  hasScript: () => boolean = () => existsSync(SCRIPT)
+): { bin: string; args: string[] } {
+  if (platform === "win32" || !hasScript()) return command;
+  if (platform === "darwin")
+    return {
+      bin: SCRIPT,
+      args: ["-q", "/dev/null", command.bin, ...command.args],
+    };
+  // util-linux runs -c through $SHELL: pin a POSIX one for the quoting.
+  return {
+    bin: "/usr/bin/env",
+    args: [
+      "SHELL=/bin/sh",
+      SCRIPT,
+      "-q",
+      "-e",
+      "-c",
+      [command.bin, ...command.args].map(shellQuote).join(" "),
+      "/dev/null",
+    ],
+  };
 }
 
 function isComplete(status: AntigravityStatusLine): boolean {
@@ -158,10 +198,12 @@ export async function probeAntigravityStatusLine(
     },
   });
 
-  const command = (options.command ?? defaultCommand)(options.bin, [
-    "--settings",
-    settingsJson,
-  ]);
+  const command = (options.terminal ?? withTerminal)(
+    (options.command ?? defaultCommand)(options.bin, [
+      "--settings",
+      settingsJson,
+    ])
+  );
   const owned = ownedEnvironment(childProcessEnv(options.env));
   const env: NodeJS.ProcessEnv = {
     ...owned.env,

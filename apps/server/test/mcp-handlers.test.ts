@@ -2918,6 +2918,37 @@ describe("createMcpHandlers", () => {
       });
     });
 
+    it("says when the provider's usage limit holds an agent", async () => {
+      deps.agentManager.listAgents.mockResolvedValue([
+        { id: "agt_self", name: "self", cwd: "/repo", status: "running" },
+        {
+          id: "agt_peer",
+          name: "peer",
+          cwd: "/repo",
+          status: "running",
+          activity: "blocked",
+          usageLimit: { resetsAt: "2026-12-09T17:18:00.000Z" },
+        },
+      ]);
+      vi.mocked(resolveRepoRoot).mockImplementation(
+        async (cwd) => cwd as string
+      );
+      handlers = createMcpHandlers({
+        ...deps,
+        now: () => Date.parse("2026-12-09T13:11:00.000Z"),
+      } as unknown as Parameters<typeof createMcpHandlers>[0]);
+
+      const [peer] = await handlers.listAgentsForAgent("agt_self", "/repo");
+      expect(peer).toMatchObject({
+        status: "running",
+        blocked: {
+          reason: "usage_limit",
+          resetsAt: "2026-12-09T17:18:00.000Z",
+          label: "Blocked by usage limit · resets in 4h 7m",
+        },
+      });
+    });
+
     it("lists project-less runner agents of one recorded repository (T34 key)", async () => {
       const runner = "/srv/checkout";
       deps.agentManager.listAgents.mockResolvedValue([

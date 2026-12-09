@@ -244,6 +244,8 @@
         "apps/server/test/engine-update-operations.test.ts",
         "apps/server/test/engine-update-route-parity.test.ts",
         "apps/server/test/usage-watches.test.ts",
+        "apps/server/test/usage-limit.test.ts",
+        "packages/shared/src/usage-limit.ts",
         "apps/server/test/lifecycle-routes.test.ts",
         "apps/server/test/lifecycle-hooks.test.ts",
         "apps/server/test/lifecycle-hook-fifo.native.test.ts",

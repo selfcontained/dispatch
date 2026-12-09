@@ -521,6 +521,39 @@ describe("AgentCardHeader wiring", () => {
     expect(screen.queryByText("Waiting to resume")).toBeNull();
   });
 
+  it("shows an agent the usage limit stopped, with the engine's reset, in the status line", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-09T13:11:00.000Z"));
+    try {
+      const { rerender } = renderCard({
+        agent: makeAgent({
+          status: "running",
+          activity: "blocked",
+          usageLimit: { resetsAt: "2026-12-09T17:18:00.000Z" },
+        }),
+      });
+      const line = screen.getByTestId(`agent-status-line-${AGENT_ID}`);
+      expect(line.textContent).toBe("Usage limitresets in 4h 7m");
+      expect(hintText(screen.getByText("Usage limit"))).toBe(
+        "Blocked by usage limit · resets in 4h 7m"
+      );
+      rerender({
+        agent: makeAgent({
+          status: "running",
+          activity: "blocked",
+          usageLimit: { resetsAt: null },
+        }),
+      });
+      expect(
+        screen.getByTestId(`agent-usage-limit-${AGENT_ID}`).textContent
+      ).toBe("Usage limit");
+      rerender({ agent: makeAgent({ status: "running", usageLimit: null }) });
+      expect(screen.queryByText("Usage limit")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("badges agents that need attention, come from a job, or are updaters", () => {
     const { rerender } = renderCard({
       agent: makeAgent({ status: "error", lastError: "tmux session died" }),
