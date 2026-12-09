@@ -1,5 +1,4 @@
 import type { RunnerDownloadCheck } from "../server/runner-download-verifier.js";
-import { unavailableEngineCalls, type EngineCalls } from "../runners/host.js";
 import { displayPath } from "@dispatch/runner-protocol/contract";
 import {
   runnerDirectory,
@@ -15,11 +14,7 @@ import {
 import type { SlackAnswers } from "../notifications/slack-answers.js";
 import os from "node:os";
 
-import type {
-  FastifyBaseLogger,
-  FastifyInstance,
-  FastifyRequest,
-} from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
 
@@ -54,17 +49,6 @@ import {
   setUserAvatar,
 } from "../user-avatar-settings.js";
 
-import { engineUpdatePort } from "../agents/engine-update-operations.js";
-import {
-  EngineUpdateOperations,
-  engineOperationStore,
-  engineStatusPresentation,
-} from "../agents/engine-update-operations.js";
-import {
-  ACP_ENGINE_IDS,
-  type AcpEngineId,
-} from "@dispatch/runner-protocol/host";
-
 const INSTANCE_NAME_KEY = "instance_name";
 const modelIdField = z.string().min(1).max(256);
 const ModelAvailabilityBodySchema = z.union([
@@ -92,15 +76,6 @@ type SystemRouteDeps = {
     reason?: string;
   };
   runners?: CheckoutCommandRunners;
-  defaultEngines?: () => {
-    engineCalls: EngineCalls;
-    engineUpdates: EngineUpdateOperations;
-  };
-  engineCalls?: EngineCalls;
-  runnerEngines?: (runnerId: string) => {
-    engineCalls: EngineCalls;
-    engineUpdates: EngineUpdateOperations;
-  };
   runnerBranches?: (
     runner: string,
     target: { repository: string }
@@ -112,26 +87,15 @@ type SystemRouteDeps = {
     "answerers" | "allow" | "revoke" | "createLink"
   >;
   pool: Pool;
-  canManageEngineUpdates?: (request: FastifyRequest) => Promise<boolean>;
   appLog: FastifyBaseLogger;
   slackNotifier: SlackNotifier;
   iconColorKey: string;
   validIconColors: readonly string[];
   getCachedIconColor: () => string;
   rewriteForColor: (color: string) => void;
-  /** The configured engine CLIs, so this reports what a launch would run. */
   maintenanceMode?: () => string;
-  /** Whether this machine's gh can verify runner downloads, once checked. */
   runnerDownloads?: () => RunnerDownloadCheck | undefined;
-  engineBins: {
-    claude: string;
-    codex: string;
-    antigravity?: string;
-    opencode?: string;
-  };
   localCertificateTrust?: boolean;
-  /** Shared with engine-management routes so both see the same operation state. */
-  engineUpdates?: EngineUpdateOperations;
   /** Update recovery helper protocol; omitted in tests that don't need it. */
 };
 
@@ -209,72 +173,6 @@ export async function registerSystemRoutes(
       homeDir: os.homedir(),
     };
   });
-
-  const engines = deps.engineCalls ?? unavailableEngineCalls;
-  let fallbackUpdates = deps.engineUpdates;
-  app.addHook("onClose", async () => {
-    (fallbackUpdates as EngineUpdateOperations | undefined)?.close?.();
-  });
-  const defaultUpdates = () =>
-    (fallbackUpdates ??= new EngineUpdateOperations(
-      engineOperationStore(deps.pool),
-      {
-        ...engineUpdatePort(engines),
-        onError: (error) =>
-          deps.appLog.error({ err: error }, "Engine update persistence failed"),
-      }
-    ));
-  const mountEngineRoutes = (
-    prefix: string,
-    resolve: (request: FastifyRequest) => {
-      engineCalls: EngineCalls;
-      engineUpdates: EngineUpdateOperations;
-    }
-  ) => {
-    app.get(`${prefix}/engines`, async (request) => {
-      const { engineCalls: targetEngines, engineUpdates: targetUpdates } =
-        resolve(request);
-      return {
-        canManage: (await deps.canManageEngineUpdates?.(request)) ?? false,
-        engines: await engineStatusPresentation(targetEngines, targetUpdates),
-      };
-    });
-
-    app.post(`${prefix}/engines/:engine/update`, async (request, reply) => {
-      const { engine } = request.params as { engine: string };
-      if (
-        !(ACP_ENGINE_IDS as readonly string[]).includes(engine) ||
-        request.body != null
-      ) {
-        return reply
-          .code(400)
-          .send({ error: "Provide only a supported engine ID in the URL." });
-      }
-      try {
-        const operation = await resolve(request).engineUpdates.start(
-          engine as AcpEngineId,
-          deps.engineBins
-        );
-        return reply.code(202).send({ operation });
-      } catch (error) {
-        return reply.code(409).send({
-          error: error instanceof Error ? error.message : "Update unavailable.",
-        });
-      }
-    });
-  };
-  mountEngineRoutes(
-    "/api/v1/system",
-    () =>
-      deps.defaultEngines?.() ?? {
-        engineCalls: engines,
-        engineUpdates: defaultUpdates(),
-      }
-  );
-  if (deps.runnerEngines)
-    mountEngineRoutes("/api/v1/runners/:runnerId", (request) =>
-      deps.runnerEngines!((request.params as { runnerId: string }).runnerId)
-    );
 
   app.get("/api/v1/agent-models", async () => ({
     ...readStoredAgentModelCatalog(),

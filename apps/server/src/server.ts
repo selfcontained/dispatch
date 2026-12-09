@@ -1424,20 +1424,6 @@ async function registerRoutes() {
   };
   await registerSystemRoutes(app, {
     runners: appRunners,
-    runnerEngines: (runnerId) => {
-      const scope = engineScopeForRunner(runnerId);
-      return {
-        engineCalls: engineCalls(scope),
-        engineUpdates: updatesFor(scope),
-      };
-    },
-    defaultEngines: () => {
-      const scope = defaultEngineScope(agentManager.checkoutReadRunners());
-      return {
-        engineCalls: engineCalls(scope),
-        engineUpdates: updatesFor(scope),
-      };
-    },
     runnerBranches: (id, { repository }) =>
       appRunners
         .for(placementForRunner(id))
@@ -1456,7 +1442,6 @@ async function registerRoutes() {
         configuredHost: config.host,
       });
     },
-    canManageEngineUpdates,
     pool,
     localCertificateTrust:
       process.env.DISPATCH_UPDATE_OWNER === "macos-app" &&
@@ -1471,12 +1456,6 @@ async function registerRoutes() {
     localRunnerStatus: () => runnerLifecycle.status(),
     maintenanceMode: () => recoveryMaintenance.mode,
     runnerDownloads: () => runnerUpdateArtifacts?.downloadCheck(),
-    engineBins: {
-      claude: config.claudeBin,
-      codex: config.codexBin,
-      antigravity: config.antigravityBin,
-      opencode: config.opencodeBin,
-    },
   });
   const engineManager = createEngineManager({
     snapshots: runnerSnapshots,

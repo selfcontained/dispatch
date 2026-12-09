@@ -234,6 +234,22 @@ export class EngineManager {
     return current.pending!;
   }
 
+  /** Shared install/update action; HTTP aliases retain their response envelopes. */
+  async startUpdate(
+    scope: EngineScope,
+    engine: RunnerEngine,
+    action: "install" | "update" = "update"
+  ) {
+    this.invalidateInventory(scope);
+    return this.deps.engineActions
+      .updates(scope)
+      .start(
+        engine,
+        action === "install" ? {} : (this.deps.engineOverrides ?? {}),
+        ...(action === "install" ? ["install" as const] : [])
+      );
+  }
+
   async rpc(
     scope: EngineScope,
     operation: EngineOperation
@@ -295,14 +311,11 @@ export class EngineManager {
     if (operation.type === "install" || operation.type === "update") {
       this.invalidateInventory(scope);
       try {
-        const updates = this.deps.engineActions.updates(scope);
-        const started =
-          operation.type === "install"
-            ? await updates.start(operation.engine, {}, "install")
-            : await updates.start(
-                operation.engine,
-                this.deps.engineOverrides ?? {}
-              );
+        const started = await this.startUpdate(
+          scope,
+          operation.engine,
+          operation.type
+        );
         return { ok: true, operationId: started.id };
       } catch (error) {
         return {
