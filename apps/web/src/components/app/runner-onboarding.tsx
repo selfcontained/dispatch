@@ -399,6 +399,7 @@ export function RunnerOnboarding() {
           setApproved(null);
           setNotice("");
           setSelected(null);
+          setIgnored([]);
           setInstalled(false);
           previousRequests.current = [];
         }
