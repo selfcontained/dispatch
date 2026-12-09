@@ -702,7 +702,12 @@ wait_for_container_destroyed() {
   local skip_inspect_check="${3:-0}"
   [ -n "$cid" ] || return 1
   local remaining=$((deadline - SECONDS))
-  [ "$remaining" -gt 0 ] || return 1
+  if [ "$remaining" -le 0 ]; then
+    if [ "$skip_inspect_check" != "1" ] && ! docker container inspect --format '{{.State.Status}}' "$cid" >/dev/null 2>&1; then
+      return 0
+    fi
+    return 1
+  fi
 
   local ev_pid="" ev_line=""
   # Print the child shell's PID before exec replaces it with `docker events`

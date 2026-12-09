@@ -299,7 +299,7 @@ describe("dev teardown from a minimal service environment", () => {
     rmSync(state);
 
     const result = run(true, undefined, {
-      DISPATCH_DEV_WIPE_WAIT_SECONDS: "1",
+      DISPATCH_DEV_WIPE_WAIT_SECONDS: "2",
       FIXTURE_PS_CID: cid,
       FIXTURE_PS_FILE: psFile,
       FIXTURE_INSPECT_FILE: inspectFile,
@@ -314,6 +314,40 @@ describe("dev teardown from a minimal service environment", () => {
     const calls = readCalls();
     expect(calls.filter((line) => line.startsWith("events "))).toHaveLength(1);
     expect(calls.some((line) => line.startsWith("volume rm "))).toBe(false);
+  });
+
+  it("still removes the volume when compose down finishes after the wait budget is spent", () => {
+    const { dir, project, run, state, volume, volumeFile, readCalls } =
+      fixture(ownedDocker);
+    const cid =
+      "9282376e7777888899990000111122223333444455556666777788889999aaaa";
+    const psFile = path.join(dir, "ps-present");
+    const inspectFile = path.join(dir, "inspect-state");
+    writeFileSync(psFile, "");
+    writeFileSync(inspectFile, `running ${project}\n`);
+    writeFileSync(volumeFile, `${cid}\n`);
+    rmSync(state);
+
+    const result = run(true, undefined, {
+      // Simulate the shared wait budget already being spent when compose down finishes.
+      DISPATCH_DEV_WIPE_WAIT_SECONDS: "0",
+      FIXTURE_PS_CID: cid,
+      FIXTURE_PS_FILE: psFile,
+      FIXTURE_INSPECT_FILE: inspectFile,
+      FIXTURE_ON_COMPOSE_DOWN: `: > "$FIXTURE_VOLUME_FILE"; rm -f "${psFile}" "${inspectFile}"`,
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`Removed database volume '${volume}'`);
+    expect(existsSync(volumeFile)).toBe(false);
+    const calls = readCalls();
+    expect(calls.some((line) => line.includes(`-p ${project} down`))).toBe(
+      true
+    );
+    expect(calls.some((line) => line.startsWith("events "))).toBe(false);
+    expect(calls.filter((line) => line.startsWith("volume rm "))).toEqual([
+      `volume rm ${volume}`,
+    ]);
   });
 
   it("waits on Docker's destroy signal when volume rm races with a container omitted from docker ps", () => {
