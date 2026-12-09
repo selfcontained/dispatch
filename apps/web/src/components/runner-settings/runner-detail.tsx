@@ -275,11 +275,18 @@ function EngineRow({
   const retryKind =
     operation?.action ?? (engine.installed ? "update" : "install");
 
+  // A request that never reached the runner, as opposed to a failed operation,
+  // which may be blocked from retrying (`summary.action` says).
+  const localRetry =
+    feedback.state.phase === "failed" && !operation?.retryBlocked
+      ? feedback.state.onRetry
+      : undefined;
+
   const label = feedback.isBusy
     ? engine.installed
       ? "Update"
       : "Install"
-    : feedback.state.phase === "failed" || action === "retry"
+    : localRetry || action === "retry"
       ? "Try again"
       : action === "sign-in"
         ? "Sign in"
@@ -290,15 +297,14 @@ function EngineRow({
             : null;
 
   const onAction = () => {
-    if (action === "sign-in" && feedback.state.phase !== "failed") {
+    if (localRetry) return localRetry();
+    if (action === "sign-in") {
       navigate(href({ engine: engine.id, signin: "1" }), {
         viewTransition: true,
         state: OPENED_FROM_PARENT,
       });
       return;
     }
-    if (feedback.state.phase === "failed")
-      return feedback.state.onRetry ? feedback.state.onRetry() : run(retryKind);
     if (action === "install" || action === "update") run(action);
     else if (action === "retry") run(retryKind);
   };

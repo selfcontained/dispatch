@@ -34,6 +34,16 @@ export function clearEngineActionEvents(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ENGINE_ACTION_QUERY_PREFIX });
 }
 
+/** Forgets a finished action once something newer is under way. */
+export function clearEngineActionEvent(
+  queryClient: QueryClient,
+  runnerId: string,
+  engine: string,
+  kind: "engine" | "plugin"
+): void {
+  queryClient.setQueryData(engineActionQueryKey(runnerId, engine, kind), null);
+}
+
 /**
  * Subscribes to live server-pushed `engine_action.changed` events stored in
  * React Query for one runner + engine + bucket (engine install/update vs plugin).

@@ -381,3 +381,42 @@ it("says when checking again for GitHub CLI fails", async () => {
   await within(github).findByText("Couldn’t check the account. Try again.");
   expect(github.textContent).toContain("GitHub CLI not installed");
 });
+
+it("offers no retry on a runner row whose retry is blocked", () => {
+  vi.mocked(api).mockReturnValue(new Promise(() => {}));
+  const base = runner("rnr_ubu", true);
+  show(
+    <RunnerDetail
+      runner={{
+        ...base,
+        lastKnown: {
+          ...base.lastKnown,
+          engineStatus: [
+            {
+              ...status,
+              update: {
+                ...status.update,
+                operation: {
+                  id: "op-1",
+                  engineId: "claude",
+                  action: "update",
+                  status: "interrupted",
+                  phase: "updating",
+                  message: "Update outcome is uncertain.",
+                  output: "",
+                  startedAt: "2026-12-09T14:00:00Z",
+                  updatedAt: "2026-12-09T14:00:00Z",
+                  finishedAt: "2026-12-09T14:00:00Z",
+                  retryBlocked: true,
+                },
+              },
+            },
+          ],
+        },
+      }}
+    />
+  );
+  const row = screen.getByTestId("runner-engine-claude");
+  expect(row.textContent).toContain("Update failed");
+  expect(within(row).queryByRole("button", { name: "Try again" })).toBeNull();
+});

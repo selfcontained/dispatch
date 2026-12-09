@@ -71,6 +71,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
       });
       setChannel(value);
       setInfo(null);
+      setUpdateError(null);
       setLastCheckMessage(null);
     }
   );
@@ -133,6 +134,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
   const handleCheckForUpdates = async () => {
     setInfoLoading(true);
     setInfoError(null);
+    setUpdateError(null);
     setLastCheckMessage(null);
     setUpdatedTo(null);
     sessionStorage.removeItem(UPDATED_TO_KEY);

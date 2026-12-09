@@ -155,9 +155,13 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   };
 
   const signedInLogin = signedIn?.login;
+  const resetFeedback = feedback.reset;
   useEffect(() => {
-    if (signedInLogin) setSigningIn(false);
-  }, [signedInLogin]);
+    if (!signedInLogin) return;
+    setSigningIn(false);
+    // An earlier sign-in error no longer applies.
+    resetFeedback();
+  }, [signedInLogin, resetFeedback]);
 
   const busy = feedback.state.phase === "pending";
   const failedLocal = feedback.state.phase === "failed";
@@ -227,7 +231,11 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
   ) {
     rest = runnerError(state.message, "GitHub account unavailable");
   }
-  if (failedLocal) label = "Try again";
+  // A signed-in row's button signs out; only a failed sign-out retries there.
+  if (failedLocal && !(signedIn && action.variables !== "logout"))
+    label = "Try again";
+  // Waiting on the person reads as the row's own line, unless something failed.
+  const awaitingApproval = Boolean(pending?.code) && !busy && !failedLocal;
 
   return (
     <>
@@ -244,8 +252,7 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
           }
           meta={
             <ActionLine
-              // Waiting on the person reads as the row's own line.
-              state={pending?.code && !busy ? undefined : feedback.state}
+              state={awaitingApproval ? undefined : feedback.state}
               rest={rest}
               restKey={rest}
               tone={tone}
@@ -281,7 +288,7 @@ function ConnectedAccount({ runner, live }: { runner: Runner; live: boolean }) {
           <DialogBody className="min-h-64 space-y-3 text-body-sm">
             <ActionLine
               state={
-                pending?.code && !busy
+                awaitingApproval
                   ? { phase: "progress", label: "Waiting for approval…" }
                   : feedback.state
               }

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { runnerError } from "@/lib/runner-error";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -21,7 +22,10 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { LogStream } from "@/components/ui/log-stream";
-import { useEngineActionEvent } from "@/hooks/use-engine-action";
+import {
+  clearEngineActionEvent,
+  useEngineActionEvent,
+} from "@/hooks/use-engine-action";
 import { isLoginEngine } from "@/hooks/use-engine-login";
 import {
   hasPlugin,
@@ -431,6 +435,10 @@ function PluginGroup({
     formatError: (error) => failureLabel(runnerError(error, "")),
   });
 
+  const client = useQueryClient();
+  const forgetLastAction = () =>
+    clearEngineActionEvent(client, runner.id, engine.id, "plugin");
+
   const checkFeedback = useActionFeedback({
     formatError: (error) => `Check failed · ${runnerError(error)}`,
   });
@@ -445,6 +453,7 @@ function PluginGroup({
   const runPluginAction = () => {
     if (!status) return;
     checkFeedback.reset();
+    forgetLastAction();
     void pluginFeedback.run(() => change.mutateAsync(status.agentType), {
       pendingLabel:
         action === "install" ? "Installing plugin…" : "Updating plugin…",
@@ -461,6 +470,7 @@ function PluginGroup({
 
   const runCheck = () => {
     pluginFeedback.reset();
+    forgetLastAction();
     void checkFeedback.run(() => refresh.mutateAsync(), {
       pendingLabel: "Checking plugin…",
       doneLabel: (res) => {
@@ -476,16 +486,6 @@ function PluginGroup({
       },
     });
   };
-
-  const activeFeedback = pluginFeedback.isBusy
-    ? pluginFeedback.state
-    : checkFeedback.isBusy
-      ? checkFeedback.state
-      : pluginFeedback.state.phase !== "idle"
-        ? pluginFeedback.state
-        : checkFeedback.state;
-  const isBusy = pluginFeedback.isBusy || checkFeedback.isBusy;
-  const failed = activeFeedback.phase === "failed";
 
   let rest: string;
   let tone: Tone = "neutral";
@@ -512,6 +512,21 @@ function PluginGroup({
         ? "Latest version unavailable"
         : "Up to date";
   }
+
+  // "Installed"/"Updated" gives way to anything newer there is to say.
+  const actionState: ActionFeedbackState =
+    pluginFeedback.state.phase === "done" && (offered || tone !== "neutral")
+      ? { phase: "idle" }
+      : pluginFeedback.state;
+  const activeFeedback = pluginFeedback.isBusy
+    ? pluginFeedback.state
+    : checkFeedback.isBusy
+      ? checkFeedback.state
+      : actionState.phase !== "idle"
+        ? actionState
+        : checkFeedback.state;
+  const isBusy = pluginFeedback.isBusy || checkFeedback.isBusy;
+  const failed = activeFeedback.phase === "failed";
 
   const verb = action === "install" ? "Install" : "Update";
   const label = pluginFeedback.isBusy

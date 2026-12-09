@@ -127,7 +127,9 @@ export function UpdatesCheckPanel({
   const target = latest ?? updateJob?.tag;
 
   const update = (tag: string) => {
-    if (isV2Crossing(displayInfo?.currentTag, tag)) setConfirmTag(tag);
+    // The running tag: after a reload there may be no release info yet.
+    if (isV2Crossing(currentTag ?? displayInfo?.currentTag, tag))
+      setConfirmTag(tag);
     else void onUpdate(tag);
   };
   const name = currentTag ? `Dispatch ${currentTag}` : "Dispatch";
@@ -154,7 +156,7 @@ export function UpdatesCheckPanel({
   } else if (updateJob) {
     state = jobState(updateJob, () => {
       // The failed job stays on the card until the retry replaces it.
-      if (updateJob.tag) void onUpdate(updateJob.tag);
+      if (updateJob.tag) update(updateJob.tag);
       else {
         onDismiss();
         onCheckForUpdates();
@@ -255,7 +257,7 @@ export function UpdatesCheckPanel({
           ) : null
         }
         corner={
-          state.key === "available" || state.key === "failed" ? (
+          ["available", "failed", "start-failed"].includes(state.key) ? (
             <IconButton
               label="Check for updates"
               disabled={updateStarting}
