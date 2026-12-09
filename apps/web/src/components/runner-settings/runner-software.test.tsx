@@ -271,7 +271,7 @@ it.each([
   expect(text()).toContain(
     "This build is blocked on this runner until you retry."
   );
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
 it.each([
@@ -403,7 +403,7 @@ it("offers Retry for a suppressed build and sends it", async () => {
   expect(text()).toContain("This build failed on this runner before.");
   // The title already says so.
   expect(text()).not.toContain("until you retry");
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await vi.waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: runnersQueryKey })
   );

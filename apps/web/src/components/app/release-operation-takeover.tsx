@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  ActionFeedbackBar,
+  ActionFeedbackStatus,
+} from "@/components/ui/action-feedback";
 import { Button } from "@/components/ui/button";
 import { OperationLog, PhaseProgress } from "@/components/app/release-shared";
 import type { ReleaseJob } from "@/hooks/use-release-stream";
@@ -31,19 +35,7 @@ export function OperationTakeover({
   onDismiss,
   onRetry,
 }: OperationTakeoverProps): JSX.Element {
-  const [waitingSeconds, setWaitingSeconds] = useState(0);
   const waiting = !isDone && !isFailed && (isRestarting || postRestartPolling);
-  useEffect(() => {
-    if (!waiting) {
-      setWaitingSeconds(0);
-      return;
-    }
-    const started = Date.now();
-    const timer = setInterval(() => {
-      setWaitingSeconds(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [waiting]);
   const progress =
     isDone && job.jobType === "update"
       ? {
@@ -54,9 +46,8 @@ export function OperationTakeover({
       : waiting && !job.progress?.step.startsWith("restart-")
         ? {
             step: "restarting-service",
-            label: "Restarting and verifying Dispatch",
-            detail:
-              "The protected update verifies the backup and checks the new version for at least a minute before committing. This page will reload automatically when ready.",
+            label: "Restarting Dispatch…",
+            detail: "This page reloads when Dispatch is back.",
           }
         : job.progress;
   const logRef = useRef<HTMLDivElement>(null);
@@ -154,15 +145,14 @@ export function OperationTakeover({
           )}
         >
           {waiting && (
-            <div className="text-body-sm text-muted-foreground" role="status">
-              Checking for the updated server… {waitingSeconds}s elapsed
-              {waitingSeconds >= 120 && (
-                <div className="mt-2">
-                  This is taking longer than usual. Still checking
-                  automatically; the recovery helper may be restoring the
-                  previous version.
-                </div>
-              )}
+            <div className="space-y-2">
+              <ActionFeedbackStatus
+                state={{ phase: "progress", label: "Restarting Dispatch…" }}
+              />
+              <ActionFeedbackBar
+                state={{ phase: "progress", label: "Restarting Dispatch…" }}
+                label="Restarting Dispatch"
+              />
             </div>
           )}
 
@@ -200,15 +190,19 @@ export function OperationTakeover({
               <Alert
                 title={job.error ? cleanError(job.error) : "Operation failed."}
                 action={
-                  onRetry ? { label: "Try again", onClick: onRetry } : undefined
+                  onRetry
+                    ? { label: "Try again", onClick: onRetry }
+                    : undefined
                 }
               />
-              <Button
-                onClick={onDismiss}
-                className="self-start text-muted-foreground hover:text-foreground"
-              >
-                Dismiss
-              </Button>
+              {!onRetry && (
+                <Button
+                  onClick={onDismiss}
+                  className="self-start text-muted-foreground hover:text-foreground"
+                >
+                  Dismiss
+                </Button>
+              )}
             </div>
           )}
         </div>
