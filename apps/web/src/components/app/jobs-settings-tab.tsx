@@ -497,7 +497,7 @@ export function SettingsTab({
                 jobId: job.id,
                 name: displayName.trim(),
                 ...(target.byProject ? {} : { directory: directory.trim() }),
-                ...target.launch.fields,
+                ...(target.launch.changed ? target.launch.fields : {}),
                 ...(membershipChanged ? { projectId } : {}),
                 schedule: schedule.trim() || null,
                 timeoutMs: msFromMinutes(timeoutMinutes),

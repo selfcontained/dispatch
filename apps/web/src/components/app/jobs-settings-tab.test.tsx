@@ -755,4 +755,61 @@ describe("project to folder working directory", () => {
       })
     );
   });
+
+  it("does not move a templateless job to another runner on unrelated save when the default runner is updating", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/v1/launch-targets")
+        return Promise.resolve({
+          targets: [
+            {
+              key: "job-default-updating",
+              name: "Local",
+              status: "online",
+              updateState: "updating",
+              updateDetail: { targetVersion: "2.0.0-beta.16" },
+              location: { folders: true },
+              dataUrl: "/fixture/job-default-updating",
+              branchesUrl: "/api/v1/git/branches",
+              launchFields: {},
+              selectionFields: { runner: "local" },
+            },
+            {
+              key: "job-peer-ready",
+              name: "Peer",
+              status: "online",
+              updateState: "current",
+              location: { folders: true },
+              dataUrl: "/fixture/job-peer-ready",
+              branchesUrl: "/api/v1/git/branches",
+              launchFields: { runner: "rnr_peer" },
+              selectionFields: { runner: "rnr_peer" },
+            },
+          ],
+        });
+      if (path.startsWith("/fixture/"))
+        return Promise.resolve({
+          catalog: MODEL_CATALOG,
+          agentTypes: ["claude", "codex", "opencode"],
+          engineOptions: [],
+          directory: "/repo",
+          branchesUrl: "/api/v1/git/branches?cwd=%2Frepo",
+          personasUrl: "/api/v1/personas?cwd=%2Frepo",
+          defaults: {
+            baseBranch: "main",
+            preferenceKey: "/repo",
+            launchFields: {},
+          },
+        });
+      if (path === "/api/v1/agent-models")
+        return Promise.resolve(MODEL_CATALOG);
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    const { onUpdateJob } = renderTab(makeJob({ templateId: null }));
+    fireEvent.change(nameInput(), { target: { value: "Edited Templateless" } });
+    await clickSave();
+    expect(onUpdateJob).toHaveBeenCalledTimes(1);
+    const payload = onUpdateJob.mock.calls[0]?.[0];
+    expect(payload).not.toHaveProperty("runner");
+    expect(payload?.name).toBe("Edited Templateless");
+  });
 });
