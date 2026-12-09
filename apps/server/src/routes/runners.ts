@@ -16,7 +16,7 @@ import {
 } from "../runners/host.js";
 
 type RunnerRouteDeps = {
-  changed?: () => void;
+  connectRequestExpired?: () => void;
   directory?: Pick<
     import("../runners/host.js").CheckoutDirectory,
     "managementList"
@@ -103,7 +103,10 @@ export async function registerRunnerRoutes(
   app: FastifyInstance,
   deps: RunnerRouteDeps
 ): Promise<void> {
-  registerRunnerConnectBootstrap(app, deps);
+  registerRunnerConnectBootstrap(app, {
+    runners: deps.runners,
+    expired: deps.connectRequestExpired,
+  });
   for (const base of ["/api/runners", "/api/v1/runners"]) {
     app.get(base, async (request) => {
       const { includeCleared } = request.query as { includeCleared?: string };
@@ -420,7 +423,6 @@ export async function registerRunnerRoutes(
           body.name,
           hostHint(request.headers.host)
         );
-        deps.changed?.();
         return reply.code(201).send(approved);
       } catch (error) {
         return fail(reply, error);
@@ -433,7 +435,6 @@ export async function registerRunnerRoutes(
         return reply.code(404).send({ error: "Connect request not found." });
       try {
         await deps.runners.denyConnectRequest(id);
-        deps.changed?.();
         return { ok: true };
       } catch (error) {
         return fail(reply, error);
@@ -482,7 +483,8 @@ export function softwareView(
 export function registerRunnerConnectBootstrap(
   app: FastifyInstance,
   deps: {
-    changed?: () => void;
+    created?: () => void;
+    expired?: () => void;
     runners?: Pick<
       NonNullable<RunnerRouteDeps["runners"]>,
       "createConnectRequest" | "pollConnectRequest"
@@ -512,11 +514,11 @@ export function registerRunnerConnectBootstrap(
           const created = await deps.runners.createConnectRequest(
             body.publicKey
           );
-          deps.changed?.();
+          deps.created?.();
           const expiry = setTimeout(
             () => {
               expiries.delete(expiry);
-              deps.changed?.();
+              deps.expired?.();
             },
             Math.max(0, Date.parse(created.expiresAt) - Date.now()) + 1
           );

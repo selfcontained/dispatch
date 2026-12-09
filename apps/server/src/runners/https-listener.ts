@@ -139,7 +139,8 @@ export function runnerHttpsListener(deps: {
         runnerPort: true,
       });
       registerRunnerConnectBootstrap(app as unknown as FastifyInstance, {
-        changed: deps.changed,
+        created: deps.changed,
+        expired: deps.changed,
         runners: service,
       });
       app.get("/runner/v1/tunnel", { websocket: true }, (socket, request) => {

@@ -1848,6 +1848,7 @@ async function registerRoutes() {
     tasks: taskService,
   });
   await registerRunnerRoutes(app, {
+    connectRequestExpired: publishRunnersChanged,
     directory: appRunners,
     runners: runnerManagement,
     updates: runnerUpdates,
