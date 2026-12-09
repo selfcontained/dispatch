@@ -771,7 +771,7 @@ describe("project to folder working directory", () => {
               dataUrl: "/fixture/job-default-updating",
               branchesUrl: "/api/v1/git/branches",
               launchFields: {},
-              selectionFields: { runner: "local" },
+              selectionFields: { runner: "rnr_default" },
             },
             {
               key: "job-peer-ready",
