@@ -33,7 +33,10 @@ export type AntigravityStatusLineOptions = {
   timeoutMs?: number;
   settleMs?: number;
   authSettleMs?: number;
-  /** Test seam: wrap the CLI invocation. */
+  /**
+   * Wrap the CLI invocation (the runner's setpriv drop). It receives the
+   * terminal-wrapped invocation and stays outermost.
+   */
   command?: (bin: string, args: string[]) => { bin: string; args: string[] };
   /** Test seam: give the invocation a terminal (default withTerminal). */
   terminal?: (command: { bin: string; args: string[] }) => {
@@ -198,12 +201,16 @@ export async function probeAntigravityStatusLine(
     },
   });
 
-  const command = (options.terminal ?? withTerminal)(
-    (options.command ?? defaultCommand)(options.bin, [
-      "--settings",
-      settingsJson,
-    ])
-  );
+  const terminal = options.terminal ?? withTerminal;
+  const probeArgs = ["--settings", settingsJson];
+  // A caller's wrapper (the runner's setpriv drop) stays outermost, so the
+  // terminal and its shell run as the account agy runs as.
+  const command = options.command
+    ? (() => {
+        const inner = terminal({ bin: options.bin, args: probeArgs });
+        return options.command(inner.bin, inner.args);
+      })()
+    : terminal(defaultCommand(options.bin, probeArgs));
   const owned = ownedEnvironment(childProcessEnv(options.env));
   const env: NodeJS.ProcessEnv = {
     ...owned.env,

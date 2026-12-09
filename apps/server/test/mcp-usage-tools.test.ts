@@ -424,6 +424,59 @@ describe("get_usage", () => {
     );
   });
 
+  it("rates the default alias against every model-scoped window and says to pick an ok model", async () => {
+    const opusSpent: ProviderPlansResponse = {
+      checkedAt: report.checkedAt,
+      providers: [
+        {
+          engine: "claude",
+          plan: "Max",
+          observedAt: report.checkedAt,
+          windows: [
+            {
+              id: "weekly_all",
+              label: "Weekly",
+              usedPercent: 40,
+              resetsAt: null,
+            },
+            {
+              id: "weekly_scoped:Opus",
+              label: "Opus weekly",
+              usedPercent: 100,
+              resetsAt: null,
+            },
+          ],
+        },
+      ],
+    };
+    setLearnedAgentModels("claude", [
+      { id: "default", label: "Default (recommended)" },
+      { id: "sonnet", label: "Sonnet" },
+    ]);
+    await withClient(
+      { ...base, providerPlans: vi.fn(async () => opusSpent) },
+      async (client) => {
+        const result = await client.callTool({
+          name: "get_usage",
+          arguments: { type: "claude" },
+        });
+        expect(result.structuredContent).toMatchObject({
+          summary:
+            "Every reported type has headroom, but some models are low or spent: pass a model whose status is ok as model. claude: 60% headroom (ok; default exhausted).",
+          providers: [
+            {
+              status: "ok",
+              models: [
+                { id: "default", status: "exhausted" },
+                { id: "sonnet", status: "ok", headroomPercent: 60 },
+              ],
+            },
+          ],
+        });
+      }
+    );
+  });
+
   it("is exhausted only when no model has headroom", async () => {
     const allSpent: ProviderPlansResponse = {
       checkedAt: report.checkedAt,

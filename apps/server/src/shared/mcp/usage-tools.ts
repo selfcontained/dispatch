@@ -107,6 +107,11 @@ function modelInScope(model: AgentModelOption, scope: string): boolean {
   );
 }
 
+/** An alias ("default") that stands for whatever model the engine picks. */
+function namesNoModel(model: AgentModelOption): boolean {
+  return model.id === "default" || /^default\b/i.test(model.label);
+}
+
 type RatedModel = AgentModelOption & UsageVerdict;
 
 /**
@@ -127,8 +132,11 @@ function rateEngine(
     ...model,
     ...verdict(plan, [
       ...shared,
-      ...scoped.filter((window) =>
-        modelInScope(model, windowModel(window.id)!)
+      // "default" resolves to a model it does not name: any scoped window
+      // may be the one it runs on.
+      ...scoped.filter(
+        (window) =>
+          namesNoModel(model) || modelInScope(model, windowModel(window.id)!)
       ),
     ]),
   }));
@@ -218,9 +226,18 @@ export function summarizeUsage(
     };
   }
   if (strained.length === 0) {
+    const spentModels = reported.some((p) =>
+      (p.models ?? []).some(
+        (model) =>
+          "status" in model &&
+          (model.status === "low" || model.status === "exhausted")
+      )
+    );
     return {
       suggestedType: null,
-      summary: `Every reported type has headroom; any is fine. ${detail}.${caveat}`,
+      summary: spentModels
+        ? `Every reported type has headroom, but some models are low or spent: pass a model whose status is ok as model. ${detail}.${caveat}`
+        : `Every reported type has headroom; any is fine. ${detail}.${caveat}`,
     };
   }
   // Availability first, then room: a provider whose limit is reached (a
@@ -474,7 +491,7 @@ function registerUsageWatchTools(
             .min(0)
             .max(100)
             .describe(
-              "Threshold as percent REMAINING in the tightest window, 0-100."
+              "Threshold as percent REMAINING in the tightest engine-wide window, 0-100."
             ),
         },
       },
