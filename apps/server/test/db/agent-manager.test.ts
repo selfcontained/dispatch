@@ -308,7 +308,11 @@ function enrolledFixture(
     }) as never;
   });
   return {
-    remote: { ...base.remote, call } as unknown as RemoteRunnerService,
+    remote: {
+      ...base.remote,
+      list: async () => [],
+      call,
+    } as unknown as RemoteRunnerService,
     call,
   };
 }
@@ -589,6 +593,7 @@ describe("AgentManager", () => {
       };
       const { remote, call } = enrolledFixture(
         {
+          "session.retire": () => ({}),
           "workspace.prepare": () => prepared,
           "workspace.resume": () => prepared,
           "workspace.observe": ({ session }) => ({
@@ -660,22 +665,33 @@ describe("AgentManager", () => {
         onComplete: vi.fn(),
         onError: vi.fn(),
       });
-      expect(await resumed.getAgent(agent.id)).toMatchObject({
-        status: "archiving",
-      });
+      expect(await resumed.getAgent(agent.id)).toBeNull();
+      expect(
+        (
+          await pool.query(
+            "SELECT status FROM pending_archive_cleanups WHERE agent_id = $1",
+            [agent.id]
+          )
+        ).rows[0]
+      ).toMatchObject({ status: "pending" });
       expect(call.mock.calls.some(([, op]) => op === "workspace.release")).toBe(
         false
       );
+      available.mockReturnValue(true);
       const reconnected = new AgentManager(pool, noopLogger, testConfig, {
         runtime: { ...createSpyRuntime(), discard },
         remote,
       });
-      available.mockReturnValue(true);
-      await reconnected.executeArchive(agent.id, {
-        onPhaseChange: vi.fn(),
-        onComplete: vi.fn(),
-        onError: vi.fn(),
-      });
+      await reconnected.retryArchiveCleanupsOnReconnect();
+      await reconnected.drainArchiveCleanups();
+      expect(
+        (
+          await pool.query(
+            "SELECT status, attempts, last_error FROM pending_archive_cleanups WHERE agent_id = $1",
+            [agent.id]
+          )
+        ).rows
+      ).toEqual([]);
       expect(await reconnected.getAgent(agent.id)).toBeNull();
       expect(
         call.mock.calls.filter(([, op]) => op === "workspace.release")

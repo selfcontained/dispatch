@@ -1197,9 +1197,9 @@ describe("a runner that stays offline while resuming", () => {
           world.manager.executeArchive(archived.id, callbacks),
         ]);
         expect(result.status).toBe("stopped");
-        // The disconnected runner cannot tell us whether the checkout has a hook.
-        expect(await statusOf(archived.id)).toBe("archiving");
-        expect(onComplete).not.toHaveBeenCalled();
+        // Archive finishes offline while cleanup remains durable for reconnect.
+        expect(await world.manager.getAgent(archived.id)).toBeNull();
+        expect(onComplete).toHaveBeenCalledExactlyOnceWith([archived.id]);
         await world.observe(() => world.view()?.attempt?.agents === 1);
         expect(world.holds.isHeld(RUNNER)).toBe(true);
         expect(world.entry(stopped.id)).toBeUndefined();
@@ -1208,7 +1208,8 @@ describe("a runner that stays offline while resuming", () => {
         await world.reconnect();
       }
       await finished();
-      await world.manager.executeArchive(archived.id, callbacks);
+      await world.manager.retryArchiveCleanupsOnReconnect(RUNNER);
+      await world.manager.drainArchiveCleanups();
       expect(onComplete).toHaveBeenCalledExactlyOnceWith([archived.id]);
       expect(await world.manager.getAgent(archived.id)).toBeNull();
       resumedOnce(kept);
