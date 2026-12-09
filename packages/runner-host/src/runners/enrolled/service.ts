@@ -45,8 +45,8 @@ import {
 import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunnel";
 import {
   advertisedHost,
+  canonicalHost,
   isLoopbackHost,
-  isVirtualInterface,
   listenerAddresses,
 } from "../../agents/remote/advertised-host.js";
 export { advertisedHost } from "../../agents/remote/advertised-host.js";
@@ -358,7 +358,11 @@ export class RemoteRunnerService {
       const options = this.enrollment!;
       const authority = await options.registry.authority([
         host ?? options.endpointHost ?? "localhost",
-        ...listenerAddresses(options.host).map((entry) => entry.address),
+        // Container and VM bridges come and go; re-issuing for each would
+        // drop every runner. One is covered when chosen or connected to.
+        ...listenerAddresses(options.host)
+          .filter((entry) => !entry.virtual)
+          .map((entry) => entry.address),
       ]);
       const context = {
         ca: authority.ca.cert,
@@ -780,14 +784,12 @@ export class RemoteRunnerService {
     const host =
       chosen === undefined
         ? (this.enrollment!.endpointHost ?? advertisedHost(hostHint))
-        : chosen
-            .trim()
-            .replace(/^\[|\]$/g, "")
-            .toLowerCase();
-    if (!validHost(host))
+        : chosen.trim();
+    const canonical = canonicalHost(host);
+    if (!validHost(canonical))
       throw new RunnerRequestError(400, "The runner endpoint host is invalid.");
-    await this.ensureListening(host);
-    return host;
+    await this.ensureListening(canonical);
+    return canonical;
   }
 
   /**
@@ -887,11 +889,7 @@ export class RemoteRunnerService {
     if (!this.enrollment)
       throw new RunnerRequestError(409, "Runner enrollment is disabled.");
     const preferred = await this.prepareEndpoint(hostHint);
-    const reported = listenerAddresses(this.enrollment.host).map((entry) =>
-      entry.interface && isVirtualInterface(entry.interface)
-        ? { ...entry, virtual: true }
-        : entry
-    );
+    const reported = listenerAddresses(this.enrollment.host);
     return {
       preferred,
       addresses: reported.some((entry) => entry.address === preferred)
@@ -964,7 +962,7 @@ export class RemoteRunnerService {
       id: request.registrationId,
       name: request.name ?? registration.name,
       endpoint: `https://${formatHost(
-        dialed && authority.hosts.includes(dialed)
+        dialed && authority.hosts.map(canonicalHost).includes(dialed)
           ? dialed
           : registration.endpointHost
       )}:${authority.port}`,

@@ -43,6 +43,7 @@ import { api } from "@/lib/api";
 import {
   RunnerAddressSelect,
   RunnerAddressSummary,
+  inAddressEditor,
   useRunnerAddress,
 } from "@/components/app/runner-address";
 import {
@@ -592,6 +593,9 @@ export function RunnerOnboarding() {
       <DialogContent
         className="focus:outline-none"
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => {
+          if (inAddressEditor(e.target)) e.preventDefault();
+        }}
       >
         <DialogHeader>
           <DialogTitle>Add runner</DialogTitle>

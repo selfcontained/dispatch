@@ -282,7 +282,7 @@ export function registerRunnerInstaller(
       try {
         endpoint = await runners.artifactEndpoint(
           hostHint(request.headers.host),
-          chosenAddress(request.query)
+          chosenAddress(request)
         );
       } catch (error) {
         if (!(error instanceof RunnerRequestError) || error.status !== 409)

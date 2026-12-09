@@ -1,4 +1,5 @@
 import {
+  chosenAddress,
   runnerUninstallCommand,
   runnerApprovalOrigin,
 } from "../src/routes/runners.js";
@@ -339,4 +340,16 @@ it("never advertises bind-only addresses as remote approval URLs", () => {
   expect(runnerApprovalOrigin("2001:db8::1", 6767, true)).toBe(
     "https://[2001:db8::1]:6767"
   );
+});
+
+describe("chosenAddress", () => {
+  const query = { address: "mac.example.test" };
+
+  it("counts only with the app's own header", () => {
+    // What another site's image or navigation can send: no custom header.
+    expect(chosenAddress({ query, headers: {} })).toBeUndefined();
+    expect(
+      chosenAddress({ query, headers: { "x-dispatch-session": "tab" } })
+    ).toBe("mac.example.test");
+  });
 });

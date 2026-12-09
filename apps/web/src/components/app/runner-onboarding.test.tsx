@@ -389,3 +389,31 @@ it("shows the chosen address on Connect and goes back to change it", async () =>
     screen.getByRole("combobox", { name: "Runner connects to" })
   ).toBeTruthy();
 });
+
+it("backs out of a typed address with Escape, keeping the dialog", async () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  open();
+  const selector = () =>
+    screen.getByRole("combobox", { name: "Runner connects to" });
+  await screen.findByTestId("runner-install-command");
+  fireEvent.keyDown(selector(), { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: "Other…" }), {
+    key: "Enter",
+  });
+  fireEvent.keyDown(
+    await screen.findByRole("textbox", { name: "Hostname or IP address" }),
+    { key: "Escape" }
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(selector()));
+});
+
+it("does not take an action item from type-ahead", async () => {
+  open();
+  await screen.findByTestId("runner-install-command");
+  fireEvent.keyDown(
+    screen.getByRole("combobox", { name: "Runner connects to" }),
+    { key: "o" }
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+});

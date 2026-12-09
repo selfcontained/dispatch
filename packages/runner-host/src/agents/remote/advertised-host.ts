@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -43,6 +44,17 @@ export function advertisedHost(
   );
 }
 
+/**
+ * One spelling per host, matching what a client's Host header parses to, so
+ * that an address chosen by hand compares equal to the one a runner dialed.
+ */
+export function canonicalHost(host: string) {
+  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return isIP(bare) === 6 && !bare.includes("%")
+    ? new URL(`http://[${bare}]`).hostname.slice(1, -1)
+    : bare;
+}
+
 export type ListenerAddress = {
   address: string;
   interface?: string;
@@ -58,7 +70,8 @@ export type ListenerAddress = {
 export function listenerAddresses(
   bindHost: string,
   interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
-  hostname = os.hostname()
+  hostname = os.hostname(),
+  virtual: (name: string) => boolean = isVirtualInterface
 ): ListenerAddress[] {
   const bound = Object.entries(interfaces).flatMap(([name, entries]) =>
     (entries ?? [])
@@ -71,7 +84,11 @@ export function listenerAddresses(
               ? entry.family === "IPv4"
               : entry.address === bindHost))
       )
-      .map((entry) => ({ address: entry.address, interface: name }))
+      .map((entry) => ({
+        address: entry.address,
+        interface: name,
+        ...(virtual(name) ? { virtual: true } : {}),
+      }))
   );
   const name = hostname.toLowerCase();
   return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name) && !isLoopbackHost(name)

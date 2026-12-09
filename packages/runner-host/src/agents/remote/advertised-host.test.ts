@@ -2,7 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { isVirtualInterface, listenerAddresses } from "./advertised-host.js";
+import {
+  canonicalHost,
+  isVirtualInterface,
+  listenerAddresses,
+} from "./advertised-host.js";
 
 const entry = (address: string, internal = false) => ({
   address,
@@ -19,7 +23,9 @@ const interfaces = {
   tun0: [entry("100.64.0.9"), entry("169.254.1.1")],
 };
 const on = (bind: string) =>
-  listenerAddresses(bind, interfaces, "Mac.local").map((item) => item.address);
+  listenerAddresses(bind, interfaces, "Mac.local", () => false).map(
+    (item) => item.address
+  );
 
 describe("listenerAddresses", () => {
   it("lists every non-internal address the bind covers, then the hostname", () => {
@@ -31,6 +37,21 @@ describe("listenerAddresses", () => {
       "mac.local",
     ]);
     expect(on("100.64.0.9")).toEqual(["100.64.0.9", "mac.local"]);
+  });
+
+  it("marks the addresses of virtual interfaces", () => {
+    const found = listenerAddresses(
+      "0.0.0.0",
+      interfaces,
+      "localhost",
+      (name) => name === "tun0"
+    );
+    expect(found.map((item) => item.virtual ?? false)).toEqual([false, true]);
+  });
+
+  it("spells a host the way a Host header parses", () => {
+    expect(canonicalHost("[FD00:0:0:0:0:0:0:1]")).toBe("fd00::1");
+    expect(canonicalHost("Mac.Local")).toBe("mac.local");
   });
 
   it("leaves out a hostname a certificate cannot carry", () => {

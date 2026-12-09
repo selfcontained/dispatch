@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { X } from "lucide-react";
@@ -61,6 +61,11 @@ function validAddress(value: string) {
     /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/i.test(value) ||
     /^\[?[0-9a-f]*:[0-9a-f:]+\]?$/i.test(value)
   );
+}
+
+/** True for the typed-address field, whose Escape must not close the dialog. */
+export function inAddressEditor(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest("[data-address-editor]");
 }
 
 const OTHER = "__other";
@@ -138,8 +143,17 @@ export function RunnerAddressSelect({
   const narrow = useViewportWidth(1024) < 640;
   // "Show all" is an item, and picking one closes the list unless told not to.
   const keepOpen = useRef(false);
+  // Leaving the typed field unmounts it: give focus back to the selector.
+  const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (draft !== null || !refocus.current) return;
+    refocus.current = false;
+    trigger.current?.focus();
+  }, [draft]);
   if (!address) return pending ? <Field /> : null;
   const close = () => {
+    refocus.current = true;
     setDraft(null);
     setInvalid(false);
   };
@@ -148,6 +162,10 @@ export function RunnerAddressSelect({
       <Field>
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
+          data-address-editor
+          onKeyDown={(event) => {
+            if (event.key === "Escape") close();
+          }}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -216,6 +234,9 @@ export function RunnerAddressSelect({
           if (!next) setShowAll(false);
         }}
         onValueChange={(value) => {
+          // Type-ahead on the closed selector picks items too; these two are
+          // actions, taken only from the open list.
+          if (!open && (value === SHOW_ALL || value === OTHER)) return;
           if (value === SHOW_ALL) {
             keepOpen.current = true;
             setShowAll(true);
@@ -227,7 +248,12 @@ export function RunnerAddressSelect({
             });
         }}
       >
-        <SelectTrigger aria-label={LABEL} className="min-w-0 flex-1">
+        <SelectTrigger
+          ref={trigger}
+          aria-label={LABEL}
+          // A hostname fills the row before its ellipsis, hyphens or not.
+          className="min-w-0 flex-1 [&>span]:break-all"
+        >
           <SelectValue>
             <AddressName
               entry={entries.find((entry) => entry.address === address)!}

@@ -1,3 +1,4 @@
+import { PRESENCE_SESSION_HEADER } from "../presence-tracker.js";
 import {
   compareReleaseTags,
   plainReleaseTag,
@@ -58,10 +59,20 @@ export function hostHint(host: string | undefined) {
   }
 }
 
-/** The address the operator picked for the command, if they picked one. */
-export function chosenAddress(query: unknown) {
-  const { address } = (query ?? {}) as { address?: unknown };
-  return typeof address === "string" ? address : undefined;
+/**
+ * The address the operator picked for the command, if they picked one. It
+ * widens the listener certificate from a GET, so it counts only with the
+ * app's own header, which another site's page cannot send without CORS.
+ */
+export function chosenAddress(request: {
+  query: unknown;
+  headers: Record<string, unknown>;
+}) {
+  const { address } = (request.query ?? {}) as { address?: unknown };
+  return typeof address === "string" &&
+    request.headers[PRESENCE_SESSION_HEADER] !== undefined
+    ? address
+    : undefined;
 }
 
 /** Bind-only addresses must never be advertised to a remote operator. */
@@ -427,7 +438,7 @@ export async function registerRunnerRoutes(
       try {
         return await deps.runners.connectCommand(
           hostHint(request.headers.host),
-          chosenAddress(request.query)
+          chosenAddress(request)
         );
       } catch (error) {
         return fail(reply, error);

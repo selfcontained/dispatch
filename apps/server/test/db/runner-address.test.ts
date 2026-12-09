@@ -116,16 +116,18 @@ it("rejects an address that is not a host", async () => {
     ).rejects.toMatchObject({ status: 400 });
 });
 
+const entry = (address: string) => ({
+  address,
+  family: "IPv4" as const,
+  internal: false,
+  netmask: "255.255.255.0",
+  mac: "00:00:00:00:00:00",
+  cidr: `${address}/24`,
+});
+
 function interfaces(...addresses: string[]) {
   vi.spyOn(os, "networkInterfaces").mockReturnValue({
-    net0: addresses.map((address) => ({
-      address,
-      family: "IPv4",
-      internal: false,
-      netmask: "255.255.255.0",
-      mac: "00:00:00:00:00:00",
-      cidr: `${address}/24`,
-    })),
+    net0: addresses.map(entry),
   });
 }
 
@@ -154,10 +156,42 @@ it("covers an interface that appears after the certificate was issued", async ()
   expect((await verify(origin("198.51.100.8"), ca)).exit).toBe(0);
 });
 
+it("leaves a new virtual interface out until it is chosen", async () => {
+  vi.stubEnv("DISPATCH_RUNNER_HOST", "0.0.0.0");
+  await management.close();
+  management = controller();
+  // Judged by name away from Linux, which needs no sysfs entry.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    interfaces("192.0.2.10");
+    const endpoint = await management.artifactEndpoint("192.0.2.10");
+    const ca = await trust(endpoint);
+    const bridge = endpoint.origin.replace("192.0.2.10", "198.51.100.7");
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({
+      net0: [entry("192.0.2.10")],
+      bridge100: [entry("198.51.100.7")],
+    });
+    const listed = await management.addresses("192.0.2.10");
+    expect(listed.addresses).toContainEqual({
+      address: "198.51.100.7",
+      interface: "bridge100",
+      virtual: true,
+    });
+    expect((await verify(bridge, ca)).exit).toBe(60);
+    await management.artifactEndpoint("192.0.2.10", "198.51.100.7");
+    expect((await verify(bridge, ca)).exit).toBe(0);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
 it("keeps a connecting runner on the address it dialed", async () => {
+  // Typed the long way; a runner's Host header carries the short one.
   const dialed = (
-    await management.artifactEndpoint(undefined, "mac.example.test")
+    await management.artifactEndpoint(undefined, "FD00:0:0:0:0:0:0:1")
   ).origin;
+  expect(new URL(dialed).hostname).toBe("[fd00::1]");
   const ca = await trust(await management.artifactEndpoint("192.0.2.10"));
   const publicKey = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
     .publicKey.export({ type: "spki", format: "pem" })
