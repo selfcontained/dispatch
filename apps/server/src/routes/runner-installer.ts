@@ -11,7 +11,7 @@ import {
   type RunnerArch,
   type RunnerArtifactSource,
 } from "../server/runner-artifacts.js";
-import { hostHint } from "./runners.js";
+import { chosenAddress, hostHint } from "./runners.js";
 import { describeRunnerDownloadProblem } from "../server/runner-download-verifier.js";
 import { GH_VERSION_CHECK_SH } from "../server/gh-version-check.js";
 
@@ -239,7 +239,10 @@ function unavailableScript(message: string) {
 
 type InstallerRunners = {
   /** Prepare the listener for this host; its origin and public-key pin. */
-  artifactEndpoint(hostHint?: string): Promise<{ origin: string; pin: string }>;
+  artifactEndpoint(
+    hostHint?: string,
+    address?: string
+  ): Promise<{ origin: string; pin: string }>;
   listenerOrigin?(host: string | undefined): string;
   /** The live listener's CA and pin, without preparing anything. */
   listenerInstall(): { caPem: string; pin: string } | undefined;
@@ -278,7 +281,8 @@ export function registerRunnerInstaller(
       let endpoint: { origin: string; pin?: string };
       try {
         endpoint = await runners.artifactEndpoint(
-          hostHint(request.headers.host)
+          hostHint(request.headers.host),
+          chosenAddress(request.query)
         );
       } catch (error) {
         if (!(error instanceof RunnerRequestError) || error.status !== 409)

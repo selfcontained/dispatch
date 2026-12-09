@@ -1,6 +1,6 @@
 import os from "node:os";
 
-function isLoopbackHost(host: string) {
+export function isLoopbackHost(host: string) {
   const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
   return (
     bare === "localhost" ||
@@ -39,4 +39,35 @@ export function advertisedHost(
     addresses[0] ??
     (isLoopbackHost(hostname) ? "localhost" : hostname)
   );
+}
+
+export type ListenerAddress = { address: string; interface?: string };
+
+/**
+ * Every name a runner could use to reach a listener bound to `bindHost`: the
+ * non-internal interface addresses it listens on, then this machine's
+ * hostname. These are what the listener certificate must cover.
+ */
+export function listenerAddresses(
+  bindHost: string,
+  interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
+  hostname = os.hostname()
+): ListenerAddress[] {
+  const bound = Object.entries(interfaces).flatMap(([name, entries]) =>
+    (entries ?? [])
+      .filter(
+        (entry) =>
+          !entry.internal &&
+          !/^(169\.254\.|fe80:)/i.test(entry.address) &&
+          (bindHost === "::" ||
+            (bindHost === "0.0.0.0"
+              ? entry.family === "IPv4"
+              : entry.address === bindHost))
+      )
+      .map((entry) => ({ address: entry.address, interface: name }))
+  );
+  const name = hostname.toLowerCase();
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name) && !isLoopbackHost(name)
+    ? [...bound, { address: name }]
+    : bound;
 }

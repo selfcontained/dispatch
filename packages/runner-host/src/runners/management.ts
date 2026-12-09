@@ -24,6 +24,7 @@ export type RunnerAdministration = Pick<
   | "artifactEndpoint"
   | "listenerOrigin"
   | "listenerInstall"
+  | "addresses"
   | "connectCommand"
   | "createConnectRequest"
   | "pollConnectRequest"
@@ -70,6 +71,7 @@ export function createManagedRunnerDirectory(
           "artifactEndpoint",
           "listenerOrigin",
           "listenerInstall",
+          "addresses",
           "connectCommand",
           "createConnectRequest",
           "pollConnectRequest",

@@ -58,6 +58,12 @@ export function hostHint(host: string | undefined) {
   }
 }
 
+/** The address the operator picked for the command, if they picked one. */
+export function chosenAddress(query: unknown) {
+  const { address } = (query ?? {}) as { address?: unknown };
+  return typeof address === "string" ? address : undefined;
+}
+
 /** Bind-only addresses must never be advertised to a remote operator. */
 export function runnerApprovalOrigin(host: string, port: number, tls: boolean) {
   const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
@@ -420,8 +426,21 @@ export async function registerRunnerRoutes(
           .send({ error: "Runner enrollment is disabled." });
       try {
         return await deps.runners.connectCommand(
-          hostHint(request.headers.host)
+          hostHint(request.headers.host),
+          chosenAddress(request.query)
         );
+      } catch (error) {
+        return fail(reply, error);
+      }
+    });
+
+    app.get(`${base}/addresses`, async (request, reply) => {
+      if (!deps.runners)
+        return reply
+          .code(409)
+          .send({ error: "Runner enrollment is disabled." });
+      try {
+        return await deps.runners.addresses(hostHint(request.headers.host));
       } catch (error) {
         return fail(reply, error);
       }
@@ -509,6 +528,8 @@ export function registerRunnerConnectBootstrap(
   deps: {
     created?: () => void;
     expired?: () => void;
+    /** Set on the runner listener, whose Host header the runner can keep. */
+    runnerPort?: boolean;
     runners?: Pick<
       NonNullable<RunnerRouteDeps["runners"]>,
       "createConnectRequest" | "pollConnectRequest"
@@ -571,7 +592,10 @@ export function registerRunnerConnectBootstrap(
             .code(409)
             .send({ error: "Runner enrollment is disabled." });
         try {
-          return await deps.runners.pollConnectRequest(id);
+          return await deps.runners.pollConnectRequest(
+            id,
+            deps.runnerPort ? hostHint(request.headers.host) : undefined
+          );
         } catch (error) {
           return fail(reply, error);
         }

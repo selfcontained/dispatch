@@ -15,7 +15,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ExternalLink, Plus } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -36,6 +41,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
+  RunnerAddressSelect,
+  useRunnerAddress,
+} from "@/components/app/runner-address";
+import {
   useRunners,
   runnerInstallerQueryKey,
   runnersQueryKey,
@@ -44,18 +53,32 @@ import {
 export function RunnerCommand({
   value,
   label,
+  stale = false,
+  textClassName,
 }: {
   value: string;
   label: string;
+  /** For another address than the one now chosen: not to be copied. */
+  stale?: boolean;
+  textClassName?: string;
 }) {
   const name = label.toLowerCase();
   return (
-    <CommandBlock
-      text={value}
-      label={`Copy ${name} command`}
-      copiedLabel={`Copied ${name} command`}
-      testId={`runner-${name.replace(/\s+/g, "-")}-command`}
-    />
+    <div
+      className={stale ? "opacity-50" : undefined}
+      aria-busy={stale}
+      ref={(node) => {
+        if (node) node.inert = stale;
+      }}
+    >
+      <CommandBlock
+        text={value}
+        label={`Copy ${name} command`}
+        copiedLabel={`Copied ${name} command`}
+        testId={`runner-${name.replace(/\s+/g, "-")}-command`}
+        textClassName={textClassName}
+      />
+    </div>
   );
 }
 
@@ -393,11 +416,23 @@ export function RunnerDownloadsBlocked({
   );
 }
 
-export function useRunnerInstaller(enabled: boolean) {
+/** Fixed, so an address of another length never moves the dialog. */
+const WIZARD_COMMAND_HEIGHT = "h-[5lh] sm:h-[3lh]";
+
+function addressQuery(address: string | undefined) {
+  return address ? `?address=${encodeURIComponent(address)}` : "";
+}
+
+export function useRunnerInstaller(enabled: boolean, address?: string) {
   return useQuery({
-    queryKey: runnerInstallerQueryKey,
-    queryFn: () => api<RunnerInstaller>("/api/v1/runners/installer"),
+    queryKey: address
+      ? [...runnerInstallerQueryKey, address]
+      : runnerInstallerQueryKey,
+    queryFn: () =>
+      api<RunnerInstaller>("/api/v1/runners/installer" + addressQuery(address)),
     enabled,
+    // The old command stays in place while the next address is prepared.
+    placeholderData: keepPreviousData,
     // Server events invalidate this query when download readiness changes.
     staleTime: (query) => (query.state.data?.blocked ? 0 : 300_000),
 
@@ -461,6 +496,8 @@ export function RunnerOnboarding() {
   const [notice, setNotice] = useState("");
   const [handled, setHandled] = useState<string[]>([]);
   const session = useRef(0);
+  // Known synchronously: a refetch can render before `handled` updates.
+  const settled = useRef(new Set<string>());
   const [selected, setSelected] = useState<string | null>(null);
   const previousRequests = useRef<PairRequest[]>([]);
   const requests = (pending.data?.requests ?? []).filter(
@@ -474,7 +511,10 @@ export function RunnerOnboarding() {
     if (
       !approved &&
       requests.length === 0 &&
-      previousRequests.current.some((request) => !handled.includes(request.id))
+      previousRequests.current.some(
+        (request) =>
+          !handled.includes(request.id) && !settled.current.has(request.id)
+      )
     )
       setNotice("Request ended.");
     previousRequests.current = requests;
@@ -482,13 +522,18 @@ export function RunnerOnboarding() {
   const online = runners.data?.some(
     (runner) => runner.id === approved?.id && runner.status === "online"
   );
+  const address = useRunnerAddress();
   const instructions = useQuery({
-    queryKey: ["runner-connect-instructions"],
-    queryFn: () => api<{ command: string }>("/api/v1/runners/connect-command"),
-    enabled: true,
+    queryKey: ["runner-connect-instructions", address.address ?? ""],
+    queryFn: () =>
+      api<{ command: string }>(
+        "/api/v1/runners/connect-command" + addressQuery(address.address)
+      ),
+    enabled: !address.pending,
+    placeholderData: keepPreviousData,
     retry: false,
   });
-  const installer = useRunnerInstaller(true);
+  const installer = useRunnerInstaller(!address.pending, address.address);
   const current = approved
     ? 4
     : requests.length || notice
@@ -576,12 +621,15 @@ export function RunnerOnboarding() {
               </div>
               {current === 1 && (
                 <>
+                  <RunnerAddressSelect {...address} />
                   {installer.data?.blocked ? (
                     <RunnerDownloadsBlocked blocked={installer.data.blocked} />
                   ) : installer.data?.command ? (
                     <RunnerCommand
                       value={installer.data.command}
                       label="Install"
+                      stale={installer.isPlaceholderData}
+                      textClassName={WIZARD_COMMAND_HEIGHT}
                     />
                   ) : (
                     <p className="text-body-sm text-muted-foreground">
@@ -601,6 +649,8 @@ export function RunnerOnboarding() {
                     <RunnerCommand
                       value={instructions.data.command}
                       label="Connect"
+                      stale={instructions.isPlaceholderData}
+                      textClassName={WIZARD_COMMAND_HEIGHT}
                     />
                   )}
                   {instructions.isError ? (
@@ -657,6 +707,7 @@ export function RunnerOnboarding() {
                         onApproved={(runner) => {
                           if (!opened || session.current !== renderedSession)
                             return;
+                          settled.current.add(active.id);
                           setHandled((ids) => [...ids, active.id]);
                           setNotice("");
                           setApproved(runner);
@@ -664,6 +715,7 @@ export function RunnerOnboarding() {
                         onLockedOut={() => {
                           if (!opened || session.current !== renderedSession)
                             return;
+                          settled.current.add(active.id);
                           setHandled((ids) => [...ids, active.id]);
                           if (requests.length === 1)
                             setNotice("Too many wrong codes.");
@@ -671,6 +723,7 @@ export function RunnerOnboarding() {
                         onDenied={() => {
                           if (!opened || session.current !== renderedSession)
                             return;
+                          settled.current.add(active.id);
                           setHandled((ids) => [...ids, active.id]);
                           if (requests.length === 1)
                             setNotice("Request denied.");

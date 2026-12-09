@@ -142,6 +142,7 @@ export function runnerHttpsListener(deps: {
         created: deps.changed,
         expired: deps.changed,
         runners: service,
+        runnerPort: true,
       });
       app.get("/runner/v1/tunnel", { websocket: true }, (socket, request) => {
         tunnels.add(socket);
@@ -174,6 +175,11 @@ export function runnerHttpsListener(deps: {
           if (!httpSockets.has(socket)) legacyAttempt(peerAddress(socket));
         });
         connections.add(socket);
+        service.reached(
+          "localAddress" in socket && typeof socket.localAddress === "string"
+            ? socket.localAddress
+            : undefined
+        );
         socket.once("close", () => connections.delete(socket));
       });
       app.server.prependListener("clientError", (_error, socket) => {

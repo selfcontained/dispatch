@@ -194,9 +194,12 @@ function signer(authority: Required<Issued>) {
 
 export function issueServer(
   authority: Required<Issued>,
-  hosts: string[]
+  hosts: string[],
+  /** Re-issue for this key, so that its public-key pin stays valid. */
+  key?: string
 ): Required<Issued> {
-  const { privateKey, publicKey } = ecKeyPair();
+  const privateKey = key ? createPrivateKey(key) : ecKeyPair().privateKey;
+  const publicKey = createPublicKey(privateKey);
   const cert = issue({
     subject: hosts[0] ?? "dispatch-runner-service",
     publicKey,

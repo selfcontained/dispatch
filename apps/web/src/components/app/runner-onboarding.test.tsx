@@ -32,7 +32,8 @@ function open(
     defaultOptions: { queries: { retry: false } },
   });
   clients.push(client);
-  vi.mocked(api).mockImplementation(async (path) => {
+  vi.mocked(api).mockImplementation(async (url) => {
+    const [path, query] = url.split("?") as [string, string?];
     const overridden = override?.(path);
     if (overridden !== undefined) return await overridden;
     if (path.endsWith("/approve")) {
@@ -41,6 +42,19 @@ function open(
     }
     if (path === "/api/v1/runners/connect") return { requests };
     if (path === "/api/runners") return { runners: [] };
+    if (path.endsWith("/addresses"))
+      return {
+        preferred: "192.168.1.10",
+        addresses: [
+          { address: "192.168.1.10", interface: "en0" },
+          { address: "10.0.0.5", interface: "utun1" },
+        ],
+      };
+    const address = new URLSearchParams(query).get("address");
+    if (path.endsWith("/connect-command") && address)
+      return { command: `sudo dispatch runner connect https://${address}` };
+    if (path.endsWith("/installer") && address)
+      return { command: `install from https://${address}` };
     return {
       command: "sudo dispatch runner connect https://controller",
       revision: "abc",
@@ -162,7 +176,10 @@ it("refreshes a blocked installer when server state changes", async () => {
       : undefined
   );
   await screen.findByTestId("runner-downloads-blocked");
-  client.setQueryData(["runner-installer"], { command: "install runner" });
+  client.setQueriesData(
+    { queryKey: ["runner-installer"] },
+    { command: "install runner" }
+  );
   expect(await screen.findByTestId("runner-install-command")).toBeTruthy();
 });
 it.each(["installer", "connect-command"])(
@@ -321,4 +338,40 @@ it("explains a confirmed wrong-code lockout", async () => {
   expect(await screen.findByText("Too many wrong codes.")).toBeTruthy();
   expect(screen.queryByText("Request ended.")).toBeNull();
   expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
+});
+
+async function commandText(testId: string, text: string) {
+  await waitFor(() =>
+    expect(screen.getByTestId(testId).textContent).toBe(text)
+  );
+}
+
+it("writes a typed address into both commands and remembers it", async () => {
+  localStorage.setItem(
+    "dispatch:runnerAddress",
+    JSON.stringify({ address: "100.64.0.9", custom: true })
+  );
+  vi.resetModules();
+  const { api: freshApi } = await import("@/lib/api");
+  const { RunnerOnboarding: Fresh } = await import("./runner-onboarding");
+  vi.mocked(freshApi).mockImplementation(async (url) => {
+    const [path, query] = url.split("?") as [string, string?];
+    const address = new URLSearchParams(query).get("address");
+    if (path.endsWith("/addresses"))
+      return { preferred: "192.168.1.10", addresses: [] };
+    if (path === "/api/v1/runners/connect") return { requests: [] };
+    return { command: `${path.split("/").at(-1)} ${address}` };
+  });
+  const client = new QueryClient();
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <Fresh />
+    </QueryClientProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add runner" }));
+  await commandText("runner-install-command", "installer 100.64.0.9");
+  fireEvent.click(screen.getByRole("button", { name: "Installed · continue" }));
+  await commandText("runner-connect-command", "connect-command 100.64.0.9");
+  localStorage.clear();
 });

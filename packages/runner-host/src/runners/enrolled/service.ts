@@ -43,7 +43,11 @@ import {
   type Clock,
 } from "@dispatch/runner-client/transport/websocket";
 import { authenticateTunnelServer } from "@dispatch/runner-client/transport/tunnel";
-import { advertisedHost } from "../../agents/remote/advertised-host.js";
+import {
+  advertisedHost,
+  isLoopbackHost,
+  listenerAddresses,
+} from "../../agents/remote/advertised-host.js";
 export { advertisedHost } from "../../agents/remote/advertised-host.js";
 import { RunnerUnavailable } from "../../agents/remote/errors.js";
 import type { Pool } from "pg";
@@ -196,6 +200,7 @@ export type RunnerListenerFactory = (
     | "artifactEndpoint"
     | "createConnectRequest"
     | "pollConnectRequest"
+    | "reached"
   >,
   tunnel: (socket: RunnerTunnelSocket, origin: string) => void
 ) => Promise<RunnerListener>;
@@ -300,6 +305,7 @@ export class RemoteRunnerService {
     caFingerprint: string;
     caPem: string;
     serverCert: string;
+    hosts: string[];
   };
   private port?: number;
   private readonly refusals = new Map<
@@ -349,9 +355,10 @@ export class RemoteRunnerService {
   private ensureListening(host?: string): Promise<void> {
     const run = async () => {
       const options = this.enrollment!;
-      const authority = await options.registry.authority(
-        host ? [host] : [options.endpointHost ?? "localhost"]
-      );
+      const authority = await options.registry.authority([
+        host ?? options.endpointHost ?? "localhost",
+        ...listenerAddresses(options.host).map((entry) => entry.address),
+      ]);
       const context = {
         ca: authority.ca.cert,
         cert: authority.server.cert + authority.ca.cert,
@@ -361,6 +368,7 @@ export class RemoteRunnerService {
         caFingerprint: new X509Certificate(authority.ca.cert).fingerprint256,
         caPem: authority.ca.cert,
         serverCert: authority.server.cert,
+        hosts: authority.hosts,
       };
       for (const registration of await options.registry.active())
         this.enrolled.set(registration.fingerprint!, registration);
@@ -404,6 +412,28 @@ export class RemoteRunnerService {
       .then(run);
     this.listening = next;
     return next;
+  }
+
+  /**
+   * A connection arrived on this local address. Interfaces can appear after
+   * the certificate was issued, and nothing announces that, so an uncovered
+   * address re-issues it; the client's retry then verifies.
+   */
+  reached(localAddress: string | undefined) {
+    const address = localAddress?.replace(/^::ffff:/i, "");
+    if (
+      !address ||
+      !this.authority ||
+      isLoopbackHost(address) ||
+      /^(169\.254\.|fe80:)/i.test(address) ||
+      this.authority.hosts.includes(address)
+    )
+      return;
+    void this.ensureListening(address).catch((error) =>
+      this.enrollment?.log?.warn(
+        `Runner certificate refresh for ${address} failed: ${error}`
+      )
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -744,8 +774,15 @@ export class RemoteRunnerService {
     }
   }
 
-  private async prepareEndpoint(hostHint?: string) {
-    const host = this.enrollment!.endpointHost ?? advertisedHost(hostHint);
+  /** Make the listener serve a certificate that covers the returned host. */
+  private async prepareEndpoint(hostHint?: string, chosen?: string) {
+    const host =
+      chosen === undefined
+        ? (this.enrollment!.endpointHost ?? advertisedHost(hostHint))
+        : chosen
+            .trim()
+            .replace(/^\[|\]$/g, "")
+            .toLowerCase();
     if (!validHost(host))
       throw new RunnerRequestError(400, "The runner endpoint host is invalid.");
     await this.ensureListening(host);
@@ -806,13 +843,13 @@ export class RemoteRunnerService {
 
   /**
    * Where a runner fetches this controller's install script, and the pin of
-   * the listener key that authenticates it. The key changes whenever the
-   * listener certificate is reissued, so the command is composed per copy.
+   * the listener key that authenticates it. The key is kept when the
+   * certificate is reissued, so a copied command stays valid.
    */
-  async artifactEndpoint(hostHint?: string) {
+  async artifactEndpoint(hostHint?: string, address?: string) {
     if (!this.enrollment)
       throw new RunnerRequestError(409, "Runner enrollment is disabled.");
-    const host = await this.prepareEndpoint(hostHint);
+    const host = await this.prepareEndpoint(hostHint, address);
     return {
       origin: `https://${formatHost(host)}:${this.port!}`,
       pin: publicKeyPin(this.authority!.serverCert),
@@ -844,10 +881,24 @@ export class RemoteRunnerService {
     return `https://${formatHost(host)}:${this.port!}`;
   }
 
-  async connectCommand(hostHint?: string) {
+  /** The addresses a runner command can name, and the one used by default. */
+  async addresses(hostHint?: string) {
     if (!this.enrollment)
       throw new RunnerRequestError(409, "Runner enrollment is disabled.");
-    const host = await this.prepareEndpoint(hostHint);
+    const preferred = await this.prepareEndpoint(hostHint);
+    const reported = listenerAddresses(this.enrollment.host);
+    return {
+      preferred,
+      addresses: reported.some((entry) => entry.address === preferred)
+        ? reported
+        : [{ address: preferred }, ...reported],
+    };
+  }
+
+  async connectCommand(hostHint?: string, address?: string) {
+    if (!this.enrollment)
+      throw new RunnerRequestError(409, "Runner enrollment is disabled.");
+    const host = await this.prepareEndpoint(hostHint, address);
     return {
       command: connectCliCommand({
         host,
@@ -885,7 +936,11 @@ export class RemoteRunnerService {
   }
 
   /** `GET /api/runners/connect/:id`: the runner's own unauthenticated poll. */
-  async pollConnectRequest(id: string): Promise<ConnectPoll> {
+  async pollConnectRequest(
+    id: string,
+    /** The runner-listener host the runner dialed, which it should keep. */
+    dialed?: string
+  ): Promise<ConnectPoll> {
     if (!this.enrollment)
       throw new RunnerRequestError(409, "Runner enrollment is disabled.");
     const request = await this.enrollment.registry.pollConnectRequest(id);
@@ -903,7 +958,11 @@ export class RemoteRunnerService {
       status: "approved" as const,
       id: request.registrationId,
       name: request.name ?? registration.name,
-      endpoint: `https://${formatHost(registration.endpointHost)}:${authority.port}`,
+      endpoint: `https://${formatHost(
+        dialed && authority.hosts.includes(dialed)
+          ? dialed
+          : registration.endpointHost
+      )}:${authority.port}`,
       cert: request.cert,
       ca: authority.ca.cert,
     };

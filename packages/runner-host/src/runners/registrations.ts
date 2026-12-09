@@ -221,7 +221,11 @@ export class RunnerRegistry {
           Date.now() <
           30 * 24 * 60 * 60 * 1000
       ) {
-        server = issueServer(ca, wanted.length ? wanted : ["localhost"]);
+        server = issueServer(
+          ca,
+          wanted.length ? wanted : ["localhost"],
+          server?.key
+        );
         this.keys.writeServer(server.cert, server.key!);
       }
       if (
