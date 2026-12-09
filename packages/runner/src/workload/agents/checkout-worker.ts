@@ -1,3 +1,4 @@
+import { terminateCommandGroup } from "./command-process-group.js";
 import {
   deliverSessionFile,
   readSessionFileBytes,
@@ -584,27 +585,59 @@ async function execCheckoutCommand(
   const child = spawn(launch.bin, launch.args, {
     cwd: root,
     env: environment,
+    detached: timeoutMs !== null && process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
   });
   const stdout = capture(child.stdout, maxOutput);
   const stderr = capture(child.stderr, maxOutput);
   return new Promise((resolve, reject) => {
+    let terminating: Promise<void> | undefined;
+    const terminate = (error: Error) => {
+      if (terminating) return;
+      const signalGroup = (signal: NodeJS.Signals) => {
+        try {
+          if (process.platform !== "win32" && child.pid)
+            process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch (err) {
+          if (!(err instanceof Error && "code" in err && err.code === "ESRCH"))
+            throw err;
+        }
+      };
+      terminating = terminateCommandGroup({
+        signal: signalGroup,
+        alive: () => {
+          if (!child.pid) return false;
+          try {
+            process.kill(
+              process.platform === "win32" ? child.pid : -child.pid,
+              0
+            );
+            return true;
+          } catch (err) {
+            if (err instanceof Error && "code" in err && err.code === "ESRCH")
+              return false;
+            throw err;
+          }
+        },
+      });
+      void terminating.then(() => reject(error), reject).finally(settle);
+    };
     const cancel = () => reject(cancelled());
     signal?.addEventListener("abort", cancel, { once: true });
     const timer =
       timeoutMs === null
         ? undefined
-        : setTimeout(() => {
-            // Only the direct child, like runCommand: what it started keeps running.
-            child.kill("SIGTERM");
-            setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
-            reject(
-              new RunnerCallError({
-                code: "timeout",
-                message: "Checkout command timed out.",
-              })
-            );
-          }, timeoutMs);
+        : setTimeout(
+            () =>
+              terminate(
+                new RunnerCallError({
+                  code: "timeout",
+                  message: "Checkout command timed out.",
+                })
+              ),
+            timeoutMs
+          );
     const settle = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
@@ -614,6 +647,7 @@ async function execCheckoutCommand(
       reject(error);
     });
     child.once("close", (code) => {
+      if (terminating) return;
       settle();
       const output = stdout();
       const errors = stderr();

@@ -55,17 +55,14 @@ export function AgentArchiveCleanupStatus({
 
   return (
     <div
-      className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-label-xs",
-        className
-      )}
+      className={cn("flex min-w-0 items-center gap-2 text-label-xs", className)}
       onClick={(e) => e.stopPropagation()}
       data-testid={`archive-cleanup-${agentId}`}
     >
       <Hint label={detailTooltip}>
         <span
           className={cn(
-            "inline-flex min-w-0 max-w-full items-center gap-1 truncate",
+            "inline-flex min-w-0 flex-1 items-center gap-1 truncate",
             isFailed ? "text-destructive" : "text-warning"
           )}
         >

@@ -18,11 +18,7 @@ export const ARCHIVE_CLEANUP_MAX_ATTEMPTS = 6;
  * Attempt 1 runs during archive; attempts 2..6 follow these 5 intervals.
  */
 export const ARCHIVE_CLEANUP_BACKOFF_MS = [
-  30_000,
-  60_000,
-  120_000,
-  300_000,
-  900_000,
+  30_000, 60_000, 120_000, 300_000, 900_000,
 ] as const;
 
 const MAX_TIMER_MS = 2_147_483_647;
@@ -177,12 +173,7 @@ export async function recordPendingArchiveCleanup(
   let attempts: number;
   let nextRetryAt: Date | null;
 
-  if (input.unknownOutcome) {
-    // An unacknowledged command must not be replayed automatically.
-    status = "failed";
-    attempts = 1;
-    nextRetryAt = null;
-  } else if (input.unavailable) {
+  if (input.unavailable) {
     // Runner offline: wait for reconnect without burning an execution attempt.
     status = "pending";
     attempts = 0;
@@ -244,7 +235,9 @@ export class ArchiveCleanupRunner {
   private readonly pool: Pool;
   private readonly logger: FastifyBaseLogger;
   private readonly runners: () => CheckoutDirectory;
-  private readonly getArchivedAgent: (id: string) => Promise<AgentRecord | null>;
+  private readonly getArchivedAgent: (
+    id: string
+  ) => Promise<AgentRecord | null>;
   private readonly finishArchivedCheckout: (id: string) => Promise<void>;
   private readonly isRunnerRevoked?: (runnerId: string) => Promise<boolean>;
   private readonly onChanged: (agentId: string) => void;
@@ -256,6 +249,7 @@ export class ArchiveCleanupRunner {
   private readonly activePasses = new Set<Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  private scheduleVersion = 0;
 
   constructor(deps: ArchiveCleanupRunnerDeps) {
     this.pool = deps.pool;
@@ -273,7 +267,10 @@ export class ArchiveCleanupRunner {
   /** Run due/reconnect-ready cleanups on startup and arm the next backoff timer. */
   async start(): Promise<void> {
     this.stopped = false;
-    await this.runPending({ includeNotYetDue: false, includeReconnectWaiting: true });
+    await this.runPending({
+      includeNotYetDue: false,
+      includeReconnectWaiting: true,
+    });
     await this.scheduleNext();
   }
 
@@ -308,6 +305,7 @@ export class ArchiveCleanupRunner {
 
   /** Arm a single timer for the earliest pending retry timestamp. */
   async scheduleNext(): Promise<void> {
+    const version = ++this.scheduleVersion;
     if (this.timer !== null) {
       this.clock.clearTimeout(this.timer);
       this.timer = null;
@@ -316,10 +314,11 @@ export class ArchiveCleanupRunner {
     const { rows } = await this.pool.query<{ next_at: Date | string | null }>(
       `SELECT MIN(next_retry_at) AS next_at
        FROM pending_archive_cleanups
-       WHERE status = 'pending' AND next_retry_at IS NOT NULL`
+       WHERE status = 'pending' AND next_retry_at IS NOT NULL
+         AND EXISTS (SELECT 1 FROM agents a WHERE a.id = agent_id AND a.deleted_at IS NOT NULL)`
     );
     const nextAt = rows[0]?.next_at;
-    if (!nextAt || this.stopped) return;
+    if (!nextAt || this.stopped || version !== this.scheduleVersion) return;
     const delayMs = Math.min(
       MAX_TIMER_MS,
       Math.max(0, asDate(nextAt).getTime() - this.clock.now().getTime())
@@ -349,9 +348,14 @@ export class ArchiveCleanupRunner {
 
   /** Manual Retry from History UI: resets bound and kicks off an immediate attempt. */
   async retryNow(agentId: string): Promise<HistoryArchiveCleanup> {
+    if (this.inFlight.has(agentId))
+      throw new AgentError("Archive cleanup retry is already running.", 409);
     const existing = await this.readRow(agentId);
     if (!existing) {
-      throw new AgentError("No pending archive cleanup found for this agent.", 404);
+      throw new AgentError(
+        "No pending archive cleanup found for this agent.",
+        404
+      );
     }
     const now = this.clock.now();
     const { rows } = await this.pool.query<CleanupRow>(
@@ -363,7 +367,10 @@ export class ArchiveCleanupRunner {
     );
     const updated = rows[0];
     if (!updated) {
-      throw new AgentError("No pending archive cleanup found for this agent.", 404);
+      throw new AgentError(
+        "No pending archive cleanup found for this agent.",
+        404
+      );
     }
     this.onChanged(agentId);
     void this.attemptOne(agentId).catch((err) =>
@@ -383,20 +390,24 @@ export class ArchiveCleanupRunner {
         409
       );
     }
-    const deleted = await this.pool.query<{ agent_id: string }>(
-      `DELETE FROM pending_archive_cleanups WHERE agent_id = $1 RETURNING agent_id`,
-      [agentId]
-    );
-    if (deleted.rowCount === 0) {
-      throw new AgentError("No pending archive cleanup found for this agent.", 404);
-    }
-    try {
-      await this.finishArchivedCheckout(agentId);
-    } catch (err) {
-      this.logger.warn(
-        { err, agentId },
-        "Worktree release after cleanup discard remains pending"
+    const row = await this.readRow(agentId);
+    if (!row)
+      throw new AgentError(
+        "No pending archive cleanup found for this agent.",
+        404
       );
+    if (row.status !== "failed")
+      throw new AgentError("Only failed cleanup can be discarded.", 409);
+    const release = this.finishArchivedCheckout(agentId);
+    this.inFlight.set(agentId, release);
+    try {
+      await release;
+      await this.pool.query(
+        `DELETE FROM pending_archive_cleanups WHERE agent_id = $1`,
+        [agentId]
+      );
+    } finally {
+      if (this.inFlight.get(agentId) === release) this.inFlight.delete(agentId);
     }
     this.onChanged(agentId);
     this.onCleared?.(agentId);
@@ -427,7 +438,10 @@ export class ArchiveCleanupRunner {
     includeReconnectWaiting: boolean;
   }): Promise<void> {
     const now = this.clock.now();
-    const conditions = ["status = 'pending'"];
+    const conditions = [
+      "status = 'pending'",
+      "EXISTS (SELECT 1 FROM agents a WHERE a.id = agent_id AND a.deleted_at IS NOT NULL)",
+    ];
     const params: unknown[] = [];
     if (opts.runnerId) {
       params.push(opts.runnerId);
@@ -498,7 +512,10 @@ export class ArchiveCleanupRunner {
     }
 
     const directory = this.runners();
-    const { directory: runnerDir, placement } = checkoutRunners(directory, agent);
+    const { directory: runnerDir, placement } = checkoutRunners(
+      directory,
+      agent
+    );
     const runner = runnerDir.for(placement);
     if (runner.connection.state !== "ready") {
       if (row.nextRetryAt !== null) {
@@ -557,19 +574,12 @@ export class ArchiveCleanupRunner {
         }
       }
 
-      // Hook succeeded: drop the cleanup row and release the deferred worktree.
+      // Keep durable cleanup ownership until release succeeds.
+      await this.finishArchivedCheckout(agentId);
       await this.pool.query(
         `DELETE FROM pending_archive_cleanups WHERE agent_id = $1`,
         [agentId]
       );
-      try {
-        await this.finishArchivedCheckout(agentId);
-      } catch (err) {
-        this.logger.warn(
-          { err, agentId },
-          "Worktree release after archive hook retry remains pending"
-        );
-      }
       this.onChanged(agentId);
       this.onCleared?.(agentId);
     } catch (err) {
@@ -582,27 +592,6 @@ export class ArchiveCleanupRunner {
         await this.pool.query(
           `UPDATE pending_archive_cleanups
            SET status = 'pending', next_retry_at = NULL,
-               command = COALESCE($2::jsonb, command),
-               cwd = $3, checkout_phase = $4,
-               last_error = $5, updated_at = $6
-           WHERE agent_id = $1`,
-          [
-            agentId,
-            lastCommand ? JSON.stringify(lastCommand) : null,
-            lastCwd,
-            checkoutPhase,
-            message,
-            now,
-          ]
-        );
-        this.onChanged(agentId);
-        return;
-      }
-
-      if (err instanceof RunnerCallError && err.code === "unknown_outcome") {
-        await this.pool.query(
-          `UPDATE pending_archive_cleanups
-           SET status = 'failed', next_retry_at = NULL,
                command = COALESCE($2::jsonb, command),
                cwd = $3, checkout_phase = $4,
                last_error = $5, updated_at = $6

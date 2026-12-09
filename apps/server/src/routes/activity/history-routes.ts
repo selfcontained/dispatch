@@ -307,32 +307,32 @@ async function handleHistoryAgentDetail(
 
   const [tokenResult, tokenByModelResult, filesResult, cleanupsByAgentId] =
     await Promise.all([
-    deps.pool.query<HistoryTokenTotals>(
-      `SELECT
+      deps.pool.query<HistoryTokenTotals>(
+        `SELECT
             COALESCE(SUM(input_tokens), 0) AS total_input,
             COALESCE(SUM(cache_creation_tokens), 0) AS total_cache_creation,
             COALESCE(SUM(cache_read_tokens), 0) AS total_cache_read,
             COALESCE(SUM(output_tokens), 0) AS total_output,
             COALESCE(SUM(message_count), 0) AS total_messages
            FROM agent_token_usage WHERE agent_id = $1`,
-      [id]
-    ),
-    deps.pool.query<HistoryTokenByModel>(
-      `SELECT model,
+        [id]
+      ),
+      deps.pool.query<HistoryTokenByModel>(
+        `SELECT model,
             SUM(input_tokens + cache_creation_tokens + cache_read_tokens) AS input_tokens,
             SUM(output_tokens) AS output_tokens
            FROM agent_token_usage WHERE agent_id = $1
            GROUP BY model ORDER BY (SUM(input_tokens + cache_creation_tokens + cache_read_tokens) + SUM(output_tokens)) DESC`,
-      [id]
-    ),
-    deps.pool.query<Omit<HistoryFile, "media">>(
-      `SELECT id, file_name, source, size_bytes, description, created_at,
+        [id]
+      ),
+      deps.pool.query<Omit<HistoryFile, "media">>(
+        `SELECT id, file_name, source, size_bytes, description, created_at,
               mime_type
            FROM files WHERE agent_id = $1 ORDER BY created_at`,
-      [id]
-    ),
-    readArchiveCleanupsByAgentIds(deps.pool, [id]),
-  ]);
+        [id]
+      ),
+      readArchiveCleanupsByAgentIds(deps.pool, [id]),
+    ]);
 
   return {
     agent: {

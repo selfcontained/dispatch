@@ -3,7 +3,15 @@ import Fastify from "fastify";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { RunnerCallError } from "@dispatch/runner-protocol/contract";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import {
   ARCHIVE_CLEANUP_BACKOFF_MS,
@@ -131,10 +139,12 @@ function makeArchivedAgent(
   };
 }
 
-function makeRunnerDir(options: {
-  ready?: boolean;
-  observe?: () => Promise<unknown>;
-} = {}) {
+function makeRunnerDir(
+  options: {
+    ready?: boolean;
+    observe?: () => Promise<unknown>;
+  } = {}
+) {
   const ready = options.ready ?? true;
   const fakeRunner = {
     connection: { state: ready ? ("ready" as const) : ("offline" as const) },
@@ -297,8 +307,66 @@ describe("durable archive cleanup retries", () => {
     expect(remaining.rowCount).toBe(0);
     expect(finishedCheckouts).toEqual([agent.id]);
     expect(cleared).toEqual([agent.id]);
-    expect(changed.filter((id) => id === agent.id).length).toBeGreaterThanOrEqual(2);
+    expect(
+      changed.filter((id) => id === agent.id).length
+    ).toBeGreaterThanOrEqual(2);
     expect(fakeClock.activeTimers()).toHaveLength(0);
+    scheduler.stop();
+  });
+
+  it("retains the durable record until worktree release succeeds", async () => {
+    const agent = makeArchivedAgent("agt_release_failure");
+    await insertArchivedAgentRow(agent.id);
+    await recordPendingArchiveCleanup(pool, {
+      agentId: agent.id,
+      hook: "archive",
+      command: ["true"],
+      cwd: agent.worktreePath!,
+      runnerId: defaultRunnerId(),
+      checkoutPhase: null,
+      error: "hook failed",
+    });
+    const scheduler = new ArchiveCleanupRunner({
+      pool,
+      logger: noopLogger,
+      runners: () => makeRunnerDir({ ready: true }) as never,
+      getArchivedAgent: async () => agent,
+      finishArchivedCheckout: async () => {
+        throw new Error("release unavailable");
+      },
+      onChanged: vi.fn(),
+      runHook: vi.fn(async () => {}),
+    });
+    await scheduler.attemptOne(agent.id);
+    const row = (
+      await pool.query(
+        "SELECT status, attempts, last_error FROM pending_archive_cleanups WHERE agent_id = $1",
+        [agent.id]
+      )
+    ).rows[0];
+    expect(row).toMatchObject({
+      status: "pending",
+      attempts: 2,
+      last_error: "release unavailable",
+    });
+    await expect(scheduler.discard(agent.id)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    await pool.query(
+      "UPDATE pending_archive_cleanups SET status = 'failed' WHERE agent_id = $1",
+      [agent.id]
+    );
+    await expect(scheduler.discard(agent.id)).rejects.toThrow(
+      "release unavailable"
+    );
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM pending_archive_cleanups WHERE agent_id = $1",
+          [agent.id]
+        )
+      ).rowCount
+    ).toBe(1);
     scheduler.stop();
   });
 
@@ -526,6 +594,10 @@ describe("durable archive cleanup retries", () => {
       now: fakeClock.clock.now,
     });
 
+    await pool.query(
+      "UPDATE pending_archive_cleanups SET status = 'failed', next_retry_at = NULL WHERE agent_id = $1",
+      [agent.id]
+    );
     const finishedCheckouts: string[] = [];
     const cleared: string[] = [];
     const scheduler = new ArchiveCleanupRunner({
@@ -657,7 +729,7 @@ describe("durable archive cleanup retries", () => {
     const listBody = listRes.json();
     expect(listBody.agents).toHaveLength(1);
     expect(listBody.agents[0].archiveCleanup).toMatchObject({
-      status: "failed",
+      status: "pending",
       lastError: "volume in use",
       attempts: 1,
       maxAttempts: ARCHIVE_CLEANUP_MAX_ATTEMPTS,
@@ -666,7 +738,7 @@ describe("durable archive cleanup retries", () => {
     const detailRes = await app.inject("/api/v1/history/agents/agt_hist");
     expect(detailRes.statusCode).toBe(200);
     expect(detailRes.json().agent.archiveCleanup).toMatchObject({
-      status: "failed",
+      status: "pending",
       lastError: "volume in use",
     });
 

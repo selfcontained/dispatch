@@ -268,7 +268,9 @@ function AgentHistoryList({
                     <th className="hidden px-2 py-2 font-medium sm:table-cell">
                       Duration
                     </th>
-                    <th className="px-2 py-2 font-medium">Tokens</th>
+                    <th className="hidden px-2 py-2 font-medium sm:table-cell">
+                      Tokens
+                    </th>
                     <th
                       className="cursor-pointer px-2 py-2 pr-3 font-medium sm:pr-4"
                       onClick={() => toggleSort("updated_at")}
@@ -293,7 +295,7 @@ function AgentHistoryList({
                           className="cursor-pointer border-b border-border-subtle transition-colors hover:bg-surface-hover"
                           onClick={() => onSelect(agent.id)}
                         >
-                          <td className="w-full max-w-0 py-3 pl-1 pr-2 sm:w-auto sm:max-w-72 sm:px-4">
+                          <td className="h-12 w-full max-w-0 py-0 pl-1 pr-2 sm:w-auto sm:max-w-96 sm:px-4">
                             <div className="flex items-center gap-1.5">
                               {hasChildren ? (
                                 <IconButton
@@ -336,7 +338,6 @@ function AgentHistoryList({
                               <AgentArchiveCleanupStatus
                                 agentId={agent.id}
                                 cleanup={agent.archiveCleanup}
-                                className="mt-1 pl-8 pointer-coarse:pl-12"
                               />
                             )}
                           </td>
@@ -359,7 +360,7 @@ function AgentHistoryList({
                           <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
                             {formatDuration(agent.durationMs)}
                           </td>
-                          <td className="px-2 py-2 text-muted-foreground">
+                          <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
                             {hasChildren ? (
                               <div>
                                 <span>
@@ -415,7 +416,7 @@ function AgentHistoryList({
                               {/* The columns only its parent fills. */}
                               <td className="hidden sm:table-cell" />
                               <td className="hidden sm:table-cell" />
-                              <td className="px-2 py-2 text-muted-foreground">
+                              <td className="hidden px-2 py-2 text-muted-foreground sm:table-cell">
                                 {child.totalTokens > 0
                                   ? formatTokenCount(child.totalTokens)
                                   : "—"}

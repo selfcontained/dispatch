@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { waitForArchiveStop } from "./archive-stop-wait.js";
 import {
   applied,
   displayPath,
@@ -596,10 +598,7 @@ export class AgentManager {
       try {
         listener(agentId);
       } catch (err) {
-        this.logger.warn(
-          { err, agentId },
-          "archive cleanup listener failed"
-        );
+        this.logger.warn({ err, agentId }, "archive cleanup listener failed");
       }
     }
   }
@@ -4850,13 +4849,25 @@ export class AgentManager {
     }
   }
 
+  private readonly stopContext = new AsyncLocalStorage<string>();
+
+  private readonly activeStops = new Map<string, Promise<AgentRecord>>();
+
   async stopAgent(
     id: string,
     input: StopAgentInput = {}
   ): Promise<AgentRecord> {
-    return this.terminateLifecycle(id, () =>
-      this.stopAgentSerialized(id, input)
+    const active = this.activeStops.get(id);
+    if (active) return active;
+    const stop = this.terminateLifecycle(id, () =>
+      this.stopContext.run(id, () => this.stopAgentSerialized(id, input))
     );
+    this.activeStops.set(id, stop);
+    try {
+      return await stop;
+    } finally {
+      if (this.activeStops.get(id) === stop) this.activeStops.delete(id);
+    }
   }
 
   private async stopAgentSerialized(
@@ -4874,7 +4885,7 @@ export class AgentManager {
       )
     );
     const force = input.force ?? false;
-    if (guard === "archiving") return agent;
+    if (agent.status === "archiving") return agent;
 
     // A launch still held for a runner update never reached the runner:
     // cancelling it is the whole stop.
@@ -4929,7 +4940,7 @@ export class AgentManager {
         "stopping",
         null,
         undefined,
-        guard && agent.status
+        agent.status
       ))
     )
       return this.getRequiredAgent(id);
@@ -4952,6 +4963,9 @@ export class AgentManager {
         "Stop hook failed; continuing shutdown"
       );
     }
+
+    if ((await this.getRequiredAgent(id)).status !== "stopping")
+      return this.getRequiredAgent(id);
 
     try {
       const result = await this.pool.query<{ launch_id: string | null }>(
@@ -4976,13 +4990,7 @@ export class AgentManager {
         deferred = true;
       }
       await this.streamRecorder.settleStopped(id);
-      await this.setAgentStatus(
-        id,
-        "stopped",
-        null,
-        undefined,
-        guard && "stopping"
-      );
+      await this.setAgentStatus(id, "stopped", null, undefined, "stopping");
 
       if (!deferred) await this.clearPendingStop(id);
 
@@ -4995,7 +5003,7 @@ export class AgentManager {
           "error",
           message,
           undefined,
-          guard && "stopping"
+          "stopping"
         ))
       )
         return this.getRequiredAgent(id);
@@ -5110,8 +5118,8 @@ export class AgentManager {
     this.archiveCleanup.stop();
   }
 
-  retryArchiveCleanupsOnReconnect(runnerId?: string): void {
-    void this.archiveCleanup
+  retryArchiveCleanupsOnReconnect(runnerId?: string): Promise<void> {
+    return this.archiveCleanup
       .onRunnerReady(runnerId)
       .catch((err) =>
         this.logger.warn(
@@ -5137,6 +5145,9 @@ export class AgentManager {
     id: string,
     cleanupWorktree: WorktreeCleanupMode = "auto"
   ): Promise<AgentRecord> {
+    const stop = this.activeStops.get(id);
+    const reentrantStop = this.stopContext.getStore() === id;
+    if (stop && !reentrantStop) await waitForArchiveStop(stop);
     return this.terminateLifecycle(
       id,
       async () => {
@@ -5156,7 +5167,9 @@ export class AgentManager {
         await this.releaseSecrets(id);
         return archived;
       },
-      this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id)
+      !reentrantStop &&
+        !stop &&
+        (this.recyclingHosts.has(id) || this.hasRunnerDrainReceipt(id))
     );
   }
 
@@ -5305,8 +5318,7 @@ export class AgentManager {
       archive
     );
     const retainMetadata =
-      outcome.kind === "pending" ||
-      retainsPreparationLocator(agent, outcome);
+      outcome.kind === "pending" || retainsPreparationLocator(agent, outcome);
     await archive.call("session.retire", {
       session: sessionFromWire(id),
       ...(retainMetadata && { checkoutPending: true }),

@@ -788,7 +788,7 @@ describe("executeArchive", () => {
         expect(cleanupInsert).toBeDefined();
         const params = cleanupInsert![1] as unknown[];
         expect(params[0]).toBe(agent.id);
-        expect(params[6]).toBe(code === "unknown_outcome" ? "failed" : "pending");
+        expect(params[6]).toBe("pending");
         expect(params[7]).toBe(code === "unavailable" ? 0 : 1);
         expect(params[8]).toBe(failure.message);
         expect(onArchiveCleanupChanged).toHaveBeenCalledWith(agent.id);
@@ -1308,7 +1308,10 @@ describe("executeArchive", () => {
         expect(deps.setAgentStatus).not.toHaveBeenCalled();
         expect(childRecordedCleanup).toBe(true);
         expect(removeOwnedCheckout).not.toHaveBeenCalled();
-        expect(callbacks.onComplete).toHaveBeenCalledWith([parent.id, child.id]);
+        expect(callbacks.onComplete).toHaveBeenCalledWith([
+          parent.id,
+          child.id,
+        ]);
         expect(deletedAgentIds(pool)).toEqual([child.id, parent.id]);
       }
     );
