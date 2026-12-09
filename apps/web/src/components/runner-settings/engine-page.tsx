@@ -7,14 +7,13 @@ import { AgentTypeIcon } from "@/components/app/agent-type-icon";
 import { EngineSignIn } from "@/components/app/engine-sign-in";
 import { PlanLimits, useNow } from "@/components/runner-engines/provider-usage";
 import {
-  ActionFeedbackBar,
-  ActionFeedbackRetry,
-  ActionFeedbackStatus,
+  ActionBar,
+  ActionButton,
+  ActionDetails,
+  ActionLine,
   useActionFeedback,
   type ActionFeedbackState,
 } from "@/components/ui/action-feedback";
-import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { CommandBlock } from "@/components/ui/command-block";
 import {
   Collapsible,
@@ -35,6 +34,7 @@ import { useScopedProviderUsage } from "@/hooks/use-runner-engines";
 import type { Runner } from "@/hooks/use-runners";
 import { formatRelativeTime } from "@/lib/format";
 import {
+  engineFailureLabel,
   engineOperationFeedback,
   runnerEngineScope,
   useRunnerEngines,
@@ -112,9 +112,6 @@ function EngineSections({
   engine: EngineView;
   live: boolean;
 }) {
-  const operation = engine.status?.update?.operation;
-  const failed =
-    operation?.status === "failed" || operation?.status === "interrupted";
   const plans =
     live &&
     runner.engineCapabilities &&
@@ -126,52 +123,45 @@ function EngineSections({
   return (
     <>
       <VersionGroup runner={runner} engine={engine} live={live} />
-      {engine.installed && (
-        <AccountGroup runner={runner} engine={engine} live={live} />
-      )}
-      {engine.installed &&
-        hasPlugin(engine.id) &&
+      {/* Account and plugin hold their place before the engine is installed,
+          so an install moves nothing. */}
+      <AccountGroup runner={runner} engine={engine} live={live} />
+      {hasPlugin(engine.id) &&
         ((live && runner.engineCapabilities) ||
           lastKnownPlugin(runner, engine.id)) && (
           <PluginGroup runner={runner} engine={engine} live={live} />
         )}
+      <DetailsGroup engine={engine} />
+      {/* Last: it arrives after sign-in and must push nothing down. */}
       {plans && <LimitsGroup runner={runner} engine={engine} />}
-      <DetailsGroup engine={engine} hideCommand={failed} />
     </>
+  );
+}
+
+/** A row waiting on the engine itself. */
+function NotYetRow({ title, engine }: { title: string; engine: EngineView }) {
+  return (
+    <Row
+      keepTrailingInline
+      title={title}
+      meta={<ActionLine rest={`Install ${engine.label} first`} />}
+      trailing={<ActionButton label={null} labels={["Sign in", "Try again"]} />}
+    />
   );
 }
 
 // ---- Version --------------------------------------------------------------
 
-function Output({
-  text,
-  open: initiallyOpen,
-}: {
-  text: string;
-  open: boolean;
-}) {
-  const [open, setOpen] = useState(initiallyOpen);
-  const viewport = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = viewport.current;
+function Output({ text }: { text: string }) {
+  // A ref callback: the dialog mounts its content after this component. New
+  // on each render, so the view follows the output as it grows.
+  const pin = (element: HTMLDivElement | null) => {
     if (element) element.scrollTop = element.scrollHeight;
-  }, [text, open]);
-  if (!text.trim()) return null;
+  };
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm text-body-sm text-muted-foreground hover:text-foreground focus-ring">
-        <ChevronRight
-          className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
-          aria-hidden="true"
-        />
-        Output
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pt-2">
-        <LogStream viewportRef={viewport} className="max-h-48 p-3">
-          <div className="whitespace-pre-wrap break-words">{text}</div>
-        </LogStream>
-      </CollapsibleContent>
-    </Collapsible>
+    <LogStream viewportRef={pin} className="h-48 flex-none p-3">
+      <div className="whitespace-pre-wrap break-words">{text}</div>
+    </LogStream>
   );
 }
 
@@ -194,202 +184,133 @@ function VersionGroup({
   const liveEvent = useEngineActionEvent(runner.id, engine.id, "engine");
   const update = engine.status?.update;
   const operation = update?.operation;
-  const { server, serverVersion } = engineOperationFeedback(engine, liveEvent, {
-    includeCompletedTime: true,
-  });
+  const kindRef = useRef<"install" | "update">(
+    engine.installed ? "update" : "install"
+  );
+  const { server, serverVersion } = engineOperationFeedback(engine, liveEvent);
   const feedback = useActionFeedback({
     server,
     holdPendingUntilServer: true,
     serverVersion,
-    formatError: (error) => runnerError(error),
+    formatError: (error) =>
+      engineFailureLabel(kindRef.current, runnerError(error)),
   });
-  const [activeKind, setActiveKind] = useState<"install" | "update" | null>(
-    null
-  );
   // Offline, the last-known action stays in place, disabled.
   const can = (action: "install" | "update") => engine.actions.includes(action);
   const run = (type: "install" | "update") => {
-    setActiveKind(type);
+    kindRef.current = type;
     void feedback.run(() => start.mutateAsync({ type, engine: engine.id }), {
       pendingLabel:
         type === "install" ? "Starting install…" : "Starting update…",
       step: 0,
       totalSteps: 4,
-      retryLabel: "Try again",
     });
   };
 
-  if (feedback.isBusy) {
-    const kind =
-      operation?.status === "running"
-        ? operationKind(operation, engine.installed)
-        : (activeKind ?? (engine.installed ? "update" : "install"));
-    return (
-      <Group title="Version">
-        <RowList>
-          <Row
-            title={
-              kind === "install"
-                ? `Installing ${engine.label}`
-                : `Updating ${engine.version ?? engine.label}${update?.latestVersion ? ` → ${update.latestVersion}` : ""}`
-            }
-            meta={
-              <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <ActionFeedbackStatus state={feedback.state} />
-                {operation?.status === "running" && operation.startedAt && (
-                  <span className="text-muted-foreground">
-                    · started {formatRelativeTime(operation.startedAt)}
-                  </span>
-                )}
-              </span>
-            }
-            trailing={
-              <div className="w-24">
-                <ActionFeedbackBar
-                  state={feedback.state}
-                  label={`${engine.label}: ${
-                    feedback.state.phase === "pending" ||
-                    feedback.state.phase === "progress"
-                      ? feedback.state.label
-                      : "working"
-                  }`}
-                />
-              </div>
-            }
-          >
-            {operation?.status === "running" && (
-              <Output text={operation.output} open />
-            )}
-          </Row>
-        </RowList>
-      </Group>
-    );
-  }
-
-  const operationFailed =
+  const failedOperation =
     operation?.status === "failed" || operation?.status === "interrupted";
-  if (operationFailed || feedback.state.phase === "failed") {
-    const kind = operationFailed
-      ? operationKind(operation, engine.installed)
-      : (activeKind ?? (engine.installed ? "update" : "install"));
-    const retry = can(kind) && !(operationFailed && operation.retryBlocked);
-    const errorText =
-      feedback.state.phase === "failed"
-        ? feedback.state.label
-        : runnerError(operation?.message, "Operation failed");
-    return (
-      <Group title="Version">
-        <Alert
-          title={
-            kind === "install"
-              ? `Couldn’t install ${engine.label}.`
-              : `Couldn’t update ${engine.label}.`
-          }
-          action={
-            retry
-              ? {
-                  label: "Try again",
-                  onClick: () => run(kind),
-                  disabled: !live,
-                }
-              : undefined
-          }
-          data-testid="engine-operation-failed"
-        >
-          <div className="space-y-2">
-            <p>
-              {errorText}
-              {operationFailed &&
-                operation.finishedAt &&
-                ` · ${formatRelativeTime(operation.finishedAt)}`}
-            </p>
-            {operationFailed && <Output text={operation.output} open={false} />}
-            {engineCommand(engine, kind) && (
-              <CommandBlock
-                text={engineCommand(engine, kind)!}
-                label="Copy command"
-              />
-            )}
-          </div>
-        </Alert>
-      </Group>
-    );
-  }
+  const failed = feedback.state.phase === "failed";
+  const kind = failedOperation
+    ? operationKind(operation, engine.installed)
+    : kindRef.current;
+  const retry = can(kind) && !(failedOperation && operation.retryBlocked);
+  const updateOffered = Boolean(update?.available && update.latestVersion);
 
-  if (!engine.installed) {
-    const reason = engine.unsupported?.install;
-    return (
-      <Group title="Version">
-        <RowList>
-          <Row
-            title="Not installed"
-            meta={reason}
-            metaTone="neutral"
-            trailing={
-              can("install") ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={!live}
-                  onClick={() => run("install")}
-                  data-testid={`engine-install-${engine.id}`}
-                >
-                  Install
-                </Button>
-              ) : null
-            }
-          />
-        </RowList>
-      </Group>
-    );
-  }
+  const label = feedback.isBusy
+    ? engine.installed
+      ? "Update"
+      : "Install"
+    : failed
+      ? retry
+        ? "Try again"
+        : null
+      : !engine.installed
+        ? can("install")
+          ? "Install"
+          : null
+        : updateOffered && can("update")
+          ? "Update"
+          : null;
 
-  const succeeded = operation?.status === "succeeded" ? operation : null;
-  let meta: React.ReactNode = null;
+  let rest = "Installed";
   let tone: Tone = "neutral";
-  if (engine.compatibilityError) {
-    meta = engine.compatibilityError;
+  if (!engine.installed) rest = engine.unsupported?.install ?? "Not installed";
+  else if (engine.compatibilityError) {
+    rest = engine.compatibilityError;
     tone = "danger";
-  } else if (update?.available && update.latestVersion) {
-    meta = `${update.latestVersion} available`;
+  } else if (updateOffered) {
+    rest = `${update!.latestVersion} available`;
     tone = "info";
-  } else if (feedback.state.phase === "done") {
-    meta = <ActionFeedbackStatus state={feedback.state} />;
-    tone = "success";
-  } else if (update?.latestPending) {
-    meta = (
-      <ActionFeedbackStatus
-        state={{ phase: "progress", label: "Checking for updates…" }}
-      />
-    );
-  } else if (update?.latestVersion) {
-    meta = "Up to date";
-  } else if (engine.unsupported?.update) {
-    meta = engine.unsupported.update;
-  }
+  } else if (update?.latestPending) rest = "Checking for updates…";
+  else if (update?.latestVersion) rest = "Up to date";
+  else if (engine.unsupported?.update) rest = engine.unsupported.update;
+
+  // "Installed"/"Updated" gives way to anything newer there is to say.
+  const state =
+    feedback.state.phase === "done" && (updateOffered || tone === "danger")
+      ? undefined
+      : feedback.state;
+  const output = operation?.output.trim() ? operation.output : null;
+  const command = engineCommand(engine, kind);
+
   return (
     <Group title="Version">
       <RowList>
         <Row
-          title={engine.version ?? "Installed"}
-          meta={meta}
-          metaTone={tone}
-          trailing={
-            update?.available && can("update") ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!live}
-                onClick={() => run("update")}
-                data-testid={`engine-update-${engine.id}`}
-              >
-                Update
-              </Button>
-            ) : null
+          data-testid="engine-version"
+          keepTrailingInline
+          title={
+            engine.installed ? (engine.version ?? "Installed") : engine.label
           }
-        >
-          {succeeded && <Output text={succeeded.output} open={false} />}
-        </Row>
+          meta={
+            <ActionLine
+              state={state}
+              rest={rest}
+              restKey={rest}
+              tone={tone}
+              action={
+                output || failed ? (
+                  <ActionDetails
+                    title={`${engine.label} ${kind}`}
+                    testId="engine-operation-details"
+                  >
+                    {feedback.state.phase === "failed" && (
+                      <p className="break-words text-body-md">
+                        {feedback.state.label}
+                        {failedOperation &&
+                          operation.finishedAt &&
+                          ` · ${formatRelativeTime(operation.finishedAt)}`}
+                      </p>
+                    )}
+                    {output && <Output text={output} />}
+                    {failed && command && (
+                      <CommandBlock text={command} label="Copy command" />
+                    )}
+                  </ActionDetails>
+                ) : null
+              }
+            />
+          }
+          trailing={
+            <ActionButton
+              label={label}
+              labels={["Install", "Update", "Try again"]}
+              variant={label === "Update" ? "secondary" : "primary"}
+              pending={feedback.isBusy}
+              disabled={!live}
+              onClick={() =>
+                run(failed ? kind : engine.installed ? "update" : "install")
+              }
+              data-testid={`engine-${engine.installed ? "update" : "install"}-${engine.id}`}
+            />
+          }
+          bar={
+            <ActionBar
+              state={feedback.state}
+              label={`${engine.label} progress`}
+            />
+          }
+        />
       </RowList>
     </Group>
   );
@@ -421,61 +342,37 @@ function AccountGroup({
   }, [params, setParams]);
 
   const managed = engine.actions.includes("login") && isLoginEngine(engine.id);
-  if (!managed)
-    return (
-      <Group title="Account">
-        <RowList>
-          <Row
-            title="Provider credentials"
-            meta={
-              engine.unsupported?.signIn ??
-              engine.unsupported?.login ??
-              `${engine.label} has no managed sign-in`
-            }
-          />
-        </RowList>
-      </Group>
-    );
-
-  const signedIn = engine.signedIn === true;
   return (
     <Group title="Account">
       <RowList data-testid="engine-account">
-        <Row
-          title={
-            signedIn
-              ? (engine.detail ?? "Signed in")
-              : engine.signedIn === false
-                ? "Signed out"
-                : "Sign-in status unknown"
-          }
-          meta={
-            signedIn
-              ? engine.detail
-                ? "Signed in"
-                : undefined
-              : `New ${engine.label} agents on ${runner.name} can’t start until it’s signed in`
-          }
-          metaTone={signedIn ? "neutral" : "warning"}
-        >
-          {!signedIn &&
-            isLoginEngine(engine.id) &&
-            (live ? (
-              <EngineSignIn
-                engine={engine.id}
-                scope={runnerEngineScope(runner)}
-                primary
-                autoStart={autoStart && engine.signedIn === false}
-                onAutoStarted={autoStarted}
+        {!engine.installed ? (
+          <NotYetRow title="Account" engine={engine} />
+        ) : managed && isLoginEngine(engine.id) ? (
+          <EngineSignIn
+            engine={engine.id}
+            label={engine.label}
+            scope={runnerEngineScope(runner)}
+            signedIn={engine.signedIn}
+            detail={engine.detail}
+            live={live}
+            autoStart={autoStart && engine.signedIn === false}
+            onAutoStarted={autoStarted}
+          />
+        ) : (
+          <Row
+            keepTrailingInline
+            title="Provider credentials"
+            meta={
+              <ActionLine
+                rest={
+                  engine.unsupported?.signIn ??
+                  engine.unsupported?.login ??
+                  `${engine.label} has no managed sign-in`
+                }
               />
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="primary" disabled>
-                  Sign in
-                </Button>
-              </div>
-            ))}
-        </Row>
+            }
+          />
+        )}
       </RowList>
     </Group>
   );
@@ -509,6 +406,7 @@ function PluginGroup({
     ) ?? lastKnownPlugin(runner, engine.id);
   const action = status?.installed ? "update" : "install";
   const change = useUpdatePlugin(action, scope);
+  const failureLabel = (reason: string) => engineFailureLabel(action, reason);
 
   const serverPluginState: ActionFeedbackState =
     liveEvent?.phase === "starting" ||
@@ -520,7 +418,9 @@ function PluginGroup({
         : liveEvent?.phase === "failed"
           ? {
               phase: "failed",
-              label: runnerError(liveEvent.error, liveEvent.label),
+              label: failureLabel(
+                runnerError(liveEvent.error, liveEvent.label)
+              ),
             }
           : { phase: "idle" };
 
@@ -529,14 +429,14 @@ function PluginGroup({
     serverVersion: liveEvent
       ? `${liveEvent.action}:${liveEvent.phase}:${liveEvent.label}`
       : `${status?.installed ? "1" : "0"}:${status?.currentVersion ?? ""}`,
-    formatError: (error) => runnerError(error),
+    formatError: (error) => failureLabel(runnerError(error)),
   });
 
   const checkFeedback = useActionFeedback({
-    formatError: (error) => runnerError(error),
+    formatError: (error) => `Check failed · ${runnerError(error)}`,
   });
 
-  if (plugins.data && !status) return null;
+  if (engine.installed && plugins.data && !status) return null;
 
   const outdated = Boolean(status?.installed && status.updateAvailable);
   const offered = Boolean(
@@ -554,10 +454,9 @@ function PluginGroup({
         res.status.installed &&
         !res.status.updateAvailable
           ? action === "install"
-            ? "Plugin installed"
-            : "Plugin updated"
+            ? "Installed"
+            : "Updated"
           : null,
-      retryLabel: "Try again",
     });
   };
 
@@ -576,7 +475,6 @@ function PluginGroup({
           ? "Up to date"
           : null;
       },
-      retryLabel: "Try again",
     });
   };
 
@@ -588,134 +486,110 @@ function PluginGroup({
         ? pluginFeedback.state
         : checkFeedback.state;
   const isBusy = pluginFeedback.isBusy || checkFeedback.isBusy;
+  const failed = activeFeedback.phase === "failed";
 
-  let meta: React.ReactNode;
+  let rest: string;
   let tone: Tone = "neutral";
-  if (activeFeedback.phase !== "idle") {
-    meta = <ActionFeedbackStatus state={activeFeedback} />;
-  } else if (plugins.isError) {
-    meta = (
-      <ActionFeedbackStatus
-        state={{ phase: "failed", label: runnerError(plugins.error) }}
-      />
-    );
+  if (plugins.isError) {
+    rest = runnerError(plugins.error);
     tone = "danger";
   } else if (!status) {
-    meta = (
-      <ActionFeedbackStatus
-        state={{ phase: "progress", label: "Checking plugin…" }}
-      />
-    );
+    rest = "Checking plugin…";
   } else if (status.detectionError) {
-    meta = runnerError(status.detectionError, "Couldn’t check the plugin");
+    rest = runnerError(status.detectionError, "Couldn’t check the plugin");
     tone = "warning";
   } else if (!status.installed) {
-    meta = `Adds Dispatch’s skills to ${engine.label}`;
+    rest = "Not installed";
     tone = "info";
   } else if (outdated) {
-    meta = `${status.latestVersion} available`;
+    rest = `${status.latestVersion} available`;
     tone = "info";
   } else if (!status.enabled) {
-    meta = `Disabled in ${engine.label}`;
+    rest = `Disabled in ${engine.label}`;
     tone = "warning";
   } else {
-    meta =
+    rest =
       status.latestVersion === null
         ? "Latest version unavailable"
         : "Up to date";
   }
 
-  let trailing: React.ReactNode;
-  if (isBusy) {
-    trailing = (
-      <div className="w-24">
-        <ActionFeedbackBar
-          state={activeFeedback}
-          label={
-            activeFeedback.phase === "pending" ||
-            activeFeedback.phase === "progress"
-              ? activeFeedback.label
-              : "Working"
-          }
-        />
-      </div>
+  const verb = action === "install" ? "Install" : "Update";
+  const label = pluginFeedback.isBusy
+    ? verb
+    : checkFeedback.isBusy
+      ? "Check again"
+      : failed
+        ? "Try again"
+        : offered
+          ? verb
+          : "Check again";
+  const manual = offered && !isBusy ? status?.manualCommand : null;
+
+  if (!engine.installed)
+    return (
+      <Group title="Dispatch plugin">
+        <RowList data-testid="engine-plugin">
+          <NotYetRow title="Dispatch plugin" engine={engine} />
+        </RowList>
+      </Group>
     );
-  } else if (activeFeedback.phase === "failed") {
-    trailing = (
-      <ActionFeedbackRetry
-        state={
-          activeFeedback.onRetry
-            ? activeFeedback
-            : {
-                ...activeFeedback,
-                onRetry: offered ? runPluginAction : runCheck,
-              }
-        }
-        disabled={!live}
-      />
-    );
-  } else if (offered) {
-    trailing = (
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={!live}
-        onClick={runPluginAction}
-      >
-        {action === "install" ? "Install" : "Update"}
-      </Button>
-    );
-  } else {
-    trailing = (
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={!live || plugins.isFetching}
-        onClick={runCheck}
-      >
-        Check again
-      </Button>
-    );
-  }
 
   return (
     <Group title="Dispatch plugin">
       <RowList data-testid="engine-plugin">
         <Row
+          keepTrailingInline
           title={
             status?.installed
               ? (status.currentVersion ?? "Installed")
-              : status?.detectionError
-                ? "Couldn’t check"
-                : status
-                  ? "Not installed"
-                  : "Dispatch plugin"
+              : "Dispatch plugin"
           }
-          meta={meta}
-          metaTone={tone}
-          trailing={trailing}
-        >
-          {offered && !isBusy && status?.manualCommand && (
-            <Collapsible>
-              <CollapsibleTrigger className="group flex items-center gap-1.5 rounded-sm text-body-sm text-muted-foreground hover:text-foreground focus-ring">
-                <ChevronRight
-                  className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
-                  aria-hidden="true"
-                />
-                Run it yourself
-              </CollapsibleTrigger>
-              <CollapsibleContent className="space-y-2 pt-2">
-                <CommandBlock
-                  text={status.manualCommand}
-                  label="Copy commands"
-                />
-                <p className="text-body-sm text-muted-foreground">
-                  Then start a fresh agent session.
-                </p>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </Row>
+          meta={
+            <ActionLine
+              state={activeFeedback}
+              rest={rest}
+              restKey={rest}
+              tone={tone}
+              action={
+                failed || manual ? (
+                  <ActionDetails
+                    title="Dispatch plugin"
+                    label={failed ? "Details" : "Run it yourself"}
+                  >
+                    {failed && (
+                      <p className="break-words text-body-md">
+                        {activeFeedback.label}
+                      </p>
+                    )}
+                    {status?.manualCommand && (
+                      <>
+                        <CommandBlock
+                          text={status.manualCommand}
+                          label="Copy commands"
+                        />
+                        <p className="text-body-sm text-muted-foreground">
+                          Then start a fresh agent session.
+                        </p>
+                      </>
+                    )}
+                  </ActionDetails>
+                ) : null
+              }
+            />
+          }
+          trailing={
+            <ActionButton
+              label={label}
+              labels={["Install", "Update", "Try again", "Check again"]}
+              variant={label === "Check again" ? "ghost" : "secondary"}
+              pending={isBusy}
+              disabled={!live || (!isBusy && !offered && plugins.isFetching)}
+              onClick={offered ? runPluginAction : runCheck}
+            />
+          }
+          bar={<ActionBar state={activeFeedback} label="Plugin progress" />}
+        />
       </RowList>
     </Group>
   );
@@ -758,13 +632,7 @@ function installerName(engine: EngineView): string | null {
   return null;
 }
 
-function DetailsGroup({
-  engine,
-  hideCommand,
-}: {
-  engine: EngineView;
-  hideCommand: boolean;
-}) {
+function DetailsGroup({ engine }: { engine: EngineView }) {
   const update = engine.status?.update;
   const installer = installerName(engine);
   const path = engine.status?.path;
@@ -803,7 +671,7 @@ function DetailsGroup({
               <dd className="font-mono">{update.realPath}</dd>
             </>
           )}
-          {!hideCommand && command && (
+          {command && (
             <>
               <dt>{engine.installed ? "Update" : "Install"} command</dt>
               <dd>

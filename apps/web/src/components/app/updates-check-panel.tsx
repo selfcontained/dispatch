@@ -1,26 +1,31 @@
 import { useState } from "react";
-import { ArrowDownToLine, ExternalLink } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import { SettingsGroup } from "@/components/app/settings-layout";
-import {
-  ActionFeedbackBar,
-  ActionFeedbackStatus,
-  type ActionFeedbackState,
-} from "@/components/ui/action-feedback";
-import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Panel } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
 import type { ReleaseInfoSnapshot } from "@/hooks/use-cached-release-info";
-import type { ReleaseInfo, ReleaseProgress } from "@/hooks/use-release-stream";
+import type {
+  ReleaseInfo,
+  ReleaseJob,
+  ReleaseProgress,
+} from "@/hooks/use-release-stream";
 import { formatShortDateTime } from "@/lib/format";
 import {
+  cleanError,
   formatInlineProgress,
+  formatProgressLabel,
   isV2Crossing,
   progressPercent,
 } from "./release-utils";
+import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 
 type UpdatesCheckPanelProps = {
+  currentTag: string | null;
+  /** The release just installed from here, if that is what is running. */
+  updatedTag: string | null;
+  releaseUrl: string | null;
+  updateJob: ReleaseJob | null;
   infoLoading: boolean;
   infoProgress: ReleaseProgress | null;
   infoError: string | null;
@@ -30,13 +35,82 @@ type UpdatesCheckPanelProps = {
   updateError: string | null;
   onCheckForUpdates: () => void;
   onUpdate: (tag: string) => void | Promise<void>;
+  /** Clear a finished or failed job. */
+  onDismiss: () => void;
 };
 
+const DOWNLOAD_STEPS = [
+  "starting-update",
+  "fetching-tags",
+  "preparing-artifact",
+  "downloading-artifact",
+];
+
+/** Where a running update job stands, as one card state. */
+function jobState(job: ReleaseJob, onRetry: () => void): UpdateCardState {
+  const tag = job.tag ?? "the update";
+  if (job.phase === "failed")
+    return {
+      key: "failed",
+      title: "Update didn’t finish",
+      line: job.error ? cleanError(job.error) : "Open Details for the log",
+      tone: "danger",
+      button: { label: "Try again", onClick: onRetry },
+    };
+  if (job.phase === "done")
+    return {
+      key: "done",
+      title: `Updated to ${tag}`,
+      line: "Reloading…",
+      tone: "success",
+      button: null,
+    };
+  if (job.phase === "restarting")
+    return {
+      key: "restarting",
+      title: "Restarting Dispatch…",
+      line: "This page reloads when it’s back",
+      tone: "info",
+      bar: {},
+      button: null,
+    };
+  const step = job.progress?.step ?? "starting-update";
+  if (DOWNLOAD_STEPS.includes(step)) {
+    const percent = progressPercent(job.progress);
+    return {
+      key: "downloading",
+      title:
+        percent === null
+          ? `Downloading ${tag}`
+          : `Downloading ${tag} · ${Math.round(percent)}%`,
+      line:
+        percent === null
+          ? (job.progress?.label ?? "Preparing")
+          : (formatProgressLabel(job)?.split(" · ")[1] ?? "Preparing"),
+      tone: "info",
+      bar: { percent },
+      button: null,
+    };
+  }
+  return {
+    key: "installing",
+    title: `Installing ${tag}`,
+    line: job.progress?.label ?? "Installing",
+    tone: "info",
+    bar: {},
+    button: null,
+  };
+}
+
 /**
- * The check-for-updates control and everything it reveals: inline progress,
- * errors, and — when a newer release exists — the update button.
+ * The Updates card: checking, the offer, and the whole update through the
+ * restart, in one place at one height.
  */
 export function UpdatesCheckPanel({
+  currentTag,
+  updatedTag,
+  releaseUrl,
+  updateJob,
   infoLoading,
   infoProgress,
   infoError,
@@ -46,153 +120,134 @@ export function UpdatesCheckPanel({
   updateError,
   onCheckForUpdates,
   onUpdate,
+  onDismiss,
 }: UpdatesCheckPanelProps): JSX.Element {
   const [confirmTag, setConfirmTag] = useState<string | null>(null);
-  const crossing = isV2Crossing(
-    displayInfo?.currentTag,
-    displayInfo?.latestTag
-  );
+  const latest = displayInfo?.updateAvailable ? displayInfo.latestTag : null;
 
-  const checkState: ActionFeedbackState = infoLoading
-    ? {
-        phase: "progress",
-        label: formatInlineProgress(infoProgress) ?? "Checking for updates…",
-        percent: progressPercent(infoProgress),
-      }
-    : lastCheckMessage
-      ? { phase: "done", label: lastCheckMessage }
-      : { phase: "idle" };
+  const update = (tag: string) => {
+    if (isV2Crossing(displayInfo?.currentTag, tag)) setConfirmTag(tag);
+    else void onUpdate(tag);
+  };
+  const name = currentTag ? `Dispatch ${currentTag}` : "Dispatch";
+  const check = { label: "Check for updates", onClick: onCheckForUpdates };
 
-  const applyState: ActionFeedbackState =
-    updateStarting && displayInfo?.latestTag
-      ? {
-          phase: "pending",
-          label: `Starting update to ${displayInfo.latestTag}…`,
-        }
-      : { phase: "idle" };
+  let state: UpdateCardState;
+  if (updateJob) {
+    state = jobState(updateJob, () => {
+      const tag = updateJob.tag;
+      onDismiss();
+      if (tag) void onUpdate(tag);
+      else onCheckForUpdates();
+    });
+  } else if (updateError) {
+    state = {
+      key: "start-failed",
+      title: "Update didn’t finish",
+      line: updateError,
+      tone: "danger",
+      button: latest
+        ? { label: "Try again", onClick: () => update(latest) }
+        : check,
+    };
+  } else if (infoLoading) {
+    state = {
+      key: "checking",
+      title: name,
+      line: formatInlineProgress(infoProgress) ?? "Checking for updates…",
+      tone: "info",
+      bar: { percent: progressPercent(infoProgress) },
+      button: { ...check, pending: true, variant: "secondary" },
+    };
+  } else if (infoError) {
+    state = {
+      key: "check-failed",
+      title: name,
+      line: `Couldn’t check · ${infoError}`,
+      tone: "danger",
+      button: { label: "Try again", onClick: onCheckForUpdates },
+    };
+  } else if (latest) {
+    const published = displayInfo?.latestRelease?.publishedAt;
+    state = {
+      key: "available",
+      title: "Update available",
+      line: updateStarting
+        ? "Starting update…"
+        : `${latest}${published ? ` · ${formatShortDateTime(published)}` : ""}`,
+      tone: "info",
+      bar: updateStarting ? {} : null,
+      button: {
+        label: `Update to ${latest}`,
+        onClick: () => update(latest),
+        pending: updateStarting,
+        testId: "update-button",
+      },
+    };
+  } else if (updatedTag) {
+    state = {
+      key: "updated",
+      title: `Updated to ${updatedTag}`,
+      line: "Up to date",
+      tone: "success",
+      button: { ...check, variant: "secondary" },
+    };
+  } else {
+    state = {
+      key: "idle",
+      title: name,
+      line: lastCheckMessage ?? "Not checked yet",
+      tone: lastCheckMessage ? "success" : "neutral",
+      button: { ...check, variant: "secondary" },
+    };
+  }
+
+  const notes =
+    state.key === "available"
+      ? displayInfo?.latestRelease?.url
+      : state.key === "updated"
+        ? releaseUrl
+        : null;
 
   return (
     <SettingsGroup title="Dispatch update">
-      <Panel className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Button
-            size="sm"
-            onClick={onCheckForUpdates}
-            disabled={infoLoading || updateStarting}
-            className="self-start text-muted-foreground hover:text-foreground"
-          >
-            Check for updates
-          </Button>
-          <ActionFeedbackStatus
-            state={checkState}
-            className="text-body-md"
-            data-testid="updates-check-status"
-          />
-        </div>
-
-        {infoLoading && (
-          <ActionFeedbackBar
-            state={checkState}
-            label="Checking for updates"
-            className="max-w-[40rem]"
-          />
+      <UpdateCard
+        state={state}
+        buttonLabels={[
+          "Check for updates",
+          "Try again",
+          ...(latest ? [`Update to ${latest}`] : []),
+        ]}
+        log={updateJob?.log.filter(
+          (line) => line.trim() !== "DISPATCH_RESTARTING"
         )}
-
-        {infoError && (
-          <Alert
-            title="Couldn’t check for updates."
-            error={infoError}
-            action={{
-              label: "Try again",
-              onClick: onCheckForUpdates,
-              disabled: infoLoading || updateStarting,
-            }}
-          />
-        )}
-
-        {displayInfo && (
+        extra={
           <>
-            {displayInfo.updateAvailable && displayInfo.latestTag ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2">
-                  <ArrowDownToLine className="h-4 w-4 text-info" />
-                  <span className="text-body-md text-foreground">
-                    <span className="font-mono font-semibold">
-                      {displayInfo.latestTag}
-                    </span>{" "}
-                    available
-                  </span>
-                  {displayInfo.latestRelease?.publishedAt && (
-                    <span className="text-body-sm text-muted-foreground">
-                      ·{" "}
-                      {formatShortDateTime(
-                        displayInfo.latestRelease.publishedAt
-                      )}
-                    </span>
-                  )}
-                </div>
-
-                {displayInfo.latestRelease?.url && (
-                  <a
-                    href={displayInfo.latestRelease.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 self-start text-body-sm text-info hover:underline"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    View release on GitHub
-                  </a>
-                )}
-
-                {updateError && (
-                  <Alert
-                    title="Couldn’t start the update."
-                    error={updateError}
-                    action={{
-                      label: "Try again",
-                      onClick: () => {
-                        const tag = displayInfo.latestTag!;
-                        if (crossing) setConfirmTag(tag);
-                        else void onUpdate(tag);
-                      },
-                      disabled: updateStarting,
-                    }}
-                  />
-                )}
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <Button
-                    variant="primary"
-                    className="self-start"
-                    disabled={updateStarting}
-                    onClick={() => {
-                      const tag = displayInfo.latestTag!;
-                      if (crossing) setConfirmTag(tag);
-                      else void onUpdate(tag);
-                    }}
-                    data-testid="update-button"
-                  >
-                    Update to {displayInfo.latestTag}
-                  </Button>
-                  <ActionFeedbackStatus
-                    state={applyState}
-                    className="text-body-md"
-                    data-testid="update-start-status"
-                  />
-                </div>
-
-                {updateStarting && (
-                  <ActionFeedbackBar
-                    state={applyState}
-                    label={`Starting update to ${displayInfo.latestTag}`}
-                    className="max-w-[40rem]"
-                  />
-                )}
-              </div>
-            ) : null}
+            {notes && (
+              <a
+                href={notes}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 text-body-sm text-info hover:underline"
+              >
+                What’s new
+              </a>
+            )}
+            {(state.key === "available" || state.key === "failed") && (
+              <IconButton
+                label="Check for updates"
+                disabled={updateStarting}
+                onClick={() => {
+                  onDismiss();
+                  onCheckForUpdates();
+                }}
+              >
+                <RefreshCw aria-hidden="true" />
+              </IconButton>
+            )}
           </>
-        )}
-      </Panel>
+        }
+      />
       <V2UpdateConfirmDialog
         tag={confirmTag}
         onClose={() => setConfirmTag(null)}

@@ -20,6 +20,9 @@ import { useAutoSave } from "@/hooks/use-auto-save";
 import { errorMessage } from "@/lib/errors";
 import { formatRelativeTime } from "@/lib/format";
 
+/** Survives the reload that ends an update, so the card can say it landed. */
+const UPDATED_TO_KEY = "dispatch:updates:updated-to";
+
 const LOAD_PREFERENCES_FAILED = "Couldn’t load update preferences.";
 
 /**
@@ -31,15 +34,8 @@ const LOAD_PREFERENCES_FAILED = "Couldn’t load update preferences.";
  * settings-pane.tsx.
  */
 export function useReleaseUpdates(stream: UseReleaseStreamResult) {
-  const {
-    status,
-    job,
-    infoProgress,
-    postRestartPolling,
-    streamClientId,
-    connectStream,
-    setJob,
-  } = stream;
+  const { status, job, infoProgress, streamClientId, connectStream, setJob } =
+    stream;
 
   const versionQuery = useQuery({
     queryKey: ["release", "app-version"],
@@ -62,6 +58,9 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     error: unknown;
   }>();
   const [lastCheckMessage, setLastCheckMessage] = useState<string | null>(null);
+  const [updatedTo, setUpdatedTo] = useState(() =>
+    sessionStorage.getItem(UPDATED_TO_KEY)
+  );
   const reloadingRef = useRef(false);
 
   const channelSave = useAutoSave<ReleaseChannel, "channel">(
@@ -135,6 +134,8 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     setInfoLoading(true);
     setInfoError(null);
     setLastCheckMessage(null);
+    setUpdatedTo(null);
+    sessionStorage.removeItem(UPDATED_TO_KEY);
     try {
       const res = await fetch("/api/v1/release/info", {
         headers: {
@@ -187,6 +188,8 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
       return;
     }
     setUpdateStarting(false);
+    setUpdatedTo(tag);
+    sessionStorage.setItem(UPDATED_TO_KEY, tag);
     setJob({
       jobType: "update",
       versionType: null,
@@ -224,21 +227,17 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
   }, [setJob]);
 
   const updateJob = job?.jobType === "update" ? job : null;
-  const isDone =
-    updateJob?.phase === "done" ||
-    (!postRestartPolling &&
-      updateJob?.phase === "restarting" &&
-      status?.tag === updateJob?.tag);
-  const isFailed = updateJob?.phase === "failed";
-  const isRestarting =
-    updateJob?.phase === "restarting" ||
-    (updateJob !== null && postRestartPolling);
-  const showTakeover = updateJob !== null;
+  // Only once the version it names is the one running.
+  const running = [
+    status?.tag,
+    versionInfo?.version ? `v${versionInfo.version}` : null,
+  ];
+  const updatedTag =
+    updatedTo && running.includes(updatedTo) ? updatedTo : null;
 
   return {
     status,
     infoProgress,
-    postRestartPolling,
 
     versionInfo,
     versionInfoError: versionQuery.isError,
@@ -263,10 +262,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     displayInfo,
 
     updateJob,
-    isDone,
-    isFailed,
-    isRestarting,
-    showTakeover,
+    updatedTag,
 
     handleAutoUpdateModeChange,
     handleChannelChange,

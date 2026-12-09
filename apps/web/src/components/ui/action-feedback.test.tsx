@@ -2,7 +2,6 @@
 import {
   act,
   cleanup,
-  fireEvent,
   render,
   renderHook,
   screen,
@@ -10,9 +9,9 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionFeedbackBar,
-  ActionFeedbackRetry,
-  ActionFeedbackStatus,
+  ActionBar,
+  ActionButton,
+  ActionLine,
   useActionFeedback,
   type ActionFeedbackState,
 } from "./action-feedback";
@@ -203,11 +202,10 @@ describe("useActionFeedback", () => {
     if (result.current.state.phase !== "failed")
       throw new Error("expected failed");
     expect(result.current.state.label).toBe("Runner offline");
-    expect(result.current.state.retryLabel).toBe("Try again");
 
-    render(<ActionFeedbackRetry state={result.current.state} />);
+    const retry = result.current.state.onRetry;
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      retry?.();
     });
 
     expect(fn).toHaveBeenCalledTimes(2);
@@ -215,57 +213,57 @@ describe("useActionFeedback", () => {
   });
 });
 
-describe("ActionFeedbackStatus and ActionFeedbackBar", () => {
-  it("renders status text and matching progressbar variants", () => {
-    const stepped: ActionFeedbackState = {
-      phase: "progress",
-      label: "Running the installer…",
-      step: 2,
-      totalSteps: 4,
-    };
-    const { rerender } = render(
-      <>
-        <ActionFeedbackStatus state={stepped} />
-        <ActionFeedbackBar state={stepped} label="Install progress" />
-      </>
-    );
+describe("ActionLine and ActionBar", () => {
+  const view = (state: ActionFeedbackState) => (
+    <>
+      <ActionLine state={state} rest="Not installed" />
+      <ActionBar state={state} label="Install progress" />
+    </>
+  );
 
-    expect(screen.getByRole("status").textContent).toContain(
-      "Running the installer…"
-    );
-    const stepBar = screen.getByRole("progressbar", {
-      name: "Install progress",
-    });
-    expect(stepBar.getAttribute("aria-valuenow")).toBe("2");
-    expect(stepBar.getAttribute("aria-valuemax")).toBe("4");
-
-    const determinate: ActionFeedbackState = {
-      phase: "progress",
-      label: "Downloading…",
-      percent: 62,
-    };
-    rerender(
-      <>
-        <ActionFeedbackStatus state={determinate} />
-        <ActionFeedbackBar state={determinate} label="Download progress" />
-      </>
-    );
-    const pctBar = screen.getByRole("progressbar", {
-      name: "Download progress",
-    });
-    expect(pctBar.getAttribute("aria-valuenow")).toBe("62");
-
-    const failed: ActionFeedbackState = {
-      phase: "failed",
-      label: "Couldn’t install",
-    };
-    rerender(
-      <>
-        <ActionFeedbackStatus state={failed} />
-        <ActionFeedbackBar state={failed} label="Download progress" />
-      </>
-    );
-    expect(screen.getByRole("alert").textContent).toContain("Couldn’t install");
+  it("puts the state in the line and the progress on the edge", () => {
+    const { rerender } = render(view({ phase: "idle" }));
+    expect(screen.getByRole("status").textContent).toBe("Not installed");
     expect(screen.queryByRole("progressbar")).toBeNull();
+
+    rerender(
+      view({
+        phase: "progress",
+        label: "Installing · 3 of 4",
+        step: 2,
+        totalSteps: 4,
+      })
+    );
+    expect(screen.getByRole("status").textContent).toContain(
+      "Installing · 3 of 4"
+    );
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+      "63"
+    );
+
+    rerender(view({ phase: "progress", label: "Downloading", percent: 62 }));
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+      "62"
+    );
+
+    rerender(view({ phase: "failed", label: "Install failed" }));
+    expect(screen.getByRole("alert").textContent).toContain("Install failed");
+  });
+});
+
+describe("ActionButton", () => {
+  it("names itself by its current label and holds its place without one", () => {
+    const labels = ["Install", "Try again"];
+    const { rerender } = render(
+      <ActionButton label="Install" labels={labels} />
+    );
+    expect(screen.getByRole("button", { name: "Install" })).toBeTruthy();
+
+    rerender(<ActionButton label={null} labels={labels} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { hidden: true })).toHaveProperty(
+      "disabled",
+      true
+    );
   });
 });

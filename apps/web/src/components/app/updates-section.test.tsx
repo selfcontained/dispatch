@@ -86,7 +86,6 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
     return {
       status: { tag: "v1.0.0", deployedAt: null },
       infoProgress: null,
-      postRestartPolling: false,
       versionInfo: {
         releaseTag: "v1.0.0",
         version: "1.0.0",
@@ -108,10 +107,7 @@ function stubHook(overrides: Partial<ReleaseUpdates> = {}): void {
       lastCheckMessage: null,
       displayInfo: null,
       updateJob: null,
-      isDone: false,
-      isFailed: false,
-      isRestarting: false,
-      showTakeover: false,
+      updatedTag: null,
       ...handlers,
       ...overrides,
     };
@@ -315,23 +311,17 @@ describe("installing an available update", () => {
   });
 });
 
-describe("an update in flight takes over the section", () => {
-  // Leaving the settings column mounted underneath a running update is how a
-  // second update gets launched on top of the first one.
-  it("replaces the controls while an update runs", () => {
-    stubHook({
-      displayInfo: makeInfo(),
-      updateJob: UPDATE_JOB,
-      showTakeover: true,
-    });
+describe("an update in flight", () => {
+  // A second update must not be launchable on top of the first.
+  it("runs in the card, with nothing else to press", () => {
+    stubHook({ displayInfo: makeInfo(), updateJob: UPDATE_JOB });
     renderSection();
 
     expect(screen.queryByTestId("update-button")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Check for updates" })
     ).toBeNull();
-    expect(screen.getByText("Fetching")).toBeTruthy();
-    expect(screen.getByText("Deploying")).toBeTruthy();
+    expect(screen.getByText("Downloading v1.1.0")).toBeTruthy();
   });
 });
 
@@ -360,9 +350,9 @@ describe("checking for updates", () => {
     stubHook({ infoError: "github unreachable" });
     renderSection();
 
-    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(handlers.handleCheckForUpdates).toHaveBeenCalled();
-    expect(screen.getByText("github unreachable")).toBeTruthy();
+    expect(screen.getByText(/github unreachable/)).toBeTruthy();
   });
 });
 

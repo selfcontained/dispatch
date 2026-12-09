@@ -22,6 +22,7 @@ const IDLE: MacAppUpdateState = {
 };
 
 afterEach(() => {
+  sessionStorage.clear();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -106,17 +107,15 @@ it("locks the controls while installing", async () => {
     connected: true,
     state: { ...IDLE, phase: "installing", availableVersion: "1.0.2" },
   });
-  await screen.findByText(/Installing update/);
-  expect(
-    (screen.getByTestId("mac-app-check-button") as HTMLButtonElement).disabled
-  ).toBe(true);
+  await screen.findByText("Installing 1.0.2");
+  expect(screen.queryByTestId("mac-app-check-button")).toBeNull();
   expect(screen.queryByTestId("mac-app-install-button")).toBeNull();
 });
 
 it("shows a failed request's error", async () => {
   serve({ connected: true, state: IDLE }, 409);
   fireEvent.click(await screen.findByTestId("mac-app-check-button"));
-  await screen.findByText("Mac app went away.");
+  await screen.findByText(/Mac app went away\./);
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
@@ -125,12 +124,12 @@ it("shows same-frame checking status and holds it across 202 until server advanc
   const checkButton = await screen.findByTestId("mac-app-check-button");
   fireEvent.click(checkButton);
   expect((checkButton as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByTestId("mac-app-status").textContent).toContain(
+  expect(screen.getByRole("status").textContent).toContain(
     "Checking for updates…"
   );
   // Even after the 202 resolves, pending stays held instead of flashing back to idle.
   await waitFor(() =>
-    expect(screen.getByTestId("mac-app-status").textContent).toContain(
+    expect(screen.getByRole("status").textContent).toContain(
       "Checking for updates…"
     )
   );

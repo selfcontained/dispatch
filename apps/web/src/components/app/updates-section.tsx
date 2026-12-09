@@ -1,12 +1,10 @@
 import { MacAppUpdatesCard } from "@/components/app/mac-app-updates-card";
-import { OperationTakeover } from "@/components/app/release-operation-takeover";
 import { UpdatesCheckPanel } from "@/components/app/updates-check-panel";
 import { UpdatesPreferences } from "@/components/app/updates-preferences";
 import { UpdatesReloadCard } from "@/components/app/updates-reload-card";
 import { UpdatesVersionCard } from "@/components/app/updates-version-card";
 import type { UseReleaseStreamResult } from "@/hooks/use-release-stream";
 import { useReleaseUpdates } from "@/hooks/use-release-updates";
-import { UPDATE_PHASES } from "./release-utils";
 import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/ui/async-boundary";
 import { LoadingSkeleton } from "@/components/ui/skeleton";
@@ -19,7 +17,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
   const {
     status,
     infoProgress,
-    postRestartPolling,
 
     versionInfo,
     versionInfoError,
@@ -40,10 +37,7 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     displayInfo,
 
     updateJob,
-    isDone,
-    isFailed,
-    isRestarting,
-    showTakeover,
+    updatedTag,
 
     handleAutoUpdateModeChange,
     handleChannelChange,
@@ -53,30 +47,6 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
     handleClearCacheAndReload,
     handleDismiss,
   } = useReleaseUpdates(stream);
-
-  if (showTakeover) {
-    return (
-      <OperationTakeover
-        job={updateJob!}
-        phasesOrder={[...UPDATE_PHASES]}
-        isDone={isDone}
-        isFailed={isFailed}
-        isRestarting={isRestarting}
-        postRestartPolling={postRestartPolling}
-        status={status}
-        onDismiss={handleDismiss}
-        onRetry={
-          updateJob?.tag
-            ? () => {
-                const tag = updateJob.tag!;
-                handleDismiss();
-                void handleUpdate(tag);
-              }
-            : undefined
-        }
-      />
-    );
-  }
 
   return (
     <div className="space-y-8">
@@ -119,6 +89,11 @@ export function UpdatesSection({ stream }: UpdatesSectionProps): JSX.Element {
           {preferencesError ? <Alert {...preferencesError} /> : null}
 
           <UpdatesCheckPanel
+            currentTag={status?.tag ?? versionInfo.releaseTag}
+            updatedTag={updatedTag}
+            releaseUrl={versionInfo.releaseUrl}
+            updateJob={updateJob}
+            onDismiss={handleDismiss}
             infoLoading={infoLoading}
             infoProgress={infoProgress}
             infoError={infoError}
