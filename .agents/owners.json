@@ -400,6 +400,7 @@
         "apps/server/src/routes/streams.ts",
         "apps/server/src/routes/agents/streaming-routes.ts",
         "apps/server/src/server/ui-events.ts",
+        "apps/server/test/ui-events.test.ts",
         "apps/server/src/chat/envelope.ts",
         "apps/web/src/components/app/chat/**",
         "apps/web/src/hooks/*stream*",
