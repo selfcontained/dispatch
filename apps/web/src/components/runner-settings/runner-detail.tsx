@@ -305,7 +305,7 @@ function EngineRow({
   ) : action === "install" || action === "update" || action === "retry" ? (
     <Button
       size="sm"
-      variant="secondary"
+      variant={action === "retry" ? "primary" : "secondary"}
       disabled={!live}
       onClick={() =>
         run(

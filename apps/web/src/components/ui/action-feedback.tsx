@@ -398,7 +398,7 @@ export function ActionFeedbackBar({
 export function ActionFeedbackRetry({
   state,
   size = "sm",
-  variant = "secondary",
+  variant = "primary",
   disabled = false,
   testId,
 }: {

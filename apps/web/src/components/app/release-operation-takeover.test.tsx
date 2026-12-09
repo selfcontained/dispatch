@@ -272,7 +272,32 @@ describe("the outcome banners", () => {
     expect(screen.getByText("v1.0.9")).toBeTruthy();
   });
 
-  it("strips the git plumbing off a failure and dismisses on Dismiss", () => {
+  it("offers Try again instead of Dismiss when onRetry is provided", () => {
+    const onRetry = vi.fn();
+    render(
+      <OperationTakeover
+        job={makeJob({
+          phase: "failed",
+          error: "Network error",
+        })}
+        phasesOrder={[...UPDATE_PHASES]}
+        isDone={false}
+        isFailed
+        isRestarting={false}
+        postRestartPolling={false}
+        status={{ tag: "v1.0.0", deployedAt: null }}
+        onDismiss={vi.fn()}
+        onRetry={onRetry}
+      />
+    );
+
+    expect(screen.getByText("Network error")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("strips the git plumbing off a failure and dismisses on Dismiss when no retry is offered", () => {
     const { onDismiss } = renderTakeover({
       job: makeJob({
         phase: "failed",

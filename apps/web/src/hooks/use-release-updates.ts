@@ -18,6 +18,7 @@ import {
 } from "@/components/app/release-utils";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { errorMessage } from "@/lib/errors";
+import { formatRelativeTime } from "@/lib/format";
 
 const LOAD_PREFERENCES_FAILED = "Couldn’t load update preferences.";
 
@@ -148,7 +149,9 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
       const nextInfo = (await res.json()) as ReleaseInfo;
       setInfo(nextInfo);
       if (!nextInfo.updateAvailable) {
-        setLastCheckMessage("Up to date");
+        setLastCheckMessage(
+          `Up to date · checked ${formatRelativeTime(new Date().toISOString())}`
+        );
       }
     } catch (err) {
       setInfoError(
