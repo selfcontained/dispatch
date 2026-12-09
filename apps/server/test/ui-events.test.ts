@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
 
-import { UiEventBroker } from "../src/server/ui-events.js";
+import {
+  MAX_PENDING_SNAPSHOT_EVENTS,
+  UiEventBroker,
+} from "../src/server/ui-events.js";
 
 function createWritableStream() {
   const stream = new PassThrough();
@@ -149,5 +152,68 @@ describe("UiEventBroker", () => {
     expect(parsed.type).toBe("snapshot");
     expect(parsed.agents).toHaveLength(1);
     expect(parsed.agents[0].id).toBe("agt_test123");
+  });
+
+  it("ends and removes a pending-snapshot client on the 1001st buffered event without flushing afterwards", () => {
+    const broker = new UiEventBroker();
+    const pending = createWritableStream();
+    const endSpy = vi.spyOn(pending.stream, "end");
+    broker.subscribe(pending.stream, "sess-overflow", {
+      snapshotPending: true,
+    });
+
+    for (let i = 0; i < MAX_PENDING_SNAPSHOT_EVENTS; i += 1) {
+      broker.publish({ type: "job.changed" });
+    }
+    expect(broker.hasConnectedClient()).toBe(true);
+    expect(broker.getMetrics().clients).toBe(1);
+    expect(endSpy).not.toHaveBeenCalled();
+    expect(pending.stream.writableEnded).toBe(false);
+    expect(pending.chunks).toHaveLength(0);
+
+    broker.publish({ type: "template.changed" });
+
+    expect(endSpy).toHaveBeenCalledOnce();
+    expect(pending.stream.writableEnded).toBe(true);
+    expect(broker.hasConnectedClient()).toBe(false);
+    expect(broker.getMetrics().clients).toBe(0);
+    expect(pending.chunks).toHaveLength(0);
+
+    broker.sendSnapshot(pending.stream, []);
+    broker.publish({ type: "runners.changed" });
+    expect(pending.chunks).toHaveLength(0);
+  });
+
+  it("does not count buffered events as written while a live client still counts", () => {
+    const broker = new UiEventBroker();
+    const pending = createWritableStream();
+    const live = createWritableStream();
+    broker.subscribe(pending.stream, "sess-pending", { snapshotPending: true });
+    broker.subscribe(live.stream, "sess-live");
+
+    expect(
+      broker.publishToSessions({ type: "job.changed" }, ["sess-pending"])
+    ).toBe(0);
+    expect(pending.chunks).toHaveLength(0);
+
+    expect(
+      broker.publishToSessions({ type: "template.changed" }, [
+        "sess-pending",
+        "sess-live",
+      ])
+    ).toBe(1);
+    expect(live.chunks).toHaveLength(1);
+    expect(live.chunks[0]).toContain('"type":"template.changed"');
+    expect(pending.chunks).toHaveLength(0);
+
+    broker.sendSnapshot(pending.stream, []);
+    expect(pending.chunks).toHaveLength(3);
+    expect(pending.chunks[0]).toContain('"type":"snapshot"');
+    expect(pending.chunks[1]).toContain('"type":"job.changed"');
+    expect(pending.chunks[2]).toContain('"type":"template.changed"');
+
+    expect(
+      broker.publishToSessions({ type: "runners.changed" }, ["sess-pending"])
+    ).toBe(1);
   });
 });

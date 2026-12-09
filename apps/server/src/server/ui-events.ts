@@ -25,6 +25,9 @@ export type UiEvent =
 /** How every route and runtime module receives the broker's `publish`. */
 export type PublishUiEvent = (event: UiEvent) => void;
 
+/** Maximum events buffered per client while its initial SSE snapshot is pending. */
+export const MAX_PENDING_SNAPSHOT_EVENTS = 1000;
+
 export class UiEventBroker {
   /** Each connected stream and the app session (tab) that opened it, if it said. */
   private clients = new Map<NodeJS.WritableStream, string | null>();
@@ -92,6 +95,7 @@ export class UiEventBroker {
     stream: NodeJS.WritableStream,
     agents: StreamedAgentRecord[]
   ): void {
+    if (!this.clients.has(stream)) return;
     this.write({ type: "snapshot", agents }, stream);
     const pending = this.pendingSnapshots.get(stream);
     this.pendingSnapshots.delete(stream);
@@ -119,8 +123,17 @@ export class UiEventBroker {
       }
       const pending = this.pendingSnapshots.get(client);
       if (pending) {
+        if (pending.length >= MAX_PENDING_SNAPSHOT_EVENTS) {
+          this.clients.delete(client);
+          this.pendingSnapshots.delete(client);
+          try {
+            client.end();
+          } catch {
+            // Stream may already be closed or broken; client is already removed.
+          }
+          continue;
+        }
         pending.push(event);
-        written += 1;
         continue;
       }
 
