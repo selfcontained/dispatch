@@ -10,6 +10,13 @@ import {
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 const DEFAULT_GRACE_MS = 15000;
+const RUNNER_PACKAGES = [
+  "runner-protocol",
+  "runner-client",
+  "runner",
+  "runner-conformance",
+  "runner-host",
+];
 
 export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
   return {
@@ -18,13 +25,9 @@ export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
   };
 }
 
-// Partition tests into three balanced lanes so web Vitest runs independently of
-// the runner package suites and the isolated server suite. Ordered C, B, A so
-// buffered output prints each lane whole in deterministic order.
-// Web intentionally keeps the bounded `maxWorkers: 2` from apps/web/vitest.config.ts
-// so shared hosts stay within memory headroom while server and runner are capped
-// via `pnpm --filter <pkg> run test --maxWorkers=<N>` (no `--`, which pnpm 9
-// forwards literally and Vitest ignores).
+// Three balanced lanes (C, B, A): web keeps apps/web/vitest.config.ts's
+// maxWorkers: 2, while server and runner packages cap workers via `run test`
+// (no `--`, which pnpm 9 forwards literally and Vitest ignores).
 export function buildDefaultLanes(cpus = availableParallelism()) {
   const caps = resolveLaneWorkerCaps(cpus);
   return [
@@ -42,36 +45,12 @@ export function buildDefaultLanes(cpus = availableParallelism()) {
           command: "pnpm",
           args: ["run", "test:runner-update-keys"],
         },
-        {
-          name: "runner-protocol",
+        ...RUNNER_PACKAGES.map((pkg) => ({
+          name: pkg,
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner-protocol", "run", "test"],
+          args: ["--filter", `@dispatch/${pkg}`, "run", "test"],
           concurrentArgs: [`--maxWorkers=${caps.runner}`],
-        },
-        {
-          name: "runner-client",
-          command: "pnpm",
-          args: ["--filter", "@dispatch/runner-client", "run", "test"],
-          concurrentArgs: [`--maxWorkers=${caps.runner}`],
-        },
-        {
-          name: "runner",
-          command: "pnpm",
-          args: ["--filter", "@dispatch/runner", "run", "test"],
-          concurrentArgs: [`--maxWorkers=${caps.runner}`],
-        },
-        {
-          name: "runner-conformance",
-          command: "pnpm",
-          args: ["--filter", "@dispatch/runner-conformance", "run", "test"],
-          concurrentArgs: [`--maxWorkers=${caps.runner}`],
-        },
-        {
-          name: "runner-host",
-          command: "pnpm",
-          args: ["--filter", "@dispatch/runner-host", "run", "test"],
-          concurrentArgs: [`--maxWorkers=${caps.runner}`],
-        },
+        })),
         {
           name: "local-parity",
           command: "pnpm",

@@ -72,14 +72,9 @@ mkdirSync(dir, { recursive: true });
 let existing = null;
 try {
   existing = readFileSync(targetFile, "utf8");
-} catch {
-  // Missing or unreadable; regenerate below.
-}
+} catch {}
 if (existing !== content) {
-  const tmpFile = path.join(
-    dir,
-    `.runtime-assets.${process.pid}.${Date.now()}.tmp`
-  );
+  const tmpFile = path.join(dir, `.runtime-assets.${process.pid}.tmp`);
   try {
     writeFileSync(tmpFile, content, "utf8");
     renameSync(tmpFile, targetFile);

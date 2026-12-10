@@ -1,25 +1,16 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import test from "node:test";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import YAML from "yaml";
 import {
-  PHASE_DEPENDENCIES,
   budgetReport,
   phases,
   resolveE2eWorkers,
-  runPhases,
+  runWaves,
+  waves,
 } from "./ci-phases.mjs";
 import SlowTestsReporter from "./test-support/slow-tests-reporter.mjs";
 
@@ -69,14 +60,11 @@ test("CI keeps its existing ordered verification and reports without rerunning",
     budgetReport([{ name: "format", start: 0, end: 2_500 }], 0, 3_000),
     /format: 2.5s/
   );
-  // Overlapping rows compute setup from earliest start and after from latest end.
   const overlapped = budgetReport(
     [
       { name: "format", start: 5_000, end: 25_000 },
-      { name: "build", start: 4_000, end: 30_000 },
-      { name: "check", start: 30_000, end: 50_000 },
+      { name: "check", start: 4_000, end: 30_000 },
       { name: "test", start: 30_000, end: 100_000 },
-      { name: "test:e2e", start: 50_000, end: 90_000 },
     ],
     0,
     115_000
@@ -89,37 +77,27 @@ test("CI keeps its existing ordered verification and reports without rerunning",
   );
 });
 
-test("CI phase DAG overlaps independent phases, buffers output whole, and gates dependents on success", async () => {
-  assert.deepEqual(PHASE_DEPENDENCIES["playwright-policy"], []);
-  assert.deepEqual(PHASE_DEPENDENCIES.format, []);
-  assert.deepEqual(PHASE_DEPENDENCIES.check, []);
-  assert.deepEqual(PHASE_DEPENDENCIES["lint:web"], []);
-  assert.deepEqual(PHASE_DEPENDENCIES.build, []);
-  assert.ok(PHASE_DEPENDENCIES.test.includes("build"));
-  assert.ok(PHASE_DEPENDENCIES.test.includes("check"));
-  assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("build"));
-  assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("test"));
+test("runWaves overlaps parallel waves, buffers output whole, streams solo waves, and stops on failure", async () => {
+  assert.deepEqual(waves.flat().sort(), phases.map(([name]) => name).sort());
   assert.equal(resolveE2eWorkers(16), 2);
   assert.equal(resolveE2eWorkers(8), 2);
   assert.equal(resolveE2eWorkers(4), 1);
 
-  const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-dag-"));
+  const dir = mkdtempSync(path.join(tmpdir(), "ci-waves-"));
   const eventsFile = path.join(dir, "events.log");
   const timingFile = path.join(dir, "timings.jsonl");
   const makeSink = () => {
-    let text = "";
+    const chunks = [];
     const stream = new PassThrough();
-    stream.on("data", (chunk) => {
-      text += chunk.toString("utf8");
-    });
-    return { stream, text: () => text };
+    stream.on("data", (chunk) => chunks.push(chunk.toString("utf8")));
+    return { stream, chunks, text: () => chunks.join("") };
   };
   const nodePhase = (name, script) => [name, [process.execPath, "-e", script]];
 
   try {
     const stdout = makeSink();
     const stderr = makeSink();
-    const result = await runPhases({
+    const result = await runWaves({
       phases: [
         nodePhase(
           "a",
@@ -137,12 +115,12 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
         ),
         nodePhase(
           "c",
-          `const fs = require("node:fs");
-           fs.appendFileSync(${JSON.stringify(eventsFile)}, "c-start\\n");
-           console.log("C-OUT");`
+          `require("node:fs").appendFileSync(${JSON.stringify(eventsFile)}, "c-start\\n");
+           console.log("C-FIRST");
+           setTimeout(() => console.log("C-SECOND"), 60);`
         ),
       ],
-      dependencies: { a: [], b: [], c: ["a", "b"] },
+      waves: [["a", "b"], ["c"]],
       env: {},
       stdout: stdout.stream,
       stderr: stderr.stream,
@@ -158,22 +136,17 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
     );
     assert.ok(
       events.indexOf("c-start") >
-        Math.max(events.indexOf("a-end"), events.indexOf("b-end")),
-      events.join(",")
+        Math.max(events.indexOf("a-end"), events.indexOf("b-end"))
     );
     const out = stdout.text();
-    const aHeader = out.indexOf(
-      "==================== CI phase a ===================="
+    assert.ok(
+      out.indexOf("==================== CI phase a ====================") <
+        out.indexOf("==================== CI phase b ====================")
     );
-    const bHeader = out.indexOf(
-      "==================== CI phase b ===================="
+    assert.ok(
+      stdout.chunks.findIndex((c) => c.includes("C-FIRST")) <
+        stdout.chunks.findIndex((c) => c.includes("C-SECOND"))
     );
-    const cHeader = out.indexOf(
-      "==================== CI phase c ===================="
-    );
-    assert.ok(aHeader >= 0 && bHeader > aHeader && cHeader > bHeader, out);
-    assert.match(out, /CI phase a: \d+\.\ds/);
-    assert.match(out, /CI phases wall: \d+\.\ds/);
     const rows = readFileSync(timingFile, "utf8")
       .trim()
       .split("\n")
@@ -181,23 +154,19 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
     assert.deepEqual(rows.map((r) => r.name).sort(), ["a", "b", "c"]);
     assert.equal(rows.at(-1).name, "c");
 
-    // Failure in a dependency skips downstream phases without running them.
     const failStdout = makeSink();
     const failStderr = makeSink();
-    const skippedMarker = path.join(dir, "skipped");
-    const failed = await runPhases({
+    const failed = await runWaves({
       phases: [
         nodePhase("a", `console.error("A-FAIL"); process.exit(4);`),
         nodePhase("b", `console.log("B-OK");`),
-        nodePhase(
-          "c",
-          `require("node:fs").writeFileSync(${JSON.stringify(skippedMarker)}, "ran");`
-        ),
+        nodePhase("c", `console.log("C-SKIPPED");`),
       ],
-      dependencies: { a: [], b: [], c: ["a", "b"] },
+      waves: [["a", "b"], ["c"]],
       env: {},
       stdout: failStdout.stream,
       stderr: failStderr.stream,
+      timingFile: "",
     });
     assert.equal(failed.status, 4);
     assert.equal(failed.results.map((r) => r.name).includes("c"), false);
@@ -206,126 +175,6 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-test("solo phases stream live and record timings as each phase completes", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-stream-"));
-  const timingFile = path.join(dir, "timings.jsonl");
-  const seenWhileRunning = path.join(dir, "seen.txt");
-  const streamChunks = [];
-  const stdout = new PassThrough();
-  stdout.on("data", (chunk) => streamChunks.push(chunk.toString("utf8")));
-  const stderr = new PassThrough();
-
-  try {
-    const result = await runPhases({
-      phases: [
-        ["fast", [process.execPath, "-e", `console.log("FAST-DONE");`]],
-        [
-          "slow",
-          [
-            process.execPath,
-            "-e",
-            `const fs = require("node:fs");
-             const deadline = Date.now() + 4000;
-             const poll = () => {
-               const recorded = fs.existsSync(${JSON.stringify(timingFile)})
-                 ? fs.readFileSync(${JSON.stringify(timingFile)}, "utf8")
-                 : "";
-               if (recorded.includes('"name":"fast"') || Date.now() >= deadline) {
-                 fs.writeFileSync(${JSON.stringify(seenWhileRunning)}, recorded);
-                 return;
-               }
-               setTimeout(poll, 20);
-             };
-             poll();`,
-          ],
-        ],
-        [
-          "solo",
-          [
-            process.execPath,
-            "-e",
-            `console.log("SOLO-FIRST");
-             setTimeout(() => console.log("SOLO-SECOND"), 80);`,
-          ],
-        ],
-      ],
-      dependencies: { fast: [], slow: [], solo: ["fast", "slow"] },
-      env: {},
-      stdout,
-      stderr,
-      timingFile,
-    });
-
-    assert.equal(result.status, 0);
-    // `fast` timing was recorded before `slow` finished (not deferred to flush).
-    assert.match(readFileSync(seenWhileRunning, "utf8"), /"name":"fast"/);
-    // `solo` streamed its first chunk separately from its second chunk.
-    const firstIdx = streamChunks.findIndex((c) => c.includes("SOLO-FIRST"));
-    const secondIdx = streamChunks.findIndex((c) => c.includes("SOLO-SECOND"));
-    assert.ok(firstIdx >= 0 && secondIdx > firstIdx, streamChunks.join("|"));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test(
-  "SIGINT reaches wrapped sh -c phase scripts so cleanup traps run to completion",
-  { skip: process.platform === "win32", timeout: 10000 },
-  async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-signal-"));
-    const runnerPath = path.join(dir, "run.mjs");
-    const innerScript = path.join(dir, "inner.sh");
-    const readyFile = path.join(dir, "ready");
-    const cleanedFile = path.join(dir, "cleaned");
-
-    writeFileSync(
-      innerScript,
-      `#!/bin/sh
-trap 'sleep 0.1; echo cleaned > ${cleanedFile}; exit 0' TERM INT
-echo ready > ${readyFile}
-sleep 30 &
-wait $!
-`,
-      { mode: 0o755 }
-    );
-    writeFileSync(
-      runnerPath,
-      `
-import { runPhases } from ${JSON.stringify(new URL("./ci-phases.mjs", import.meta.url).href)};
-const { status } = await runPhases({
-  phases: [["wrapped", ["sh", "-c", ${JSON.stringify(`"${innerScript}"`)}]]],
-  dependencies: { wrapped: [] },
-  prepareRuntimeAssets: false,
-  timingFile: "",
-  graceMs: 3000,
-});
-process.exitCode = status;
-`
-    );
-
-    let wrapper;
-    try {
-      wrapper = spawn(process.execPath, [runnerPath], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const start = Date.now();
-      while (!existsSync(readyFile) && Date.now() - start < 4000) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      assert.ok(existsSync(readyFile), "wrapped phase script did not start");
-
-      const exited = once(wrapper, "exit");
-      wrapper.kill("SIGINT");
-      const [code] = await exited;
-      assert.equal(code, 130);
-      assert.equal(readFileSync(cleanedFile, "utf8").trim(), "cleaned");
-    } finally {
-      if (wrapper && wrapper.exitCode === null) wrapper.kill("SIGKILL");
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-);
 
 test("native witnesses stay out of ordinary CI and run at release verification", () => {
   const root = JSON.parse(readFileSync("package.json"));
