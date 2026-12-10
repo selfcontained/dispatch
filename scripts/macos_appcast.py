@@ -86,7 +86,9 @@ def minimum_autoupdate(version):
 
 
 def check_major_range(item):
-    """A build below its own major's floor would itself be seen as pre-major."""
+    """A new build below its own major's floor would itself be seen as pre-major.
+    Checked on publish only: a live feed may still list an older build that predates
+    the ranges, and it must keep parsing."""
     floor = minimum_autoupdate(item['version'])
     if floor is not None and build_version(item['build'])[0] < int(floor):
         raise ValueError(f'{item["build"]} is below the build range of {item["version"]}')
@@ -119,8 +121,8 @@ def new_item(build, version, signature, length, recovery=None):
     short_version(version)
     if len(base64.b64decode(signature, validate=True)) != 64 or length <= 0:
         raise ValueError('Invalid signature or archive length')
-    return check_major_range({'build': build, 'version': version, 'signature': signature, 'length': length,
-                              'channel': PREVIEW, 'recoveryProtocol': recovery_protocol(recovery)})
+    return {'build': build, 'version': version, 'signature': signature, 'length': length, 'channel': PREVIEW,
+            'recoveryProtocol': recovery_protocol(recovery)}
 
 
 def archive_protocol(archive, build, version):
@@ -256,6 +258,7 @@ def render(items):
 
 def add(items, item, v2=False):
     """A new build enters Preview. A rerun of the same release replaces its older build."""
+    check_major_range(item)
     newest = max((build_version(i['build']) for i in items), default=(0, 0))
     if build_version(item['build']) <= newest:
         raise ValueError('Refusing to publish a build that is not newer than the live appcast')
