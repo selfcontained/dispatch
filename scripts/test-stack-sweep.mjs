@@ -173,7 +173,9 @@ export function realIo() {
       return execFileSync(command, args, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, LC_ALL: "C" },
+        // A fixed locale and zone, so `ps -o lstart=` reads the same in
+        // every run whatever the caller's TZ.
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
       });
     },
     isAlive(pid) {
@@ -229,7 +231,7 @@ export function processStartReader(io) {
     }
     const lstart = tryExec(io, "ps", ["-o", "lstart=", "-p", String(pid)]);
     if (!lstart) return io.isAlive(pid) ? undefined : null;
-    const started = Date.parse(lstart);
+    const started = Date.parse(`${lstart} UTC`);
     return Number.isFinite(started) ? `lstart:${started / 1000}` : undefined;
   };
 }

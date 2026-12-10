@@ -321,9 +321,7 @@ describe("test stack sweep selection", () => {
       seesAllOwners: true,
     });
     const start = mac.processStart(100);
-    expect(start).toBe(
-      `lstart:${Date.parse("Wed Dec  9 23:44:34 2026") / 1000}`
-    );
+    expect(start).toBe(`lstart:${Date.UTC(2026, 11, 9, 23, 44, 34) / 1000}`);
     expect(mac.processStart(999)).toBeNull();
 
     const owner = (pid: number, at: string | null) =>
