@@ -174,10 +174,8 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
       .trim()
       .split("\n")
       .map(JSON.parse);
-    assert.deepEqual(
-      rows.map((r) => r.name),
-      ["a", "b", "c"]
-    );
+    assert.deepEqual(rows.map((r) => r.name).sort(), ["a", "b", "c"]);
+    assert.equal(rows.at(-1).name, "c");
 
     // Failure in a dependency skips downstream phases without running them.
     const failStdout = makeSink();
@@ -224,12 +222,18 @@ test("solo phases stream live and record timings as each phase completes", async
             process.execPath,
             "-e",
             `const fs = require("node:fs");
-             setTimeout(() => {
+             const deadline = Date.now() + 4000;
+             const poll = () => {
                const recorded = fs.existsSync(${JSON.stringify(timingFile)})
                  ? fs.readFileSync(${JSON.stringify(timingFile)}, "utf8")
                  : "";
-               fs.writeFileSync(${JSON.stringify(seenWhileRunning)}, recorded);
-             }, 120);`,
+               if (recorded.includes('"name":"fast"') || Date.now() >= deadline) {
+                 fs.writeFileSync(${JSON.stringify(seenWhileRunning)}, recorded);
+                 return;
+               }
+               setTimeout(poll, 20);
+             };
+             poll();`,
           ],
         ],
         [
