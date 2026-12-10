@@ -698,6 +698,8 @@ export class RunnerUpdateCoordinator {
     if (
       failure &&
       failure.version === build.version &&
+      build.revision &&
+      artifactSource?.updateEnabled &&
       advert &&
       !advert.pendingAttemptId &&
       versionOrder(build.version, advert.version) === 1
