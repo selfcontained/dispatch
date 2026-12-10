@@ -293,6 +293,7 @@ const { status } = await runPhases({
   phases: [["wrapped", ["sh", "-c", ${JSON.stringify(`"${innerScript}"`)}]]],
   dependencies: { wrapped: [] },
   prepareRuntimeAssets: false,
+  timingFile: "",
   graceMs: 3000,
 });
 process.exitCode = status;
