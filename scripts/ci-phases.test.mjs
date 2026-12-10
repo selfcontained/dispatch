@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import YAML from "yaml";
 import { budgetReport, phases } from "./ci-phases.mjs";
 import SlowTestsReporter from "./test-support/slow-tests-reporter.mjs";
@@ -128,6 +128,41 @@ test("native witnesses stay out of ordinary CI and run at release verification",
     ).run,
     /pnpm run test:native/
   );
+});
+
+test("every workflow Postgres is labelled per runner install and replaces its leftovers", () => {
+  let checked = 0;
+  for (const file of readdirSync(".github/workflows").filter((f) =>
+    f.endsWith(".yml")
+  )) {
+    const workflow = YAML.parse(
+      readFileSync(`.github/workflows/${file}`, "utf8")
+    );
+    for (const job of Object.values(workflow.jobs ?? {}))
+      for (const step of job.steps ?? []) {
+        const run = step.run ?? "";
+        if (!/docker run/.test(run) || !/postgres:/.test(run)) continue;
+        checked++;
+        const where = `${file}: ${step.name}`;
+        const sweep = run.indexOf(
+          'docker ps -aq --filter "label=dev.dispatch.ci-runner=$CI_RUNNER_KEY"'
+        );
+        assert.ok(sweep >= 0 && sweep < run.indexOf("docker run"), where);
+        assert.match(
+          run,
+          /CI_RUNNER_KEY="\$\{RUNNER_NAME:-\}@\$\{RUNNER_TEMP:-\}"/,
+          where
+        );
+        assert.match(run, /docker rm -f -v "\$stale"/, where);
+        assert.equal(run.split("docker run").length, 2, `${where}: one start`);
+        assert.match(
+          run,
+          /--label "dev\.dispatch\.ci-runner=\$CI_RUNNER_KEY"/,
+          where
+        );
+      }
+  }
+  assert.equal(checked, 7);
 });
 
 test("slow reporter sorts completed durations and limits output to twenty", (t) => {
