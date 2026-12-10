@@ -6,6 +6,7 @@ import {
 import type { PrivateStatePort } from "../../ports.js";
 import { randomUUID } from "node:crypto";
 import {
+  RUNNER_UPDATE_PREPARATION_REASONS,
   RUNNER_UPDATE_RESULT_REASONS,
   type RunnerUpdateAction,
   type RunnerUpdatePreparationReason,
@@ -377,7 +378,10 @@ export class RunnerUpdateCoordinator {
   /** Why the last operator request's build couldn't be readied. */
   private readonly preparationFailures = new Map<
     string,
-    { reason: RunnerUpdatePreparationReason; version: string }
+    {
+      reason: RunnerUpdatePreparationReason | "interrupted";
+      version: string;
+    }
   >();
   /** The connection each runner was last reconciled on. */
   private readonly resumed = new Map<string, number>();
@@ -688,9 +692,16 @@ export class RunnerUpdateCoordinator {
         version: build.version,
         action: this.suppressed(runnerId) ? "retry" : "update",
       };
-    // Newer than any saved result, and moot once nothing is offered.
+    // Newer than any saved result, and moot once the runner has this build.
+    // Not gated on `available`: a failed preparation itself hides that.
     const failure = this.preparationFailures.get(runnerId);
-    if (failure && view.available)
+    if (
+      failure &&
+      failure.version === build.version &&
+      advert &&
+      !advert.pendingAttemptId &&
+      versionOrder(build.version, advert.version) === 1
+    )
       view.result = {
         state: "deferred",
         reason: failure.reason,
@@ -863,12 +874,46 @@ export class RunnerUpdateCoordinator {
       })
       // A saved attempt publishes itself. Without one, the view still changed.
       .catch((error: unknown) => {
+        this.notStarted(runnerId, action, attemptId, error);
         this.options.changed?.();
         throw error;
       });
     // A held request's caller has already been answered.
     opened.catch(() => {});
     return { attemptId, opened };
+  }
+
+  /**
+   * A held request has already been answered, so say why it ended without
+   * an attempt: in the log, and for an operator on the runner's row.
+   */
+  private notStarted(
+    runnerId: string,
+    action: RunnerUpdateAction | "force" | "automatic",
+    attemptId: string,
+    error: unknown
+  ) {
+    const code =
+      error instanceof RunnerUpdateIneligible ? error.code : undefined;
+    this.options.logger.warn(
+      { err: error, runnerId, action, attemptId },
+      "runner update could not be started"
+    );
+    if (
+      action === "automatic" ||
+      this.preparationFailures.has(runnerId) ||
+      this.records.get(runnerId)?.attempt.id === attemptId
+    )
+      return;
+    this.preparationFailures.set(runnerId, {
+      reason: RUNNER_UPDATE_PREPARATION_REASONS.find((known) => known === code)
+        ? (code as RunnerUpdatePreparationReason)
+        : code
+          ? // Refused once ready, such as a runner that went offline.
+            "interrupted"
+          : "preparation_failed",
+      version: this.options.build.version,
+    });
   }
 
   /** The signed build, once every file a runner downloads for it is ready. */

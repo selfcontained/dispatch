@@ -20,9 +20,18 @@ afterEach(() => {
 });
 
 /** One online runner on 1.0.0 that can update itself to BUILD. */
-function harness(prepareUpdate: (arch: string) => Promise<unknown>) {
+function harness(
+  prepareUpdate: (arch: string) => Promise<unknown>,
+  /** What the artifact source and connection report; tests change it. */
+  live: {
+    getUpdate?: () => Promise<unknown>;
+    unavailable?: boolean;
+    online?: boolean;
+  } = {}
+) {
   const offers: string[] = [];
   const changed = vi.fn();
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const advert = {
     protocol: 1,
     os: "linux",
@@ -41,7 +50,7 @@ function harness(prepareUpdate: (arch: string) => Promise<unknown>) {
       isRegistered: () => true,
       automaticUpdates: () => false,
       updateIdle: async () => true,
-      connectionEpoch: () => 1,
+      connectionEpoch: () => (live.online === false ? undefined : 1),
       selfUpdate: () => ({ advert, epoch: 1, updateRequired: false }),
       onConnectionChange: () => () => {},
       onUpdateStatus: () => () => {},
@@ -69,15 +78,16 @@ function harness(prepareUpdate: (arch: string) => Promise<unknown>) {
     artifacts: () =>
       ({
         updateEnabled: true,
-        updateUnavailable: () => false,
-        getUpdate: async () => ({ manifest: MANIFEST }),
+        updateUnavailable: () => live.unavailable === true,
+        getUpdate: () =>
+          live.getUpdate?.() ?? Promise.resolve({ manifest: MANIFEST }),
         prepareUpdate,
       }) as never,
-    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    logger,
     changed,
   });
   open.push(coordinator);
-  return { coordinator, offers, changed };
+  return { coordinator, offers, changed, logger };
 }
 
 it("holds an Update while the build is prepared, then offers it", async () => {
@@ -164,4 +174,71 @@ it("prepares the build for a runner that needs it before anyone clicks", async (
   expect(prepare).toHaveBeenCalledWith("x64");
   expect(offers).toEqual([]);
   expect(coordinator.view("r1")?.attempt).toBeUndefined();
+});
+
+it("shows a failed download even while the source holds that build back", async () => {
+  const live: Parameters<typeof harness>[1] = {};
+  const { coordinator, offers } = harness(
+    async () => ({ manifest: MANIFEST }),
+    live
+  );
+  await coordinator.start();
+  // As the real source does: a failed getUpdate holds the arch back.
+  live.getUpdate = async () => {
+    live.unavailable = true;
+    throw Object.assign(new Error("bad signature"), {
+      problem: { reason: "verification_failed" },
+    });
+  };
+  const { attemptId } = await coordinator.request("r1", "update", {
+    hold: true,
+  });
+  await expect(coordinator.request("r1", "update")).rejects.toMatchObject({
+    code: "download_unverified",
+  });
+  expect(offers).toEqual([]);
+  // No Update to offer, but the reason stays on the row.
+  expect(coordinator.view("r1")).toEqual({
+    result: {
+      state: "deferred",
+      reason: "download_unverified",
+      version: BUILD.version,
+    },
+  });
+  expect(attemptId).toBeTruthy();
+});
+
+it("says why a held Update ended when the runner left during preparation", async () => {
+  const ready = deferred<unknown>();
+  const warmed = deferred();
+  const prepare = vi
+    .fn((_arch: string) => ready.promise)
+    .mockImplementationOnce(() => {
+      warmed.resolve();
+      return Promise.resolve({ manifest: MANIFEST });
+    });
+  const live: Parameters<typeof harness>[1] = {};
+  const { coordinator, offers, changed, logger } = harness(prepare, live);
+  await coordinator.start();
+  await warmed.promise;
+
+  const { attemptId } = await coordinator.request("r1", "update", {
+    hold: true,
+  });
+  const opened = coordinator.request("r1", "update");
+  live.online = false;
+  ready.resolve({ manifest: MANIFEST });
+  await expect(opened).rejects.toMatchObject({ code: "offline" });
+  expect(offers).toEqual([]);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(logger.warn).toHaveBeenCalledWith(
+    expect.objectContaining({ runnerId: "r1", attemptId }),
+    "runner update could not be started"
+  );
+  live.online = true;
+  expect(coordinator.view("r1")?.result).toEqual({
+    state: "deferred",
+    reason: "interrupted",
+    version: BUILD.version,
+  });
 });

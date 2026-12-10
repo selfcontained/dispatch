@@ -125,6 +125,9 @@ function EnrolledRunnerSoftware({ runner }: { runner: Runner }): JSX.Element {
         : "Starting update…",
       step: 0,
       totalSteps: RUNNER_UPDATE_STEPS,
+      // The request settles after the runner list is refetched, and the
+      // same failure twice changes nothing a hold could wait for.
+      holdPendingUntilServer: false,
     });
   };
 

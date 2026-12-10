@@ -407,6 +407,30 @@ it("names why Dispatch couldn't prepare the build, and offers Update again", () 
   expect(details()).toContain("Dispatch couldn’t prepare the build.");
 });
 
+it("settles an Update that fails the same way again", async () => {
+  vi.mocked(api).mockResolvedValue({ attemptId: "b" });
+  const failed = {
+    available: { version, action: "update" as const },
+    result: {
+      state: "deferred" as const,
+      version,
+      reason: "preparation_failed",
+    },
+  };
+  show(failed);
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Update",
+  });
+  fireEvent.click(button);
+  // The refetched view is identical to the one at the click.
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(text()).not.toContain("Starting update to 1.8.0…")
+  );
+  expect(button.disabled).toBe(false);
+  expect(text()).toContain("Update to 1.8.0 didn’t finish");
+});
+
 it("names the floor of a refused downgrade", () => {
   show({
     result: {
