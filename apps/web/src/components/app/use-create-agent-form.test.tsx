@@ -593,7 +593,7 @@ describe("cwd seeding", () => {
     expect(result.current.locationReady).toBe(true);
   });
 
-  it("recalls the selected runner's stored folder, ignores legacy unkeyed and other runners' folders, and stays empty when none exists", async () => {
+  it("Local with nothing remembered shows home, ignores legacy unkeyed and other runners' folders, and recalls its own saved folder", async () => {
     window.localStorage.setItem(
       "dispatch:lastUsedAgentCwd",
       "/var/lib/dispatch-runner/runner/sessions/agt_ubu/checkout"
@@ -605,7 +605,9 @@ describe("cwd seeding", () => {
       )
     );
     const bare = await setup({ resolveDefaultCwd: () => "" });
-    expect(bare.result.current.createCwd).toBe("");
+    await waitFor(() =>
+      expect(bare.result.current.createCwd).toBe("/home/srv")
+    );
     bare.unmount();
 
     window.localStorage.setItem(
@@ -616,6 +618,50 @@ describe("cwd seeding", () => {
     createAgentLastCwdAtomFamily.setShouldRemove(null);
     const stored = await setup({ resolveDefaultCwd: () => "" });
     expect(stored.result.current.createCwd).toBe("/last/used/local");
+  });
+
+  it("uses builtIn runner metadata so Local shows home even with non-empty launchFields while other folder runners stay empty", async () => {
+    const prodLocal = {
+      ...controller,
+      key: "prod-local-key",
+      launchFields: { runner: "rnr_local" },
+      selectionFields: { runner: "rnr_local" },
+    };
+    const remoteFolderRunner = {
+      ...controller,
+      key: "prod-remote-folder-key",
+      name: "Mac Mini",
+      dataUrl: "/fixture/mac-mini",
+      launchFields: { runner: "rnr_remote" },
+      selectionFields: { runner: "rnr_remote" },
+    };
+    queryClient.setQueryData(
+      ["runners"],
+      [
+        { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
+        {
+          id: "rnr_remote",
+          name: "Mac Mini",
+          builtIn: false,
+          isDefault: false,
+        },
+      ]
+    );
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({ targets: [prodLocal, remoteFolderRunner] })
+        : fallback(url, opts)
+    );
+
+    const { result } = await setup({ resolveDefaultCwd: () => "" });
+    await waitFor(() => expect(result.current.createCwd).toBe("/home/srv"));
+
+    act(() => result.current.chooseTarget(remoteFolderRunner.key));
+    expect(result.current.createCwd).toBe("");
+
+    act(() => result.current.chooseTarget(prodLocal.key));
+    expect(result.current.createCwd).toBe("/home/srv");
   });
 
   it("switches to each runner's own remembered folder or stays empty", async () => {

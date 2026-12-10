@@ -33,6 +33,8 @@ import {
 import { type Agent } from "@/components/app/types";
 import { useStartupAttachments } from "@/components/app/use-startup-attachments";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
+import { useRunners } from "@/hooks/use-runners";
+import { useSystemDefaults } from "@/hooks/use-system-defaults";
 
 import { type AgentType } from "@/lib/agent-types";
 import { api } from "@/lib/api";
@@ -144,6 +146,21 @@ export function useCreateAgentForm({
   const targetKey = launch.key;
   const targetRunnerId = launch.target?.selectionFields?.runner;
   const targetSupportsFolders = launch.target?.location.folders !== false;
+  const { data: runners, isFetching: runnersFetching } = useRunners({
+    enabled: false,
+  });
+  const runnerEntry = targetRunnerId
+    ? runners?.find((runner) => runner.id === targetRunnerId)
+    : undefined;
+  const isControllerTarget = Boolean(
+    launch.target &&
+    targetSupportsFolders &&
+    (runnerEntry !== undefined
+      ? runnerEntry.builtIn
+      : Object.keys(launch.target.launchFields).length === 0)
+  );
+  const { data: systemDefaults, isError: systemDefaultsError } =
+    useSystemDefaults();
   const runnerLastCwdAtom = useMemo(
     () =>
       targetKey ? createAgentLastCwdAtomFamily(targetKey) : emptyLastCwdAtom,
@@ -160,6 +177,26 @@ export function useCreateAgentForm({
       (folderDraft.targetKey === undefined && !launch.changed));
   const projectionReady =
     !sourceAgentId || launch.changed || !launch.projection.isPending;
+  const resolvedDefaultCwd =
+    !sourceAgentId && launch.target && targetSupportsFolders
+      ? resolveDefaultCwd(targetRunnerId).trim()
+      : "";
+  const controllerHomeDir = isControllerTarget
+    ? (systemDefaults?.homeDir?.trim() ?? "")
+    : "";
+  const waitingForRunnerIdentity =
+    !sourceAgentId &&
+    Boolean(launch.target) &&
+    targetSupportsFolders &&
+    runners === undefined &&
+    runnersFetching;
+  const waitingForControllerHome =
+    !sourceAgentId &&
+    isControllerTarget &&
+    !savedRunnerCwd.trim() &&
+    !resolvedDefaultCwd &&
+    !systemDefaults &&
+    !systemDefaultsError;
   const candidateDefault =
     !launch.target || !targetKey || !targetSupportsFolders || !projectionReady
       ? ""
@@ -168,12 +205,18 @@ export function useCreateAgentForm({
           ? launch.projection.data.directory ||
             (launch.changed ? savedRunnerCwd.trim() : "")
           : savedRunnerCwd.trim()
-        : savedRunnerCwd.trim() || resolveDefaultCwd(targetRunnerId).trim();
+        : savedRunnerCwd.trim() || resolvedDefaultCwd || controllerHomeDir;
   const [latchedDefault, setLatchedDefault] = useState<{
     targetKey: string;
     value: string;
   } | null>(null);
-  const defaultReady = Boolean(targetKey && launch.target && projectionReady);
+  const defaultReady = Boolean(
+    targetKey &&
+    launch.target &&
+    projectionReady &&
+    !waitingForRunnerIdentity &&
+    !waitingForControllerHome
+  );
   const isLatchedForTarget =
     latchedDefault !== null && latchedDefault.targetKey === targetKey;
   useEffect(() => {
