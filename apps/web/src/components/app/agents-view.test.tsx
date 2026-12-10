@@ -665,13 +665,13 @@ describe("AgentsView dialogs", () => {
   it("resolves the create dialog's cwd from the selected agent when it belongs to the requested runner", () => {
     Object.assign(H.state, {
       agents: [
-        makeAgent({ id: "a3", cwd: "/repos/newest", runnerId: "local" }),
+        makeAgent({ id: "a3", cwd: "/repos/newest", runnerId: "runner-a" }),
       ],
       validatedSelectedAgentId: "a1",
       selectedAgent: makeAgent({
         id: "a1",
         cwd: "/repos/selected",
-        runnerId: "local",
+        runnerId: "runner-a",
       }),
     });
     mount();
@@ -679,7 +679,7 @@ describe("AgentsView dialogs", () => {
     const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
       runnerId?: string
     ) => string;
-    expect(resolve("local")).toBe("/repos/selected");
+    expect(resolve("runner-a")).toBe("/repos/selected");
     expect(resolve("ubu")).toBe("");
     expect(resolve()).toBe("");
   });
@@ -694,7 +694,7 @@ describe("AgentsView dialogs", () => {
     Object.assign(H.state, {
       agents: [
         remote,
-        makeAgent({ id: "a1", cwd: "/repos/local", runnerId: "local" }),
+        makeAgent({ id: "a1", cwd: "/repos/local", runnerId: "runner-a" }),
       ],
       validatedSelectedAgentId: "r1",
       selectedAgent: remote,
@@ -703,7 +703,7 @@ describe("AgentsView dialogs", () => {
     const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
       runnerId?: string
     ) => string;
-    expect(resolve("local")).toBe("/repos/local");
+    expect(resolve("runner-a")).toBe("/repos/local");
     expect(resolve("ubu")).toBe(remote.cwd);
   });
 
@@ -716,7 +716,7 @@ describe("AgentsView dialogs", () => {
     Object.assign(H.state, {
       agents: [
         ubuAgent,
-        makeAgent({ id: "a3", cwd: "/repos/newest-local", runnerId: "local" }),
+        makeAgent({ id: "a3", cwd: "/repos/newest-local", runnerId: "runner-a" }),
       ],
       validatedSelectedAgentId: null,
       selectedAgent: null,
@@ -725,7 +725,7 @@ describe("AgentsView dialogs", () => {
     const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
       runnerId?: string
     ) => string;
-    expect(resolve("local")).toBe("/repos/newest-local");
+    expect(resolve("runner-a")).toBe("/repos/newest-local");
 
     cleanup();
     H.clearProps();
@@ -736,7 +736,7 @@ describe("AgentsView dialogs", () => {
         propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
           runnerId?: string
         ) => string
-      )("local")
+      )("runner-a")
     ).toBe("");
   });
 
@@ -762,7 +762,7 @@ describe("AgentsView dialogs", () => {
         propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
           runnerId?: string
         ) => string
-      )("local")
+      )("runner-a")
     ).toBe("");
   });
 

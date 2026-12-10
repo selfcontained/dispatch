@@ -33,7 +33,6 @@ import {
 import { type Agent } from "@/components/app/types";
 import { useStartupAttachments } from "@/components/app/use-startup-attachments";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
-import { useRunners } from "@/hooks/use-runners";
 import { useSystemDefaults } from "@/hooks/use-system-defaults";
 
 import { type AgentType } from "@/lib/agent-types";
@@ -146,13 +145,9 @@ export function useCreateAgentForm({
   const targetKey = launch.key;
   const targetRunnerId = launch.target?.selectionFields?.runner;
   const targetSupportsFolders = launch.target?.location.folders !== false;
-  const { data: runners } = useRunners();
-  const runnerEntry = targetRunnerId
-    ? runners?.find((runner) => runner.id === targetRunnerId)
-    : undefined;
-  const isControllerTarget = Boolean(
-    launch.target && targetSupportsFolders && runnerEntry?.builtIn === true
-  );
+  // The home folder stays the last fallback wherever a folder can be chosen,
+  // as before per-runner remembered folders; no runner is singled out.
+  const homeFallbackApplies = Boolean(launch.target && targetSupportsFolders);
   const { data: systemDefaults, isError: systemDefaultsError } =
     useSystemDefaults();
   const runnerLastCwdAtom = useMemo(
@@ -175,19 +170,12 @@ export function useCreateAgentForm({
     !sourceAgentId && launch.target && targetSupportsFolders
       ? resolveDefaultCwd(targetRunnerId).trim()
       : "";
-  const controllerHomeDir = isControllerTarget
+  const homeDirFallback = homeFallbackApplies
     ? (systemDefaults?.homeDir?.trim() ?? "")
     : "";
-  const waitingForRunnerIdentity =
+  const waitingForHomeDir =
     !sourceAgentId &&
-    Boolean(launch.target) &&
-    targetSupportsFolders &&
-    runners === undefined &&
-    !savedRunnerCwd.trim() &&
-    !resolvedDefaultCwd;
-  const waitingForControllerHome =
-    !sourceAgentId &&
-    isControllerTarget &&
+    homeFallbackApplies &&
     !savedRunnerCwd.trim() &&
     !resolvedDefaultCwd &&
     !systemDefaults &&
@@ -200,7 +188,7 @@ export function useCreateAgentForm({
           ? launch.projection.data.directory ||
             (launch.changed ? savedRunnerCwd.trim() : "")
           : savedRunnerCwd.trim()
-        : savedRunnerCwd.trim() || resolvedDefaultCwd || controllerHomeDir;
+        : savedRunnerCwd.trim() || resolvedDefaultCwd || homeDirFallback;
   const [latchedDefault, setLatchedDefault] = useState<{
     targetKey: string;
     value: string;
@@ -209,8 +197,7 @@ export function useCreateAgentForm({
     targetKey &&
     launch.target &&
     projectionReady &&
-    !waitingForRunnerIdentity &&
-    !waitingForControllerHome
+    !waitingForHomeDir
   );
   const isLatchedForTarget =
     latchedDefault !== null && latchedDefault.targetKey === targetKey;
