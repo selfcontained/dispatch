@@ -32,7 +32,34 @@ describe("server-tests-isolated.sh", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).not.toContain("SWEEP STILL PRESENT");
     const lines = readCalls(calls);
-    expect(lines.some((l) => l.includes("ps "))).toBe(false);
+    const listings = lines.filter((l) => isCall(l, "ps"));
+    // Only the owner sweep's listing, scoped to Compose projects.
+    expect(listings).toHaveLength(1);
+    expect(listings[0]).toContain("--filter label=com.docker.compose.project");
+    expect(lines.some((l) => isCall(l, "rm"))).toBe(false);
+  });
+
+  it("removes a dead run's stack at startup, keeps a live one, and labels its own", () => {
+    // pid_max on Linux is at most 2^22, so this pid cannot be running.
+    const dead = "dispatch-servertest-999999999-1700000000";
+    const live = `dispatch-servertest-${process.pid}-${Math.floor(Date.now() / 1000)}`;
+    const other = "dispatch-dev-agt_x";
+    const { run, calls } = fixture({
+      listing: `${dead}\\t\\n${live}\\t\\n${other}\\t\\n`,
+    });
+    const result = run();
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain(`stale test stack ${dead} (owner exited)`);
+    const downs = readCalls(calls).filter((l) => isCall(l, "down"));
+    expect(downs.some((l) => l.includes(`-p ${dead} `))).toBe(true);
+    expect(downs.find((l) => l.includes(`-p ${dead} `))).toContain("down -v");
+    expect(downs.some((l) => l.includes(live))).toBe(false);
+    expect(downs.some((l) => l.includes(other))).toBe(false);
+    const up = readCalls(calls).find((l) => isCall(l, "up"));
+    expect(up).toContain("test-stack-owner.compose.yml");
+    const ownerLine = readCalls(calls)[readCalls(calls).indexOf(up!) + 2];
+    expect(ownerLine).toMatch(/^owner=v1\|[^|]+\|/);
   });
 
   it("surfaces a Compose teardown failure instead of swallowing it, and fails a run that otherwise passed", () => {
