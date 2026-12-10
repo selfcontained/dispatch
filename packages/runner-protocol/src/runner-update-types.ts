@@ -5,6 +5,8 @@ import {
 export type RunnerUpdateAction = "update" | "retry";
 
 export type RunnerUpdatePhaseView =
+  /** The controller is readying the build; the runner hasn't been asked yet. */
+  | "preparing"
   | "staging"
   | "settling"
   | "draining"
@@ -60,6 +62,16 @@ export const RUNNER_UPDATE_RESULT_REASONS = [
 ] as const;
 export type RunnerUpdateResultReason =
   (typeof RUNNER_UPDATE_RESULT_REASONS)[number];
+
+/** Why the controller couldn't ready a build an operator asked for. */
+export const RUNNER_UPDATE_PREPARATION_REASONS = [
+  "no_artifact",
+  "downloads_unverifiable",
+  "download_unverified",
+  "preparation_failed",
+] as const;
+export type RunnerUpdatePreparationReason =
+  (typeof RUNNER_UPDATE_PREPARATION_REASONS)[number];
 
 /** A runner's controller-driven update, as the runner list reports it. */
 export type RunnerUpdateView = {

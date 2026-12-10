@@ -76,7 +76,10 @@ describe("runner update routes", () => {
     });
     expect(reply.statusCode).toBe(202);
     expect(reply.json()).toEqual({ attemptId: "attempt" });
-    expect(updates.request).toHaveBeenCalledWith("capable", "retry");
+    // Answered once accepted, not once the build is ready.
+    expect(updates.request).toHaveBeenCalledWith("capable", "retry", {
+      hold: true,
+    });
   });
 
   it("returns an eligibility error with its code and the attempt in the way", async () => {
@@ -112,7 +115,9 @@ describe("runner update routes", () => {
       const reply = await post("force");
       expect(reply.statusCode).toBe(202);
       expect(reply.json()).toEqual({ attemptId: "forced" });
-      expect(updates.forceUpdate).toHaveBeenCalledWith("capable", attemptId);
+      expect(updates.forceUpdate).toHaveBeenCalledWith("capable", attemptId, {
+        hold: true,
+      });
       expect(updates.request).toHaveBeenCalledTimes(1);
     }
   );

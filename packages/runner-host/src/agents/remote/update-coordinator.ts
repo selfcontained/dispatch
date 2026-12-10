@@ -8,9 +8,11 @@ import { randomUUID } from "node:crypto";
 import {
   RUNNER_UPDATE_RESULT_REASONS,
   type RunnerUpdateAction,
+  type RunnerUpdatePreparationReason,
   type RunnerUpdateResultReason,
   type RunnerUpdateView,
 } from "@dispatch/runner-protocol";
+import type { RunnerArch } from "@dispatch/runner-protocol/update-format";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 
@@ -39,9 +41,10 @@ import { compareRunnerVersions } from "@dispatch/runner-protocol/update-format";
 
 /*
  * Dispatch's side of a runner update. One attempt per
- * runner:
+ * runner. Dispatch first readies every file the runner will download, and
+ * shows that as `preparing` without saving an attempt:
  *
- *   staging ─ready→ settling ─fence_ready→ switching ─trial→ confirming
+ *   (preparing) ─ready→ staging ─ready→ settling ─fence_ready→ switching ─trial→ confirming
  *      └───────────────┴──────────────┴─────────────────┴──→ cancelling
  *
  * Incompatible hosts drain before settling with an empty retained set. An
@@ -295,6 +298,8 @@ const INELIGIBLE = {
     "Dispatch can’t verify runner downloads. Update the GitHub CLI on the Dispatch machine.",
   download_unverified:
     "Dispatch couldn’t fetch and verify this runner build, so it won’t install it. Try again in a minute.",
+  preparation_failed:
+    "Dispatch couldn’t prepare this runner build. Try again in a minute.",
   runner_newer:
     "The runner is newer than Dispatch. Dispatch doesn’t downgrade runners.",
   up_to_date: "The runner is already up to date.",
@@ -311,7 +316,7 @@ type IneligibleCode = keyof typeof INELIGIBLE;
 function downloadRefusal(
   error: unknown,
   artifacts: { downloadsUnverifiable?(): boolean } | undefined
-): IneligibleCode {
+): RunnerUpdatePreparationReason {
   const reason = (error as { problem?: { reason?: unknown } } | null)?.problem
     ?.reason;
   if (reason === "verification_failed") return "download_unverified";
@@ -355,11 +360,25 @@ type CoordinatorService = Pick<
   | "selfUpdate"
 >;
 
+/** An operator's or automatic request, accepted while its build is readied. */
+type Begun = {
+  attemptId: string;
+  /** Settles once the offer is sent, or with why it can't be. */
+  opened: Promise<{ attemptId: string }>;
+};
+
 export class RunnerUpdateCoordinator {
   private readonly records = new Map<string, RunnerUpdateRecord>();
   /** Work for one runner runs in arrival order. */
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly requests = new Map<string, Promise<{ attemptId: string }>>();
+  private readonly requests = new Map<string, Promise<Begun>>();
+  /** Accepted requests whose build is still being readied, by runner. */
+  private readonly preparing = new Map<string, { id: string }>();
+  /** Why the last operator request's build couldn't be readied. */
+  private readonly preparationFailures = new Map<
+    string,
+    { reason: RunnerUpdatePreparationReason; version: string }
+  >();
   /** The connection each runner was last reconciled on. */
   private readonly resumed = new Map<string, number>();
   /** The connection that reported `activating/trial`. */
@@ -406,6 +425,7 @@ export class RunnerUpdateCoordinator {
         | Pick<
             RunnerArtifactSource,
             | "getUpdate"
+            | "prepareUpdate"
             | "updateEnabled"
             | "updateUnavailable"
             | "downloadsUnverifiable"
@@ -416,6 +436,8 @@ export class RunnerUpdateCoordinator {
       build: { version: string; revision: string | null };
       logger: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
       now?: () => number;
+      /** A view changed without a saved attempt (preparation ended). */
+      changed?: () => void;
     }
   ) {
     this.now = options.now ?? Date.now;
@@ -487,32 +509,47 @@ export class RunnerUpdateCoordinator {
     this.markStarted();
   }
 
-  /** Start one attempt. Simultaneous requests for a runner share it. */
+  /**
+   * Start one attempt. Simultaneous requests for a runner share it. With
+   * `hold`, answer once the request is accepted: the offer follows when the
+   * build is ready, and the view shows `preparing` until then.
+   */
   request(
     runnerId: string,
-    action: RunnerUpdateAction | "force"
+    action: RunnerUpdateAction | "force",
+    options?: { hold?: boolean }
   ): Promise<{ attemptId: string }> {
     // A force never shares a plain update's attempt, nor the other way.
     const key = action === "force" ? `${runnerId}/force` : runnerId;
-    const running = this.requests.get(key);
-    if (running) return running;
-    const request = this.open(runnerId, action).finally(() =>
-      this.requests.delete(key)
-    );
-    this.requests.set(key, request);
-    return request;
+    let begun = this.requests.get(key);
+    if (!begun) {
+      const started = this.begin(runnerId, action);
+      begun = started;
+      this.requests.set(key, started);
+      const forget = () => {
+        if (this.requests.get(key) === started) this.requests.delete(key);
+      };
+      started.then(({ opened }) => opened).then(forget, forget);
+    }
+    return options?.hold
+      ? begun.then(({ attemptId }) => ({ attemptId }))
+      : begun.then(({ opened }) => opened);
   }
 
   /**
    * Update now: start a forced update, or stop waiting in a drain. Only an
    * operator's request gets here.
    */
-  async forceUpdate(runnerId: string, attemptId?: string) {
+  async forceUpdate(
+    runnerId: string,
+    attemptId?: string,
+    options?: { hold?: boolean }
+  ) {
     if (!this.options.service.isRegistered(runnerId))
       throw new RunnerUpdateIneligible("not_found");
     if (!this.started) throw new RunnerUpdateIneligible("not_ready");
     const asked = this.active(runnerId);
-    if (!asked && !attemptId) return this.request(runnerId, "force");
+    if (!asked && !attemptId) return this.request(runnerId, "force", options);
     const valid = (attempt: Attempt | undefined): attempt is Attempt =>
       attempt !== undefined &&
       attempt.id === (attemptId ?? asked?.id) &&
@@ -614,6 +651,15 @@ export class RunnerUpdateCoordinator {
             attempt.id && { held: true }),
         },
       };
+    const preparing = this.preparing.get(runnerId);
+    if (preparing)
+      return {
+        attempt: {
+          id: preparing.id,
+          phase: "preparing",
+          version: build.version,
+        },
+      };
 
     const view: RunnerUpdateView = {};
     const last = record?.attempt;
@@ -641,6 +687,14 @@ export class RunnerUpdateCoordinator {
       view.available = {
         version: build.version,
         action: this.suppressed(runnerId) ? "retry" : "update",
+      };
+    // Newer than any saved result, and moot once nothing is offered.
+    const failure = this.preparationFailures.get(runnerId);
+    if (failure && view.available)
+      view.result = {
+        state: "deferred",
+        reason: failure.reason,
+        version: failure.version,
       };
     // The existing result vocabulary explains rollback skew without offering
     // a downgrade. Admission still reports online/updateRequired independently.
@@ -702,7 +756,12 @@ export class RunnerUpdateCoordinator {
           !this.options.service.selfUpdate(runnerId)?.updateRequired
         )
           continue;
-        if (this.requests.has(runnerId) || this.active(runnerId)) continue;
+        if (
+          this.requests.has(runnerId) ||
+          this.preparing.has(runnerId) ||
+          this.active(runnerId)
+        )
+          continue;
         if (now < (this.checkAutomaticAfter.get(runnerId) ?? 0)) continue;
         try {
           const live = this.eligible(runnerId, "automatic");
@@ -713,7 +772,9 @@ export class RunnerUpdateCoordinator {
             !(await this.options.service.updateIdle(runnerId, live.epoch))
           )
             continue;
-          await this.open(runnerId, "automatic");
+          await (
+            await this.begin(runnerId, "automatic")
+          ).opened;
           this.nextAutomaticAt = this.now() + UPDATE_TIMING.automaticSpacingMs;
           return;
         } catch (error) {
@@ -770,31 +831,118 @@ export class RunnerUpdateCoordinator {
 
   // --- Requests ---
 
-  private async open(
+  /**
+   * Accept a request: refuse what can be refused now, then ready the build
+   * and send the offer once every file the runner fetches can be served.
+   */
+  private async begin(
     runnerId: string,
     action: RunnerUpdateAction | "force" | "automatic"
-  ): Promise<{ attemptId: string }> {
-    const { service, agents, artifacts, build, logger } = this.options;
+  ): Promise<Begun> {
+    const { service, artifacts } = this.options;
     if (!service.isRegistered(runnerId))
       throw new RunnerUpdateIneligible("not_found");
     if (!this.started) throw new RunnerUpdateIneligible("not_ready");
     // An operator's Update looks at a failing gh again, so a fixed one
     // counts at once rather than at the next timed check.
     if (action !== "automatic") await artifacts()?.recheckDownloads?.();
+    const preparing = this.preparing.get(runnerId);
+    if (preparing)
+      throw new RunnerUpdateIneligible("update_in_progress", preparing.id);
     const { arch } = this.eligible(runnerId, action).advert;
-    let sha256: string;
-    let signedVersion: string;
+    const attemptId = randomUUID();
+    this.preparing.set(runnerId, { id: attemptId });
+    if (action !== "automatic") this.preparationFailures.delete(runnerId);
+    const opened = this.prepare(runnerId, arch, action)
+      .then((manifest) =>
+        this.open(runnerId, action, attemptId, arch, manifest)
+      )
+      .finally(() => {
+        if (this.preparing.get(runnerId)?.id === attemptId)
+          this.preparing.delete(runnerId);
+      })
+      // A saved attempt publishes itself. Without one, the view still changed.
+      .catch((error: unknown) => {
+        this.options.changed?.();
+        throw error;
+      });
+    // A held request's caller has already been answered.
+    opened.catch(() => {});
+    return { attemptId, opened };
+  }
+
+  /** The signed build, once every file a runner downloads for it is ready. */
+  private async prepare(
+    runnerId: string,
+    arch: RunnerArch,
+    action: RunnerUpdateAction | "force" | "automatic"
+  ): Promise<{ sha256: string; version: string }> {
+    const { artifacts, logger } = this.options;
+    const fail = (reason: RunnerUpdatePreparationReason) => {
+      if (action !== "automatic") {
+        this.preparationFailures.set(runnerId, {
+          reason,
+          version: this.options.build.version,
+        });
+      }
+      return new RunnerUpdateIneligible(reason);
+    };
+    const source = artifacts()!;
+    let manifest: { sha256: string; version: string };
     try {
-      const { manifest } = await artifacts()!.getUpdate(arch);
-      sha256 = manifest.sha256;
-      signedVersion = manifest.version;
+      ({ manifest } = await source.getUpdate(arch));
     } catch (error) {
       logger.warn(
         { err: error, runnerId, arch },
         "no signed runner update build"
       );
-      throw new RunnerUpdateIneligible(downloadRefusal(error, artifacts()));
+      throw fail(downloadRefusal(error, artifacts()));
     }
+    try {
+      await source.prepareUpdate?.(arch);
+    } catch (error) {
+      logger.warn(
+        { err: error, runnerId, arch },
+        "runner update build could not be prepared"
+      );
+      throw fail("preparation_failed");
+    }
+    return manifest;
+  }
+
+  /** Ready runners waiting for this build, before anyone selects Update. */
+  private warm(runnerId: string) {
+    const { artifacts, build, logger, service } = this.options;
+    const advert = service.selfUpdate(runnerId)?.advert;
+    const source = artifacts();
+    if (
+      !advert ||
+      !build.revision ||
+      !source?.prepareUpdate ||
+      !source.updateEnabled ||
+      source.updateUnavailable?.(advert.arch) ||
+      versionOrder(build.version, advert.version) !== 1
+    )
+      return;
+    source
+      .prepareUpdate(advert.arch)
+      .catch((error: unknown) =>
+        logger.warn(
+          { err: error, runnerId, arch: advert.arch },
+          "runner update build could not be prepared ahead"
+        )
+      );
+  }
+
+  private async open(
+    runnerId: string,
+    action: RunnerUpdateAction | "force" | "automatic",
+    attemptId: string,
+    arch: RunnerArch,
+    manifest: { sha256: string; version: string }
+  ): Promise<{ attemptId: string }> {
+    const { agents, build, logger } = this.options;
+    const { sha256, version: signedVersion } = manifest;
     const target: RunnerUpdateTarget = {
       version: build.version,
       os: "linux",
@@ -815,7 +963,7 @@ export class RunnerUpdateCoordinator {
         )
           throw new RunnerUpdateIneligible("no_artifact");
         const attempt: Attempt = {
-          id: randomUUID(),
+          id: attemptId,
           ...(action === "automatic" && { automatic: true }),
           target,
           retry: action === "retry",
@@ -834,6 +982,7 @@ export class RunnerUpdateCoordinator {
               ? record?.automaticBlocked
               : undefined,
         });
+        this.preparationFailures.delete(runnerId);
         this.resumed.set(runnerId, epoch);
         this.forgetTrial(runnerId);
         logger.info(
@@ -910,6 +1059,7 @@ export class RunnerUpdateCoordinator {
     this.resumed.set(runnerId, epoch);
     this.checkAutomaticAfter.delete(runnerId);
     this.forgetTrial(runnerId);
+    if (!this.active(runnerId)) this.warm(runnerId);
     const advert = service.selfUpdate(runnerId)?.advert;
     const pending = advert?.pendingAttemptId;
     let attempt = this.active(runnerId);

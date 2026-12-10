@@ -79,6 +79,10 @@ export interface RunnerArtifactSource {
   getUpdate(
     arch: import("@dispatch/runner-protocol/update-format").RunnerArch
   ): Promise<{ manifest: { sha256: string; version: string } }>;
+  /** `getUpdate`, and every file a runner downloads for it, ready to serve. */
+  prepareUpdate?(
+    arch: import("@dispatch/runner-protocol/update-format").RunnerArch
+  ): Promise<{ manifest: { sha256: string; version: string } }>;
 }
 export type AgentModelOption = {
   id: string;

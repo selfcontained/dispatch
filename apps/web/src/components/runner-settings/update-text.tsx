@@ -1,5 +1,6 @@
 import type {
   RunnerUpdatePhaseView,
+  RunnerUpdatePreparationReason,
   RunnerUpdateResultReason,
   RunnerUpdateView,
 } from "@dispatch/shared";
@@ -15,6 +16,7 @@ export const PHASES: Record<
   Exclude<RunnerUpdatePhaseView, "draining" | "interrupting" | "resuming">,
   string
 > = {
+  preparing: "Preparing update…",
   staging: "Downloading and verifying…",
   settling: "Waiting for work to settle…",
   switching: "Switching to the new build…",
@@ -72,7 +74,16 @@ const DEFERRED: Record<string, string> = {
   attach_unavailable:
     "Dispatch couldn’t reach every agent running on the runner.",
   runner_newer: "The runner already has this version or newer.",
-} satisfies Record<Exclude<RunnerUpdateResultReason, Titled>, string>;
+  // Dispatch couldn't ready the build, so the runner was never asked.
+  no_artifact: "Dispatch has no signed build for this runner.",
+  downloads_unverifiable:
+    "Dispatch can’t verify runner downloads. Update the GitHub CLI on the Dispatch machine.",
+  download_unverified: "Dispatch couldn’t fetch and verify the build.",
+  preparation_failed: "Dispatch couldn’t prepare the build.",
+} satisfies Record<
+  Exclude<RunnerUpdateResultReason | RunnerUpdatePreparationReason, Titled>,
+  string
+>;
 
 export const SKIPPED =
   "Automatic updates will skip this build. Select Update to install it.";

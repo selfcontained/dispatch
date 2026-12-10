@@ -709,6 +709,12 @@ export function createRunnerArtifactSource(
     get,
     getUpdate,
     getCompressedUpdate,
+    /** The verified build with its compressed copy, ready for any runner. */
+    async prepareUpdate(arch: RunnerArch) {
+      const artifacts = await getUpdate(arch);
+      await getCompressedUpdate(artifacts);
+      return artifacts;
+    },
   };
 }
 

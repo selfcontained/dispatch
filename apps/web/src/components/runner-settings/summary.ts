@@ -148,6 +148,7 @@ export const ENGINE_OPERATION_STEPS: Record<
 /** Where a runner update stands, as steps (see update-coordinator.ts). */
 export function runnerUpdateStep(phase: RunnerUpdatePhaseView): number | null {
   switch (phase) {
+    case "preparing":
     case "staging":
     case "draining":
     case "interrupting":

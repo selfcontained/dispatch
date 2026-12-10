@@ -883,6 +883,32 @@ describe("runner update artifacts", () => {
       expect((await app.inject(invalid)).statusCode, invalid).toBe(404);
   });
 
+  it("prepares the gzip body before a runner asks for it", async () => {
+    await buildFixture();
+    await signFixture(inputs, keys.RUNNER_UPDATE_DEV_KEY_ID);
+    vi.stubEnv("DISPATCH_RUNNER_ARTIFACT_DEV_DIR", inputs);
+    vi.spyOn(devKeys, "readRunnerDevPublicKey").mockResolvedValue(pem);
+    const artifacts = start();
+    const cached = path.join(inputs, `runner-${revision}-x64-${sha256}.gz`);
+    await expect(lstat(cached)).rejects.toMatchObject({ code: "ENOENT" });
+    const gzips = () =>
+      vi
+        .mocked(fs.mkdtemp)
+        .mock.calls.filter(([prefix]) =>
+          String(prefix).endsWith(".runner-gzip-")
+        ).length;
+    const before = gzips();
+    const { manifest } = await artifacts.prepareUpdate("x64");
+    expect(manifest.sha256).toBe(sha256);
+    const prepared = await lstat(cached);
+    expect(gzips()).toBe(before + 1);
+    const response = await app.inject(`${update}/dispatch-runner.gz`);
+    expect(response.statusCode).toBe(200);
+    expect(gunzipSync(response.rawPayload).toString()).toBe("x64");
+    expect(gzips()).toBe(before + 1);
+    expect((await lstat(cached)).ino).toBe(prepared.ino);
+  });
+
   it("closes the gzip file handle when an HTTP client aborts", async () => {
     const binary = randomBytes(8 * 1024 * 1024);
     const sha256 = digest(binary);

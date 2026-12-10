@@ -337,7 +337,9 @@ export async function registerRunnerRoutes(
         try {
           return reply
             .code(202)
-            .send(await deps.updates.forceUpdate(id, attemptId));
+            .send(
+              await deps.updates.forceUpdate(id, attemptId, { hold: true })
+            );
         } catch (error) {
           return fail(reply, error);
         }
@@ -349,7 +351,11 @@ export async function registerRunnerRoutes(
       if (!deps.updates)
         return reply.code(404).send({ error: "Runner not found." });
       try {
-        return reply.code(202).send(await deps.updates.request(id, action));
+        // Answered once accepted. A build still being readied shows as
+        // `preparing`, and the offer follows when it is ready.
+        return reply
+          .code(202)
+          .send(await deps.updates.request(id, action, { hold: true }));
       } catch (error) {
         return fail(reply, error);
       }

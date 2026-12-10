@@ -297,6 +297,7 @@ export { RUNNER_UPDATE_RESULT_REASONS } from "./runner-update-types.js";
 export type {
   RunnerUpdateAction,
   RunnerUpdatePhaseView,
+  RunnerUpdatePreparationReason,
   RunnerUpdateResultReason,
   RunnerUpdateResultState,
   RunnerUpdateView,

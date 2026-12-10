@@ -353,6 +353,7 @@ const runnerUpdates =
         artifacts: getRunnerUpdateArtifacts,
         build: { version: packageVersion, revision: buildRevision },
         logger: app.log,
+        changed: () => publishRunnersChanged(),
       })
     : undefined;
 const focusTracker = new FocusTracker();

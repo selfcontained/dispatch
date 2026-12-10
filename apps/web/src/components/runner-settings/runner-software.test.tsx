@@ -152,6 +152,7 @@ it("offers Update without a terminal warning", () => {
 });
 
 it.each([
+  ["preparing", "Preparing update…"],
   ["staging", "Downloading and verifying…"],
   ["settling", "Waiting for work to settle…"],
   ["switching", "Switching to the new build…"],
@@ -395,6 +396,16 @@ it.each([
     ).toBe(explained);
   }
 );
+
+it("names why Dispatch couldn't prepare the build, and offers Update again", () => {
+  show({
+    available: { version, action: "update" },
+    result: { state: "deferred", version, reason: "preparation_failed" },
+  });
+  expect(text()).toContain("Update to 1.8.0 didn’t finish");
+  expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+  expect(details()).toContain("Dispatch couldn’t prepare the build.");
+});
 
 it("names the floor of a refused downgrade", () => {
   show({
