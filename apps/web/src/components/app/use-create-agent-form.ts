@@ -158,14 +158,32 @@ export function useCreateAgentForm({
     folderDraft !== null &&
     (folderDraft.targetKey === targetKey ||
       (folderDraft.targetKey === undefined && !launch.changed));
-  const defaultFolderCwd =
-    !launch.target || !targetSupportsFolders
+  const projectionReady =
+    !sourceAgentId || launch.changed || !launch.projection.isPending;
+  const candidateDefault =
+    !launch.target || !targetKey || !targetSupportsFolders || !projectionReady
       ? ""
-      : sourceAgentId && !launch.changed
-        ? (launch.projection.data?.directory ?? "")
-        : launch.changed
-          ? savedRunnerCwd.trim()
-          : savedRunnerCwd.trim() || resolveDefaultCwd(targetRunnerId).trim();
+      : sourceAgentId
+        ? targetKey === launch.projection.data?.targetKey
+          ? !launch.changed
+            ? launch.projection.data.directory
+            : savedRunnerCwd.trim() || launch.projection.data.directory
+          : savedRunnerCwd.trim()
+        : savedRunnerCwd.trim() || resolveDefaultCwd(targetRunnerId).trim();
+  const [latchedDefault, setLatchedDefault] = useState<{
+    targetKey: string;
+    value: string;
+  } | null>(null);
+  const defaultReady = Boolean(targetKey && launch.target && projectionReady);
+  const isLatchedForTarget =
+    latchedDefault !== null && latchedDefault.targetKey === targetKey;
+  useEffect(() => {
+    if (!defaultReady || isLatchedForTarget) return;
+    setLatchedDefault({ targetKey: targetKey!, value: candidateDefault });
+  }, [defaultReady, isLatchedForTarget, targetKey, candidateDefault]);
+  const defaultFolderCwd = isLatchedForTarget
+    ? latchedDefault.value
+    : candidateDefault;
   const folderCwd = hasFolderDraft ? folderDraft.value : defaultFolderCwd;
   const createCwd =
     project && !project.repoRoot
@@ -566,6 +584,7 @@ export function useCreateAgentForm({
       if (key === launch.key) return;
       launch.choose(key);
       setFolderDraft(null);
+      setLatchedDefault(null);
       if (sourceAgentId) {
         setLocationChoice({ projectId: null });
       }

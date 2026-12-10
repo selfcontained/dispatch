@@ -332,7 +332,10 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.launchReady}
+                disabled={
+                  !form.launchReady ||
+                  (!form.createProjectId && !form.createCwd.trim())
+                }
                 data-testid="create-agent-submit"
               >
                 Create agent
@@ -424,7 +427,11 @@ function CreateAgentDialogContent({
                 variant="primary"
                 tabIndex={0}
                 pending={form.creating}
-                disabled={!form.launchReady || form.contextDraftInvalid}
+                disabled={
+                  !form.launchReady ||
+                  form.contextDraftInvalid ||
+                  (!form.createProjectId && !form.createCwd.trim())
+                }
                 data-testid="create-agent-context-submit"
               >
                 Create agent
