@@ -38,7 +38,7 @@ public struct V2CrossingGate {
         /// A scheduled or automatic check, which may download and install silently.
         case background
         /// An install the web app asked for; `requested` is the version its
-        /// confirmation named. Only a requested crossing carries crossing consent.
+        /// confirmation named. It carries consent for exactly that version.
         case remoteInstall(requested: String?)
     }
     public enum Decision: Equatable, Sendable {
@@ -58,8 +58,8 @@ public struct V2CrossingGate {
         guard V2Crossing.isCrossing(current: current, target: target) else { return .proceed }
         if let target, defaults.string(forKey: Self.confirmedKey) == target { return .proceed }
         switch check {
-        case .remoteInstall(let requested) where V2Crossing.isCrossing(current: current, target: requested)
-            && V2Crossing.major(requested) == V2Crossing.major(target):
+        // Web consent names one version; a newer build is confirmed again there.
+        case .remoteInstall(let requested) where requested == target:
             return .proceed
         case .manual: return .ask
         case .background, .remoteInstall: return .decline(offer: defaults.string(forKey: Self.offeredKey) != target)

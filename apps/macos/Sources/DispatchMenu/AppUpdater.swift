@@ -47,6 +47,9 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
     private var remoteInstallRequest = false
     /// The version the web app's install confirmation named.
     private var remoteInstallTarget: String?
+    /// The version a web confirm named. Outlives its cycle while a deferred or
+    /// snapshot retry is pending, so the retry still installs without a Mac prompt.
+    private var remoteConsentTarget: String?
     private var availableVersion: String?
     private var checkedAt: Date?
     private var remoteError: String?
@@ -115,6 +118,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             self.resumableDownload = false
             self.scheduleArtifactMaintenance()
             self.clearDeferral(); self.restoreAutomatic()
+            self.remoteConsentTarget = nil
         }
         // Sparkle's final ready prompt does not emit userDidMakeChoice; record
         // its accepted human reply directly. Silent automatic installs never use it.
@@ -122,7 +126,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
             self?.beginExplicitRetry(); self?.attemptPolicy.userInstall()
         }
         userDriver.remoteConfirmed = { [weak self] item in
-            guard let self, self.installing, let target = self.remoteInstallTarget else { return false }
+            guard let self, let target = self.remoteConsentTarget else { return false }
             return target == item.displayVersionString
         }
         userDriver.checkActivity = { [weak self] in
@@ -369,6 +373,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         case "install":
             installing = true
             remoteInstallTarget = availableVersion
+            remoteConsentTarget = availableVersion
             // Sparkle downloads and installs silently only with automatic updates on.
             if !automatic {
                 UserDefaults.standard.set(false, forKey: Self.restoreAutomaticKey)
@@ -920,6 +925,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         if !handoff.active && !resumableDownload { releaseStaged("Update cycle ended without a staged installer.") }
         // A deferred retry whose cycle ended without reaching the fence tries again later.
         if deferredNote != nil, deferralTask == nil, !handoff.active { scheduleDeferredRetry() }
+        // Web consent ends with its attempt; a pending retry or staged install keeps it.
+        if deferredNote == nil, !preparingSnapshot, !handoff.active, !resumableDownload { remoteConsentTarget = nil }
         scheduleArtifactMaintenance()
         onChange?()
         checkAfterWake()

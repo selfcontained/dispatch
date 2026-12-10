@@ -95,6 +95,20 @@ it("names what moving onto v2 changes before installing it", async () => {
   expect(dialog.textContent).toContain("30 days");
 });
 
+it("never claims a new major installs automatically", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      automatic: true,
+      version: "1.8.4",
+      availableVersion: "2.0.0",
+    },
+  });
+  await screen.findByTestId("mac-app-install-button");
+  expect(screen.queryByText(/install(s)? automatically/i)).toBeNull();
+});
+
 it("shows up to date after a check finds nothing", async () => {
   serve({
     connected: true,
