@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 import { pathToFileURL } from "node:url";
 
-// Reserve a separate build range for major >= 2, independent of beta/final or feed.
-export const V2_BUILD_OFFSET = 1_000_000_000_000n;
+// Each major owns its own build range, starting at (major - 1) * this offset and
+// independent of beta/final or feed. The appcast sets each item's
+// sparkle:minimumAutoupdateVersion to its range start, so Sparkle never
+// auto-installs across a major (scripts/macos_appcast.py MAJOR_BUILD_OFFSET).
+export const MAJOR_BUILD_OFFSET = 1_000_000_000_000n;
 const MAX_COMPONENT = 9_223_372_036_854_775_807n;
 
 export function macosBuildNumber(version, runId, attempt) {
@@ -18,8 +21,10 @@ export function macosBuildNumber(version, runId, attempt) {
   };
   const run = positive(runId);
   const retry = positive(attempt);
-  const build =
-    run + (BigInt(version.split(".")[0]) >= 2n ? V2_BUILD_OFFSET : 0n);
+  // A run id past the offset would land in the next major's range.
+  if (run >= MAJOR_BUILD_OFFSET)
+    throw new Error("Run ID exceeds the per-major build range");
+  const build = run + (BigInt(version.split(".")[0]) - 1n) * MAJOR_BUILD_OFFSET;
   if (build > MAX_COMPONENT) throw new Error("Sparkle component exceeds Int64");
   return `${build}.${retry}`;
 }

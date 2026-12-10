@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -21,7 +14,8 @@ vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 const snapshot = vi.hoisted(() => ({
   current: {
     updateAvailable: true,
-    latestTag: "v99.0.0",
+    latestTag: "v1.9.0",
+    currentTag: "v1.8.4",
     channel: "stable",
   } as {
     updateAvailable: boolean;
@@ -38,7 +32,8 @@ afterEach(() => {
   vi.clearAllMocks();
   snapshot.current = {
     updateAvailable: true,
-    latestTag: "v99.0.0",
+    latestTag: "v1.9.0",
+    currentTag: "v1.8.4",
     channel: "stable",
   };
 });
@@ -80,7 +75,7 @@ describe("release toast ownership", () => {
     }
     expect(api).toHaveBeenCalledWith("/api/v1/release/update", {
       method: "POST",
-      body: JSON.stringify({ tag: "v99.0.0" }),
+      body: JSON.stringify({ tag: "v1.9.0" }),
     });
   });
 });
@@ -95,63 +90,29 @@ async function clickUpdateNow() {
   return { options, preventDefault };
 }
 
-describe("updating from 1.x onto v2", () => {
-  it("asks first and posts nothing until confirmed", async () => {
-    snapshot.current = {
-      updateAvailable: true,
-      latestTag: "v2.0.0-beta.1",
-      currentTag: "v1.8.4",
-      channel: "stable",
-    };
-    vi.mocked(api).mockResolvedValue({});
-    mount({});
-    const { options, preventDefault } = await clickUpdateNow();
-
-    expect(options.description).toBeUndefined();
-    expect(preventDefault).toHaveBeenCalled();
-    expect(api).not.toHaveBeenCalledWith(
-      "/api/v1/release/update",
-      expect.anything()
-    );
-    screen.getByRole("alertdialog", { description: /kept 30 days/ });
-    expect(screen.getByTestId("v2-update-confirm").textContent).toContain(
-      "Merges projects that share a repository"
-    );
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })
-    );
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith("/api/v1/release/update", {
-        method: "POST",
-        body: JSON.stringify({ tag: "v2.0.0-beta.1" }),
-      })
-    );
-    await waitFor(() =>
-      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
-    );
-  });
-
-  it("posts nothing when the confirmation is cancelled", async () => {
-    snapshot.current = {
-      updateAvailable: true,
-      latestTag: "v2.0.0-beta.1",
-      currentTag: "v1.8.4",
-      channel: "stable",
-    };
-    vi.mocked(api).mockResolvedValue({});
-    mount({});
-    await clickUpdateNow();
-
-    fireEvent.click(screen.getByTestId("v2-update-cancel-button"));
-    await waitFor(() =>
-      expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
-    );
-    expect(api).not.toHaveBeenCalledWith(
-      "/api/v1/release/update",
-      expect.anything()
-    );
-  });
+describe("major updates", () => {
+  for (const [currentTag, latestTag] of [
+    ["v1.8.4", "v2.0.0-beta.1"],
+    ["v1.8.4", "v2.0.0"],
+    ["v2.4.1", "v3.0.0"],
+  ]) {
+    it(`leaves ${currentTag} -> ${latestTag} to the banner`, () => {
+      snapshot.current = {
+        updateAvailable: true,
+        latestTag,
+        currentTag,
+        channel: "stable",
+      };
+      vi.mocked(api).mockResolvedValue({});
+      // Ownership is resolved at mount, so the effect has already decided.
+      mount({});
+      expect(toast.info).not.toHaveBeenCalled();
+      expect(api).not.toHaveBeenCalledWith(
+        "/api/v1/release/update",
+        expect.anything()
+      );
+    });
+  }
 
   it("updates within 1.x at once, without asking", async () => {
     snapshot.current = {
@@ -166,7 +127,6 @@ describe("updating from 1.x onto v2", () => {
 
     expect(options.description).toBeUndefined();
     expect(preventDefault).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("v2-update-confirm")).toBeNull();
     expect(api).toHaveBeenCalledWith("/api/v1/release/update", {
       method: "POST",
       body: JSON.stringify({ tag: "v1.8.5" }),

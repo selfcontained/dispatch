@@ -121,6 +121,10 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         userDriver.explicitInstall = { [weak self] in
             self?.beginExplicitRetry(); self?.attemptPolicy.userInstall()
         }
+        userDriver.remoteConfirmed = { [weak self] item in
+            guard let self, self.installing, let target = self.remoteInstallTarget else { return false }
+            return target == item.displayVersionString
+        }
         userDriver.checkActivity = { [weak self] in
             guard let self, self.wasRunning() else { return false }
             return try await RecoveryProtocol.updateBusy(root: self.root)

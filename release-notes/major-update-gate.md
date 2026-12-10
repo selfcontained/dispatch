@@ -1,0 +1,1 @@
+- A new major version never installs automatically, on any channel. A banner at the top says one is available, and Update opens Settings so you choose when. The macOS update feed also marks each major, so Mac apps from before this release won't auto-install it either.

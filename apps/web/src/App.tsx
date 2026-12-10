@@ -31,7 +31,7 @@ import { TipsVersionInit } from "@/components/tips/tips-version-init";
 import { ReleaseAvailableToast } from "@/components/app/release-available-toast";
 import { ProjectMergeNotices } from "@/components/app/project-merge-notices";
 import { UpdateAvailableToast } from "@/components/app/update-available-toast";
-import { ExposureBanner } from "@/components/app/exposure-banner";
+import { TopBanners } from "@/components/app/top-banners";
 
 type RouteHandle = {
   navSection?: NavSection;
@@ -187,7 +187,7 @@ export function DashboardLayout(): JSX.Element {
       <TipsVersionInit />
       <UserAvatarProvider>
         <div className="flex h-full min-h-0 flex-col">
-          <ExposureBanner />
+          <TopBanners />
           <LocalRunnerNotice />
           <div className="min-h-0 flex-1">
             <Outlet context={context} />

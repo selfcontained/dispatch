@@ -26,6 +26,7 @@ vi.mock("../src/release-tarball-cache.js", () => ({
 }));
 
 import {
+  AUTOMATIC_UPDATE_MODES,
   createAutoCheckRuntime,
   readAutomaticUpdateMode,
 } from "../src/release-auto-check.js";
@@ -57,6 +58,14 @@ const baseSnapshot = {
   latestRelease: null,
   computedAt: "2026-05-03T00:00:00Z",
 };
+
+// The standalone server only ever checks. An install mode would let a new
+// major land without the person choosing it; add a major gate first.
+describe("automatic update modes", () => {
+  it("never install", () => {
+    expect([...AUTOMATIC_UPDATE_MODES]).toEqual(["off", "check"]);
+  });
+});
 
 describe("readAutomaticUpdateMode default-on", () => {
   beforeEach(() => {

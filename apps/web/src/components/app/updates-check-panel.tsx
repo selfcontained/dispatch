@@ -14,7 +14,7 @@ import {
   cleanError,
   formatInlineProgress,
   formatProgressLabel,
-  isV2Crossing,
+  isMajorCrossing,
   progressPercent,
 } from "./release-utils";
 import { UpdateCard, type UpdateCardState } from "./update-card";
@@ -128,7 +128,7 @@ export function UpdatesCheckPanel({
 
   const update = (tag: string) => {
     // The running tag: after a reload there may be no release info yet.
-    if (isV2Crossing(currentTag ?? displayInfo?.currentTag, tag))
+    if (isMajorCrossing(currentTag ?? displayInfo?.currentTag, tag))
       setConfirmTag(tag);
     else void onUpdate(tag);
   };

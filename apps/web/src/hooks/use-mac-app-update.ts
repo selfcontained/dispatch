@@ -9,9 +9,12 @@ import { api } from "@/lib/api";
 /** Kept current by `mac_app.update_changed` events on the UI stream. */
 export const MAC_APP_UPDATE_QUERY_KEY = ["mac-app", "update"] as const;
 
-export function useMacAppUpdate() {
+export function useMacAppUpdate({
+  enabled = true,
+}: { enabled?: boolean } = {}) {
   return useQuery<MacAppUpdateSnapshot>({
     queryKey: MAC_APP_UPDATE_QUERY_KEY,
+    enabled,
     queryFn: () => api<MacAppUpdateSnapshot>("/api/v1/mac-app/update"),
     staleTime: Infinity,
     retry: false,
