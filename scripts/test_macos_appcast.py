@@ -634,10 +634,11 @@ class PublicationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'not newer'):
                     with patch('sys.argv', ['publisher', 'publish', '--item', str(metadata)]): appcast.main()
 
-    def test_v2_view_untags_only_major_two_and_later(self):
+    def test_v2_view_untags_only_major_two(self):
         items = [item(V3_BUILD, '3.0.0'), item(V2_BUILD, '2.0.0'), {**item('48625431299.1', '1.8.5'), 'channel': None}, item(V1_BUILD, '1.8.4')]
         view = appcast.v2_view(items)
-        self.assertEqual([i['channel'] for i in view], [None, None, None, 'preview'])
+        # "v2" never meant 3.x: a 3.0 preview stays tagged there too.
+        self.assertEqual([i['channel'] for i in view], ['preview', None, None, 'preview'])
         self.assertEqual([i['channel'] for i in items], ['preview', 'preview', None, 'preview'])
 
     def test_beta_macs_take_2x_from_the_v2_path_without_an_ask(self):

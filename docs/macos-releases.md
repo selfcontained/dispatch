@@ -246,20 +246,27 @@ Macs are offered 2.x behind the usual major-version ask.
 
 A saved `v2` channel, on the Mac or the server, now reads as Preview.
 
+Every publish and promotion verifies both public files byte for byte. While the
+old `dispatch-update-feeds-v2` Worker exists, its more specific `/updates/v2/*`
+route serves the last beta there. So **any appcast write from `main` fails**:
+release and promote alike, 1.8.x included. A rerun can't recover a failed
+publish, because the build is already in the main feed.
+
 Order of the switch-over:
 
 1. Merge the runner branch to `main`.
-2. Cut the first 2.x release from `main`. Any bump turns `2.0.0-beta.N` into
-   `2.0.0`. Its publish job writes both feed paths to the main Worker.
-3. Delete the old Worker, whose more specific route still serves the last beta:
+2. Delete the old Worker immediately before dispatching the first release or
+   promotion from `main`:
 
    ```sh
    pnpm --filter @dispatch/site exec wrangler delete --name dispatch-update-feeds-v2
    ```
 
-   Until then, beta Macs keep seeing the last beta, which is harmless. After it,
-   the main Worker's `/updates/*` route serves the v2 path.
+   The v2 path returns 404 until that job deploys. Background checks retry
+   later; a manual check shows an error.
 
+3. Cut the first 2.x release from `main`. Any bump turns `2.0.0-beta.N` into
+   `2.0.0`. Its publish job writes both feed paths to the main Worker.
 4. Check that `https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml`
    lists the 2.x release untagged.
 

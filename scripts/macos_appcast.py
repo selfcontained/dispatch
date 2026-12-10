@@ -280,8 +280,8 @@ def promote(items, version):
 
 
 def v2_view(items):
-    """The v2 path's items: 2.x builds untagged, 1.x builds as they are."""
-    return [{**i, 'channel': None} if minimum_autoupdate(i['version']) is not None else i for i in items]
+    """The v2 path's items: 2.x builds untagged, every other major as it is."""
+    return [{**i, 'channel': None} if short_version(i['version']).split('.')[0] == '2' else i for i in items]
 
 
 def fetch_public(path):
