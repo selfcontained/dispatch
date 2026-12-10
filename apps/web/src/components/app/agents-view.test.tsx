@@ -662,67 +662,108 @@ describe("AgentsView center pane", () => {
 });
 
 describe("AgentsView dialogs", () => {
-  it("resolves the create dialog's cwd from the selected agent first", () => {
+  it("resolves the create dialog's cwd from the selected agent when it belongs to the requested runner", () => {
     Object.assign(H.state, {
-      agents: [makeAgent({ id: "a3", cwd: "/repos/newest" })],
+      agents: [
+        makeAgent({ id: "a3", cwd: "/repos/newest", runnerId: "local" }),
+      ],
       validatedSelectedAgentId: "a1",
-      selectedAgent: makeAgent({ id: "a1", cwd: "/repos/selected" }),
+      selectedAgent: makeAgent({
+        id: "a1",
+        cwd: "/repos/selected",
+        runnerId: "local",
+      }),
     });
     mount();
 
-    const resolve = propsOf("AgentsViewDialogs")
-      .resolveCreateDefaultCwd as () => string;
-    expect(resolve()).toBe("/repos/selected");
+    const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
+      runnerId?: string
+    ) => string;
+    expect(resolve("local")).toBe("/repos/selected");
+    expect(resolve("ubu")).toBe("");
+    expect(resolve()).toBe("");
   });
 
-  it("passes main’s selected-agent default to the dialog; projection owns its target", () => {
-    const remote = makeAgent({ id: "r1", cwd: "/srv/linux/checkout" });
+  it("never returns another runner's agent cwd or unkeyed lastUsedAgentCwd for Local", () => {
+    const remote = makeAgent({
+      id: "r1",
+      cwd: "/var/lib/dispatch-runner/runner/sessions/agt_r1/checkout",
+      runnerId: "ubu",
+    });
     window.localStorage.setItem("dispatch:lastUsedAgentCwd", remote.cwd);
     Object.assign(H.state, {
-      agents: [remote, makeAgent({ id: "a1", cwd: "/repos/local" })],
+      agents: [
+        remote,
+        makeAgent({ id: "a1", cwd: "/repos/local", runnerId: "local" }),
+      ],
       validatedSelectedAgentId: "r1",
       selectedAgent: remote,
     });
     mount();
-    expect(
-      (propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as () => string)()
-    ).toBe("/srv/linux/checkout");
+    const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
+      runnerId?: string
+    ) => string;
+    expect(resolve("local")).toBe("/repos/local");
+    expect(resolve("ubu")).toBe(remote.cwd);
   });
 
-  it("falls back to the newest agent, then nothing", () => {
+  it("falls back to the newest agent on the same runner, then nothing", () => {
+    const ubuAgent = makeAgent({
+      id: "r1",
+      cwd: "/var/lib/dispatch-runner/runner/sessions/agt_r1/checkout",
+      runnerId: "ubu",
+    });
     Object.assign(H.state, {
-      agents: [makeAgent({ id: "a3", cwd: "/repos/newest" })],
+      agents: [
+        ubuAgent,
+        makeAgent({ id: "a3", cwd: "/repos/newest-local", runnerId: "local" }),
+      ],
       validatedSelectedAgentId: null,
       selectedAgent: null,
     });
     mount({ path: "/agents" });
-    expect(
-      (propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as () => string)()
-    ).toBe("/repos/newest");
+    const resolve = propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
+      runnerId?: string
+    ) => string;
+    expect(resolve("local")).toBe("/repos/newest-local");
 
     cleanup();
     H.clearProps();
-    H.state.agents = [];
+    H.state.agents = [ubuAgent];
     mount({ path: "/agents" });
     expect(
-      (propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as () => string)()
+      (
+        propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
+          runnerId?: string
+        ) => string
+      )("local")
     ).toBe("");
   });
 
-  it("prefers the last created directory over the newest agent when no agent is selected", () => {
+  it("ignores legacy unkeyed dispatch:lastUsedAgentCwd so per-runner storage owns remembered folders", () => {
     window.localStorage.setItem(
       "dispatch:lastUsedAgentCwd",
-      "/repos/last-used"
+      "/var/lib/dispatch-runner/runner/sessions/agt_r1/checkout"
     );
     Object.assign(H.state, {
-      agents: [makeAgent({ id: "a3", cwd: "/repos/newest" })],
+      agents: [
+        makeAgent({
+          id: "r1",
+          cwd: "/var/lib/dispatch-runner/runner/sessions/agt_r1/checkout",
+          runnerId: "ubu",
+        }),
+      ],
       validatedSelectedAgentId: null,
       selectedAgent: null,
     });
     mount({ path: "/agents" });
     expect(
-      (propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as () => string)()
-    ).toBe("/repos/last-used");
+      (
+        propsOf("AgentsViewDialogs").resolveCreateDefaultCwd as (
+          runnerId?: string
+        ) => string
+      )("local")
+    ).toBe("");
   });
 
   it("clears a requested agent type when the create dialog closes", () => {
