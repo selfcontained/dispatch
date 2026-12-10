@@ -20,7 +20,9 @@ const runnerQueryPrefixes = [
  * report but pull requests (`lastKnown`), so it rereads on all of them.
  */
 const snapshotQueryPrefixes: Record<RunnerSnapshotKind, readonly string[]> = {
-  health: ["runners", "launch-targets"],
+  // A held or failed download announces neither its start nor its expiry;
+  // the open installer dialog learns of both with each health sample.
+  health: ["runners", "launch-targets", "runner-installer"],
   engines: [
     "runners",
     "launch-targets",

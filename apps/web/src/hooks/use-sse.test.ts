@@ -2082,6 +2082,7 @@ describe("useSSE message handling", () => {
     expect(invalidatedKeys(invalidateQueries)).toEqual([
       ["runners"],
       ["launch-targets"],
+      ["runner-installer"],
     ]);
   });
 

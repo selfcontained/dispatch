@@ -45,10 +45,15 @@ function invalidatedAfter(
   snapshot: Parameters<typeof refreshRunnerQueries>[1]
 ) {
   const client = new QueryClient();
-  for (const key of [["runners"], ["launch-targets"], ...engineKeys])
-    client.setQueryData(key, { saved: true });
+  const runnerKeys = [
+    ["runners"],
+    ["launch-targets"],
+    ["runner-installer", "192.168.1.10"],
+    ...engineKeys,
+  ];
+  for (const key of runnerKeys) client.setQueryData(key, { saved: true });
   refreshRunnerQueries(client, snapshot);
-  const invalidated = [["runners"], ["launch-targets"], ...engineKeys]
+  const invalidated = runnerKeys
     .filter((key) => client.getQueryState(key)?.isInvalidated)
     .map((key) => key[0]);
   client.clear();
@@ -56,7 +61,11 @@ function invalidatedAfter(
 }
 
 it("rereads only the runner list on a load sample, never engine details", () => {
-  expect(invalidatedAfter("health")).toEqual(["runners", "launch-targets"]);
+  expect(invalidatedAfter("health")).toEqual([
+    "runners",
+    "launch-targets",
+    "runner-installer",
+  ]);
 });
 
 it("rereads sign-in when a sign-in changes", () => {
@@ -100,6 +109,7 @@ it("rereads everything when the change names no report", () => {
   expect(invalidatedAfter(undefined)).toEqual([
     "runners",
     "launch-targets",
+    "runner-installer",
     ...engineKeys.map((key) => key[0]),
   ]);
 });
