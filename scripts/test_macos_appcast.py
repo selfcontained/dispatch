@@ -418,6 +418,89 @@ class RealSparkleTests(unittest.TestCase):
             self.assertEqual(self.check(feed, True), ['error=1000'], feed)
 
 
+def sparkle_compare(a, b):
+    """Python port of SUStandardVersionComparator for the characters our builds use:
+    split into digit and period runs, compare numbers as integers, and treat a
+    longer version with a numeric tail as newer. Returns -1, 0 or 1."""
+    def chunks(value):
+        return re.findall(r'[0-9]+|\.+|[^0-9.]+', value)
+    left, right = chunks(a), chunks(b)
+    for x, y in zip(left, right):
+        if x.isdigit() and y.isdigit():
+            if int(x) != int(y):
+                return -1 if int(x) < int(y) else 1
+        elif x != y:
+            return -1 if x < y else 1
+    if len(left) == len(right):
+        return 0
+    longer, sign = (left, 1) if len(left) > len(right) else (right, -1)
+    tail = longer[min(len(left), len(right))]
+    return sign if tail.isdigit() or tail.startswith('.') else -sign
+
+
+def is_major_upgrade(host_build, element):
+    """SUAppcastItem.majorUpgrade: the host build sorts below the item's minimum."""
+    minimum = element.findtext(f'{{{NS}}}minimumAutoupdateVersion')
+    return minimum is not None and sparkle_compare(host_build, minimum) < 0
+
+
+V1_BUILD = '28123456789.1'
+V2_BUILD = str(appcast.MAJOR_BUILD_OFFSET + 28123456790) + '.1'
+V3_BUILD = str(2 * appcast.MAJOR_BUILD_OFFSET + 28123456791) + '.1'
+
+
+class MajorGateTests(unittest.TestCase):
+    def elements(self, items):
+        return {e.findtext(f'{{{NS}}}shortVersionString'): e for e in ET.fromstring(render(items)).findall('./channel/item')}
+
+    def test_comparator_port_matches_sparkle_ordering(self):
+        self.assertEqual(sparkle_compare('100.1', '99.9'), 1)
+        self.assertEqual(sparkle_compare('100.9', '100.10'), -1)
+        self.assertEqual(sparkle_compare('1000000000000', '1000000000000.1'), -1)
+        self.assertEqual(sparkle_compare('1000000000000.1', '1000000000000.1'), 0)
+
+    def test_only_major_two_and_later_carry_a_minimum(self):
+        found = self.elements([item(V1_BUILD, '1.8.5'), item(V2_BUILD, '2.0.0'), item(V3_BUILD, '3.0.0')])
+        self.assertIsNone(found['1.8.5'].find(f'{{{NS}}}minimumAutoupdateVersion'))
+        self.assertEqual(found['2.0.0'].findtext(f'{{{NS}}}minimumAutoupdateVersion'), '1000000000000')
+        self.assertEqual(found['3.0.0'].findtext(f'{{{NS}}}minimumAutoupdateVersion'), '2000000000000')
+
+    def test_sparkle_never_auto_installs_across_a_major(self):
+        found = self.elements([item(V1_BUILD, '1.8.5'), item(V2_BUILD, '2.0.0'), item(V3_BUILD, '3.0.0')])
+        newer_v2 = str(appcast.MAJOR_BUILD_OFFSET + 28123456999) + '.2'
+        for host in ['1.1', '9999999999.1', V1_BUILD, '999999999999.9']:
+            self.assertTrue(is_major_upgrade(host, found['2.0.0']), host)
+            self.assertFalse(is_major_upgrade(host, found['1.8.5']), host)
+        for host in [V2_BUILD, newer_v2]:
+            self.assertFalse(is_major_upgrade(host, found['2.0.0']), host)
+            self.assertTrue(is_major_upgrade(host, found['3.0.0']), host)
+        self.assertFalse(is_major_upgrade(V3_BUILD, found['3.0.0']))
+
+    def test_minimum_round_trips_and_is_recomputed(self):
+        items = [item(V2_BUILD, '2.0.0'), item(V1_BUILD, '1.8.5')]
+        self.assertEqual(parse(render(items)), items)
+        legacy = render(items).replace(b'<sparkle:minimumAutoupdateVersion>1000000000000</sparkle:minimumAutoupdateVersion>', b'')
+        self.assertNotIn(b'minimumAutoupdateVersion', legacy)
+        self.assertEqual(render(parse(legacy)), render(items))
+
+    def test_parse_rejects_a_wrong_or_duplicated_minimum(self):
+        data = render([item(V2_BUILD, '2.0.0')])
+        tag = b'<sparkle:minimumAutoupdateVersion>1000000000000</sparkle:minimumAutoupdateVersion>'
+        for bad in [b'<sparkle:minimumAutoupdateVersion>1</sparkle:minimumAutoupdateVersion>', tag + tag]:
+            with self.assertRaisesRegex(ValueError, 'minimumAutoupdateVersion'):
+                parse(data.replace(tag, bad))
+        v1 = render([item(V1_BUILD, '1.8.5')]).replace(b'</sparkle:channel>', b'</sparkle:channel>' + tag)
+        with self.assertRaisesRegex(ValueError, 'minimumAutoupdateVersion'):
+            parse(v1)
+
+    def test_a_major_build_must_sit_in_its_own_range(self):
+        with self.assertRaisesRegex(ValueError, 'below the build range'):
+            item(V1_BUILD, '2.0.0')
+        with self.assertRaisesRegex(ValueError, 'below the build range'):
+            item(V2_BUILD, '3.0.0')
+        self.assertEqual(item(V2_BUILD, '2.0.0')['build'], V2_BUILD)
+
+
 class ChannelTests(unittest.TestCase):
     def test_new_builds_enter_preview_newest_first(self):
         items = add(add([], item('100.1', '1.0.0')), item('101.1', '1.0.1'))

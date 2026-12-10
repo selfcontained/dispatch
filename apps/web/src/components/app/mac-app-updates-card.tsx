@@ -17,7 +17,7 @@ import {
   useMacAppUpdateAction,
 } from "@/hooks/use-mac-app-update";
 import { formatRelativeTime } from "@/lib/format";
-import { isV2Crossing } from "./release-utils";
+import { isMajorCrossing } from "./release-utils";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
 const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
@@ -59,7 +59,7 @@ export function MacAppUpdatesCard(): JSX.Element {
   }
 
   const progress = PROGRESS[state.phase];
-  const crossing = isV2Crossing(state.version, state.availableVersion);
+  const crossing = isMajorCrossing(state.version, state.availableVersion);
   const idle = state.phase === "idle" || state.phase === "error";
 
   return (

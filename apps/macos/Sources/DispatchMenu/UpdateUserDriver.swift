@@ -13,6 +13,11 @@ final class UpdateUserDriver: SPUStandardUserDriver {
     var cancelPendingInstall: (() async throws -> Void)?
     var checkActivity: (() async throws -> Bool)?
     var explicitInstall: (() -> Void)?
+    /// True for an install the web app confirmed for exactly this item. Sparkle routes
+    /// a major upgrade through these prompts even when automatic; the person already
+    /// chose it in the web app and may not be at this Mac, so answer Install for them.
+    var remoteConfirmed: ((SUAppcastItem) -> Bool)?
+    private var remoteCycle = false
     var activityPollDelay: () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }
     private var activityTask: Task<Void, Never>?
     private var abandonActivity: (() -> Void)?
@@ -32,13 +37,17 @@ final class UpdateUserDriver: SPUStandardUserDriver {
     }
 
     override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        if remoteCycle { installationReply(reply)(.install); return }
         showReadyPrompt(reply)
     }
     override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         dismissPreviousFeedback()
         busyDeferral = nil
         // Release notes, Skip, and Remind Me Later remain available while busy.
-        super.showUpdateFound(with: appcastItem, state: state, reply: state.stage == .installing ? installationReply(reply) : reply)
+        let answer = state.stage == .installing ? installationReply(reply) : reply
+        remoteCycle = remoteConfirmed?(appcastItem) == true
+        if remoteCycle { answer(.install); return }
+        super.showUpdateFound(with: appcastItem, state: state, reply: answer)
     }
     private func showReadyPrompt(_ reply: @escaping (SPUUserUpdateChoice) -> Void, check: Bool = true) {
         super.showReady(toInstallAndRelaunch: installationReply(reply, check: check))
@@ -123,7 +132,7 @@ final class UpdateUserDriver: SPUStandardUserDriver {
         }
     }
     /// Withdrawing a busy installer closes Sparkle's connection intentionally.
-    func beginUpdateCycle() { clearBusyDeferral() }
+    func beginUpdateCycle() { clearBusyDeferral(); remoteCycle = false }
     func clearBusyDeferral() { busyDeferral = nil }
     func expectBusyDeferral(_ message: String) {
         busyDeferral = message

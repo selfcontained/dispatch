@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isV2Crossing } from "./release-utils";
+import { isMajorCrossing } from "./release-utils";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,7 @@ export function UpdatesCheckPanel({
   onUpdate,
 }: UpdatesCheckPanelProps): JSX.Element {
   const [confirmTag, setConfirmTag] = useState<string | null>(null);
-  const crossing = isV2Crossing(
+  const crossing = isMajorCrossing(
     displayInfo?.currentTag,
     displayInfo?.latestTag
   );

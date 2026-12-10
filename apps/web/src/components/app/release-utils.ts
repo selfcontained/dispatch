@@ -176,16 +176,24 @@ function majorVersion(tag: string | null | undefined): number | null {
 }
 
 /**
- * Whether installing `targetTag` moves this install from 1.x onto v2 — the
- * one update that migrates the database and can't be undone without a
- * backup. A running version we can't read is treated as 1.x: only 1.x
- * builds carry this code.
+ * Whether installing `targetTag` moves this install onto a higher major
+ * (1.x onto v2, 2.x onto v3). Never automatic: the person chooses it. A
+ * running version we can't read counts as crossing onto any major from 2 up.
  */
-export function isV2Crossing(
+export function isMajorCrossing(
   currentTag: string | null | undefined,
   targetTag: string | null | undefined
 ): boolean {
-  if (majorVersion(targetTag) !== 2) return false;
+  const target = majorVersion(targetTag);
+  if (target === null || target < 2) return false;
   const current = majorVersion(currentTag);
-  return current === null || current === 1;
+  return current === null || target > current;
+}
+
+/** `v2.1` from `v2.1.0-beta.3`; null when unreadable. */
+export function shortReleaseLabel(
+  tag: string | null | undefined
+): string | null {
+  const match = /^v?(\d+)\.(\d+)\.\d+/.exec(tag?.trim() ?? "");
+  return match ? `v${match[1]}.${match[2]}` : null;
 }
