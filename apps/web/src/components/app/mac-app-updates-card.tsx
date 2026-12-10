@@ -17,7 +17,7 @@ import {
   useMacAppUpdateAction,
 } from "@/hooks/use-mac-app-update";
 import { formatRelativeTime } from "@/lib/format";
-import { isV2Crossing } from "./release-utils";
+import { isMajorCrossing } from "./release-utils";
 import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
@@ -200,7 +200,7 @@ export function MacAppUpdatesCard(): JSX.Element {
             </>
           }
           description={
-            isV2Crossing(state.version, state.availableVersion) ? (
+            isMajorCrossing(state.version, state.availableVersion) ? (
               <V2UpdateFacts />
             ) : (
               "Dispatch restarts and is unavailable for about a minute."
