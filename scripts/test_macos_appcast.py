@@ -494,12 +494,16 @@ class MajorGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'minimumAutoupdateVersion'):
             parse(v1)
 
-    def test_a_major_build_must_sit_in_its_own_range(self):
+    def test_a_new_major_build_must_sit_in_its_own_range(self):
         with self.assertRaisesRegex(ValueError, 'below the build range'):
-            item(V1_BUILD, '2.0.0')
+            add([], item(V1_BUILD, '2.0.0'))
         with self.assertRaisesRegex(ValueError, 'below the build range'):
-            item(V2_BUILD, '3.0.0')
-        self.assertEqual(item(V2_BUILD, '2.0.0')['build'], V2_BUILD)
+            add([], item(V2_BUILD, '3.0.0'))
+        self.assertEqual(add([], item(V2_BUILD, '2.0.0'))[0]['build'], V2_BUILD)
+
+    def test_a_live_build_from_before_the_ranges_still_parses(self):
+        legacy = item(V1_BUILD, '2.0.0')
+        self.assertEqual(parse(render([legacy])), [legacy])
 
 
 class ChannelTests(unittest.TestCase):
