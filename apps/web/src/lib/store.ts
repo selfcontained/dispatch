@@ -164,11 +164,11 @@ export const taskLayoutAtomFamily = atomFamily((projectId: string) =>
     }
   )
 );
-// One flag per offered major release: dismissing v2.0.0 keeps the banner away
-// for that release only, so a later major brings it back.
-export const majorUpdateDismissedAtomFamily = atomFamily((version: string) =>
+// One flag per major: dismissing v2 holds through 2.0.1 and later, and only
+// a newer major (v3) brings the banner back.
+export const majorUpdateDismissedAtomFamily = atomFamily((major: number) =>
   atomWithLocalStorage<boolean>(
-    `dispatch:majorUpdateDismissed:${version}`,
+    `dispatch:majorUpdateDismissed:v${major}`,
     false,
     { validate: (value): value is boolean => typeof value === "boolean" }
   )
