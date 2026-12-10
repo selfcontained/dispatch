@@ -60,7 +60,7 @@ const decide = (name: string, owners: string[] = [""], on: Host = host) =>
   classifyProject({ name, owners }, on);
 
 describe("test stack sweep selection", () => {
-  it("only ever considers dispatch-e2e-* and dispatch-servertest-* projects", () => {
+  it("only ever considers the per-run test project name shapes", () => {
     for (const name of [
       "dispatch-dev-agt_50ff36bc3629",
       "dispatch-dev-test-11916-179077540844", // 12-digit epoch
