@@ -152,7 +152,7 @@ it("offers Update without a terminal warning", () => {
 });
 
 it.each([
-  ["preparing", "Preparing update…"],
+  ["preparing", "Preparing…"],
   ["staging", "Downloading and verifying…"],
   ["settling", "Waiting for work to settle…"],
   ["switching", "Switching to the new build…"],

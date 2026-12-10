@@ -16,7 +16,7 @@ export const PHASES: Record<
   Exclude<RunnerUpdatePhaseView, "draining" | "interrupting" | "resuming">,
   string
 > = {
-  preparing: "Preparing update…",
+  preparing: "Preparing…",
   staging: "Downloading and verifying…",
   settling: "Waiting for work to settle…",
   switching: "Switching to the new build…",
