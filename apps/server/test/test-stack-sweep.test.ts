@@ -16,12 +16,14 @@ const {
   collectProjects,
   dockerIsLocal,
   formatOwnerLabel,
+  inHostPidNamespace,
   parseOwnerLabel,
   selectStale,
 } = sweep as {
   classifyProject: (p: Project, h: Host) => { action: string; reason: string };
   collectProjects: (rows: string[]) => Project[];
   dockerIsLocal: (env: Record<string, string>, context?: string) => boolean;
+  inHostPidNamespace: (platform: string, pidNsLink: string) => boolean;
   formatOwnerLabel: (o: object) => string;
   parseOwnerLabel: (v: string) => object | null;
   selectStale: (
@@ -164,6 +166,16 @@ describe("test stack sweep selection", () => {
     ]);
   });
 
+  it("sees every owner only from the kernel's initial pid namespace", () => {
+    expect(inHostPidNamespace("linux", "pid:[4026531836]")).toBe(true);
+    // A sandbox (unshare --mount-proc, bwrap --proc) has its own inode even
+    // though its /proc shows a single NSpid entry.
+    expect(inHostPidNamespace("linux", "pid:[4026532833]")).toBe(false);
+    expect(inHostPidNamespace("linux", "")).toBe(false); // unreadable link
+    expect(inHostPidNamespace("darwin", "")).toBe(true);
+    expect(inHostPidNamespace("win32", "")).toBe(false);
+  });
+
   it("treats only a socket daemon in the default context as local", () => {
     expect(dockerIsLocal({})).toBe(true);
     expect(dockerIsLocal({}, "default")).toBe(true);
@@ -174,6 +186,12 @@ describe("test stack sweep selection", () => {
     expect(dockerIsLocal({ DOCKER_HOST: "ssh://ubu" })).toBe(false);
     expect(dockerIsLocal({ DOCKER_CONTEXT: "ubu" })).toBe(false);
     expect(dockerIsLocal({}, "remote")).toBe(false);
+    expect(
+      dockerIsLocal({ DOCKER_HOST: "unix:///x.sock", DOCKER_CONTEXT: "ubu" })
+    ).toBe(false);
+    expect(dockerIsLocal({ DOCKER_HOST: "unix:///x.sock" }, "remote")).toBe(
+      true
+    );
   });
 
   it("round-trips owner labels, including separators in the hostname", () => {
