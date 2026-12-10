@@ -325,7 +325,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         remoteError = error.localizedDescription
     }
     func check() {
-        if canCheck { beginExplicitRetry(); updater.checkForUpdates() }
+        // A check at the Mac asks again; web consent doesn't carry into it.
+        if canCheck { remoteConsentTarget = nil; beginExplicitRetry(); updater.checkForUpdates() }
     }
     func setAutomatic(_ value: Bool) {
         // An explicit choice replaces whatever a remote install would have restored.
@@ -572,6 +573,7 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         guard let retry = deferral.schedule(after: Date()) else {
             clearDeferral()
             remoteError = "Dispatch postponed the update because agents stayed busy. Choose Check for Updates when work is idle."
+            remoteConsentTarget = nil
             userDriver.retryExhausted(remoteError!)
             onChange?(); return
         }
@@ -893,7 +895,8 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate {
         if !protected { log("extraction without staged protection; the installer will be withdrawn at the install hook") }
     }
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem, state: SPUUserUpdateState) {
-        if choice == .install { beginExplicitRetry(); attemptPolicy.userInstall() }
+        // The driver's automatic reply for a web confirm is not a fresh human choice.
+        if choice == .install, !userDriver.remoteCycle { beginExplicitRetry(); attemptPolicy.userInstall() }
         resumableDownload = choice == .dismiss && state.stage == .downloaded
     }
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
