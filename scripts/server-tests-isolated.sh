@@ -58,18 +58,22 @@ export DISPATCH_DB_RESTART="no"
 PROJECT="dispatch-${RUN_ID}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# The override stamps this run's owner on the container, volume and network,
+# so a later run can tell a live run's stack from one whose run was killed.
+COMPOSE_FILES=(-f "${REPO_ROOT}/docker-compose.yml" -f "${REPO_ROOT}/scripts/test-stack-owner.compose.yml")
+
 cleanup() {
   local exit_code=$?
   echo "==> Tearing down isolated Postgres"
   if [ "$exit_code" -ne 0 ]; then
     echo "==> Run failed (exit ${exit_code}); capturing Postgres diagnostics before teardown" >&2
-    $COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" logs --tail 100 >&2 2>&1 || true
+    $COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" logs --tail 100 >&2 2>&1 || true
   fi
   local down_output
-  if ! down_output="$($COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" down -v 2>&1)"; then
+  if ! down_output="$($COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" down -v 2>&1)"; then
     echo "Warning: failed to tear down Postgres project ${PROJECT}:" >&2
     echo "$down_output" >&2
-    echo "Clean it up manually with: $COMPOSE -p ${PROJECT} -f ${REPO_ROOT}/docker-compose.yml down -v" >&2
+    echo "Clean it up manually with: $COMPOSE -p ${PROJECT} -f ${REPO_ROOT}/docker-compose.yml -f ${REPO_ROOT}/scripts/test-stack-owner.compose.yml down -v" >&2
     # A passing suite must not report success when it leaked a container;
     # a failing suite keeps its own exit code rather than being masked by
     # this secondary failure.
@@ -159,9 +163,21 @@ forward_and_wait() {
 trap 'forward_and_wait INT 130' INT
 trap 'forward_and_wait TERM 143' TERM
 
+# A run killed with SIGKILL (CI cancellation via scripts/run-owned.mjs, agent
+# teardown) never reaches `cleanup`, so its stack outlives it. Remove stacks
+# whose owning run is provably gone, then record this run as the owner.
+if ! DISPATCH_TEST_STACK_OWNER="$(node "${REPO_ROOT}/scripts/test-stack-sweep.mjs" start \
+  --owner-pid "$$" --compose-command "$COMPOSE" \
+  --compose-file "${REPO_ROOT}/docker-compose.yml" \
+  --compose-file "${REPO_ROOT}/scripts/test-stack-owner.compose.yml")"; then
+  echo "Warning: could not label this run's test stack; a later run will judge it by its name" >&2
+  DISPATCH_TEST_STACK_OWNER=""
+fi
+export DISPATCH_TEST_STACK_OWNER
+
 echo "==> Starting isolated Postgres for the server suite (project: ${PROJECT}, Docker-assigned port)"
-$COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" up -d --wait
-DB_BINDING="$($COMPOSE -p "$PROJECT" -f "${REPO_ROOT}/docker-compose.yml" port postgres 5432)"
+$COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" up -d --wait
+DB_BINDING="$($COMPOSE -p "$PROJECT" "${COMPOSE_FILES[@]}" port postgres 5432)"
 DB_PORT="${DB_BINDING##*:}"
 if [[ ! "$DB_PORT" =~ ^[1-9][0-9]*$ ]]; then
   echo "No published PostgreSQL port: $DB_BINDING" >&2

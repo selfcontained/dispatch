@@ -54,6 +54,15 @@ export function fixture(
     mkdirSync(path.join(dir, "scripts"));
     scriptToRun = path.join(dir, "scripts/e2e-isolated.sh");
     writeFileSync(scriptToRun, readFileSync(script));
+    // The copy's startup sweep and owner labels live beside it.
+    for (const sibling of [
+      "test-stack-sweep.mjs",
+      "test-stack-owner.compose.yml",
+    ])
+      writeFileSync(
+        path.join(dir, "scripts", sibling),
+        readFileSync(path.join(repoRoot, "scripts", sibling))
+      );
     if (opts.webBuild === "present") {
       mkdirSync(path.join(dir, "apps/web/dist"), { recursive: true });
       writeFileSync(path.join(dir, "apps/web/dist/index.html"), "fixture");
@@ -70,6 +79,7 @@ printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
 printf 'db-port=%s\\n' "$DISPATCH_DB_PORT" >> ${JSON.stringify(calls)}
 case " $* " in
   *' version '*) exit 0 ;;
+  *' ps -a --filter label=com.docker.compose.project '*|*' volume ls --filter label=com.docker.compose.project '*|*' network ls --filter label=com.docker.compose.project '*) exit 0 ;;
   *' up '*) ${opts.up ?? "echo 'generic docker failure' >&2; exit 1"} ;;
   *' down '*|*' down') ${opts.down ?? "exit 0"} ;;
   *' port '*) echo '${opts.port ?? "127.0.0.1:6543"}'; exit 0 ;;
