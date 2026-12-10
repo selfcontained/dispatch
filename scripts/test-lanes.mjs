@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
   killOwnedProcesses,
@@ -8,59 +9,87 @@ import {
 } from "../packages/runner-utils/src/shared/process/owned-processes.js";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-const DEFAULT_GRACE_MS = 5000;
-
-// Lane B runs all non-server groups sequentially; Lane A runs the isolated server suite.
-// Ordered Lane B first so buffered output prints Lane B then Lane A whole.
-export const DEFAULT_LANES = [
-  {
-    id: "laneB",
-    name: "lane B (keys, runner, parity, web, extension)",
-    commands: [
-      {
-        name: "runner-tunnel",
-        command: "pnpm",
-        args: ["run", "test:runner-tunnel"],
-      },
-      {
-        name: "runner-update-keys",
-        command: "pnpm",
-        args: ["run", "test:runner-update-keys"],
-      },
-      {
-        name: "runner-packages",
-        command: "pnpm",
-        args: ["run", "test:runner-packages"],
-      },
-      {
-        name: "local-parity",
-        command: "pnpm",
-        args: ["run", "test:local-parity"],
-      },
-      {
-        name: "web",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/web", "test"],
-      },
-      {
-        name: "browser-extension",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/browser-extension", "test"],
-      },
-    ],
-  },
-  {
-    id: "laneA",
-    name: "lane A (server)",
-    commands: [
-      {
-        name: "server",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/server", "test"],
-      },
-    ],
-  },
+const DEFAULT_GRACE_MS = 15000;
+const RUNNER_PACKAGES = [
+  "runner-protocol",
+  "runner-client",
+  "runner",
+  "runner-conformance",
+  "runner-host",
 ];
+
+export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
+  return {
+    server: Math.max(3, Math.min(5, Math.floor((cpus * 5) / 16))),
+    runner: Math.max(1, Math.min(2, Math.floor(cpus / 6))),
+  };
+}
+
+// Three balanced lanes (C, B, A): web keeps apps/web/vitest.config.ts's
+// maxWorkers: 2, while server and runner packages cap workers via `run test`
+// (no `--`, which pnpm 9 forwards literally and Vitest ignores).
+export function buildDefaultLanes(cpus = availableParallelism()) {
+  const caps = resolveLaneWorkerCaps(cpus);
+  return [
+    {
+      id: "laneC",
+      name: "lane C (keys, runner, parity, extension)",
+      commands: [
+        {
+          name: "runner-tunnel",
+          command: "pnpm",
+          args: ["run", "test:runner-tunnel"],
+        },
+        {
+          name: "runner-update-keys",
+          command: "pnpm",
+          args: ["run", "test:runner-update-keys"],
+        },
+        ...RUNNER_PACKAGES.map((pkg) => ({
+          name: pkg,
+          command: "pnpm",
+          args: ["--filter", `@dispatch/${pkg}`, "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
+        })),
+        {
+          name: "local-parity",
+          command: "pnpm",
+          args: ["run", "test:local-parity"],
+        },
+        {
+          name: "browser-extension",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/browser-extension", "run", "test"],
+        },
+      ],
+    },
+    {
+      id: "laneB",
+      name: "lane B (web)",
+      commands: [
+        {
+          name: "web",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/web", "run", "test"],
+        },
+      ],
+    },
+    {
+      id: "laneA",
+      name: "lane A (server)",
+      commands: [
+        {
+          name: "server",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/server", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.server}`],
+        },
+      ],
+    },
+  ];
+}
+
+export const DEFAULT_LANES = buildDefaultLanes();
 
 function appendText(chunks, stream, text) {
   chunks.push({ stream, data: Buffer.from(text) });
@@ -116,7 +145,11 @@ function runCommandStep(
   { env, buffered, activeChildren, chunks, isAborted }
 ) {
   return new Promise((resolve) => {
-    const child = spawn(step.command, step.args ?? [], {
+    const args =
+      buffered && Array.isArray(step.concurrentArgs)
+        ? [...(step.args ?? []), ...step.concurrentArgs]
+        : (step.args ?? []);
+    const child = spawn(step.command, args, {
       env,
       cwd: step.cwd,
       detached: process.platform !== "win32",
@@ -229,17 +262,29 @@ export async function runLanes(options = {}) {
   let drainPromise = null;
   const signalHandlers = [];
 
+  function signalChildTree(child, signal) {
+    if (process.platform !== "win32" && child.pid) {
+      try {
+        process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // Fall back to signaling the direct child if the group is already gone.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // Child may already have exited.
+    }
+  }
+
   const handleSignal = (signal) => {
     if (signalExitCode !== null) return;
     signalExitCode = signal === "SIGINT" ? 130 : 143;
     for (const child of activeChildren) {
-      try {
-        // Forward SIGTERM so wrappers like pnpm relay it to bash traps
-        // (e.g. server-tests-isolated.sh Docker Postgres teardown).
-        child.kill("SIGTERM");
-      } catch {
-        // Child may already have exited.
-      }
+      // Signal the detached process group so pnpm -> sh -c -> script all receive
+      // SIGTERM (e.g. server-tests-isolated.sh Docker Postgres teardown).
+      signalChildTree(child, "SIGTERM");
     }
     drainPromise = waitForOwnedDrain(owned.marker, activeChildren, graceMs);
   };
@@ -294,11 +339,7 @@ export async function runLanes(options = {}) {
     } finally {
       for (const child of activeChildren) {
         if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Already gone.
-          }
+          signalChildTree(child, "SIGKILL");
         }
       }
     }

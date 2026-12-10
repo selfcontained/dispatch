@@ -24,7 +24,7 @@
     "format:write": "prettier --write .",
     "start": "pnpm --filter @dispatch/server start",
     "db:migrate": "pnpm --filter @dispatch/server db:migrate",
-    "check": "pnpm --filter @dispatch/runner-utils check && pnpm --filter @dispatch/runner-protocol check && pnpm --filter @dispatch/runner-client check && pnpm --filter @dispatch/runner check && pnpm --filter @dispatch/runner-conformance check && pnpm --filter @dispatch/shared check && pnpm --filter @dispatch/runner-host check && pnpm --filter @dispatch/server check && pnpm run check:web && pnpm run check:site && pnpm --filter @dispatch/browser-extension check && pnpm run check:runner-tunnel",
+    "check": "pnpm -r --no-sort --workspace-concurrency=3 --aggregate-output run check && pnpm run check:runner-tunnel",
     "ci": "node scripts/ci-phases.mjs",
     "coverage": "pnpm --filter @dispatch/server test:coverage && pnpm --filter @dispatch/web test:coverage",
     "test": "node scripts/test-lanes.mjs",
