@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // Owner labels and a liveness sweep for the per-run Postgres stacks made by
 // scripts/e2e-isolated.sh (`dispatch-e2e-<pid>-<epoch>`) and
-// scripts/server-tests-isolated.sh (`dispatch-servertest-<pid>-<epoch>`).
+// scripts/server-tests-isolated.sh (`dispatch-servertest-<pid>-<epoch>`),
+// plus `dispatch-dev-test-<pid>-<epoch ms>`: stacks from the full-stack
+// apps/server/test/dispatch-dev.test.ts, deleted in 2a261e870 (#1370). No
+// current code makes those, so they are never labelled; they are matched only
+// so a straggler from an old checkout is still swept once its run is gone.
 //
 // Both scripts tear their stack down in an EXIT trap, but CI cancellation
 // (scripts/run-owned.mjs) and agent teardown SIGKILL the whole owned tree, so
@@ -9,7 +13,7 @@
 // Enough survivors exhaust Docker's network address pool. A run therefore
 // sweeps at startup, removing only projects whose owning run is provably
 // gone. There is no age threshold: a run that is still alive is never touched,
-// however old, and nothing outside the two prefixes is ever considered.
+// however old, and nothing outside these exact name shapes is considered.
 // Labelled stacks carry their owner's host, boot, pid namespace and start;
 // unlabelled ones (older checkouts) are judged only when this process can see
 // every pid the daemon's other clients could have: a local daemon and the host
@@ -28,11 +32,15 @@ import { fileURLToPath } from "node:url";
 export const OWNER_LABEL = "dev.dispatch.test-owner";
 const PROJECT_LABEL = "com.docker.compose.project";
 const PROJECT_NAME = /^dispatch-(e2e|servertest)-([1-9][0-9]*)-([1-9][0-9]*)$/;
+// bin/dispatch-dev projects are `dispatch-dev-<agent id | dev-<name>-<hash>>`;
+// only the retired test's `test-<pid>-<13-digit ms>` suffix is matched.
+const RETIRED_DEV_TEST_NAME =
+  /^dispatch-dev-(test)-([1-9][0-9]*)-([1-9][0-9]{12})$/;
 const LABEL_VERSION = "v2";
 
 /** Parses a project name this sweep owns, or null for any other project. */
 export function parseProjectName(name) {
-  const match = PROJECT_NAME.exec(name);
+  const match = PROJECT_NAME.exec(name) ?? RETIRED_DEV_TEST_NAME.exec(name);
   if (!match) return null;
   return { kind: match[1], pid: Number(match[2]), epoch: Number(match[3]) };
 }
