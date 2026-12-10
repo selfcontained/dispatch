@@ -59,7 +59,7 @@ describe("server-tests-isolated.sh", () => {
     const up = readCalls(calls).find((l) => isCall(l, "up"));
     expect(up).toContain("test-stack-owner.compose.yml");
     const ownerLine = readCalls(calls)[readCalls(calls).indexOf(up!) + 2];
-    expect(ownerLine).toMatch(/^owner=v1\|[^|]+\|/);
+    expect(ownerLine).toMatch(/^owner=v2\|[^|]+\|/);
   });
 
   it("surfaces a Compose teardown failure instead of swallowing it, and fails a run that otherwise passed", () => {

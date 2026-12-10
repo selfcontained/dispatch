@@ -10,6 +10,10 @@
 // sweeps at startup, removing only projects whose owning run is provably
 // gone. There is no age threshold: a run that is still alive is never touched,
 // however old, and nothing outside the two prefixes is ever considered.
+// Labelled stacks carry their owner's host, boot, pid namespace and start;
+// unlabelled ones (older checkouts) are judged only when this process can see
+// every pid the daemon's other clients could have: a local daemon and the host
+// pid namespace. Anywhere else they are kept.
 //
 //   node scripts/test-stack-sweep.mjs start --owner-pid <pid> --compose-file <f>...
 //       Sweep, then print this run's owner label for DISPATCH_TEST_STACK_OWNER.
@@ -24,9 +28,7 @@ import { fileURLToPath } from "node:url";
 export const OWNER_LABEL = "dev.dispatch.test-owner";
 const PROJECT_LABEL = "com.docker.compose.project";
 const PROJECT_NAME = /^dispatch-(e2e|servertest)-([1-9][0-9]*)-([1-9][0-9]*)$/;
-// Process start times derive from clock ticks; the name's epoch comes from
-// `date +%s` taken after the owner started. Allow for rounding only.
-const START_SLACK_SECONDS = 2;
+const LABEL_VERSION = "v2";
 
 /** Parses a project name this sweep owns, or null for any other project. */
 export function parseProjectName(name) {
@@ -37,12 +39,12 @@ export function parseProjectName(name) {
 
 export function formatOwnerLabel(owner) {
   return [
-    "v1",
+    LABEL_VERSION,
     owner.host,
     owner.boot,
     owner.pidNs,
     String(owner.pid),
-    String(owner.start ?? ""),
+    owner.start ?? "",
   ]
     .map((part) => encodeURIComponent(part))
     .join("|");
@@ -56,24 +58,22 @@ export function parseOwnerLabel(value) {
       return null;
     }
   });
-  if (parts.length !== 6 || parts[0] !== "v1" || parts.includes(null))
+  if (parts.length !== 6 || parts[0] !== LABEL_VERSION || parts.includes(null))
     return null;
   const [, host, boot, pidNs, pid, start] = parts;
-  if (!/^[1-9][0-9]*$/.test(pid) || !/^([0-9]+)?$/.test(start)) return null;
-  return {
-    host,
-    boot,
-    pidNs,
-    pid: Number(pid),
-    start: start === "" ? null : Number(start),
-  };
+  if (!/^[1-9][0-9]*$/.test(pid)) return null;
+  return { host, boot, pidNs, pid: Number(pid), start: start || null };
 }
 
 /**
  * Decides one project. Pure: everything about this host comes from `host`.
  *   host.hostname, host.boot, host.pidNs: this machine's identity ("" = unknown)
- *   host.processStart(pid): null when no such process, otherwise its start time
- *     in epoch seconds, or undefined when it runs but the start is unknown.
+ *   host.seesAllOwners: the daemon is local and this process is in the host
+ *     pid namespace, so a pid it cannot see is really gone
+ *   host.processStart(pid): null when no such process, otherwise an opaque
+ *     start token that never changes for the life of the process (never a
+ *     wall-clock-derived value), or undefined when it runs but the start is
+ *     unknown.
  * Anything not provably dead is kept.
  */
 export function classifyProject(project, host) {
@@ -84,11 +84,15 @@ export function classifyProject(project, host) {
     return { action: "keep", reason: "conflicting owners" };
 
   if (labels.length === 0) {
-    // Stacks made before owner labels existed: the pid and start epoch in the
-    // name are the only evidence.
-    return ownerProcessGone(parsed.pid, host, (start) =>
-      start > parsed.epoch + START_SLACK_SECONDS ? "pid reused" : null
-    );
+    // Stacks made before owner labels existed: only the pid in the name is
+    // evidence, and only if this process could see that pid at all. A
+    // running pid is kept even if it might be a reused one; that can only
+    // leak a stack, never delete a live one.
+    if (!host.seesAllOwners)
+      return { action: "keep", reason: "unlabelled, owner not observable" };
+    return host.processStart(parsed.pid) === null
+      ? { action: "remove", reason: "owner exited" }
+      : { action: "keep", reason: "owner pid running" };
   }
 
   const owner = parseOwnerLabel(labels[0]);
@@ -101,18 +105,14 @@ export function classifyProject(project, host) {
     return { action: "remove", reason: "owner was on an earlier boot" };
   if (owner.pidNs !== host.pidNs)
     return { action: "keep", reason: "owned in another pid namespace" };
-  return ownerProcessGone(owner.pid, host, (start) =>
-    owner.start !== null && Math.abs(start - owner.start) > START_SLACK_SECONDS
-      ? "pid reused"
-      : null
-  );
-}
-
-function ownerProcessGone(pid, host, reusedReason) {
-  const start = host.processStart(pid);
+  const start = host.processStart(owner.pid);
   if (start === null) return { action: "remove", reason: "owner exited" };
-  const reused = start === undefined ? null : reusedReason(start);
-  if (reused) return { action: "remove", reason: reused };
+  // Start tokens (Linux: ticks since boot) are only comparable within one
+  // known boot; without that, a running pid is kept.
+  const comparable =
+    owner.start && start && owner.boot && host.boot === owner.boot;
+  if (comparable && start !== owner.start)
+    return { action: "remove", reason: "pid reused" };
   return { action: "keep", reason: "owner alive" };
 }
 
@@ -176,20 +176,6 @@ function pidNamespace() {
   }
 }
 
-let linuxClock;
-function linuxClockBase() {
-  if (linuxClock) return linuxClock;
-  const btime = /^btime\s+(\d+)$/m.exec(readText("/proc/stat"));
-  let ticks = 100;
-  try {
-    ticks = Number(run("getconf", ["CLK_TCK"]).trim()) || 100;
-  } catch {
-    // 100 is the Linux userspace USER_HZ on every supported architecture.
-  }
-  linuxClock = { btime: btime ? Number(btime[1]) : null, ticks };
-  return linuxClock;
-}
-
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -199,23 +185,52 @@ function alive(pid) {
   }
 }
 
-/** null: not running. undefined: running, start unknown. */
+/**
+ * A start token fixed for the life of the process. null: not running.
+ * undefined: running, start unknown. Linux uses the raw starttime ticks since
+ * boot from /proc (btime would shift with every wall-clock step); macOS uses
+ * the start time the kernel recorded when the process began.
+ */
 export function processStart(pid) {
   if (!alive(pid)) return null;
   if (process.platform === "linux") {
     const stat = readText(`/proc/${pid}/stat`);
-    const afterComm = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    if (!stat) return alive(pid) ? undefined : null;
     // Field 22 (starttime) is index 19 once pid and comm are dropped.
-    const ticks = Number(afterComm[19]);
-    const { btime, ticks: hz } = linuxClockBase();
-    if (!stat || !Number.isFinite(ticks) || btime === null) return undefined;
-    return btime + Math.floor(ticks / hz);
+    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    return /^[0-9]+$/.test(ticks ?? "") ? `ticks:${ticks}` : undefined;
   }
   try {
     const started = Date.parse(run("ps", ["-o", "lstart=", "-p", String(pid)]));
-    return Number.isFinite(started) ? Math.floor(started / 1000) : undefined;
+    return Number.isFinite(started) ? `lstart:${started / 1000}` : undefined;
   } catch {
     return alive(pid) ? undefined : null;
+  }
+}
+
+// One pid in NSpid means the init pid namespace; nested namespaces list more.
+function inHostPidNamespace() {
+  if (process.platform === "darwin") return true;
+  if (process.platform !== "linux") return false;
+  const nspid = /^NSpid:\s+(.+)$/m.exec(readText("/proc/self/status"));
+  return Boolean(nspid) && nspid[1].trim().split(/\s+/).length === 1;
+}
+
+/** Docker CLI talks to a daemon on this machine (default context, socket). */
+export function dockerIsLocal(env, currentContext) {
+  const dockerHost = env.DOCKER_HOST ?? "";
+  if (dockerHost && !dockerHost.startsWith("unix://")) return false;
+  const context = env.DOCKER_CONTEXT || currentContext || "default";
+  return dockerHost !== "" || context === "default";
+}
+
+function currentDockerContext() {
+  const dir = process.env.DOCKER_CONFIG || path.join(os.homedir(), ".docker");
+  try {
+    return JSON.parse(readText(path.join(dir, "config.json")) || "{}")
+      .currentContext;
+  } catch {
+    return "unreadable";
   }
 }
 
@@ -224,6 +239,9 @@ export function thisHost() {
     hostname: os.hostname(),
     boot: bootId(),
     pidNs: pidNamespace(),
+    seesAllOwners:
+      inHostPidNamespace() &&
+      dockerIsLocal(process.env, currentDockerContext()),
     processStart,
   };
 }
@@ -322,7 +340,7 @@ function main(argv) {
         boot: host.boot,
         pidNs: host.pidNs,
         pid: args.ownerPid,
-        start: typeof start === "number" ? start : null,
+        start: typeof start === "string" ? start : null,
       })}\n`
     );
   }
