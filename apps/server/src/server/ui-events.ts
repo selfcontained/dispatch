@@ -1,5 +1,21 @@
-import type { SharedUiEvent, StreamedAgentRecord } from "@dispatch/shared";
+import type {
+  RunnerSnapshotKind,
+  SharedUiEvent,
+  StreamedAgentRecord,
+} from "@dispatch/shared";
 import type { ReleaseInfoSnapshot } from "../release-info.js";
+import type { RunnerSnapshots } from "../runners/host.js";
+
+/** The host's report kinds and the wire's must stay the same set. */
+type HostSnapshotKind = Parameters<
+  Parameters<RunnerSnapshots["onChange"]>[0]
+>[1];
+const sameSnapshotKinds: [HostSnapshotKind] extends [RunnerSnapshotKind]
+  ? [RunnerSnapshotKind] extends [HostSnapshotKind]
+    ? true
+    : false
+  : false = true;
+void sameSnapshotKinds;
 
 import type { DiffStats } from "@dispatch/shared";
 
@@ -52,10 +68,15 @@ export class UiEventBroker {
     };
   }
 
+  /** Name the changed report, so a client rereads only what shows it. */
   watchRunnerSnapshots(snapshots: {
-    onChange(listener: () => void): () => void;
+    onChange(
+      listener: (runnerId: string, kind: RunnerSnapshotKind) => void
+    ): () => void;
   }): () => void {
-    return snapshots.onChange(() => this.publish({ type: "runners.changed" }));
+    return snapshots.onChange((_runnerId, kind) =>
+      this.publish({ type: "runners.changed", snapshot: kind })
+    );
   }
 
   hasConnectedClient(): boolean {

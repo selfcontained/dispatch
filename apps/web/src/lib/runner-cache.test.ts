@@ -31,3 +31,75 @@ it("invalidates all cached runner variants without replacing unrelated data", ()
     expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   client.clear();
 });
+
+const engineKeys = [
+  ["runner-engines", "runner-a"],
+  ["engine-status", "runnerId=runner-a"],
+  ["engine-auth", "runnerId=runner-a"],
+  ["engine-login", "codex", "runnerId=runner-a"],
+  ["plugin", "status", "runnerId=runner-a"],
+  ["runner-github-account", "runner-a"],
+];
+
+function invalidatedAfter(
+  snapshot: Parameters<typeof refreshRunnerQueries>[1]
+) {
+  const client = new QueryClient();
+  for (const key of [["runners"], ["launch-targets"], ...engineKeys])
+    client.setQueryData(key, { saved: true });
+  refreshRunnerQueries(client, snapshot);
+  const invalidated = [["runners"], ["launch-targets"], ...engineKeys]
+    .filter((key) => client.getQueryState(key)?.isInvalidated)
+    .map((key) => key[0]);
+  client.clear();
+  return invalidated;
+}
+
+it("rereads only the runner list on a load sample, never engine details", () => {
+  expect(invalidatedAfter("health")).toEqual(["runners", "launch-targets"]);
+});
+
+it("rereads sign-in when a sign-in changes", () => {
+  expect(invalidatedAfter("engine-logins")).toEqual([
+    "runners",
+    "engine-login",
+  ]);
+});
+
+it("rereads inventory, sign-in and status when the engines change", () => {
+  expect(invalidatedAfter("engines")).toEqual([
+    "runners",
+    "launch-targets",
+    "runner-engines",
+    "engine-status",
+    "engine-auth",
+  ]);
+});
+
+it("rereads status when an engine's version changes", () => {
+  expect(invalidatedAfter("engine-status")).toEqual([
+    "runners",
+    "launch-targets",
+    "engine-status",
+  ]);
+});
+
+it("rereads plugins and the GitHub account only for their own reports", () => {
+  expect(invalidatedAfter("plugins")).toEqual(["runners", "plugin"]);
+  expect(invalidatedAfter("github")).toEqual([
+    "runners",
+    "runner-github-account",
+  ]);
+});
+
+it("leaves runner queries alone for an agent's pull requests", () => {
+  expect(invalidatedAfter("pull-requests")).toEqual([]);
+});
+
+it("rereads everything when the change names no report", () => {
+  expect(invalidatedAfter(undefined)).toEqual([
+    "runners",
+    "launch-targets",
+    ...engineKeys.map((key) => key[0]),
+  ]);
+});

@@ -189,6 +189,7 @@ export type {
   EngineActionEvent,
   EngineActionKind,
   EngineActionPhase,
+  RunnerSnapshotKind,
   SharedUiEvent,
 } from "./ui-event-types.js";
 export {

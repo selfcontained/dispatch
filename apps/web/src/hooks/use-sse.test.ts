@@ -2076,6 +2076,24 @@ describe("useSSE message handling", () => {
     ]);
   });
 
+  it("rereads only the runner list on a runner's load sample", () => {
+    const { emit, invalidateQueries } = renderMessages();
+    emit({ type: "runners.changed", snapshot: "health" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["runners"],
+      ["launch-targets"],
+    ]);
+  });
+
+  it("rereads the sign-in when a runner's sign-in changes", () => {
+    const { emit, invalidateQueries } = renderMessages();
+    emit({ type: "runners.changed", snapshot: "engine-logins" });
+    expect(invalidatedKeys(invalidateQueries)).toEqual([
+      ["runners"],
+      ["engine-login"],
+    ]);
+  });
+
   it("invalidates project membership collections when a project changes", () => {
     const { emit, invalidateQueries } = renderMessages();
     emit({ type: "project.changed" });

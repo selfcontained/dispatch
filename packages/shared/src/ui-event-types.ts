@@ -13,6 +13,18 @@ import type {
 } from "./block-types.js";
 import type { MacAppUpdateSnapshot } from "./mac-app-update-types.js";
 
+/** The kinds of report the server keeps from each runner. */
+export type RunnerSnapshotKind =
+  | "github-login"
+  | "engine-logins"
+  | "engines"
+  | "engine-status"
+  | "model-catalogs"
+  | "plugins"
+  | "github"
+  | "health"
+  | "pull-requests";
+
 /**
  * The SSE members both sides agree on.
  *
@@ -61,7 +73,14 @@ export type EngineActionEvent = {
 export type SharedUiEvent =
   | { type: "agent.checkout_changed"; agentId: string }
   | { type: "heartbeat" }
-  | { type: "runners.changed" }
+  | {
+      type: "runners.changed";
+      /**
+       * The runner report that changed; absent when something else about the
+       * runners did (a connection, an update), so a client rereads them all.
+       */
+      snapshot?: RunnerSnapshotKind;
+    }
   | EngineActionEvent
   | { type: "attention.history_changed" }
   | {

@@ -915,7 +915,7 @@ export function useSSE(authState: AuthState): void {
         }
 
         if (payload.type === "runners.changed") {
-          refreshRunnerQueries(queryClient);
+          refreshRunnerQueries(queryClient, payload.snapshot);
           return;
         }
         if (payload.type === "engine_action.changed") {

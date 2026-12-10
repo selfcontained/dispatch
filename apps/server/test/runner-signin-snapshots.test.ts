@@ -226,7 +226,7 @@ it.each(["engine", "github"] as const)(
       ).toBeDefined();
       const bytes: unknown = stream.read();
       expect(Buffer.isBuffer(bytes) && bytes.toString()).toContain(
-        'data: {"type":"runners.changed"}'
+        `data: {"type":"runners.changed","snapshot":"${kind === "engine" ? "engine-logins" : "github"}"}`
       );
     } finally {
       reports.close();

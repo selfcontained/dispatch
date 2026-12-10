@@ -578,7 +578,22 @@ describe("runner and launch-target routes expose server-computed updateState", (
         .join("")
         .split("\n\n")
         .filter((entry) => entry.includes("runners.changed"));
-      expect(events).toHaveLength(2);
+      const data = (entries: string[]) =>
+        entries.map((entry) =>
+          entry.split("\n").find((line) => line.startsWith("data: "))
+        );
+      // Load samples name their report, so clients skip engine rereads.
+      expect(data(events)).toEqual([
+        'data: {"type":"runners.changed","snapshot":"health"}',
+        'data: {"type":"runners.changed","snapshot":"health"}',
+      ]);
+      chunks.length = 0;
+      snapshots.set("rnr_1", "engine-status", [
+        { id: "codex", version: "0.50.0" },
+      ]);
+      expect(data(chunks.join("").split("\n\n").filter(Boolean))).toEqual([
+        'data: {"type":"runners.changed","snapshot":"engine-status"}',
+      ]);
     } finally {
       stop();
       unsubscribe();

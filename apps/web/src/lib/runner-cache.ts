@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { RunnerSnapshotKind } from "@dispatch/shared";
 
 const runnerQueryPrefixes = [
   "runners",
@@ -13,10 +14,43 @@ const runnerQueryPrefixes = [
   "runner-pairing-requests",
   "runner-installer",
 ];
-export function refreshRunnerQueries(queryClient: QueryClient) {
+
+/**
+ * The queries that read each runner report. The runner list carries every
+ * report but pull requests (`lastKnown`), so it rereads on all of them.
+ */
+const snapshotQueryPrefixes: Record<RunnerSnapshotKind, readonly string[]> = {
+  health: ["runners", "launch-targets"],
+  engines: [
+    "runners",
+    "launch-targets",
+    "runner-engines",
+    "engine-auth",
+    "engine-status",
+  ],
+  "engine-status": ["runners", "launch-targets", "engine-status"],
+  "engine-logins": ["runners", "engine-login"],
+  plugins: ["runners", "plugin"],
+  github: ["runners", "runner-github-account"],
+  "github-login": ["runners", "runner-github-account"],
+  "model-catalogs": ["runners", "launch-targets"],
+  // Kept per agent and announced by its own event.
+  "pull-requests": [],
+};
+
+/**
+ * Reread runner queries. With the report that changed, only the queries that
+ * show it; without one, all of them.
+ */
+export function refreshRunnerQueries(
+  queryClient: QueryClient,
+  snapshot?: RunnerSnapshotKind
+) {
+  const prefixes =
+    snapshot === undefined
+      ? runnerQueryPrefixes
+      : (snapshotQueryPrefixes[snapshot] ?? runnerQueryPrefixes);
   return Promise.all(
-    runnerQueryPrefixes.map((key) =>
-      queryClient.invalidateQueries({ queryKey: [key] })
-    )
+    prefixes.map((key) => queryClient.invalidateQueries({ queryKey: [key] }))
   );
 }

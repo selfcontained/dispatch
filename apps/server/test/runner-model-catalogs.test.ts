@@ -48,7 +48,10 @@ it("refreshes on connection and changed engine reports, and stores the catalog t
     defaultModel: null,
     models: [{ id: "fixture/ubu", label: "Ubu" }],
   });
-  expect(publish).toHaveBeenCalledWith({ type: "runners.changed" });
+  expect(publish).toHaveBeenCalledWith({
+    type: "runners.changed",
+    snapshot: "model-catalogs",
+  });
   expect(snapshots.view("ubu")?.modelCatalogs).toEqual({
     opencode: {
       defaultModel: null,
