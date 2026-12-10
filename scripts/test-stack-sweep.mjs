@@ -24,6 +24,7 @@
 //       Sweep problems are warnings on stderr; the exit code stays 0.
 //   node scripts/test-stack-sweep.mjs sweep --compose-file <f>... [--dry-run]
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, readlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -146,75 +147,97 @@ export function selectStale(projects, host) {
 
 // ---- This host -------------------------------------------------------------
 
-function readText(file) {
+// Every read of this machine goes through `io`, so the Linux and macOS paths
+// can both be exercised deterministically from either platform.
+export function realIo() {
+  return {
+    platform: process.platform,
+    env: process.env,
+    hostname: os.hostname(),
+    homedir: os.homedir(),
+    readFile(file) {
+      try {
+        return readFileSync(file, "utf8").trim();
+      } catch {
+        return "";
+      }
+    },
+    readlink(file) {
+      try {
+        return readlinkSync(file);
+      } catch {
+        return "";
+      }
+    },
+    exec(command, args) {
+      return execFileSync(command, args, {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, LC_ALL: "C" },
+      });
+    },
+    isAlive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return error.code === "EPERM";
+      }
+    },
+  };
+}
+
+function tryExec(io, command, args) {
   try {
-    return readFileSync(file, "utf8").trim();
+    return io.exec(command, args).trim();
   } catch {
     return "";
   }
 }
 
-function run(command, args) {
-  return execFileSync(command, args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, LC_ALL: "C" },
-  });
-}
-
-function bootId() {
-  if (process.platform === "linux")
-    return readText("/proc/sys/kernel/random/boot_id");
-  if (process.platform === "darwin") {
-    try {
-      return run("sysctl", ["-n", "kern.bootsessionuuid"]).trim();
-    } catch {
-      return "";
-    }
+function bootId(io) {
+  if (io.platform === "linux")
+    return io.readFile("/proc/sys/kernel/random/boot_id");
+  if (io.platform === "darwin") {
+    const session = tryExec(io, "sysctl", ["-n", "kern.bootsessionuuid"]);
+    if (session) return session;
+    // `{ sec = 1765000000, usec = 123456 } Tue ...`: fixed for the boot.
+    const boottime = /sec = (\d+), usec = (\d+)/.exec(
+      tryExec(io, "sysctl", ["-n", "kern.boottime"])
+    );
+    return boottime ? `boottime:${boottime[1]}.${boottime[2]}` : "";
   }
   return "";
 }
 
-function pidNamespace() {
-  if (process.platform !== "linux") return "";
-  try {
-    return readlinkSync("/proc/self/ns/pid");
-  } catch {
-    return "";
-  }
-}
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
+function pidNamespace(io) {
+  return io.platform === "linux" ? io.readlink("/proc/self/ns/pid") : "";
 }
 
 /**
  * A start token fixed for the life of the process. null: not running.
  * undefined: running, start unknown. Linux uses the raw starttime ticks since
  * boot from /proc (btime would shift with every wall-clock step); macOS uses
- * the start time the kernel recorded when the process began.
+ * `ps -o lstart=`, the start time the kernel recorded when the process began.
  */
-export function processStart(pid) {
-  if (!alive(pid)) return null;
-  if (process.platform === "linux") {
-    const stat = readText(`/proc/${pid}/stat`);
-    if (!stat) return alive(pid) ? undefined : null;
-    // Field 22 (starttime) is index 19 once pid and comm are dropped.
-    const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-    return /^[0-9]+$/.test(ticks ?? "") ? `ticks:${ticks}` : undefined;
-  }
-  try {
-    const started = Date.parse(run("ps", ["-o", "lstart=", "-p", String(pid)]));
+export function processStartReader(io) {
+  return (pid) => {
+    if (!io.isAlive(pid)) return null;
+    if (io.platform === "linux") {
+      const stat = io.readFile(`/proc/${pid}/stat`);
+      if (!stat) return io.isAlive(pid) ? undefined : null;
+      // Field 22 (starttime) is index 19 once pid and comm are dropped.
+      const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+      return /^[0-9]+$/.test(ticks ?? "") ? `ticks:${ticks}` : undefined;
+    }
+    const lstart = tryExec(io, "ps", ["-o", "lstart=", "-p", String(pid)]);
+    if (!lstart) return io.isAlive(pid) ? undefined : null;
+    const started = Date.parse(lstart);
     return Number.isFinite(started) ? `lstart:${started / 1000}` : undefined;
-  } catch {
-    return alive(pid) ? undefined : null;
-  }
+  };
 }
+
+export const processStart = (pid) => processStartReader(realIo())(pid);
 
 // PROC_PID_INIT_INO: the kernel's fixed inode for the initial pid namespace.
 // NSpid in /proc/self/status cannot answer this: it is relative to whichever
@@ -227,42 +250,64 @@ export function inHostPidNamespace(platform, pidNsLink) {
   return platform === "linux" && pidNsLink === INIT_PID_NAMESPACE;
 }
 
-/** Docker CLI talks to a daemon on this machine (default context, socket). */
-export function dockerIsLocal(env, currentContext) {
-  // DOCKER_HOST outranks both contexts in the CLI. Any non-default
-  // DOCKER_CONTEXT still counts as remote here: misreading it can only keep a
-  // stack, never remove one.
-  if (env.DOCKER_CONTEXT && env.DOCKER_CONTEXT !== "default") return false;
-  if (env.DOCKER_HOST) return env.DOCKER_HOST.startsWith("unix://");
-  return (
-    env.DOCKER_CONTEXT === "default" ||
-    (currentContext || "default") === "default"
-  );
+function dockerConfigDir(io) {
+  return io.env.DOCKER_CONFIG || path.join(io.homedir, ".docker");
 }
 
-function currentDockerContext() {
-  const dir = process.env.DOCKER_CONFIG || path.join(os.homedir(), ".docker");
+/** A context's daemon endpoint, from the CLI's own context store. */
+function contextEndpoint(io, name) {
+  if (name === "default") return "unix://";
+  const id = createHash("sha256").update(name).digest("hex");
   try {
-    return JSON.parse(readText(path.join(dir, "config.json")) || "{}")
-      .currentContext;
+    const meta = JSON.parse(
+      io.readFile(
+        path.join(dockerConfigDir(io), "contexts/meta", id, "meta.json")
+      )
+    );
+    return meta?.Endpoints?.docker?.Host ?? "";
   } catch {
-    return "unreadable";
+    return "";
   }
 }
 
-export function thisHost() {
+/**
+ * Whether the Docker CLI talks to a daemon on this machine. Docker Desktop
+ * and colima select a named context (`desktop-linux`, `colima`) whose endpoint
+ * is still a local socket, so the endpoint decides, not the context's name.
+ * Every endpoint that could be in effect (DOCKER_HOST, DOCKER_CONTEXT, the
+ * config's currentContext) must be a unix socket; anything unreadable counts
+ * as remote, which can only keep a stack, never remove one.
+ */
+export function dockerIsLocal(io) {
+  const endpoints = [];
+  if (io.env.DOCKER_HOST) endpoints.push(io.env.DOCKER_HOST);
+  if (io.env.DOCKER_CONTEXT)
+    endpoints.push(contextEndpoint(io, io.env.DOCKER_CONTEXT));
+  const config = io.readFile(path.join(dockerConfigDir(io), "config.json"));
+  let current = "default";
+  try {
+    current = (config ? JSON.parse(config).currentContext : "") || "default";
+  } catch {
+    return false;
+  }
+  endpoints.push(contextEndpoint(io, current));
+  return endpoints.every((endpoint) => endpoint.startsWith("unix://"));
+}
+
+export function thisHost(io = realIo()) {
+  const pidNs = pidNamespace(io);
   return {
-    hostname: os.hostname(),
-    boot: bootId(),
-    pidNs: pidNamespace(),
-    seesAllOwners:
-      inHostPidNamespace(process.platform, pidNamespace()) &&
-      dockerIsLocal(process.env, currentDockerContext()),
-    processStart,
+    hostname: io.hostname,
+    boot: bootId(io),
+    pidNs,
+    seesAllOwners: inHostPidNamespace(io.platform, pidNs) && dockerIsLocal(io),
+    processStart: processStartReader(io),
   };
 }
 
 // ---- Docker ----------------------------------------------------------------
+
+const run = (command, args) => realIo().exec(command, args);
 
 function listRows(docker) {
   const format = `{{.Label "${PROJECT_LABEL}"}}\t{{.Label "${OWNER_LABEL}"}}`;
@@ -349,7 +394,7 @@ function main(argv) {
   }
   if (command === "start") {
     const host = thisHost();
-    const start = processStart(args.ownerPid);
+    const start = host.processStart(args.ownerPid);
     process.stdout.write(
       `${formatOwnerLabel({
         host: host.hostname,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- plain .mjs script, no declaration file
 import * as sweep from "../../../scripts/test-stack-sweep.mjs";
@@ -19,10 +20,12 @@ const {
   inHostPidNamespace,
   parseOwnerLabel,
   selectStale,
+  thisHost,
 } = sweep as {
   classifyProject: (p: Project, h: Host) => { action: string; reason: string };
   collectProjects: (rows: string[]) => Project[];
-  dockerIsLocal: (env: Record<string, string>, context?: string) => boolean;
+  dockerIsLocal: (io: object) => boolean;
+  thisHost: (io: object) => Host;
   inHostPidNamespace: (platform: string, pidNsLink: string) => boolean;
   formatOwnerLabel: (o: object) => string;
   parseOwnerLabel: (v: string) => object | null;
@@ -31,6 +34,55 @@ const {
     h: Host
   ) => Array<Project & { action: string; reason: string }>;
 };
+
+type Files = Record<string, string>;
+const DESKTOP_SOCKET = "unix:///Users/me/.docker/run/docker.sock";
+const contextMeta = (name: string) =>
+  `/home/me/.docker/contexts/meta/${createHash("sha256").update(name).digest("hex")}/meta.json`;
+/** A config.json selecting `current`, plus context store entries. */
+function config(
+  current: string,
+  endpoint?: string,
+  other?: string,
+  otherEndpoint?: string
+): Files {
+  const files: Files = {
+    "/home/me/.docker/config.json": JSON.stringify({ currentContext: current }),
+  };
+  for (const [name, host] of [
+    [current, endpoint],
+    [other, otherEndpoint],
+  ])
+    if (name && host)
+      files[contextMeta(name)] = JSON.stringify({
+        Name: name,
+        Endpoints: { docker: { Host: host } },
+      });
+  return files;
+}
+function fakeIo(opts: {
+  platform: string;
+  env?: Record<string, string>;
+  files?: Files;
+  links?: Files;
+  exec?: Files;
+  alive?: number[];
+}) {
+  return {
+    platform: opts.platform,
+    env: opts.env ?? {},
+    hostname: "host",
+    homedir: "/home/me",
+    readFile: (file: string) => (opts.files?.[file] ?? "").trim(),
+    readlink: (file: string) => opts.links?.[file] ?? "",
+    exec: (command: string, args: string[]) => {
+      const out = opts.exec?.[[command, ...args].join(" ")];
+      if (out === undefined) throw new Error(`no ${command}`);
+      return out;
+    },
+    isAlive: (pid: number) => (opts.alive ?? []).includes(pid),
+  };
+}
 
 // Processes on the injected host: pid -> start token (ticks since boot, which
 // no wall-clock step can move). 400 is running but its start is unreadable.
@@ -192,22 +244,122 @@ describe("test stack sweep selection", () => {
     expect(inHostPidNamespace("win32", "")).toBe(false);
   });
 
-  it("treats only a socket daemon in the default context as local", () => {
-    expect(dockerIsLocal({})).toBe(true);
-    expect(dockerIsLocal({}, "default")).toBe(true);
-    expect(dockerIsLocal({ DOCKER_HOST: "unix:///var/run/docker.sock" })).toBe(
-      true
-    );
-    expect(dockerIsLocal({ DOCKER_HOST: "tcp://ubu:2375" })).toBe(false);
-    expect(dockerIsLocal({ DOCKER_HOST: "ssh://ubu" })).toBe(false);
-    expect(dockerIsLocal({ DOCKER_CONTEXT: "ubu" })).toBe(false);
-    expect(dockerIsLocal({}, "remote")).toBe(false);
+  it("judges the daemon by its endpoint, including Docker Desktop and colima contexts", () => {
+    const local = (env: Record<string, string>, files: Files = {}) =>
+      dockerIsLocal(fakeIo({ platform: "darwin", env, files }));
+    expect(local({})).toBe(true); // no config: the default context
+    expect(local({}, config("default"))).toBe(true);
+    expect(local({}, config("desktop-linux", DESKTOP_SOCKET))).toBe(true);
     expect(
-      dockerIsLocal({ DOCKER_HOST: "unix:///x.sock", DOCKER_CONTEXT: "ubu" })
+      local({}, config("colima", "unix:///Users/me/.colima/docker.sock"))
+    ).toBe(true);
+    expect(local({}, config("ubu", "ssh://me@ubu"))).toBe(false);
+    expect(
+      local({}, { "/home/me/.docker/config.json": '{"currentContext":"gone"}' })
     ).toBe(false);
-    expect(dockerIsLocal({ DOCKER_HOST: "unix:///x.sock" }, "remote")).toBe(
-      true
+    expect(local({}, { "/home/me/.docker/config.json": "{not json" })).toBe(
+      false
     );
+    expect(local({ DOCKER_HOST: "unix:///var/run/docker.sock" })).toBe(true);
+    expect(local({ DOCKER_HOST: "tcp://ubu:2375" })).toBe(false);
+    expect(local({ DOCKER_HOST: "ssh://ubu" })).toBe(false);
+    expect(
+      local(
+        { DOCKER_CONTEXT: "ubu" },
+        config("default", undefined, "ubu", "tcp://ubu:2375")
+      )
+    ).toBe(false);
+    // Every endpoint that might be in effect must be local.
+    expect(
+      local(
+        { DOCKER_HOST: "unix:///x.sock", DOCKER_CONTEXT: "ubu" },
+        config("default", undefined, "ubu", "tcp://ubu:2375")
+      )
+    ).toBe(false);
+  });
+
+  it("reads a Linux host from /proc", () => {
+    const io = fakeIo({
+      platform: "linux",
+      alive: [100],
+      files: {
+        "/proc/sys/kernel/random/boot_id": "boot-1",
+        "/proc/100/stat":
+          "100 (node (x)) S 1 100 100 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 11 0 158066869 1 1",
+      },
+      links: { "/proc/self/ns/pid": "pid:[4026531836]" },
+    });
+    const linux = thisHost(io);
+    expect(linux).toMatchObject({
+      boot: "boot-1",
+      pidNs: "pid:[4026531836]",
+      seesAllOwners: true,
+    });
+    expect(linux.processStart(100)).toBe("ticks:158066869");
+    expect(linux.processStart(999)).toBeNull();
+    // A sandboxed pid namespace never judges unlabelled stacks.
+    expect(
+      thisHost({ ...io, readlink: () => "pid:[4026532833]" }).seesAllOwners
+    ).toBe(false);
+  });
+
+  it("reads a macOS host from sysctl and ps, and sweeps with it like Linux", () => {
+    const io = fakeIo({
+      platform: "darwin",
+      alive: [100],
+      files: config("desktop-linux", DESKTOP_SOCKET),
+      exec: {
+        "sysctl -n kern.bootsessionuuid": "A1B2-BOOT\n",
+        "ps -o lstart= -p 100": "Wed Dec  9 23:44:34 2026\n",
+      },
+    });
+    const mac = thisHost(io);
+    expect(mac).toMatchObject({
+      boot: "A1B2-BOOT",
+      pidNs: "",
+      seesAllOwners: true,
+    });
+    const start = mac.processStart(100);
+    expect(start).toBe(
+      `lstart:${Date.parse("Wed Dec  9 23:44:34 2026") / 1000}`
+    );
+    expect(mac.processStart(999)).toBeNull();
+
+    const owner = (pid: number, at: string | null) =>
+      formatOwnerLabel({
+        host: "mac",
+        boot: "A1B2-BOOT",
+        pidNs: "",
+        pid,
+        start: at,
+      });
+    const named = { ...mac, hostname: "mac" };
+    expect(
+      decide("dispatch-servertest-999-1700000000", [""], named)
+    ).toMatchObject({ action: "remove", reason: "owner exited" });
+    expect(
+      decide("dispatch-servertest-100-1700000000", [owner(100, start!)], named)
+        .action
+    ).toBe("keep");
+    expect(
+      decide(
+        "dispatch-servertest-100-1700000000",
+        [owner(100, "lstart:1")],
+        named
+      )
+    ).toMatchObject({ action: "remove", reason: "pid reused" });
+
+    // Without kern.bootsessionuuid, the fixed boot time stands in.
+    const boottime = thisHost(
+      fakeIo({
+        platform: "darwin",
+        exec: {
+          "sysctl -n kern.boottime":
+            "{ sec = 1765000000, usec = 42 } Tue Dec  2 00:00:00 2025",
+        },
+      })
+    );
+    expect(boottime.boot).toBe("boottime:1765000000.42");
   });
 
   it("round-trips owner labels, including separators in the hostname", () => {
