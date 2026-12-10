@@ -778,7 +778,7 @@ describe("cwd seeding", () => {
     expect(result.current.createCwd).toBe("");
   });
 
-  it("restores a Local source agent's projected directory when switching away and back with no saved key", async () => {
+  it("restores a Local source agent's projected directory when switching away and back even when another folder is saved", async () => {
     const fallback = apiMock.getMockImplementation()!;
     apiMock.mockImplementation((url, opts) =>
       url === "/api/v1/launch-targets"
@@ -790,6 +790,10 @@ describe("cwd seeding", () => {
               directory: "/local/source-agent",
             })
           : fallback(url, opts)
+    );
+    jotaiStore.set(
+      createAgentLastCwdAtomFamily(controller.key),
+      "/local/last-used"
     );
     const { result } = await setup({
       sourceAgentId: "agt_local",

@@ -165,9 +165,8 @@ export function useCreateAgentForm({
       ? ""
       : sourceAgentId
         ? targetKey === launch.projection.data?.targetKey
-          ? !launch.changed
-            ? launch.projection.data.directory
-            : savedRunnerCwd.trim() || launch.projection.data.directory
+          ? launch.projection.data.directory ||
+            (launch.changed ? savedRunnerCwd.trim() : "")
           : savedRunnerCwd.trim()
         : savedRunnerCwd.trim() || resolveDefaultCwd(targetRunnerId).trim();
   const [latchedDefault, setLatchedDefault] = useState<{
