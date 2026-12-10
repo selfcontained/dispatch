@@ -146,18 +146,12 @@ export function useCreateAgentForm({
   const targetKey = launch.key;
   const targetRunnerId = launch.target?.selectionFields?.runner;
   const targetSupportsFolders = launch.target?.location.folders !== false;
-  const { data: runners, isFetching: runnersFetching } = useRunners({
-    enabled: false,
-  });
+  const { data: runners } = useRunners();
   const runnerEntry = targetRunnerId
     ? runners?.find((runner) => runner.id === targetRunnerId)
     : undefined;
   const isControllerTarget = Boolean(
-    launch.target &&
-    targetSupportsFolders &&
-    (runnerEntry !== undefined
-      ? runnerEntry.builtIn
-      : Object.keys(launch.target.launchFields).length === 0)
+    launch.target && targetSupportsFolders && runnerEntry?.builtIn === true
   );
   const { data: systemDefaults, isError: systemDefaultsError } =
     useSystemDefaults();
@@ -189,7 +183,8 @@ export function useCreateAgentForm({
     Boolean(launch.target) &&
     targetSupportsFolders &&
     runners === undefined &&
-    runnersFetching;
+    !savedRunnerCwd.trim() &&
+    !resolvedDefaultCwd;
   const waitingForControllerHome =
     !sourceAgentId &&
     isControllerTarget &&

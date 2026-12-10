@@ -1238,7 +1238,7 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
     pathCompletionsUrl: "/api/v1/system/path-completions?runner=local",
     branchesUrl: "/fixture/controller/branches",
     defaultBaseBranch: "main",
-    launchFields: {},
+    launchFields: { runner: "local" },
     selectionFields: { runner: "local" },
   };
   const ubuTarget = {
@@ -1294,6 +1294,39 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
     if (path === "/api/v1/launch-targets")
       return {
         targets: [localTarget, ubuTarget, runnerBTarget, runnerCTarget],
+      };
+    if (path === "/api/runners")
+      return {
+        runners: [
+          {
+            id: "local",
+            name: "Local",
+            builtIn: true,
+            isDefault: true,
+            status: "online",
+          },
+          {
+            id: "ubu",
+            name: "ubu",
+            builtIn: false,
+            isDefault: false,
+            status: "online",
+          },
+          {
+            id: "runner-b",
+            name: "Runner B",
+            builtIn: false,
+            isDefault: false,
+            status: "online",
+          },
+          {
+            id: "runner-c",
+            name: "Runner C",
+            builtIn: false,
+            isDefault: false,
+            status: "online",
+          },
+        ],
       };
     if (path === "/api/v1/system/defaults") return { homeDir: "/Users/dev" };
     if (path.startsWith("/fixture/") && path.includes("/branches?"))
