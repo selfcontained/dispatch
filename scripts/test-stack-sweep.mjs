@@ -208,20 +208,26 @@ export function processStart(pid) {
   }
 }
 
-// One pid in NSpid means the init pid namespace; nested namespaces list more.
-function inHostPidNamespace() {
-  if (process.platform === "darwin") return true;
-  if (process.platform !== "linux") return false;
-  const nspid = /^NSpid:\s+(.+)$/m.exec(readText("/proc/self/status"));
-  return Boolean(nspid) && nspid[1].trim().split(/\s+/).length === 1;
+// PROC_PID_INIT_INO: the kernel's fixed inode for the initial pid namespace.
+// NSpid in /proc/self/status cannot answer this: it is relative to whichever
+// namespace mounted /proc, so a sandbox with its own /proc looks like the host.
+const INIT_PID_NAMESPACE = "pid:[4026531836]";
+
+/** True only where a pid this process cannot see really is gone. */
+export function inHostPidNamespace(platform, pidNsLink) {
+  if (platform === "darwin") return true;
+  return platform === "linux" && pidNsLink === INIT_PID_NAMESPACE;
 }
 
 /** Docker CLI talks to a daemon on this machine (default context, socket). */
 export function dockerIsLocal(env, currentContext) {
-  const dockerHost = env.DOCKER_HOST ?? "";
-  if (dockerHost && !dockerHost.startsWith("unix://")) return false;
-  const context = env.DOCKER_CONTEXT || currentContext || "default";
-  return dockerHost !== "" || context === "default";
+  // DOCKER_CONTEXT outranks DOCKER_HOST, which outranks the config's context.
+  if (env.DOCKER_CONTEXT && env.DOCKER_CONTEXT !== "default") return false;
+  if (env.DOCKER_HOST) return env.DOCKER_HOST.startsWith("unix://");
+  return (
+    env.DOCKER_CONTEXT === "default" ||
+    (currentContext || "default") === "default"
+  );
 }
 
 function currentDockerContext() {
@@ -240,7 +246,7 @@ export function thisHost() {
     boot: bootId(),
     pidNs: pidNamespace(),
     seesAllOwners:
-      inHostPidNamespace() &&
+      inHostPidNamespace(process.platform, pidNamespace()) &&
       dockerIsLocal(process.env, currentDockerContext()),
     processStart,
   };
