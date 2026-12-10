@@ -1,0 +1,16 @@
+# Layered over docker-compose.yml by the per-run test stacks
+# (scripts/e2e-isolated.sh, scripts/server-tests-isolated.sh) only. Stamps the
+# owning run on every resource so scripts/test-stack-sweep.mjs can tell a
+# live run's stack from one whose run was killed before its teardown.
+services:
+  postgres:
+    labels:
+      dev.dispatch.test-owner: ${DISPATCH_TEST_STACK_OWNER:-}
+volumes:
+  db-data:
+    labels:
+      dev.dispatch.test-owner: ${DISPATCH_TEST_STACK_OWNER:-}
+networks:
+  default:
+    labels:
+      dev.dispatch.test-owner: ${DISPATCH_TEST_STACK_OWNER:-}

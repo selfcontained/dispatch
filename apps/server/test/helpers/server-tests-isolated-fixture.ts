@@ -12,7 +12,8 @@ import { afterEach } from "vitest";
 
 // Regression coverage for scripts/server-tests-isolated.sh:
 //  - the old age-only `docker ps -a | ... | docker rm -f` survivor sweep is
-//    gone (it had no ownership proof and left networks/volumes behind);
+//    gone (it had no ownership proof and left networks/volumes behind); the
+//    only listing left is scripts/test-stack-sweep.mjs's label-filtered one;
 //  - a Compose teardown failure is reported instead of swallowed by
 //    `2>/dev/null || true`, and forces a run that otherwise passed to fail
 //    (while a run that was already failing keeps its own exit code);
@@ -36,7 +37,14 @@ afterEach(async () => {
 });
 
 export function fixture(
-  opts: { up?: string; port?: string; down?: string; bun?: string } = {}
+  opts: {
+    up?: string;
+    port?: string;
+    down?: string;
+    bun?: string;
+    /** `project<TAB>owner` rows the sweep's `docker ps -a` listing returns. */
+    listing?: string;
+  } = {}
 ) {
   const dir = mkdtempSync("/tmp/dispatch-servertest-regression-");
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -51,7 +59,10 @@ export function fixture(
     `#!/bin/bash
 printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
 printf 'db-port=%s\\n' "$DISPATCH_DB_PORT" >> ${JSON.stringify(calls)}
+printf 'owner=%s\\n' "$DISPATCH_TEST_STACK_OWNER" >> ${JSON.stringify(calls)}
 case " $* " in
+  *' ps -a --filter label=com.docker.compose.project '*) printf '%b' ${JSON.stringify(opts.listing ?? "")}; exit 0 ;;
+  *' volume ls --filter label=com.docker.compose.project '*|*' network ls --filter label=com.docker.compose.project '*) exit 0 ;;
   *' ls '*) exit 0 ;;
   *' up '*) ${opts.up ?? "exit 0"} ;;
   *' down '*|*' down') ${opts.down ?? "exit 0"} ;;
