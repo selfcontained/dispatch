@@ -90,10 +90,10 @@ test("CHECK_TARGETS covers every workspace package.json check script without dri
     );
   }
   assert.equal(CHECK_TARGETS.length, 19);
-  assert.equal(resolveConcurrency({}, 16), 4);
+  assert.equal(resolveConcurrency({}, 16), 3);
   assert.equal(resolveConcurrency({}, 8), 2);
   assert.equal(resolveConcurrency({}, 4), 2);
-  assert.equal(resolveConcurrency({ DISPATCH_CHECK_CONCURRENCY: "3" }, 16), 3);
+  assert.equal(resolveConcurrency({ DISPATCH_CHECK_CONCURRENCY: "4" }, 16), 4);
 });
 
 test("runChecks overlaps targets within concurrency cap and buffers output in order", async () => {

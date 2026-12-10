@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -14,6 +14,10 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 // (~5s) plus docker compose down -v before escalating to SIGKILL.
 const DEFAULT_GRACE_MS = 15000;
 
+export function resolveE2eWorkers(cpus = availableParallelism()) {
+  return Math.max(1, Math.min(2, Math.floor(cpus / 4)));
+}
+
 export const phases = [
   [
     "playwright-policy",
@@ -25,19 +29,21 @@ export const phases = [
       "scripts/check-parallel.test.mjs",
     ],
   ],
-  ...["format", "check", "lint:web", "build", "test", "test:e2e"].map(
-    (name) => [name, ["pnpm", "run", name]]
-  ),
+  ...["format", "check", "lint:web", "build", "test"].map((name) => [
+    name,
+    ["pnpm", "run", name],
+  ]),
+  ["test:e2e", ["pnpm", "run", "test:e2e", `--workers=${resolveE2eWorkers()}`]],
 ];
 
-// Wave 1 overlaps fast static checks with build (~45-60s fail-fast barrier).
+// Wave 1 overlaps fast static checks with build (~55-60s fail-fast barrier).
 //   - prepare:runtime-assets runs once up front so check's tsc jobs never race
 //     with build's apps/web/dist output.
 //   - check defers @dispatch/site (astro check) behind a build-done marker so
 //     astro check and astro build never touch apps/site/.astro concurrently.
-// Wave 2 runs the 3-lane unit/integration test suite alone with bounded workers.
-// Wave 3 runs test:e2e alone at its default worker count so Playwright never
-// competes with tsc or vitest for CPU.
+// Wave 2 runs the 3-lane unit/integration test suite alone with gentle worker caps.
+// Wave 3 runs test:e2e alone with bounded Playwright workers so headless Chromium
+// leaves CPU headroom on shared self-hosted runners.
 const WAVE1 = ["playwright-policy", "format", "check", "lint:web", "build"];
 
 export const PHASE_DEPENDENCIES = {

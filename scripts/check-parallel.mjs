@@ -111,7 +111,7 @@ export function resolveConcurrency(
     const parsed = Number(raw);
     if (Number.isInteger(parsed) && parsed >= 1) return parsed;
   }
-  return Math.max(2, Math.min(4, Math.floor(cpus / 4)));
+  return Math.max(2, Math.min(3, Math.floor(cpus / 5)));
 }
 
 function onceStreamEnd(stream) {

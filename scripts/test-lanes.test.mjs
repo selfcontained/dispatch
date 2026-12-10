@@ -90,11 +90,11 @@ test("DEFAULT_LANES partitions server into lane A, web into lane B, and other gr
     ]
   );
   assert.deepEqual(resolveLaneWorkerCaps(16), {
-    server: 8,
-    runner: 3,
+    server: 5,
+    runner: 2,
   });
-  assert.deepEqual(resolveLaneWorkerCaps(8), { server: 4, runner: 2 });
-  assert.deepEqual(resolveLaneWorkerCaps(4), { server: 4, runner: 2 });
+  assert.deepEqual(resolveLaneWorkerCaps(8), { server: 3, runner: 1 });
+  assert.deepEqual(resolveLaneWorkerCaps(4), { server: 3, runner: 1 });
 
   // pnpm 9 forwards `--` literally to scripts, causing Vitest to ignore flags
   // after it. Verify no lane step injects `--` and worker caps reach Vitest.

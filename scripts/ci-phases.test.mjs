@@ -18,6 +18,7 @@ import {
   PHASE_DEPENDENCIES,
   budgetReport,
   phases,
+  resolveE2eWorkers,
   runPhases,
 } from "./ci-phases.mjs";
 import SlowTestsReporter from "./test-support/slow-tests-reporter.mjs";
@@ -98,6 +99,9 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
   assert.ok(PHASE_DEPENDENCIES.test.includes("check"));
   assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("build"));
   assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("test"));
+  assert.equal(resolveE2eWorkers(16), 2);
+  assert.equal(resolveE2eWorkers(8), 2);
+  assert.equal(resolveE2eWorkers(4), 1);
 
   const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-dag-"));
   const eventsFile = path.join(dir, "events.log");

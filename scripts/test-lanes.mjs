@@ -13,8 +13,8 @@ const DEFAULT_GRACE_MS = 15000;
 
 export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
   return {
-    server: Math.max(4, Math.min(8, Math.floor(cpus / 2))),
-    runner: Math.max(2, Math.min(3, Math.floor(cpus / 5))),
+    server: Math.max(3, Math.min(5, Math.floor((cpus * 5) / 16))),
+    runner: Math.max(1, Math.min(2, Math.floor(cpus / 6))),
   };
 }
 
