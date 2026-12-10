@@ -198,15 +198,12 @@ function tryExec(io, command, args) {
 function bootId(io) {
   if (io.platform === "linux")
     return io.readFile("/proc/sys/kernel/random/boot_id");
-  if (io.platform === "darwin") {
-    const session = tryExec(io, "sysctl", ["-n", "kern.bootsessionuuid"]);
-    if (session) return session;
-    // `{ sec = 1765000000, usec = 123456 } Tue ...`: fixed for the boot.
-    const boottime = /sec = (\d+), usec = (\d+)/.exec(
-      tryExec(io, "sysctl", ["-n", "kern.boottime"])
-    );
-    return boottime ? `boottime:${boottime[1]}.${boottime[2]}` : "";
-  }
+  // Only the session UUID: it is fixed for the boot and identical on every
+  // read. kern.boottime is not a substitute, since it moves when the clock is
+  // set, and two ids for one boot would read as "earlier boot". Unknown ("")
+  // only ever keeps a stack.
+  if (io.platform === "darwin")
+    return tryExec(io, "sysctl", ["-n", "kern.bootsessionuuid"]);
   return "";
 }
 

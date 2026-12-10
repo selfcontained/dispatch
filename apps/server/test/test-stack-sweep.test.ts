@@ -304,7 +304,7 @@ describe("test stack sweep selection", () => {
   });
 
   it("reads a macOS host from sysctl and ps, and sweeps with it like Linux", () => {
-    const io = fakeIo({
+    const macOpts = {
       platform: "darwin",
       alive: [100],
       files: config("desktop-linux", DESKTOP_SOCKET),
@@ -312,7 +312,8 @@ describe("test stack sweep selection", () => {
         "sysctl -n kern.bootsessionuuid": "A1B2-BOOT\n",
         "ps -o lstart= -p 100": "Wed Dec  9 23:44:34 2026\n",
       },
-    });
+    };
+    const io = fakeIo(macOpts);
     const mac = thisHost(io);
     expect(mac).toMatchObject({
       boot: "A1B2-BOOT",
@@ -349,17 +350,24 @@ describe("test stack sweep selection", () => {
       )
     ).toMatchObject({ action: "remove", reason: "pid reused" });
 
-    // Without kern.bootsessionuuid, the fixed boot time stands in.
-    const boottime = thisHost(
-      fakeIo({
-        platform: "darwin",
-        exec: {
-          "sysctl -n kern.boottime":
-            "{ sec = 1765000000, usec = 42 } Tue Dec  2 00:00:00 2025",
-        },
-      })
-    );
-    expect(boottime.boot).toBe("boottime:1765000000.42");
+    // A failed UUID read is "unknown", never a different boot: a live,
+    // UUID-labelled stack is kept.
+    const noUuid = {
+      ...thisHost(
+        fakeIo({
+          ...macOpts,
+          exec: {
+            "ps -o lstart= -p 100": macOpts.exec["ps -o lstart= -p 100"],
+          },
+        })
+      ),
+      hostname: "mac",
+    };
+    expect(noUuid.boot).toBe("");
+    expect(
+      decide("dispatch-servertest-100-1700000000", [owner(100, start!)], noUuid)
+        .action
+    ).toBe("keep");
   });
 
   it("round-trips owner labels, including separators in the hostname", () => {
