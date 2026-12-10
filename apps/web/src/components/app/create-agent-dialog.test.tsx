@@ -1276,9 +1276,26 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
     selectionFields: { runner: "runner-b" },
   };
 
+  const runnerCTarget = {
+    key: "runner-c-choice",
+    name: "Runner C",
+    status: "online",
+    location: { folders: true },
+    dataUrl: "/fixture/runner-c",
+    pathInfoUrl: "/api/v1/system/path-info?runner=runner-c",
+    pathCompletionsUrl: "/api/v1/system/path-completions?runner=runner-c",
+    branchesUrl: "/fixture/runner-c/branches",
+    defaultBaseBranch: "main",
+    launchFields: { runner: "runner-c" },
+    selectionFields: { runner: "runner-c" },
+  };
+
   vi.mocked(api).mockImplementation(async (path, init) => {
     if (path === "/api/v1/launch-targets")
-      return { targets: [localTarget, ubuTarget, runnerBTarget] };
+      return {
+        targets: [localTarget, ubuTarget, runnerBTarget, runnerCTarget],
+      };
+    if (path === "/api/v1/system/defaults") return { homeDir: "/Users/dev" };
     if (path.startsWith("/fixture/") && path.includes("/branches?"))
       return { branches: ["main"], defaultBranch: "main" };
     if (path.startsWith("/fixture/")) {
@@ -1338,26 +1355,33 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
   const submit = screen.getByTestId("create-agent-submit");
   const addContext = screen.getByTestId("create-agent-with-context");
   await within(machine).findByText("Local");
-  // Local has no saved folder and no Local agents: must stay empty, never show ubu's checkout,
-  // and keep Create agent / Add context disabled until a folder is chosen.
-  expect(folder.value).toBe("");
+  // Local with nothing remembered defaults to its home directory (never ubu's checkout),
+  // keeping Create agent and Add context enabled.
+  await waitFor(() => expect(folder.value).toBe("/Users/dev"));
   expect(screen.queryByText("Directory not found")).toBeNull();
-  expect(submit).toHaveProperty("disabled", true);
-  expect(addContext).toHaveProperty("disabled", true);
+  expect(submit).toHaveProperty("disabled", false);
+  expect(addContext).toHaveProperty("disabled", false);
 
-  // Switching to Runner B shows Runner B's own remembered folder and enables submission.
+  // Switching to Runner B shows Runner B's own remembered folder and keeps submission enabled.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: /Runner B/ }));
   await waitFor(() => expect(folder.value).toBe("/srv/runner-b"));
   expect(submit).toHaveProperty("disabled", false);
   expect(addContext).toHaveProperty("disabled", false);
 
-  // Switching back to Local clears Runner B's path because Local still has no remembered folder.
+  // Switching to Runner C (non-Local with nothing remembered) stays empty and disables submission.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("option", { name: /Local/ }));
+  fireEvent.click(screen.getByRole("option", { name: /Runner C/ }));
   await waitFor(() => expect(folder.value).toBe(""));
   expect(submit).toHaveProperty("disabled", true);
   expect(addContext).toHaveProperty("disabled", true);
+
+  // Switching back to Local restores Local's home default and re-enables submission.
+  fireEvent.keyDown(machine, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: /Local/ }));
+  await waitFor(() => expect(folder.value).toBe("/Users/dev"));
+  expect(submit).toHaveProperty("disabled", false);
+  expect(addContext).toHaveProperty("disabled", false);
 
   // Creating an agent on Local remembers Local's folder without touching Runner B's.
   fireEvent.change(folder, { target: { value: "/Users/dev/dispatch" } });
