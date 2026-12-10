@@ -366,6 +366,7 @@ async function handleChannelSet(
   // pick up the right state without waiting up to 6h for the next
   // interval. Fire-and-forget — the broadcast on completion drives
   // the UI, the HTTP response just confirms the setting persisted.
+  deps.autoCheck.clearSnapshot();
   void deps.autoCheck.runAutoCheckOnce("channel-change");
   return { channel: body.channel };
 }

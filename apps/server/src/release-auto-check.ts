@@ -124,6 +124,17 @@ export function createAutoCheckRuntime(deps: AutoCheckRuntimeDeps) {
     }
   }
 
+  /**
+   * Drop the snapshot unconditionally. A channel change makes it describe a
+   * channel the operator left, and a failed or skipped re-check would otherwise
+   * keep offering that channel's release.
+   */
+  function clearSnapshot(): void {
+    if (!snapshot) return;
+    snapshot = null;
+    emitBroadcast();
+  }
+
   function runAutoCheckOnce(reason: string): Promise<RunResult> {
     if (inflight) {
       return inflight;
@@ -223,6 +234,7 @@ export function createAutoCheckRuntime(deps: AutoCheckRuntimeDeps) {
     getSnapshot,
     setSnapshotForWriteThrough,
     clearSnapshotIfMatchesTag,
+    clearSnapshot,
     runAutoCheckOnce,
     startScheduler,
     stopScheduler,

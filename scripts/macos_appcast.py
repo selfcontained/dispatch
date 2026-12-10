@@ -49,6 +49,10 @@ ET.register_namespace('dispatch', DISPATCH_NS)
 RECOVERY = f'{{{DISPATCH_NS}}}recoveryProtocol'
 RECOVERY_PROTOCOLS = (1,)
 SIGNATURE_PREFIX = b'<!-- sparkle-signatures:\n'
+# Each major >= 2 owns a build range starting at (major - 1) * this offset, so a
+# host's CFBundleVersion alone says whether an item crosses a major.
+MAJOR_BUILD_OFFSET = 1_000_000_000_000
+MINIMUM_AUTOUPDATE = f'{{{NS}}}minimumAutoupdateVersion'
 # Migration switch: flip to True in the PR after the first signed feed is live,
 # so an unsigned live feed (a stripped signature) can never be reused again.
 REQUIRE_SIGNED_LIVE_FEED = False
@@ -67,6 +71,24 @@ def short_version(value):
     if not re.fullmatch(r'[1-9][0-9]*\.[0-9]+\.[0-9]+', value):
         raise ValueError('Release version must be X.Y.Z with X >= 1')
     return value
+
+
+def minimum_autoupdate(version):
+    """Sparkle never auto-installs an item whose minimum is above the host's build:
+    it asks instead. Every major >= 2 sets its range start, so no app crosses a
+    major without the person choosing to. None for 1.x, which has no floor."""
+    major = int(short_version(version).split('.')[0])
+    return None if major < 2 else str((major - 1) * MAJOR_BUILD_OFFSET)
+
+
+def check_major_range(item):
+    """A new build below its own major's floor would itself be seen as pre-major.
+    Checked on publish only: a live feed may still list an older build that predates
+    the ranges, and it must keep parsing."""
+    floor = minimum_autoupdate(item['version'])
+    if floor is not None and build_version(item['build'])[0] < int(floor):
+        raise ValueError(f'{item["build"]} is below the build range of {item["version"]}')
+    return item
 
 
 def archive_name(build):
@@ -185,6 +207,10 @@ def parse(data):
             int(enclosure.get('length', '0')),
             recovery,
         )
+        # Recomputed on render; a feed may predate it, but never disagree with it.
+        minimums = element.findall(MINIMUM_AUTOUPDATE)
+        if len(minimums) > 1 or (minimums and minimums[0].text != minimum_autoupdate(item['version'])):
+            raise ValueError(f'Unexpected minimumAutoupdateVersion for {item["build"]}')
         item['channel'] = element.findtext(f'{{{NS}}}channel')
         if item['channel'] not in (None, PREVIEW):
             raise ValueError(f'Unknown channel {item["channel"]!r}')
@@ -209,6 +235,9 @@ def render(items):
             ET.SubElement(element, f'{{{NS}}}{key}').text = value
         if item['channel']:
             ET.SubElement(element, f'{{{NS}}}channel').text = item['channel']
+        minimum = minimum_autoupdate(item['version'])
+        if minimum is not None:
+            ET.SubElement(element, MINIMUM_AUTOUPDATE).text = minimum
         if item.get('recoveryProtocol') is not None:
             ET.SubElement(element, RECOVERY).text = str(recovery_protocol(item['recoveryProtocol']))
         ET.SubElement(element, 'enclosure', {'url': archive_url(item), f'{{{NS}}}edSignature': item['signature'], 'length': str(item['length']), 'type': 'application/octet-stream'})
@@ -217,6 +246,7 @@ def render(items):
 
 def add(items, item):
     """A new build enters Preview. A rerun of the same release replaces its older build."""
+    check_major_range(item)
     newest = max((build_version(i['build']) for i in items), default=(0, 0))
     if build_version(item['build']) <= newest:
         raise ValueError('Refusing to publish a build that is not newer than the live appcast')

@@ -1,0 +1,1 @@
+- A new major version never installs automatically, on any channel. A banner at the top says one is available: Details opens Settings → Updates with its version, release date and notes link, and × hides the banner until a newer major comes out. The macOS update feed also marks each major, so Mac apps from before this release won't auto-install it either.

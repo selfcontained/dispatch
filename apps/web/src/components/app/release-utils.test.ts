@@ -7,7 +7,9 @@ import {
   formatBytes,
   formatInlineProgress,
   formatProgressLabel,
-  isV2Crossing,
+  isMajorCrossing,
+  sameVersion,
+  shortReleaseLabel,
   progressPercent,
 } from "./release-utils";
 
@@ -211,27 +213,57 @@ describe("formatAgo", () => {
   });
 });
 
-describe("isV2Crossing", () => {
+describe("isMajorCrossing", () => {
   it("is true from a 1.x install onto a v2 prerelease or release", () => {
-    expect(isV2Crossing("v1.8.4", "v2.0.0-beta.1")).toBe(true);
-    expect(isV2Crossing("1.8.4", "v2.0.0")).toBe(true);
-    expect(isV2Crossing("v1.8.4-preview.2", "v2.1.0-beta.3")).toBe(true);
+    expect(isMajorCrossing("v1.8.4", "v2.0.0-beta.1")).toBe(true);
+    expect(isMajorCrossing("1.8.4", "v2.0.0")).toBe(true);
+    expect(isMajorCrossing("v1.8.4-preview.2", "v2.1.0-beta.3")).toBe(true);
   });
 
   it("treats an unreadable running version as 1.x", () => {
-    expect(isV2Crossing(null, "v2.0.0-beta.1")).toBe(true);
-    expect(isV2Crossing("dev", "v2.0.0-beta.1")).toBe(true);
+    expect(isMajorCrossing(null, "v2.0.0-beta.1")).toBe(true);
+    expect(isMajorCrossing("dev", "v2.0.0-beta.1")).toBe(true);
   });
 
   it("is false for updates that stay on one major", () => {
-    expect(isV2Crossing("v1.8.4", "v1.8.5")).toBe(false);
-    expect(isV2Crossing("v1.8.4", "v1.9.0-beta.1")).toBe(false);
-    expect(isV2Crossing("v2.0.0-beta.1", "v2.0.0-beta.2")).toBe(false);
+    expect(isMajorCrossing("v1.8.4", "v1.8.5")).toBe(false);
+    expect(isMajorCrossing("v1.8.4", "v1.9.0-beta.1")).toBe(false);
+    expect(isMajorCrossing("v2.0.0-beta.1", "v2.0.0-beta.2")).toBe(false);
   });
 
-  it("is false without a readable v2 target", () => {
-    expect(isV2Crossing("v1.8.4", null)).toBe(false);
-    expect(isV2Crossing("v1.8.4", "v20.0.0")).toBe(false);
-    expect(isV2Crossing("v1.8.4", "main")).toBe(false);
+  it("is true onto any higher major, and never onto a lower one", () => {
+    expect(isMajorCrossing("v2.4.1", "v3.0.0-beta.1")).toBe(true);
+    expect(isMajorCrossing("v1.8.4", "v3.0.0")).toBe(true);
+    expect(isMajorCrossing("v1.8.4", "v20.0.0")).toBe(true);
+    expect(isMajorCrossing("v3.0.0", "v2.9.0")).toBe(false);
+    expect(isMajorCrossing(null, "v1.9.0")).toBe(false);
+  });
+
+  it("is false without a readable target", () => {
+    expect(isMajorCrossing("v1.8.4", null)).toBe(false);
+    expect(isMajorCrossing("v1.8.4", "main")).toBe(false);
+    expect(isMajorCrossing("v1.8.4", "2.0")).toBe(false);
+  });
+});
+
+describe("shortReleaseLabel", () => {
+  it("keeps major and minor", () => {
+    expect(shortReleaseLabel("v2.0.0")).toBe("v2.0");
+    expect(shortReleaseLabel("2.1.3-beta.4")).toBe("v2.1");
+    expect(shortReleaseLabel("main")).toBeNull();
+    expect(shortReleaseLabel(null)).toBeNull();
+  });
+});
+
+describe("sameVersion", () => {
+  it("matches a tag with or without the leading v", () => {
+    expect(sameVersion("v2.0.0", "2.0.0")).toBe(true);
+    expect(sameVersion("v2.0.0", "v2.0.0")).toBe(true);
+  });
+
+  it("tells different versions and missing ones apart", () => {
+    expect(sameVersion("v2.0.0", "2.0.1")).toBe(false);
+    expect(sameVersion(null, "")).toBe(false);
+    expect(sameVersion(undefined, undefined)).toBe(false);
   });
 });

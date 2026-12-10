@@ -1,12 +1,5 @@
-import { isV2Crossing } from "./release-utils";
-import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { isMajorCrossing } from "./release-utils";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AppVersionInfo } from "./release-utils";
 import { useAtomValue, useSetAtom } from "jotai";
@@ -38,7 +31,7 @@ const TOAST_ID_PREFIX = "release-available-";
  * was loaded against (a separate stale-tab signal, not a release
  * discovery).
  */
-export function ReleaseAvailableToast(): JSX.Element {
+export function ReleaseAvailableToast(): null {
   const navigate = useNavigate();
   const { data: versionInfo } = useQuery({
     queryKey: ["release", "app-version"],
@@ -63,10 +56,8 @@ export function ReleaseAvailableToast(): JSX.Element {
   // "show" state — instead of via effect cleanup, which would dismiss
   // and recreate on every dep change and produce a visible flicker.
   const shownTagRef = useRef<string | null>(null);
-  const [confirmTag, setConfirmTag] = useState<string | null>(null);
   const currentTag = snapshot?.currentTag ?? null;
 
-  // Throws on failure so the confirmation can show the error in place.
   const startUpdate = useCallback(
     async (updateTag: string) => {
       await api("/api/v1/release/update", {
@@ -87,6 +78,8 @@ export function ReleaseAvailableToast(): JSX.Element {
       snapshot !== null &&
       snapshot.updateAvailable &&
       tag !== null &&
+      // A new major is offered by the banner instead, and never in one click.
+      !isMajorCrossing(currentTag, tag) &&
       !dismissed &&
       !reloadPending;
 
@@ -113,20 +106,13 @@ export function ReleaseAvailableToast(): JSX.Element {
     // Sonner dedupes by id — calling toast.info again with the same id
     // updates the existing toast in place rather than creating a new
     // one, so re-renders don't flicker.
-    const crossing = isV2Crossing(currentTag, tag);
     toast.info(`Dispatch ${tag} is available.`, {
       id: toastId,
       duration: Infinity,
       icon: ArrowDownToLine,
       action: {
         label: "Update now",
-        onClick: async (event) => {
-          if (crossing) {
-            // Keep the toast up until the update is confirmed and started.
-            event.preventDefault();
-            setConfirmTag(tag);
-            return;
-          }
+        onClick: async () => {
           // Await the apply-start request so a 5xx / network failure
           // surfaces as an error toast rather than vanishing silently
           // alongside the dismissal of this one. On success the operator
@@ -168,11 +154,5 @@ export function ReleaseAvailableToast(): JSX.Element {
     versionInfo,
   ]);
 
-  return (
-    <V2UpdateConfirmDialog
-      tag={confirmTag}
-      onClose={() => setConfirmTag(null)}
-      onConfirm={startUpdate}
-    />
-  );
+  return null;
 }

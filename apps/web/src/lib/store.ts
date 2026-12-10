@@ -164,6 +164,15 @@ export const taskLayoutAtomFamily = atomFamily((projectId: string) =>
     }
   )
 );
+// One flag per major: dismissing v2 holds through 2.0.1 and later, and only
+// a newer major (v3) brings the banner back.
+export const majorUpdateDismissedAtomFamily = atomFamily((major: number) =>
+  atomWithLocalStorage<boolean>(
+    `dispatch:majorUpdateDismissed:v${major}`,
+    false,
+    { validate: (value): value is boolean => typeof value === "boolean" }
+  )
+);
 // null means no explicit launch choice yet; dashboard scope supplies the default.
 export const createAgentLocationPrefAtom = atomWithLocalStorage<{
   mode: "project" | "folder";

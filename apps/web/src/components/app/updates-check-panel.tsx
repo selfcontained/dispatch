@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { isV2Crossing } from "./release-utils";
+import { isMajorCrossing } from "./release-utils";
+import { MajorUpdateDetails } from "./major-update-details";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 import { ArrowDownToLine, CheckCircle2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ export function UpdatesCheckPanel({
   onUpdate,
 }: UpdatesCheckPanelProps): JSX.Element {
   const [confirmTag, setConfirmTag] = useState<string | null>(null);
-  const crossing = isV2Crossing(
+  const crossing = isMajorCrossing(
     displayInfo?.currentTag,
     displayInfo?.latestTag
   );
@@ -95,34 +96,45 @@ export function UpdatesCheckPanel({
           <>
             {displayInfo.updateAvailable && displayInfo.latestTag ? (
               <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2">
-                  <ArrowDownToLine className="h-4 w-4 text-info" />
-                  <span className="text-body-md text-foreground">
-                    <span className="font-mono font-semibold">
-                      {displayInfo.latestTag}
-                    </span>{" "}
-                    available
-                  </span>
-                  {displayInfo.latestRelease?.publishedAt && (
-                    <span className="text-body-sm text-muted-foreground">
-                      ·{" "}
-                      {formatShortDateTime(
-                        displayInfo.latestRelease.publishedAt
+                {crossing ? (
+                  <MajorUpdateDetails
+                    target={displayInfo.latestTag}
+                    current={displayInfo.currentTag}
+                    publishedAt={displayInfo.latestRelease?.publishedAt}
+                    url={displayInfo.latestRelease?.url}
+                  />
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <ArrowDownToLine className="h-4 w-4 text-info" />
+                      <span className="text-body-md text-foreground">
+                        <span className="font-mono font-semibold">
+                          {displayInfo.latestTag}
+                        </span>{" "}
+                        available
+                      </span>
+                      {displayInfo.latestRelease?.publishedAt && (
+                        <span className="text-body-sm text-muted-foreground">
+                          ·{" "}
+                          {formatShortDateTime(
+                            displayInfo.latestRelease.publishedAt
+                          )}
+                        </span>
                       )}
-                    </span>
-                  )}
-                </div>
+                    </div>
 
-                {displayInfo.latestRelease?.url && (
-                  <a
-                    href={displayInfo.latestRelease.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 self-start text-body-sm text-info hover:underline"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    View release on GitHub
-                  </a>
+                    {displayInfo.latestRelease?.url && (
+                      <a
+                        href={displayInfo.latestRelease.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 self-start text-body-sm text-info hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        View release on GitHub
+                      </a>
+                    )}
+                  </>
                 )}
 
                 {updateError && (
