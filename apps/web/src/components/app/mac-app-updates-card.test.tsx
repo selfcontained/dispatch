@@ -92,6 +92,33 @@ it("names what moving onto v2 changes before installing it", async () => {
   expect(dialog.textContent).toContain("30 days");
 });
 
+it("never claims a new major installs automatically", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      automatic: true,
+      version: "1.8.4",
+      availableVersion: "2.0.0",
+    },
+  });
+  await screen.findByText(/A new major version installs only when you choose/);
+  expect(screen.queryByText(/It installs them automatically/)).toBeNull();
+});
+
+it("says same-major updates install automatically when they do", async () => {
+  serve({
+    connected: true,
+    state: {
+      ...IDLE,
+      automatic: true,
+      version: "1.8.4",
+      availableVersion: "1.8.5",
+    },
+  });
+  await screen.findByText(/It installs them automatically/);
+});
+
 it("shows up to date after a check finds nothing", async () => {
   serve({
     connected: true,

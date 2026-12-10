@@ -86,6 +86,13 @@ final class V2CrossingTests: XCTestCase {
         XCTAssertEqual(gate.decide(current: "1.8.2", target: "3.0.0", check: .remoteInstall(requested: "2.0.0")), .decline(offer: true))
     }
 
+    func testWebConsentCoversExactlyTheConfirmedVersion() {
+        let gate = V2CrossingGate(defaults: defaults())
+        // The card showed 2.0.0, but 2.0.1 shipped before the click.
+        XCTAssertEqual(gate.decide(current: "1.8.4", target: "2.0.1", check: .remoteInstall(requested: "2.0.0")), .decline(offer: true))
+        XCTAssertEqual(gate.decide(current: "1.8.4", target: "2.0.0-beta.2", check: .remoteInstall(requested: "2.0.0-beta.1")), .decline(offer: true))
+    }
+
     func testWordingNamesEveryConsequence() {
         for part in ["Migrates your database", "Rolling back requires the backup", "30 days"] {
             XCTAssertTrue(V2Crossing.consequences.contains(part), part)

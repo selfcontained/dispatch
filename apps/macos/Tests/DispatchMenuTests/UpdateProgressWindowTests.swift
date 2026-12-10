@@ -95,6 +95,28 @@ final class UpdateProgressWindowTests: XCTestCase {
         XCTAssertTrue(acknowledged); XCTAssertNil(driver.progress)
         XCTAssertEqual(NSApp.windows.filter(\.isVisible).count, visible)
     }
+    @MainActor func testWebConfirmedMajorInstallsWithoutAMacPromptEvenWhenBusy() {
+        _ = NSApplication.shared
+        let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)
+        defer { driver.progress?.close(); driver.dismissUpdateInstallation() }
+        var activityChecks = 0
+        driver.checkActivity = { activityChecks += 1; return true }
+        var explicitInstalls = 0
+        driver.explicitInstall = { explicitInstalls += 1 }
+        driver.remoteCycle = true
+        let visible = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(descendants)
+            .compactMap { $0 as? NSButton }.filter { $0.accessibilityIdentifier() == "SUStatusInstallAndRelaunch" }.count
+        var replies: [SPUUserUpdateChoice] = []
+        driver.showReady(toInstallAndRelaunch: { replies.append($0) })
+        XCTAssertEqual(replies, [.install], "The web confirm answers Sparkle at once")
+        XCTAssertEqual(activityChecks, 0, "Busy work is left to the protected handoff, not a Mac prompt")
+        XCTAssertEqual(explicitInstalls, 1)
+        let after = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(descendants)
+            .compactMap { $0 as? NSButton }.filter { $0.accessibilityIdentifier() == "SUStatusInstallAndRelaunch" }.count
+        XCTAssertEqual(after, visible, "No Sparkle install prompt opens")
+        driver.beginUpdateCycle()
+        XCTAssertFalse(driver.remoteCycle, "Consent for the prompt ends with its cycle")
+    }
     @MainActor func testSparkleInstallClickImmediatelyReplacesPromptAndRepliesOnce() throws {
         _ = NSApplication.shared
         let driver = UpdateUserDriver(hostBundle: .main, delegate: nil)

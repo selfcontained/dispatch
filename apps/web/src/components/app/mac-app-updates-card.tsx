@@ -69,9 +69,11 @@ export function MacAppUpdatesCard(): JSX.Element {
           <CardTitle>Update Dispatch</CardTitle>
           <CardDescription>
             The Dispatch app on your Mac installs updates.{" "}
-            {state.automatic
-              ? "It installs them automatically."
-              : "Automatic updates are off. Turn them on from its menu bar icon."}
+            {crossing
+              ? "A new major version installs only when you choose."
+              : state.automatic
+                ? "It installs them automatically."
+                : "Automatic updates are off. Turn them on from its menu bar icon."}
           </CardDescription>
         </div>
 

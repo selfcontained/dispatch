@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useMatch, useNavigate } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,12 +38,15 @@ function useMajorUpdateTarget(): string | null {
 
 /**
  * A new major never installs by itself; this asks the person to choose it.
- * Stays until they update, by design: there is no dismiss.
+ * Stays until they update, by design: there is no dismiss. Hidden on the
+ * Updates page, which holds the action it leads to.
  */
 export function MajorUpdateBanner() {
   const target = useMajorUpdateTarget();
   const navigate = useNavigate();
-  if (!target) return null;
+  // The Updates page carries the install action itself.
+  const onUpdates = useMatch("/settings/updates") !== null;
+  if (!target || onUpdates) return null;
 
   return (
     <div
