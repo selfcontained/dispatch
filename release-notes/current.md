@@ -1,5 +1,5 @@
 ## What's Changed
-* Fix Mac update backups and server resume after failed updates by @selfcontained in https://github.com/selfcontained/dispatch/pull/1673
+* Never auto-update across a major version; banner offers it instead by @selfcontained in https://github.com/selfcontained/dispatch/pull/1677
 
 
-**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.8.3...v1.8.4
+**Full Changelog**: https://github.com/selfcontained/dispatch/compare/v1.8.4...v1.8.5
