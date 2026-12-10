@@ -4,17 +4,16 @@ import { macosBuildNumber } from "./macos-build-number.mjs";
 
 test("1.x retains shipped numbering; each major >=2 owns its own range", () => {
   assert.equal(macosBuildNumber("1.8.3", "47595555601", "1"), "47595555601.1");
-  for (const version of ["2.0.0-beta.6", "2.0.0", "2.8.3"]) {
+  for (const version of ["2.0.0", "2.8.3"]) {
     assert.equal(
       macosBuildNumber(version, "47545232204", "1"),
       "1047545232204.1"
     );
   }
-  for (const version of ["3.0.0-beta.1", "3.0.0"])
-    assert.equal(
-      macosBuildNumber(version, "47545232204", "1"),
-      "2047545232204.1"
-    );
+  assert.equal(
+    macosBuildNumber("3.0.0", "47545232204", "1"),
+    "2047545232204.1"
+  );
   assert.equal(
     macosBuildNumber("2.0.0", "999999999999", "12"),
     "1999999999999.12"
@@ -22,7 +21,15 @@ test("1.x retains shipped numbering; each major >=2 owns its own range", () => {
 });
 
 test("rejects malformed inputs and components Sparkle cannot order exactly", () => {
-  for (const version of ["dev", "v2.0.0", "0.1.0", "2.0", "2.0.0-beta.0"])
+  for (const version of [
+    "dev",
+    "v2.0.0",
+    "0.1.0",
+    "2.0",
+    "2.0.0-beta.0",
+    // The v2 beta channel is closed; release builds are plain X.Y.Z.
+    "2.0.0-beta.21",
+  ])
     assert.throws(() => macosBuildNumber(version, "1", "1"));
   for (const value of [
     undefined,

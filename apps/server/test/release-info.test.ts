@@ -177,7 +177,6 @@ describe("channel and latest-tag selection", () => {
   it.each([
     ["stable", "v1.8.2"],
     ["preview", "v1.8.3"],
-    ["v2", "v1.8.3"],
   ])("selects an eligible release for %s", async (channel, latestTag) => {
     getSettingMock.mockResolvedValue(channel);
     stubCommands({
@@ -377,7 +376,6 @@ describe("progress emission", () => {
 
 describe("resolveReleaseChannel", () => {
   it("prefers the saved setting over the installer default", () => {
-    expect(resolveReleaseChannel("v2", "preview")).toBe("v2");
     expect(resolveReleaseChannel("stable", "preview")).toBe("stable");
     expect(resolveReleaseChannel("preview", "stable")).toBe("preview");
   });
@@ -391,53 +389,60 @@ describe("resolveReleaseChannel", () => {
   it("reads the pre-1.0 'latest' value as preview", () => {
     expect(resolveReleaseChannel("latest", undefined)).toBe("preview");
   });
+
+  it("moves the closed v2 beta channel onto preview", () => {
+    expect(resolveReleaseChannel("v2", "stable")).toBe("preview");
+    expect(resolveReleaseChannel(null, "v2")).toBe("preview");
+  });
 });
 
-describe("beta release selection", () => {
-  it("keeps the newest plain release as the admin comparison base", async () => {
+describe("after the v2 beta channel closed", () => {
+  it("never offers a beta, and a saved v2 channel follows preview", async () => {
+    getSettingMock.mockResolvedValue("v2");
+    readReleaseStoreMock.mockResolvedValue(null);
     stubCommands({
       ghReleases: [
-        { tagName: "v2.0.0-beta.4", isPrerelease: true },
-        { tagName: "v1.8.9", isPrerelease: true },
-        { tagName: "v1.8.8", isPrerelease: false },
+        { tagName: "v2.0.0-beta.21", isPrerelease: true },
+        { tagName: "v2.0.0", isPrerelease: true },
+        { tagName: "v1.8.5", isPrerelease: false },
       ],
     });
     const result = await computeReleaseInfo(
-      makeDeps({ getAppVersionInfo: async () => ({ version: "2.0.0-beta.3" }) })
+      makeDeps({ getAppVersionInfo: async () => ({ version: "2.0.0" }) })
     );
     expectOk(result);
     expect(result.snapshot).toMatchObject({
-      latestTag: "v2.0.0-beta.4",
-      absoluteLatestTag: "v1.8.9",
+      currentTag: "v2.0.0",
+      channel: "preview",
+      latestTag: "v2.0.0",
+      absoluteLatestTag: "v2.0.0",
+      updateAvailable: false,
     });
   });
 
   it.each([
-    [
-      "stable",
-      ["v1.8.9", "v2.0.0-beta.10", "v2.0.0-beta.4"],
-      "v2.0.0-beta.10",
-      true,
-    ],
-    ["preview", ["v2.0.0-beta.4", "v2.0.0"], "v2.0.0", true],
-    ["v2", ["v1.8.9"], "v1.8.9", false],
-    [null, ["v2.0.0-beta.3"], "v2.0.0-beta.3", false],
+    ["stable", "v1.8.5", false],
+    ["preview", "v2.0.0", true],
   ] as const)(
-    "selects a release with saved channel %s",
-    async (saved, tags, latestTag, updateAvailable) => {
+    "ranks a running beta below its release on %s",
+    async (saved, latestTag, updateAvailable) => {
       getSettingMock.mockResolvedValue(saved);
+      readReleaseStoreMock.mockResolvedValue({ tag: "v2.0.0-beta.20" });
       stubCommands({
-        ghReleases: tags.map((tagName) => ({ tagName, isPrerelease: true })),
+        ghReleases: [
+          { tagName: "v2.0.0", isPrerelease: true },
+          { tagName: "v1.8.5", isPrerelease: false },
+        ],
       });
       const result = await computeReleaseInfo(
         makeDeps({
-          getAppVersionInfo: async () => ({ version: "2.0.0-beta.3" }),
+          getAppVersionInfo: async () => ({ version: "2.0.0-beta.20" }),
         })
       );
       expectOk(result);
       expect(result.snapshot).toMatchObject({
-        currentTag: "v2.0.0-beta.3",
-        channel: "v2",
+        currentTag: "v2.0.0-beta.20",
+        channel: saved,
         latestTag,
         updateAvailable,
       });

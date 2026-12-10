@@ -1,8 +1,4 @@
-import {
-  plainReleaseTag,
-  betaReleaseTag,
-  compareReleaseTags,
-} from "@dispatch/shared";
+import { plainReleaseTag } from "@dispatch/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import type { GitHubReleaseListItem } from "./server/release-helpers.js";
@@ -13,22 +9,24 @@ import { errorMessage } from "./shared/lib/error-message.js";
 import type { ReleaseProgress } from "./server/release-wire.js";
 
 export const RELEASE_CHANNEL_KEY = "release_channel";
-export const RELEASE_CHANNELS = ["stable", "preview", "v2"] as const;
+export const RELEASE_CHANNELS = ["stable", "preview"] as const;
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
 /**
  * Preview follows every published release (GitHub prereleases included);
  * stable follows only promoted ones. The saved setting wins; otherwise the
  * installer's DISPATCH_UPDATE_CHANNEL picks the default. "latest" is the
- * pre-1.0 name for preview.
+ * pre-1.0 name for preview; "v2" is the closed v2 beta channel, whose
+ * followers now get every release first.
  */
 export function resolveReleaseChannel(
   saved: string | null,
   envDefault: string | undefined = process.env.DISPATCH_UPDATE_CHANNEL
 ): ReleaseChannel {
   for (const value of [saved, envDefault?.trim()]) {
-    if (value === "stable" || value === "v2") return value;
-    if (value === "preview" || value === "latest") return "preview";
+    if (value === "stable") return value;
+    if (value === "preview" || value === "latest" || value === "v2")
+      return "preview";
   }
   return "stable";
 }
@@ -107,14 +105,10 @@ export async function computeReleaseInfo(
   };
 
   try {
-    const packaged = packageVersionTag(
-      (await deps.getAppVersionInfo()).version
-    );
-    const beta = betaReleaseTag.test(packaged ?? "");
-    const currentTag = beta
-      ? packaged
-      : ((await readReleaseStore())?.tag ?? packaged);
-    const channel = beta ? "v2" : await readReleaseChannel(deps.pool);
+    const currentTag =
+      (await readReleaseStore())?.tag ??
+      packageVersionTag((await deps.getAppVersionInfo()).version);
+    const channel = await readReleaseChannel(deps.pool);
 
     let latestTag: string | null = null;
     let absoluteLatestTag: string | null = null;
@@ -127,15 +121,9 @@ export async function computeReleaseInfo(
       const allReleases = await deps.fetchGitHubReleases();
       const artifactReleases = allReleases.filter(
         (release) =>
-          release.hasDispatchArtifact &&
-          (plainReleaseTag.test(release.tag) ||
-            (beta && betaReleaseTag.test(release.tag)))
+          release.hasDispatchArtifact && plainReleaseTag.test(release.tag)
       );
-      absoluteLatestTag =
-        artifactReleases.find((release) => plainReleaseTag.test(release.tag))
-          ?.tag ?? null;
-      if (beta)
-        artifactReleases.sort((a, b) => compareReleaseTags(b.tag, a.tag));
+      absoluteLatestTag = artifactReleases[0]?.tag ?? null;
       latestTag =
         channel === "stable"
           ? (artifactReleases.find((r) => !r.prerelease)?.tag ?? null)
@@ -147,8 +135,7 @@ export async function computeReleaseInfo(
     const updateAvailable = !!(
       currentTag &&
       latestTag &&
-      (beta ? compareReleaseTags : deps.compareSemver)(latestTag, currentTag) >
-        0
+      deps.compareSemver(latestTag, currentTag) > 0
     );
 
     let latestRelease: {

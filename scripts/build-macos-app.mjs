@@ -61,9 +61,6 @@ const appName = "Dispatch.app";
 const app = path.join(temporary, appName);
 const contents = path.join(app, "Contents");
 const identity = process.env.DISPATCH_CODESIGN_IDENTITY;
-const v2FeedURL =
-  process.env.DISPATCH_SPARKLE_V2_FEED_URL ??
-  "https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml";
 const sparkleSDK = process.env.DISPATCH_SPARKLE_SDK;
 if (process.env.DISPATCH_SPARKLE_PROBE_SDK)
   throw new Error("Production packaging cannot use DISPATCH_SPARKLE_PROBE_SDK");
@@ -90,11 +87,9 @@ if (sparkleSDK) {
     throw new Error(
       "DISPATCH_SPARKLE_PUBLIC_KEY must be a base64 Ed25519 public key"
     );
-  for (const url of [process.env.DISPATCH_SPARKLE_FEED_URL ?? "", v2FeedURL]) {
-    const feed = new URL(url);
-    if (feed.protocol !== "https:" || feed.username || feed.password)
-      throw new Error("Sparkle feed must use HTTPS without credentials");
-  }
+  const feed = new URL(process.env.DISPATCH_SPARKLE_FEED_URL ?? "");
+  if (feed.protocol !== "https:" || feed.username || feed.password)
+    throw new Error("Sparkle feed must use HTTPS without credentials");
 }
 const notarize = process.env.DISPATCH_NOTARIZE_MACOS_APP === "1";
 if (notarize && (!identity || !process.env.DISPATCH_NOTARY_KEYCHAIN_PROFILE)) {
@@ -196,7 +191,7 @@ try {
     "-replace",
     "CFBundleShortVersionString",
     "-string",
-    version.replace(/-beta\.[1-9]\d*$/, ""),
+    version,
     path.join(contents, "Info.plist"),
   ]);
   run("plutil", [
@@ -234,7 +229,6 @@ try {
     ]);
     for (const [key, value] of Object.entries({
       SUPublicEDKey: process.env.DISPATCH_SPARKLE_PUBLIC_KEY,
-      DispatchV2FeedURL: v2FeedURL,
       SUFeedURL: process.env.DISPATCH_SPARKLE_FEED_URL,
       // The channel a fresh install follows until the person picks one in
       // Settings; Sparkle reads the choice through allowedChannels.

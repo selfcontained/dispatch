@@ -571,7 +571,6 @@
         "apps/server/src/db/migrations/**",
         "release-notes/**",
         "docs/macos-releases.md",
-        "apps/update-feeds-v2/wrangler.jsonc",
         "docs/macos-app.md",
         "docs/remote-runner-linux.md",
         "docs/runner-update-signing.md",

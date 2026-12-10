@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  effectiveReleaseChannel,
   bumpVersion,
   cleanError,
   formatAgo,
@@ -212,18 +211,6 @@ describe("formatAgo", () => {
   it("clamps a future timestamp to 'just now'", () => {
     expect(formatAgo(now + 5_000, now)).toBe("just now");
   });
-});
-
-describe("effectiveReleaseChannel", () => {
-  it.each(["stable", "preview", "v2"] as const)(
-    "overrides %s only for beta builds",
-    (channel) => {
-      expect(effectiveReleaseChannel("2.0.0-beta.3", channel)).toBe("v2");
-      expect(effectiveReleaseChannel("1.8.1", channel)).toBe(channel);
-      expect(effectiveReleaseChannel("2.0.0", channel)).toBe(channel);
-      expect(effectiveReleaseChannel(null, channel)).toBe(channel);
-    }
-  );
 });
 
 describe("isMajorCrossing", () => {

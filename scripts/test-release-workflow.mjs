@@ -211,11 +211,13 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
       .replaceAll("${{ github.repository }}", "selfcontained/dispatch");
     const scenarios = [
       {},
+      { RECOVERY_TAG: "v2.0.0", PACKAGE_VERSION: "2.0.0" },
+      // The v2 beta channel is closed: beta tags no longer build anywhere.
       {
-        RECOVERY_TAG: "v2.0.0-beta.1",
-        PACKAGE_VERSION: "2.0.0-beta.1",
-        GITHUB_REF: "refs/heads/runner",
-        GITHUB_REF_NAME: "runner",
+        RECOVERY_TAG: "v2.0.0-beta.21",
+        PACKAGE_VERSION: "2.0.0-beta.21",
+        GITHUB_REF: "refs/heads/agt_6500d94e4ff5/agent-4e4ff5",
+        GITHUB_REF_NAME: "agt_6500d94e4ff5/agent-4e4ff5",
       },
       {
         GITHUB_EVENT_NAME: "push",
@@ -246,7 +248,6 @@ if args and args[0] in ['push','tag','commit']: sys.exit(99)
           GITHUB_EVENT_NAME: "workflow_dispatch",
           GITHUB_REF_NAME: "main",
           GITHUB_REF: "refs/heads/main",
-          BETA_BRANCH: "runner",
           RECOVERY_TAG: "v1.7.10",
           RECOVERY_COMMIT: sha,
           RECOVERY_TAG_OBJECT: "a".repeat(40),
@@ -332,13 +333,17 @@ test("publication fails before mutations when the remote tag object changes", ()
   }
 });
 
-test("dispatch chooses a reachable baseline and bumps every package on the selected branch", () => {
+test("dispatch bumps every package on main from the newest reachable plain release", () => {
   const root = mkdtempSync(path.join(tmpdir(), "release-bump-test-"));
   const prepare = step("prepare-release", "Prepare release commit");
-  const runner = prepare.env.BETA_BRANCH;
+  const runner = "agt_6500d94e4ff5/agent-4e4ff5";
+  assert.equal(prepare.env.BETA_BRANCH, undefined);
+  assert.ok(
+    !workflow.on.workflow_dispatch.inputs.version.options.includes("beta")
+  );
   try {
     for (const [cmd, mock] of Object.entries({
-      git: 'case "$1" in tag) if [ "$2" = --merged ]; then printf "%s\\n" v2.0.0-beta.4 v1.8.2; fi ;; ls-remote) exit 2 ;; esac',
+      git: 'case "$1" in tag) if [ "$2" = --merged ]; then printf "%s\\n" v2.0.0-beta.20 v1.8.5; fi ;; ls-remote) exit 2 ;; esac',
       gh: '[ "$1" = api ]',
       npm: 'echo "v$2"',
       pnpm: "true",
@@ -351,10 +356,10 @@ test("dispatch chooses a reachable baseline and bumps every package on the selec
       );
     }
     for (const [branch, bump, current, next, previous] of [
-      [runner, "beta", "1.8.2", "2.0.0-beta.1", "v1.8.2"],
-      [runner, "beta", "2.0.0-beta.4", "2.0.0-beta.5", "v2.0.0-beta.4"],
-      ["main", "patch", "1.8.2", "patch", "v1.8.2"],
+      // The first main release after the merge: npm turns 2.0.0-beta.N into 2.0.0.
+      ["main", "patch", "2.0.0-beta.20", "patch", "v1.8.5"],
       ["main", "beta"],
+      [runner, "beta"],
       [runner, "minor"],
     ]) {
       const calls = path.join(root, "calls");
@@ -374,7 +379,6 @@ test("dispatch chooses a reachable baseline and bumps every package on the selec
           env: {
             ...process.env,
             PATH: root + ":" + process.env.PATH,
-            BETA_BRANCH: runner,
             BUMP: bump,
             CURRENT: current ?? "",
             GITHUB_REF_NAME: branch,

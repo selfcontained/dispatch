@@ -133,14 +133,3 @@ describe("major updates", () => {
     });
   });
 });
-
-it("accepts the effective v2 background channel on beta builds", async () => {
-  snapshot.current.channel = "v2";
-  mount({ version: "2.0.0-beta.3" });
-  await waitFor(() => expect(toast.info).toHaveBeenCalled());
-});
-
-it("rejects an obsolete stable snapshot on beta builds", () => {
-  mount({ version: "2.0.0-beta.3" });
-  expect(toast.info).not.toHaveBeenCalled();
-});
