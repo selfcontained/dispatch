@@ -104,6 +104,11 @@ esac
   const env = {
     ...process.env,
     PATH: `${tools}:${process.env.PATH}`,
+    // The sweep reads the CLI's context store; never inherit the machine's
+    // (Docker Desktop and colima select named contexts).
+    DOCKER_CONFIG: path.join(dir, "docker-config"),
+    DOCKER_HOST: "",
+    DOCKER_CONTEXT: "",
     E2E_SKIP_WEB_BUILD: opts.skipBuild ? "1" : "0",
     DISPATCH_AGENT_RUNTIME: "inert",
     E2E_AGENT_RUNTIME: "inert",

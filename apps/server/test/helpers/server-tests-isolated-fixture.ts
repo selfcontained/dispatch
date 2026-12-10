@@ -84,6 +84,11 @@ esac
     ...process.env,
     PATH: `${tools}:${process.env.PATH}`,
     TEST_DATABASE_URL: "",
+    // The sweep reads the CLI's context store; never inherit the machine's
+    // (Docker Desktop and colima select named contexts).
+    DOCKER_CONFIG: path.join(dir, "docker-config"),
+    DOCKER_HOST: "",
+    DOCKER_CONTEXT: "",
   };
 
   const run = (extraEnv: Record<string, string> = {}) =>
