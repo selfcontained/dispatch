@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { majorUpdateDismissedAtomFamily } from "@/lib/store";
 import {
   isMajorCrossing,
+  majorVersion,
   shortReleaseLabel,
   type AppVersionInfo,
 } from "./release-utils";
@@ -43,18 +44,27 @@ function useMajorUpdateTarget(): string | null {
 /**
  * A new major never installs by itself; this points the person at it. Its
  * action opens the Updates page, which holds the details and the install.
- * Dismissing hides it for that release only. Hidden on the Updates page.
+ * Dismissing hides it until a newer major is offered. Hidden on the Updates page.
  */
 export function MajorUpdateBanner() {
   const target = useMajorUpdateTarget();
-  return target ? <MajorUpdateBannerFor target={target} /> : null;
+  const major = majorVersion(target);
+  return target && major !== null ? (
+    <MajorUpdateBannerFor target={target} major={major} />
+  ) : null;
 }
 
-function MajorUpdateBannerFor({ target }: { target: string }) {
+function MajorUpdateBannerFor({
+  target,
+  major,
+}: {
+  target: string;
+  major: number;
+}) {
   const navigate = useNavigate();
   const onUpdates = useMatch("/settings/updates") !== null;
   const [dismissed, setDismissed] = useAtom(
-    majorUpdateDismissedAtomFamily(target)
+    majorUpdateDismissedAtomFamily(major)
   );
   if (dismissed || onUpdates) return null;
 

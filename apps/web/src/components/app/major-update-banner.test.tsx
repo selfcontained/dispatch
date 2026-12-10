@@ -85,7 +85,7 @@ describe("MajorUpdateBanner", () => {
     expect(paths).not.toContain("/api/v1/mac-app/update");
   });
 
-  it("stays dismissed for the version it was dismissed for", () => {
+  it("stays dismissed for that major, through later releases of it", () => {
     const server = {
       currentTag: "v1.8.4",
       latestTag: "v2.0.0",
@@ -98,16 +98,22 @@ describe("MajorUpdateBanner", () => {
     );
     expect(screen.queryByTestId("major-update-banner")).toBeNull();
     expect(
-      window.localStorage.getItem("dispatch:majorUpdateDismissed:v2.0.0")
+      window.localStorage.getItem("dispatch:majorUpdateDismissed:v2")
     ).toBe("true");
 
     cleanup();
     mount({ server, store });
     expect(screen.queryByTestId("major-update-banner")).toBeNull();
+
+    for (const latestTag of ["v2.0.1", "v2.1.0"]) {
+      cleanup();
+      mount({ server: { ...server, latestTag }, store });
+      expect(screen.queryByTestId("major-update-banner")).toBeNull();
+    }
   });
 
   it("reads a dismiss saved by an earlier load", () => {
-    window.localStorage.setItem("dispatch:majorUpdateDismissed:v4.0.0", "true");
+    window.localStorage.setItem("dispatch:majorUpdateDismissed:v4", "true");
     mount({
       server: {
         currentTag: "v3.2.0",
