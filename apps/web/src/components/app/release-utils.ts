@@ -168,7 +168,7 @@ export const v2UpdateFacts = {
   backup: "Rolling back requires the backup, kept 30 days",
 } as const;
 
-function majorVersion(tag: string | null | undefined): number | null {
+export function majorVersion(tag: string | null | undefined): number | null {
   const match = /^v?(\d+)\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.exec(
     tag?.trim() ?? ""
   );
@@ -196,4 +196,14 @@ export function shortReleaseLabel(
 ): string | null {
   const match = /^v?(\d+)\.(\d+)\.\d+/.exec(tag?.trim() ?? "");
   return match ? `v${match[1]}.${match[2]}` : null;
+}
+
+/** `v2.0.0` and `2.0.0` name the same release. */
+export function sameVersion(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const strip = (tag: string | null | undefined) =>
+    tag?.trim().replace(/^v/, "") ?? "";
+  return strip(a) !== "" && strip(a) === strip(b);
 }

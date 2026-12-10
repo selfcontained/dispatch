@@ -17,7 +17,9 @@ import {
   useMacAppUpdateAction,
 } from "@/hooks/use-mac-app-update";
 import { formatRelativeTime } from "@/lib/format";
-import { isMajorCrossing } from "./release-utils";
+import { useCachedReleaseInfo } from "@/hooks/use-cached-release-info";
+import { MajorUpdateDetails } from "./major-update-details";
+import { isMajorCrossing, sameVersion } from "./release-utils";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
 const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
@@ -32,6 +34,7 @@ const PROGRESS: Partial<Record<MacAppUpdateState["phase"], string>> = {
  */
 export function MacAppUpdatesCard(): JSX.Element {
   const { data, isPending } = useMacAppUpdate();
+  const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const state = data?.connected ? data.state : null;
@@ -60,6 +63,13 @@ export function MacAppUpdatesCard(): JSX.Element {
 
   const progress = PROGRESS[state.phase];
   const crossing = isMajorCrossing(state.version, state.availableVersion);
+  // The server's last check may describe the same release; use its date and
+  // link only when the tags agree.
+  const snapshotRelease = cached?.snapshot?.latestRelease;
+  const release =
+    snapshotRelease && sameVersion(snapshotRelease.tag, state.availableVersion)
+      ? snapshotRelease
+      : null;
   const idle = state.phase === "idle" || state.phase === "error";
 
   return (
@@ -121,16 +131,26 @@ export function MacAppUpdatesCard(): JSX.Element {
 
         {state.availableVersion && state.phase !== "installing" && (
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2">
-              <ArrowDownToLine className="h-4 w-4 text-info" />
-              <span className="text-body-md text-foreground">
-                <span className="font-mono font-semibold">
-                  {state.availableVersion}
-                </span>{" "}
-                available · you have{" "}
-                <span className="font-mono">{state.version}</span>
-              </span>
-            </div>
+            {crossing ? (
+              <MajorUpdateDetails
+                target={state.availableVersion}
+                current={state.version}
+                publishedAt={release?.publishedAt}
+                url={release?.url}
+                showChoiceNote={false}
+              />
+            ) : (
+              <div className="flex items-center gap-2">
+                <ArrowDownToLine className="h-4 w-4 text-info" />
+                <span className="text-body-md text-foreground">
+                  <span className="font-mono font-semibold">
+                    {state.availableVersion}
+                  </span>{" "}
+                  available · you have{" "}
+                  <span className="font-mono">{state.version}</span>
+                </span>
+              </div>
+            )}
             <Button
               variant="primary"
               className="self-start"

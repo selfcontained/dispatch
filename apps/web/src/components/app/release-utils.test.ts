@@ -8,6 +8,7 @@ import {
   formatInlineProgress,
   formatProgressLabel,
   isMajorCrossing,
+  sameVersion,
   shortReleaseLabel,
   progressPercent,
 } from "./release-utils";
@@ -251,5 +252,18 @@ describe("shortReleaseLabel", () => {
     expect(shortReleaseLabel("2.1.3-beta.4")).toBe("v2.1");
     expect(shortReleaseLabel("main")).toBeNull();
     expect(shortReleaseLabel(null)).toBeNull();
+  });
+});
+
+describe("sameVersion", () => {
+  it("matches a tag with or without the leading v", () => {
+    expect(sameVersion("v2.0.0", "2.0.0")).toBe(true);
+    expect(sameVersion("v2.0.0", "v2.0.0")).toBe(true);
+  });
+
+  it("tells different versions and missing ones apart", () => {
+    expect(sameVersion("v2.0.0", "2.0.1")).toBe(false);
+    expect(sameVersion(null, "")).toBe(false);
+    expect(sameVersion(undefined, undefined)).toBe(false);
   });
 });

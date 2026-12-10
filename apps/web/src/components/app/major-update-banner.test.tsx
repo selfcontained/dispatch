@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Provider as JotaiProvider, createStore } from "jotai";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { CACHED_RELEASE_INFO_QUERY_KEY } from "@/hooks/use-cached-release-info";
@@ -13,6 +14,7 @@ vi.mock("@/lib/api", () => ({ api: vi.fn(() => new Promise(() => {})) }));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.localStorage.clear();
 });
 
 function mount({
@@ -20,8 +22,10 @@ function mount({
   server,
   mac,
   path = "/",
+  store = createStore(),
 }: {
   path?: string;
+  store?: ReturnType<typeof createStore>;
   owner?: "macos-app";
   server?: { currentTag: string; latestTag: string; updateAvailable: boolean };
   mac?: { version: string; availableVersion: string | null };
@@ -36,27 +40,29 @@ function mount({
       state: { phase: "idle", automatic: true, checkedAt: null, ...mac },
     });
   render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/" element={<MajorUpdateBanner />} />
-          <Route
-            path="/settings/updates"
-            element={
-              <>
-                <MajorUpdateBanner />
-                <p>updates page</p>
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <JotaiProvider store={store}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/" element={<MajorUpdateBanner />} />
+            <Route
+              path="/settings/updates"
+              element={
+                <>
+                  <MajorUpdateBanner />
+                  <p>updates page</p>
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </JotaiProvider>
   );
 }
 
 describe("MajorUpdateBanner", () => {
-  it("offers a server-owned major update with one action and no dismiss", () => {
+  it("opens the Updates page from its action without installing", () => {
     mount({
       server: {
         currentTag: "v1.8.4",
@@ -67,15 +73,75 @@ describe("MajorUpdateBanner", () => {
     const banner = screen.getByRole("status");
     expect(banner.textContent).toContain("v2.0");
     expect(banner.textContent).toContain("A new major version is available.");
-    expect(banner.querySelectorAll("button")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(
+      screen.queryByRole("button", { name: /update|install/i })
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("updates page")).toBeTruthy();
-    // The Updates page holds the real action, so the banner steps aside.
+    // The Updates page holds the details and the install, so the banner steps aside.
     expect(screen.queryByTestId("major-update-banner")).toBeNull();
-    expect(api).not.toHaveBeenCalledWith(
-      "/api/v1/release/update",
-      expect.anything()
+    const paths = vi.mocked(api).mock.calls.map(([path]) => path);
+    expect(paths).not.toContain("/api/v1/release/update");
+    expect(paths).not.toContain("/api/v1/mac-app/update");
+  });
+
+  it("stays dismissed for the version it was dismissed for", () => {
+    const server = {
+      currentTag: "v1.8.4",
+      latestTag: "v2.0.0",
+      updateAvailable: true,
+    };
+    const store = createStore();
+    mount({ server, store });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Dismiss v2.0 notice" })
     );
+    expect(screen.queryByTestId("major-update-banner")).toBeNull();
+    expect(
+      window.localStorage.getItem("dispatch:majorUpdateDismissed:v2.0.0")
+    ).toBe("true");
+
+    cleanup();
+    mount({ server, store });
+    expect(screen.queryByTestId("major-update-banner")).toBeNull();
+  });
+
+  it("reads a dismiss saved by an earlier load", () => {
+    window.localStorage.setItem("dispatch:majorUpdateDismissed:v4.0.0", "true");
+    mount({
+      server: {
+        currentTag: "v3.2.0",
+        latestTag: "v4.0.0",
+        updateAvailable: true,
+      },
+    });
+    expect(screen.queryByTestId("major-update-banner")).toBeNull();
+  });
+
+  it("comes back when a newer major is offered after a dismiss", () => {
+    const store = createStore();
+    mount({
+      store,
+      server: {
+        currentTag: "v1.8.4",
+        latestTag: "v2.0.0",
+        updateAvailable: true,
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Dismiss v2.0 notice" })
+    );
+    cleanup();
+
+    mount({
+      store,
+      server: {
+        currentTag: "v1.8.4",
+        latestTag: "v3.0.0",
+        updateAvailable: true,
+      },
+    });
+    expect(screen.getByRole("status").textContent).toContain("v3.0");
   });
 
   it("stays hidden when opened on the Updates page", () => {
