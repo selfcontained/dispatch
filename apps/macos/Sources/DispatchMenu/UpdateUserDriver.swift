@@ -17,7 +17,8 @@ final class UpdateUserDriver: SPUStandardUserDriver {
     /// a major upgrade through these prompts even when automatic; the person already
     /// chose it in the web app and may not be at this Mac, so answer Install for them.
     var remoteConfirmed: ((SUAppcastItem) -> Bool)?
-    private var remoteCycle = false
+    /// Set by showUpdateFound for a remotely confirmed item; internal for tests.
+    var remoteCycle = false
     var activityPollDelay: () async throws -> Void = { try await Task.sleep(for: .seconds(3)) }
     private var activityTask: Task<Void, Never>?
     private var abandonActivity: (() -> Void)?
@@ -37,15 +38,17 @@ final class UpdateUserDriver: SPUStandardUserDriver {
     }
 
     override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        if remoteCycle { installationReply(reply)(.install); return }
+        // Busy agents are handled by the protected handoff and its deferred retry,
+        // as for any remote install; never by a fresh prompt on the Mac.
+        if remoteCycle { installationReply(reply, check: false)(.install); return }
         showReadyPrompt(reply)
     }
     override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         dismissPreviousFeedback()
         busyDeferral = nil
         // Release notes, Skip, and Remind Me Later remain available while busy.
-        let answer = state.stage == .installing ? installationReply(reply) : reply
         remoteCycle = remoteConfirmed?(appcastItem) == true
+        let answer = state.stage == .installing ? installationReply(reply, check: !remoteCycle) : reply
         if remoteCycle { answer(.install); return }
         super.showUpdateFound(with: appcastItem, state: state, reply: answer)
     }

@@ -19,7 +19,9 @@ function mount({
   owner,
   server,
   mac,
+  path = "/",
 }: {
+  path?: string;
   owner?: "macos-app";
   server?: { currentTag: string; latestTag: string; updateAvailable: boolean };
   mac?: { version: string; availableVersion: string | null };
@@ -35,10 +37,18 @@ function mount({
     });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/" element={<MajorUpdateBanner />} />
-          <Route path="/settings/updates" element={<p>updates page</p>} />
+          <Route
+            path="/settings/updates"
+            element={
+              <>
+                <MajorUpdateBanner />
+                <p>updates page</p>
+              </>
+            }
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>
@@ -60,10 +70,25 @@ describe("MajorUpdateBanner", () => {
     expect(banner.querySelectorAll("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(screen.getByText("updates page")).toBeTruthy();
+    // The Updates page holds the real action, so the banner steps aside.
+    expect(screen.queryByTestId("major-update-banner")).toBeNull();
     expect(api).not.toHaveBeenCalledWith(
       "/api/v1/release/update",
       expect.anything()
     );
+  });
+
+  it("stays hidden when opened on the Updates page", () => {
+    mount({
+      path: "/settings/updates",
+      server: {
+        currentTag: "v1.8.4",
+        latestTag: "v2.0.0",
+        updateAvailable: true,
+      },
+    });
+    expect(screen.getByText("updates page")).toBeTruthy();
+    expect(screen.queryByTestId("major-update-banner")).toBeNull();
   });
 
   it("stays hidden for an update within one major", () => {

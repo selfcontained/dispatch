@@ -230,6 +230,26 @@ describe("createAutoCheckRuntime.runAutoCheckOnce", () => {
     expect(broadcast).toHaveBeenCalledWith(null);
   });
 
+  it("clearSnapshot drops any snapshot and broadcasts null once", async () => {
+    getSettingMock.mockResolvedValue("check");
+    computeMock.mockResolvedValueOnce({ ok: true, snapshot: baseSnapshot });
+    const broadcast = vi.fn();
+    const runtime = createAutoCheckRuntime({
+      pool: fakePool,
+      computeDeps: fakeComputeDeps,
+      isApplyInProgress: () => false,
+      broadcast,
+      logger: noopLogger,
+    });
+    await runtime.runAutoCheckOnce("startup");
+    broadcast.mockClear();
+    runtime.clearSnapshot();
+    expect(runtime.getSnapshot()).toBeNull();
+    expect(broadcast).toHaveBeenCalledWith(null);
+    runtime.clearSnapshot();
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
   it("prunes the tarball cache to currentTag + latestTag after a successful check", async () => {
     getSettingMock.mockResolvedValue("check");
     computeMock.mockResolvedValueOnce({ ok: true, snapshot: baseSnapshot });
