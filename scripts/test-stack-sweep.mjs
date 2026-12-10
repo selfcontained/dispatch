@@ -221,7 +221,9 @@ export function inHostPidNamespace(platform, pidNsLink) {
 
 /** Docker CLI talks to a daemon on this machine (default context, socket). */
 export function dockerIsLocal(env, currentContext) {
-  // DOCKER_CONTEXT outranks DOCKER_HOST, which outranks the config's context.
+  // DOCKER_HOST outranks both contexts in the CLI. Any non-default
+  // DOCKER_CONTEXT still counts as remote here: misreading it can only keep a
+  // stack, never remove one.
   if (env.DOCKER_CONTEXT && env.DOCKER_CONTEXT !== "default") return false;
   if (env.DOCKER_HOST) return env.DOCKER_HOST.startsWith("unix://");
   return (
