@@ -197,6 +197,18 @@ beforeEach(() => {
   jotaiStore = createStore();
   apiMock.mockImplementation(async (path: string) => {
     if (path === "/api/v1/launch-targets") return { targets: [controller] };
+    if (path === "/api/runners")
+      return {
+        runners: [
+          {
+            id: "controller",
+            name: "Local",
+            builtIn: true,
+            isDefault: true,
+            status: "online",
+          },
+        ],
+      };
     if (path.startsWith("/fixture/")) {
       const q = new URL(path, "http://fixture").searchParams;
       return {
@@ -620,7 +632,7 @@ describe("cwd seeding", () => {
     expect(stored.result.current.createCwd).toBe("/last/used/local");
   });
 
-  it("uses builtIn runner metadata so Local shows home even with non-empty launchFields while other folder runners stay empty", async () => {
+  it("waits for delayed /api/runners resolution before latching so Local shows home", async () => {
     const prodLocal = {
       ...controller,
       key: "prod-local-key",
@@ -635,26 +647,35 @@ describe("cwd seeding", () => {
       launchFields: { runner: "rnr_remote" },
       selectionFields: { runner: "rnr_remote" },
     };
-    queryClient.setQueryData(
-      ["runners"],
-      [
-        { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
-        {
-          id: "rnr_remote",
-          name: "Mac Mini",
-          builtIn: false,
-          isDefault: false,
-        },
-      ]
-    );
+    let resolveRunners!: (value: { runners: object[] }) => void;
+    const pendingRunners = new Promise<{ runners: object[] }>((resolve) => {
+      resolveRunners = resolve;
+    });
     const fallback = apiMock.getMockImplementation()!;
     apiMock.mockImplementation((url, opts) =>
       url === "/api/v1/launch-targets"
         ? Promise.resolve({ targets: [prodLocal, remoteFolderRunner] })
-        : fallback(url, opts)
+        : url === "/api/runners"
+          ? pendingRunners
+          : fallback(url, opts)
     );
 
     const { result } = await setup({ resolveDefaultCwd: () => "" });
+    expect(result.current.createCwd).toBe("");
+
+    await act(async () => {
+      resolveRunners({
+        runners: [
+          { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
+          {
+            id: "rnr_remote",
+            name: "Mac Mini",
+            builtIn: false,
+            isDefault: false,
+          },
+        ],
+      });
+    });
     await waitFor(() => expect(result.current.createCwd).toBe("/home/srv"));
 
     act(() => result.current.chooseTarget(remoteFolderRunner.key));
@@ -662,6 +683,39 @@ describe("cwd seeding", () => {
 
     act(() => result.current.chooseTarget(prodLocal.key));
     expect(result.current.createCwd).toBe("/home/srv");
+  });
+
+  it("fills Local home when /api/runners fails first and later succeeds", async () => {
+    const prodLocal = {
+      ...controller,
+      key: "prod-local-retry-key",
+      launchFields: { runner: "rnr_local" },
+      selectionFields: { runner: "rnr_local" },
+    };
+    let shouldFail = true;
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) => {
+      if (url === "/api/v1/launch-targets")
+        return Promise.resolve({ targets: [prodLocal] });
+      if (url === "/api/runners") {
+        if (shouldFail) return Promise.reject(new Error("runners offline"));
+        return Promise.resolve({
+          runners: [
+            { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
+          ],
+        });
+      }
+      return fallback(url, opts);
+    });
+
+    const { result } = await setup({ resolveDefaultCwd: () => "" });
+    expect(result.current.createCwd).toBe("");
+
+    shouldFail = false;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["runners"] });
+    });
+    await waitFor(() => expect(result.current.createCwd).toBe("/home/srv"));
   });
 
   it("switches to each runner's own remembered folder or stays empty", async () => {
