@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
 import YAML from "yaml";
-import { budgetReport, phases } from "./ci-phases.mjs";
+import {
+  PHASE_DEPENDENCIES,
+  budgetReport,
+  phases,
+  runPhases,
+} from "./ci-phases.mjs";
 import SlowTestsReporter from "./test-support/slow-tests-reporter.mjs";
 
 test("CI keeps its existing ordered verification and reports without rerunning", () => {
@@ -39,6 +47,7 @@ test("CI keeps its existing ordered verification and reports without rerunning",
   );
   assert.match(output, /setup: 10.0s/);
   assert.match(output, /test: 10.0s/);
+  assert.match(output, /CI phases wall: 10.0s/);
   assert.match(
     output,
     /  lane B \(keys, runner, parity, web, extension\): 10.0s/
@@ -50,6 +59,141 @@ test("CI keeps its existing ordered verification and reports without rerunning",
     budgetReport([{ name: "format", start: 0, end: 2_500 }], 0, 3_000),
     /format: 2.5s/
   );
+  // Overlapping rows compute setup from earliest start and after from latest end.
+  const overlapped = budgetReport(
+    [
+      { name: "format", start: 5_000, end: 25_000 },
+      { name: "build", start: 4_000, end: 30_000 },
+      { name: "check", start: 30_000, end: 50_000 },
+      { name: "test", start: 30_000, end: 100_000 },
+      { name: "test:e2e", start: 50_000, end: 90_000 },
+    ],
+    0,
+    115_000
+  );
+  assert.match(overlapped, /setup: 4.0s/);
+  assert.match(overlapped, /CI phases wall: 96.0s/);
+  assert.match(
+    overlapped,
+    /after CI phases \(artifact smoke\/upload\/cleanup\): 15.0s/
+  );
+});
+
+test("CI phase DAG overlaps independent phases, buffers output whole, and gates dependents on success", async () => {
+  assert.deepEqual(PHASE_DEPENDENCIES["playwright-policy"], []);
+  assert.deepEqual(PHASE_DEPENDENCIES.format, []);
+  assert.deepEqual(PHASE_DEPENDENCIES.check, []);
+  assert.deepEqual(PHASE_DEPENDENCIES["lint:web"], []);
+  assert.deepEqual(PHASE_DEPENDENCIES.build, []);
+  assert.ok(PHASE_DEPENDENCIES.test.includes("build"));
+  assert.ok(PHASE_DEPENDENCIES.test.includes("check"));
+  assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("build"));
+  assert.ok(PHASE_DEPENDENCIES["test:e2e"].includes("test"));
+
+  const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-dag-"));
+  const eventsFile = path.join(dir, "events.log");
+  const timingFile = path.join(dir, "timings.jsonl");
+  const makeSink = () => {
+    let text = "";
+    const stream = new PassThrough();
+    stream.on("data", (chunk) => {
+      text += chunk.toString("utf8");
+    });
+    return { stream, text: () => text };
+  };
+  const nodePhase = (name, script) => [name, [process.execPath, "-e", script]];
+
+  try {
+    const stdout = makeSink();
+    const stderr = makeSink();
+    const result = await runPhases({
+      phases: [
+        nodePhase(
+          "a",
+          `const fs = require("node:fs");
+           fs.appendFileSync(${JSON.stringify(eventsFile)}, "a-start\\n");
+           console.log("A-OUT");
+           setTimeout(() => fs.appendFileSync(${JSON.stringify(eventsFile)}, "a-end\\n"), 80);`
+        ),
+        nodePhase(
+          "b",
+          `const fs = require("node:fs");
+           fs.appendFileSync(${JSON.stringify(eventsFile)}, "b-start\\n");
+           console.log("B-OUT");
+           setTimeout(() => fs.appendFileSync(${JSON.stringify(eventsFile)}, "b-end\\n"), 80);`
+        ),
+        nodePhase(
+          "c",
+          `const fs = require("node:fs");
+           fs.appendFileSync(${JSON.stringify(eventsFile)}, "c-start\\n");
+           console.log("C-OUT");`
+        ),
+      ],
+      dependencies: { a: [], b: [], c: ["a", "b"] },
+      env: {},
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+      timingFile,
+    });
+
+    assert.equal(result.status, 0);
+    const events = readFileSync(eventsFile, "utf8").trim().split("\n");
+    assert.ok(
+      Math.max(events.indexOf("a-start"), events.indexOf("b-start")) <
+        Math.min(events.indexOf("a-end"), events.indexOf("b-end")),
+      events.join(",")
+    );
+    assert.ok(
+      events.indexOf("c-start") >
+        Math.max(events.indexOf("a-end"), events.indexOf("b-end")),
+      events.join(",")
+    );
+    const out = stdout.text();
+    const aHeader = out.indexOf(
+      "==================== CI phase a ===================="
+    );
+    const bHeader = out.indexOf(
+      "==================== CI phase b ===================="
+    );
+    const cHeader = out.indexOf(
+      "==================== CI phase c ===================="
+    );
+    assert.ok(aHeader >= 0 && bHeader > aHeader && cHeader > bHeader, out);
+    assert.match(out, /CI phase a: \d+\.\ds/);
+    assert.match(out, /CI phases wall: \d+\.\ds/);
+    const rows = readFileSync(timingFile, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    assert.deepEqual(
+      rows.map((r) => r.name),
+      ["a", "b", "c"]
+    );
+
+    // Failure in a dependency skips downstream phases without running them.
+    const failStdout = makeSink();
+    const failStderr = makeSink();
+    const skippedMarker = path.join(dir, "skipped");
+    const failed = await runPhases({
+      phases: [
+        nodePhase("a", `console.error("A-FAIL"); process.exit(4);`),
+        nodePhase("b", `console.log("B-OK");`),
+        nodePhase(
+          "c",
+          `require("node:fs").writeFileSync(${JSON.stringify(skippedMarker)}, "ran");`
+        ),
+      ],
+      dependencies: { a: [], b: [], c: ["a", "b"] },
+      env: {},
+      stdout: failStdout.stream,
+      stderr: failStderr.stream,
+    });
+    assert.equal(failed.status, 4);
+    assert.equal(failed.results.map((r) => r.name).includes("c"), false);
+    assert.match(failStderr.text(), /A-FAIL/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("native witnesses stay out of ordinary CI and run at release verification", () => {

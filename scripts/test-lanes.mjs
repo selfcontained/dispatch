@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
   killOwnedProcesses,
@@ -10,57 +11,104 @@ import {
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 const DEFAULT_GRACE_MS = 5000;
 
-// Lane B runs all non-server groups sequentially; Lane A runs the isolated server suite.
-// Ordered Lane B first so buffered output prints Lane B then Lane A whole.
-export const DEFAULT_LANES = [
-  {
-    id: "laneB",
-    name: "lane B (keys, runner, parity, web, extension)",
-    commands: [
-      {
-        name: "runner-tunnel",
-        command: "pnpm",
-        args: ["run", "test:runner-tunnel"],
-      },
-      {
-        name: "runner-update-keys",
-        command: "pnpm",
-        args: ["run", "test:runner-update-keys"],
-      },
-      {
-        name: "runner-packages",
-        command: "pnpm",
-        args: ["run", "test:runner-packages"],
-      },
-      {
-        name: "local-parity",
-        command: "pnpm",
-        args: ["run", "test:local-parity"],
-      },
-      {
-        name: "web",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/web", "test"],
-      },
-      {
-        name: "browser-extension",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/browser-extension", "test"],
-      },
-    ],
-  },
-  {
-    id: "laneA",
-    name: "lane A (server)",
-    commands: [
-      {
-        name: "server",
-        command: "pnpm",
-        args: ["--filter", "@dispatch/server", "test"],
-      },
-    ],
-  },
-];
+export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
+  return {
+    server: Math.max(4, Math.min(8, Math.floor(cpus / 2))),
+    web: Math.max(2, Math.min(3, Math.floor(cpus / 5))),
+    runner: Math.max(2, Math.min(3, Math.floor(cpus / 5))),
+  };
+}
+
+// Partition tests into three balanced lanes so web Vitest runs independently of
+// the runner package suites and the isolated server suite. Ordered C, B, A so
+// buffered output prints each lane whole in deterministic order.
+export function buildDefaultLanes(cpus = availableParallelism()) {
+  const caps = resolveLaneWorkerCaps(cpus);
+  return [
+    {
+      id: "laneC",
+      name: "lane C (keys, runner, parity, extension)",
+      commands: [
+        {
+          name: "runner-tunnel",
+          command: "pnpm",
+          args: ["run", "test:runner-tunnel"],
+        },
+        {
+          name: "runner-update-keys",
+          command: "pnpm",
+          args: ["run", "test:runner-update-keys"],
+        },
+        {
+          name: "runner-protocol",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/runner-protocol", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+        },
+        {
+          name: "runner-client",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/runner-client", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+        },
+        {
+          name: "runner",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/runner", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+        },
+        {
+          name: "runner-conformance",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/runner-conformance", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+        },
+        {
+          name: "runner-host",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/runner-host", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+        },
+        {
+          name: "local-parity",
+          command: "pnpm",
+          args: ["run", "test:local-parity"],
+        },
+        {
+          name: "browser-extension",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/browser-extension", "test"],
+        },
+      ],
+    },
+    {
+      id: "laneB",
+      name: "lane B (web)",
+      commands: [
+        {
+          name: "web",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/web", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.web)],
+        },
+      ],
+    },
+    {
+      id: "laneA",
+      name: "lane A (server)",
+      commands: [
+        {
+          name: "server",
+          command: "pnpm",
+          args: ["--filter", "@dispatch/server", "test"],
+          concurrentArgs: ["--", "--maxWorkers", String(caps.server)],
+        },
+      ],
+    },
+  ];
+}
+
+export const DEFAULT_LANES = buildDefaultLanes();
 
 function appendText(chunks, stream, text) {
   chunks.push({ stream, data: Buffer.from(text) });
@@ -116,7 +164,11 @@ function runCommandStep(
   { env, buffered, activeChildren, chunks, isAborted }
 ) {
   return new Promise((resolve) => {
-    const child = spawn(step.command, step.args ?? [], {
+    const args =
+      buffered && Array.isArray(step.concurrentArgs)
+        ? [...(step.args ?? []), ...step.concurrentArgs]
+        : (step.args ?? []);
+    const child = spawn(step.command, args, {
       env,
       cwd: step.cwd,
       detached: process.platform !== "win32",

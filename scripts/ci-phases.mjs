@@ -1,8 +1,16 @@
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  killOwnedProcesses,
+  ownedEnvironment,
+  ownedProcessPids,
+} from "../packages/runner-utils/src/shared/process/owned-processes.js";
+
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+const DEFAULT_GRACE_MS = 5000;
 
 export const phases = [
   [
@@ -12,12 +20,33 @@ export const phases = [
       "--test",
       "scripts/playwright-policy.test.mjs",
       "scripts/ci-phases.test.mjs",
+      "scripts/check-parallel.test.mjs",
     ],
   ],
   ...["format", "check", "lint:web", "build", "test", "test:e2e"].map(
     (name) => [name, ["pnpm", "run", name]]
   ),
 ];
+
+// Wave 1 overlaps fast static checks with build (~45s fail-fast barrier).
+//   - prepare:runtime-assets runs once up front so check's tsc jobs never race
+//     with build's apps/web/dist output.
+//   - check defers @dispatch/site (astro check) behind a build-done marker so
+//     astro check and astro build never touch apps/site/.astro concurrently.
+// Wave 2 runs the 3-lane unit/integration test suite alone with bounded workers.
+// Wave 3 runs test:e2e alone at its default worker count so Playwright never
+// competes with tsc or vitest for CPU.
+const WAVE1 = ["playwright-policy", "format", "check", "lint:web", "build"];
+
+export const PHASE_DEPENDENCIES = {
+  "playwright-policy": [],
+  format: [],
+  check: [],
+  "lint:web": [],
+  build: [],
+  test: [...WAVE1],
+  "test:e2e": [...WAVE1, "test"],
+};
 
 export function budgetReport(rows, startedAt, now) {
   const lines = rows.flatMap(({ name, start, end, lanes }) => {
@@ -31,9 +60,14 @@ export function budgetReport(rows, startedAt, now) {
     return entry;
   });
   if (rows.length) {
-    lines.unshift(`setup: ${((rows[0].start - startedAt) / 1000).toFixed(1)}s`);
+    const firstStart = Math.min(...rows.map((row) => row.start));
+    const lastEnd = Math.max(...rows.map((row) => row.end));
+    lines.unshift(`setup: ${((firstStart - startedAt) / 1000).toFixed(1)}s`);
     lines.push(
-      `after CI phases (artifact smoke/upload/cleanup): ${((now - rows.at(-1).end) / 1000).toFixed(1)}s`
+      `CI phases wall: ${((lastEnd - firstStart) / 1000).toFixed(1)}s`
+    );
+    lines.push(
+      `after CI phases (artifact smoke/upload/cleanup): ${((now - lastEnd) / 1000).toFixed(1)}s`
     );
   }
   const elapsed = (now - startedAt) / 1000;
@@ -55,7 +89,359 @@ function readLaneTimings(laneTimingFile) {
   }
 }
 
-function main() {
+function flushChunks(chunks, stdout, stderr) {
+  for (const { stream, data } of chunks) {
+    (stream === "stderr" ? stderr : stdout).write(data);
+  }
+}
+
+function onceStreamEnd(stream) {
+  if (!stream || stream.readableEnded) return Promise.resolve();
+  return new Promise((resolve) => {
+    stream.once("end", resolve);
+    stream.once("close", resolve);
+  });
+}
+
+function resolveGraceMs(graceMs, env) {
+  if (typeof graceMs === "number" && Number.isFinite(graceMs) && graceMs >= 0) {
+    return graceMs;
+  }
+  const raw = env.DISPATCH_CI_GRACE_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return DEFAULT_GRACE_MS;
+}
+
+async function waitForOwnedDrain(marker, activeChildren, graceMs) {
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    let remaining = activeChildren.size;
+    if (remaining === 0) {
+      try {
+        remaining = ownedProcessPids(marker).length;
+      } catch {
+        return;
+      }
+    }
+    if (remaining === 0) return;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(40, Math.max(1, deadline - Date.now())))
+    );
+  }
+}
+
+function runPhaseCommand(
+  name,
+  [command, ...args],
+  { env, extraEnv, buffered, activeChildren, isAborted }
+) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const phaseEnv = { ...env, ...(extraEnv ?? {}) };
+    const laneTimingFile =
+      name === "test"
+        ? path.join(
+            tmpdir(),
+            `dispatch-test-lanes-${process.pid}-${start}.json`
+          )
+        : undefined;
+    if (laneTimingFile) phaseEnv.DISPATCH_TEST_LANES_TIMINGS = laneTimingFile;
+
+    const chunks = [];
+    const child = spawn(command, args, {
+      env: phaseEnv,
+      detached: process.platform !== "win32",
+      stdio: buffered ? ["ignore", "pipe", "pipe"] : "inherit",
+    });
+    activeChildren.add(child);
+    if (buffered) {
+      child.stdout?.on("data", (data) =>
+        chunks.push({ stream: "stdout", data })
+      );
+      child.stderr?.on("data", (data) =>
+        chunks.push({ stream: "stderr", data })
+      );
+    }
+    const streamsEnd = buffered
+      ? Promise.all([onceStreamEnd(child.stdout), onceStreamEnd(child.stderr)])
+      : Promise.resolve();
+
+    let settled = false;
+    const finish = async (status) => {
+      if (settled) return;
+      settled = true;
+      activeChildren.delete(child);
+      if (buffered && !isAborted()) {
+        await Promise.race([
+          streamsEnd,
+          new Promise((r) => setTimeout(r, 500)),
+        ]);
+      }
+      const end = Date.now();
+      const lanes = readLaneTimings(laneTimingFile);
+      resolve({ name, start, end, status, lanes, chunks });
+    };
+
+    child.on("error", (error) => {
+      const message = `${error.message}\n`;
+      if (buffered)
+        chunks.push({ stream: "stderr", data: Buffer.from(message) });
+      else process.stderr.write(message);
+      void finish(1);
+    });
+    child.on("exit", (code, signal) => {
+      void finish(code ?? (signal ? 1 : 0));
+    });
+  });
+}
+
+function printPhaseTiming(result, stdout) {
+  stdout.write(
+    `CI phase ${result.name}: ${((result.end - result.start) / 1000).toFixed(1)}s${result.status === 0 ? "" : ` (exit ${result.status})`}\n`
+  );
+  if (result.lanes) {
+    for (const lane of result.lanes) {
+      stdout.write(
+        `  CI phase ${result.name} ${lane.name}: ${((lane.end - lane.start) / 1000).toFixed(1)}s\n`
+      );
+    }
+  }
+}
+
+function recordTiming(timingFile, result) {
+  if (!timingFile) return;
+  appendFileSync(
+    timingFile,
+    JSON.stringify({
+      name: result.name,
+      start: result.start,
+      end: result.end,
+      ...(result.lanes ? { lanes: result.lanes } : {}),
+    }) + "\n"
+  );
+}
+
+export async function runPhases(options = {}) {
+  const env = options.env ?? process.env;
+  const phaseList = options.phases ?? phases;
+  const dependencies = options.dependencies ?? PHASE_DEPENDENCIES;
+  const sequential = options.sequential ?? env.DISPATCH_CI_SEQUENTIAL === "1";
+  const stdout = options.stdout ?? process.stdout;
+  const stderr = options.stderr ?? process.stderr;
+  const timingFile = options.timingFile ?? env.DISPATCH_CI_TIMINGS;
+  const graceMs = resolveGraceMs(options.graceMs, env);
+  const owned = ownedEnvironment(env);
+  const activeChildren = new Set();
+
+  const phaseNames = new Set(phaseList.map(([name]) => name));
+  const overlapCheckAndBuild =
+    !sequential &&
+    phaseNames.has("check") &&
+    phaseNames.has("build") &&
+    !(dependencies.check ?? []).includes("build") &&
+    !(dependencies.build ?? []).includes("check");
+  const prepareRuntimeAssets =
+    options.prepareRuntimeAssets ?? overlapCheckAndBuild;
+  const buildDoneMarker = overlapCheckAndBuild
+    ? path.join(tmpdir(), `dispatch-ci-build-done-${process.pid}-${Date.now()}`)
+    : null;
+  const signalBuildDone = (state) => {
+    if (!buildDoneMarker) return;
+    try {
+      writeFileSync(buildDoneMarker, `${state}\n`, "utf8");
+    } catch {
+      // Best-effort wake for deferred @dispatch/site check.
+    }
+  };
+
+  let signalExitCode = null;
+  let drainPromise = null;
+  const signalHandlers = [];
+
+  const handleSignal = (signal) => {
+    if (signalExitCode !== null) return;
+    signalExitCode = signal === "SIGINT" ? 130 : 143;
+    signalBuildDone("failed");
+    for (const child of activeChildren) {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Child may already have exited.
+      }
+    }
+    drainPromise = waitForOwnedDrain(owned.marker, activeChildren, graceMs);
+  };
+
+  for (const signal of SIGNALS) {
+    const listener = () => handleSignal(signal);
+    signalHandlers.push([signal, listener]);
+    process.on(signal, listener);
+  }
+
+  const wallStart = Date.now();
+  const completedByName = new Map();
+  const flushedNames = new Set();
+  let cleanupError = false;
+
+  const flushBatch = (names) => {
+    for (const name of names) {
+      if (flushedNames.has(name)) continue;
+      const result = completedByName.get(name);
+      if (!result) continue;
+      flushedNames.add(name);
+      stdout.write(
+        `\n==================== CI phase ${name} ====================\n`
+      );
+      flushChunks(result.chunks, stdout, stderr);
+      recordTiming(timingFile, result);
+    }
+  };
+
+  try {
+    if (prepareRuntimeAssets) {
+      const prep = spawnSync(
+        "bun",
+        ["scripts/generate-server-runtime-assets.mjs"],
+        { env: owned.env, stdio: ["ignore", "pipe", "pipe"] }
+      );
+      if (prep.status !== 0) {
+        if (prep.stdout?.length) stdout.write(prep.stdout);
+        if (prep.stderr?.length) stderr.write(prep.stderr);
+        if (prep.error) stderr.write(`${prep.error.message}\n`);
+        return {
+          status: prep.status ?? 1,
+          results: [],
+          wallMs: Date.now() - wallStart,
+        };
+      }
+    }
+
+    if (sequential) {
+      for (const [name, cmd] of phaseList) {
+        if (signalExitCode !== null) break;
+        const result = await runPhaseCommand(name, cmd, {
+          env: owned.env,
+          buffered: false,
+          activeChildren,
+          isAborted: () => signalExitCode !== null,
+        });
+        completedByName.set(name, result);
+        printPhaseTiming(result, stdout);
+        recordTiming(timingFile, result);
+        if (result.status !== 0) break;
+      }
+    } else {
+      const pending = new Map(phaseList);
+      const running = new Map();
+
+      const startReady = () => {
+        if (signalExitCode !== null) return;
+        for (const [name, cmd] of pending) {
+          const deps = dependencies[name] ?? [];
+          if (
+            deps.some(
+              (dep) =>
+                completedByName.has(dep) &&
+                completedByName.get(dep).status !== 0
+            )
+          ) {
+            pending.delete(name);
+            continue;
+          }
+          if (!deps.every((dep) => completedByName.has(dep))) continue;
+          pending.delete(name);
+          const extraEnv =
+            overlapCheckAndBuild && name === "check"
+              ? {
+                  DISPATCH_CHECK_SKIP_PREPARE: "1",
+                  DISPATCH_CHECK_DEFER_SITE_UNTIL: buildDoneMarker,
+                }
+              : undefined;
+          const p = runPhaseCommand(name, cmd, {
+            env: owned.env,
+            extraEnv,
+            buffered: true,
+            activeChildren,
+            isAborted: () => signalExitCode !== null,
+          }).then((result) => {
+            if (name === "build") {
+              signalBuildDone(result.status === 0 ? "done" : "failed");
+            }
+            running.delete(name);
+            completedByName.set(name, result);
+            return result;
+          });
+          running.set(name, p);
+        }
+      };
+
+      startReady();
+      while (running.size > 0) {
+        await Promise.race(running.values());
+        if (running.size === 0) {
+          flushBatch(phaseList.map(([name]) => name));
+        }
+        startReady();
+      }
+
+      // Flush any remaining completed phases in canonical phase order.
+      flushBatch(phaseList.map(([name]) => name));
+    }
+    if (drainPromise) await drainPromise;
+  } finally {
+    signalBuildDone("failed");
+    if (buildDoneMarker) rmSync(buildDoneMarker, { force: true });
+    for (const [signal, listener] of signalHandlers) {
+      process.off(signal, listener);
+    }
+    try {
+      killOwnedProcesses(owned.marker);
+    } catch {
+      stderr.write("Owned process cleanup failed\n");
+      cleanupError = true;
+    } finally {
+      for (const child of activeChildren) {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+    }
+  }
+
+  const orderedResults = phaseList
+    .map(([name]) => completedByName.get(name))
+    .filter(Boolean);
+  const wallMs = Date.now() - wallStart;
+
+  if (!sequential && orderedResults.length > 0) {
+    stdout.write(
+      "\n==================== CI phase summary ====================\n"
+    );
+    for (const result of orderedResults) {
+      printPhaseTiming(result, stdout);
+    }
+    stdout.write(`CI phases wall: ${(wallMs / 1000).toFixed(1)}s\n`);
+  }
+
+  if (cleanupError) return { status: 1, results: orderedResults, wallMs };
+  if (signalExitCode !== null)
+    return { status: signalExitCode, results: orderedResults, wallMs };
+  const failed = orderedResults.find((result) => result.status !== 0);
+  return {
+    status: failed ? failed.status : 0,
+    results: orderedResults,
+    wallMs,
+  };
+}
+
+async function main() {
   const timingFile = process.env.DISPATCH_CI_TIMINGS;
   if (process.argv.includes("--report")) {
     let rows = [];
@@ -76,39 +462,9 @@ function main() {
     else console.log("CI start clock unavailable; elapsed time unknown.");
     return;
   }
-  for (const [name, [command, ...args]] of phases) {
-    const start = Date.now();
-    const env = { ...process.env };
-    const laneTimingFile =
-      name === "test"
-        ? path.join(
-            tmpdir(),
-            `dispatch-test-lanes-${process.pid}-${start}.json`
-          )
-        : undefined;
-    if (laneTimingFile) env.DISPATCH_TEST_LANES_TIMINGS = laneTimingFile;
-    const result = spawnSync(command, args, { stdio: "inherit", env });
-    const end = Date.now();
-    const lanes = readLaneTimings(laneTimingFile);
-    console.log(`CI phase ${name}: ${((end - start) / 1000).toFixed(1)}s`);
-    if (lanes) {
-      for (const lane of lanes)
-        console.log(
-          `  CI phase ${name} ${lane.name}: ${((lane.end - lane.start) / 1000).toFixed(1)}s`
-        );
-    }
-    if (timingFile)
-      appendFileSync(
-        timingFile,
-        JSON.stringify({ name, start, end, ...(lanes ? { lanes } : {}) }) + "\n"
-      );
-    if (result.error) console.error(result.error.message);
-    if (result.status !== 0) {
-      process.exitCode = result.status ?? 1;
-      return;
-    }
-  }
+  const { status } = await runPhases();
+  process.exitCode = status;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main();
+  await main();

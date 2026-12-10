@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -55,13 +61,29 @@ export const runnerAssets = {
   ),
 };
 const dir = path.join(repoRoot, "packages/runner/src/generated");
+const targetFile = path.join(dir, "runtime-assets.js");
+const content = Object.entries(runnerAssets)
+  .map(
+    ([key, value]) =>
+      `// prettier-ignore\nexport const ${key} = ${JSON.stringify(value)};\n`
+  )
+  .join("");
 mkdirSync(dir, { recursive: true });
-writeFileSync(
-  path.join(dir, "runtime-assets.js"),
-  Object.entries(runnerAssets)
-    .map(
-      ([key, value]) =>
-        `// prettier-ignore\nexport const ${key} = ${JSON.stringify(value)};\n`
-    )
-    .join("")
-);
+let existing = null;
+try {
+  existing = readFileSync(targetFile, "utf8");
+} catch {
+  // Missing or unreadable; regenerate below.
+}
+if (existing !== content) {
+  const tmpFile = path.join(
+    dir,
+    `.runtime-assets.${process.pid}.${Date.now()}.tmp`
+  );
+  try {
+    writeFileSync(tmpFile, content, "utf8");
+    renameSync(tmpFile, targetFile);
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}

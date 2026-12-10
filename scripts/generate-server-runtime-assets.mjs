@@ -5,6 +5,8 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { runnerAssets } from "./generate-runner-runtime-assets.mjs";
@@ -126,7 +128,25 @@ lines.push(`export const buildRevision = ${JSON.stringify(buildRevision)};`);
 lines.push("");
 
 mkdirSync(generatedDir, { recursive: true });
-writeFileSync(manifestFile, `${lines.join("\n")}\n`, "utf8");
+const manifestContent = `${lines.join("\n")}\n`;
+let existingManifest = null;
+try {
+  existingManifest = readFileSync(manifestFile, "utf8");
+} catch {
+  // Missing or unreadable; regenerate below.
+}
+if (existingManifest !== manifestContent) {
+  const tmpFile = path.join(
+    generatedDir,
+    `.runtime-assets.${process.pid}.${Date.now()}.tmp`
+  );
+  try {
+    writeFileSync(tmpFile, manifestContent, "utf8");
+    renameSync(tmpFile, manifestFile);
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}
 if (process.argv.includes("--write-build-identity")) {
   // Included in the attested aggregate. The release workflow's signing
   // commit can differ from the commit it checks out to build the binaries.

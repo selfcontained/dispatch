@@ -12,7 +12,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { DEFAULT_LANES, runLanes } from "./test-lanes.mjs";
+import {
+  DEFAULT_LANES,
+  resolveLaneWorkerCaps,
+  runLanes,
+} from "./test-lanes.mjs";
 
 function makeSink() {
   let text = "";
@@ -54,7 +58,7 @@ function killPid(pid) {
   }
 }
 
-test("DEFAULT_LANES partitions server into lane A and all other groups in order into lane B", () => {
+test("DEFAULT_LANES partitions server into lane A, web into lane B, and other groups in order into lane C", () => {
   assert.deepEqual(
     DEFAULT_LANES.map((lane) => ({
       id: lane.id,
@@ -62,15 +66,22 @@ test("DEFAULT_LANES partitions server into lane A and all other groups in order 
     })),
     [
       {
-        id: "laneB",
+        id: "laneC",
         steps: [
           "runner-tunnel",
           "runner-update-keys",
-          "runner-packages",
+          "runner-protocol",
+          "runner-client",
+          "runner",
+          "runner-conformance",
+          "runner-host",
           "local-parity",
-          "web",
           "browser-extension",
         ],
+      },
+      {
+        id: "laneB",
+        steps: ["web"],
       },
       {
         id: "laneA",
@@ -78,6 +89,13 @@ test("DEFAULT_LANES partitions server into lane A and all other groups in order 
       },
     ]
   );
+  assert.deepEqual(resolveLaneWorkerCaps(16), {
+    server: 8,
+    web: 3,
+    runner: 3,
+  });
+  assert.deepEqual(resolveLaneWorkerCaps(8), { server: 4, web: 2, runner: 2 });
+  assert.deepEqual(resolveLaneWorkerCaps(4), { server: 4, web: 2, runner: 2 });
 });
 
 test("both lanes run concurrently, pass, record timings, and print lane B then lane A without interleaving", async () => {

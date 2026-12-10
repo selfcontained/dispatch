@@ -39,7 +39,7 @@
   "scripts": {
     "start": "bun ../../scripts/generate-runner-runtime-assets.mjs && bun --no-env-file src/standalone.ts",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
-    "test": "vitest run --root .",
+    "test": "bun ../../scripts/generate-runner-runtime-assets.mjs && vitest run --root .",
     "test:native": "vitest run --config vitest.native.config.ts --passWithNoTests"
   },
   "engines": {
