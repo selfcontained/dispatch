@@ -164,6 +164,15 @@ export const taskLayoutAtomFamily = atomFamily((projectId: string) =>
     }
   )
 );
+// One flag per offered major release: dismissing v2.0.0 keeps the banner away
+// for that release only, so a later major brings it back.
+export const majorUpdateDismissedAtomFamily = atomFamily((version: string) =>
+  atomWithLocalStorage<boolean>(
+    `dispatch:majorUpdateDismissed:${version}`,
+    false,
+    { validate: (value): value is boolean => typeof value === "boolean" }
+  )
+);
 // null means no explicit launch choice yet; dashboard scope supplies the default.
 export const createAgentLocationPrefAtom = atomWithLocalStorage<{
   mode: "project" | "folder";

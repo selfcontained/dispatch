@@ -17,6 +17,8 @@ import {
   isMajorCrossing,
   progressPercent,
 } from "./release-utils";
+import { Panel } from "@/components/ui/card";
+import { MajorUpdateDetails } from "./major-update-details";
 import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateConfirmDialog } from "./v2-update-confirm-dialog";
 
@@ -271,6 +273,17 @@ export function UpdatesCheckPanel({
           ) : null
         }
       />
+      {state.key === "available" &&
+        latest &&
+        isMajorCrossing(currentTag ?? displayInfo?.currentTag, latest) && (
+          // The card carries the release date and link.
+          <Panel>
+            <MajorUpdateDetails
+              target={latest}
+              current={currentTag ?? displayInfo?.currentTag ?? null}
+            />
+          </Panel>
+        )}
       <V2UpdateConfirmDialog
         tag={confirmTag}
         onClose={() => setConfirmTag(null)}

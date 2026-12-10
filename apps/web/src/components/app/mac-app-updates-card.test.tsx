@@ -30,7 +30,11 @@ afterEach(() => {
 });
 
 /** Serves `snapshot` for GET and records POSTed actions. */
-function serve(snapshot: MacAppUpdateSnapshot, postStatus = 202) {
+function serve(
+  snapshot: MacAppUpdateSnapshot,
+  postStatus = 202,
+  cachedInfo: unknown = { snapshot: null }
+) {
   const posted: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -46,6 +50,8 @@ function serve(snapshot: MacAppUpdateSnapshot, postStatus = 202) {
           { status: postStatus }
         );
       }
+      if (_url.includes("/release/cached-info"))
+        return new Response(JSON.stringify(cachedInfo), { status: 200 });
       return new Response(JSON.stringify(snapshot), { status: 200 });
     })
   );
@@ -237,4 +243,56 @@ it("counts any newer version as updated, and still offers the next", async () =>
       "disabled"
     )
   ).toBe(false);
+});
+
+it("shows a new major's details, with the server's release link when it matches", async () => {
+  serve(
+    {
+      connected: true,
+      state: { ...IDLE, version: "1.8.4", availableVersion: "2.0.0" },
+    },
+    202,
+    {
+      snapshot: {
+        latestRelease: {
+          tag: "v2.0.0",
+          publishedAt: "2026-12-01T12:00:00.000Z",
+          url: "https://example.test/releases/v2.0.0",
+        },
+      },
+    }
+  );
+  const details = await screen.findByTestId("major-update-details");
+  expect(details.textContent).toContain("1.8.4");
+  expect(details.textContent).toContain(
+    "Merges projects that share a repository"
+  );
+  const link = await screen.findByRole("link", { name: "Release notes" });
+  expect(link.getAttribute("href")).toBe(
+    "https://example.test/releases/v2.0.0"
+  );
+  screen.getByText("Installs only when you choose.");
+});
+
+it("leaves out a release link that describes another version", async () => {
+  serve(
+    {
+      connected: true,
+      state: { ...IDLE, version: "1.8.4", availableVersion: "2.0.1" },
+    },
+    202,
+    {
+      snapshot: {
+        latestRelease: {
+          tag: "v2.0.0",
+          publishedAt: "2026-12-01T12:00:00.000Z",
+          url: "https://example.test/releases/v2.0.0",
+        },
+      },
+    }
+  );
+  await screen.findByTestId("major-update-details");
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: "Release notes" })).toBeNull()
+  );
 });

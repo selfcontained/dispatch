@@ -281,6 +281,38 @@ describe("installing an available update", () => {
     );
   });
 
+  it("shows what it knows about a new major before installing it", () => {
+    stubHook({
+      displayInfo: makeInfo({
+        latestTag: "v2.0.0",
+        latestRelease: {
+          tag: "v2.0.0",
+          publishedAt: "2026-12-01T12:00:00.000Z",
+          url: "https://example.test/releases/v2.0.0",
+        },
+      }),
+    });
+    renderSection();
+
+    const details = screen.getByTestId("major-update-details");
+    expect(details.textContent).toContain("v2.0.0");
+    expect(details.textContent).toContain("New major");
+    expect(details.textContent).toContain("You have");
+    expect(details.textContent).toContain("v1.0.0");
+    expect(details.textContent).toContain("Migrates your database");
+    // The card above already carries the release link.
+    expect(
+      screen.getByRole("link", { name: "What’s new" }).getAttribute("href")
+    ).toBe("https://example.test/releases/v2.0.0");
+    expect(handlers.handleUpdate).not.toHaveBeenCalled();
+  });
+
+  it("adds no major details for an update within one major", () => {
+    stubHook({ displayInfo: makeInfo() });
+    renderSection();
+    expect(screen.queryByTestId("major-update-details")).toBeNull();
+  });
+
   it("does nothing when the v2 confirmation is cancelled", async () => {
     stubHook({
       displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),

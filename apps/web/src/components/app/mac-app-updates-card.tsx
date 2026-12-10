@@ -9,6 +9,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Panel,
 } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { IconButton } from "@/components/ui/icon-button";
@@ -17,7 +18,9 @@ import {
   useMacAppUpdateAction,
 } from "@/hooks/use-mac-app-update";
 import { formatRelativeTime } from "@/lib/format";
-import { isMajorCrossing } from "./release-utils";
+import { useCachedReleaseInfo } from "@/hooks/use-cached-release-info";
+import { MajorUpdateDetails } from "./major-update-details";
+import { isMajorCrossing, sameVersion } from "./release-utils";
 import { UpdateCard, type UpdateCardState } from "./update-card";
 import { V2UpdateFacts } from "./v2-update-confirm-dialog";
 
@@ -68,6 +71,7 @@ function useInstall() {
  */
 export function MacAppUpdatesCard(): JSX.Element {
   const { data, isPending } = useMacAppUpdate();
+  const { data: cached } = useCachedReleaseInfo();
   const action = useMacAppUpdateAction();
   const [confirming, setConfirming] = useState(false);
   const [install, setInstall] = useInstall();
@@ -166,6 +170,14 @@ export function MacAppUpdatesCard(): JSX.Element {
     confirm: () => setConfirming(true),
   });
   const available = state?.availableVersion;
+  const crossing = isMajorCrossing(state?.version, available);
+  // The server's last check may describe the same release; use its date and
+  // link only when the tags agree.
+  const snapshotRelease = cached?.snapshot?.latestRelease;
+  const release =
+    snapshotRelease && sameVersion(snapshotRelease.tag, available)
+      ? snapshotRelease
+      : null;
 
   return (
     <SettingsGroup title="Dispatch update">
@@ -188,6 +200,16 @@ export function MacAppUpdatesCard(): JSX.Element {
           ) : null
         }
       />
+      {view.key === "available" && state && available && crossing && (
+        <Panel>
+          <MajorUpdateDetails
+            target={available}
+            current={state.version}
+            publishedAt={release?.publishedAt}
+            url={release?.url}
+          />
+        </Panel>
+      )}
       {state && (
         <ConfirmDialog
           open={confirming}
@@ -200,7 +222,7 @@ export function MacAppUpdatesCard(): JSX.Element {
             </>
           }
           description={
-            isMajorCrossing(state.version, state.availableVersion) ? (
+            crossing ? (
               <V2UpdateFacts />
             ) : (
               "Dispatch restarts and is unavailable for about a minute."

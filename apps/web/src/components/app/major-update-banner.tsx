@@ -1,11 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
+import { useAtom } from "jotai";
+import { X } from "lucide-react";
 import { useMatch, useNavigate } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { useCachedReleaseInfo } from "@/hooks/use-cached-release-info";
 import { useMacAppUpdate } from "@/hooks/use-mac-app-update";
 import { api } from "@/lib/api";
+import { majorUpdateDismissedAtomFamily } from "@/lib/store";
 import {
   isMajorCrossing,
   shortReleaseLabel,
@@ -37,17 +41,24 @@ function useMajorUpdateTarget(): string | null {
 }
 
 /**
- * A new major never installs by itself; this asks the person to choose it.
- * Stays until they update, by design: there is no dismiss. Hidden on the
- * Updates page, which holds the action it leads to.
+ * A new major never installs by itself; this points the person at it. Its
+ * action opens the Updates page, which holds the details and the install.
+ * Dismissing hides it for that release only. Hidden on the Updates page.
  */
 export function MajorUpdateBanner() {
   const target = useMajorUpdateTarget();
-  const navigate = useNavigate();
-  // The Updates page carries the install action itself.
-  const onUpdates = useMatch("/settings/updates") !== null;
-  if (!target || onUpdates) return null;
+  return target ? <MajorUpdateBannerFor target={target} /> : null;
+}
 
+function MajorUpdateBannerFor({ target }: { target: string }) {
+  const navigate = useNavigate();
+  const onUpdates = useMatch("/settings/updates") !== null;
+  const [dismissed, setDismissed] = useAtom(
+    majorUpdateDismissedAtomFamily(target)
+  );
+  if (dismissed || onUpdates) return null;
+
+  const label = shortReleaseLabel(target) ?? target;
   return (
     <div
       role="status"
@@ -55,7 +66,7 @@ export function MajorUpdateBanner() {
       className="flex shrink-0 items-center gap-2 border-b border-info/line bg-info/tint px-3 py-2 text-body-md text-info-ink first:pt-[calc(0.5rem+var(--safe-area-top))]"
     >
       <Badge tone="info" appearance="outline" className="shrink-0">
-        {shortReleaseLabel(target) ?? target}
+        {label}
       </Badge>
       <span className="min-w-0 flex-1">A new major version is available.</span>
       <Button
@@ -63,8 +74,17 @@ export function MajorUpdateBanner() {
         className="shrink-0"
         onClick={() => navigate("/settings/updates")}
       >
-        Update
+        Details
       </Button>
+      <IconButton
+        size="icon-sm"
+        className="shrink-0"
+        label={`Dismiss ${label} notice`}
+        tooltip="Dismiss"
+        onClick={() => setDismissed(true)}
+      >
+        <X />
+      </IconButton>
     </div>
   );
 }
