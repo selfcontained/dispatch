@@ -695,6 +695,117 @@ describe("cwd seeding", () => {
     expect(result.current.createCwd).toBe("/local/repo");
   });
 
+  it("latches the resolved default folder for an open dialog when resolver data changes", async () => {
+    let resolvedForLocal = "/repo/one";
+    const { result, rerender, onCreated } = await setup({
+      resolveDefaultCwd: (runnerId) =>
+        runnerId === "controller" ? resolvedForLocal : "",
+    });
+    expect(result.current.createCwd).toBe("/repo/one");
+
+    act(() => {
+      result.current.setCreateWorktreeBranch("feat/keep-branch");
+      result.current.setCreateName("in-progress");
+    });
+
+    resolvedForLocal = "/repo/two";
+    rerender({
+      sourceAgentId: undefined,
+      enabledAgentTypes: ["claude", "codex"] as AgentType[],
+      initialAgentType: null,
+      initialProjectId: null,
+      task: null,
+      resolveDefaultCwd: (runnerId) =>
+        runnerId === "controller" ? resolvedForLocal : "",
+      onCreated,
+    });
+    act(() => result.current.setCreateName("still-typing"));
+
+    expect(result.current.createCwd).toBe("/repo/one");
+    expect(result.current.createWorktreeBranch).toBe("feat/keep-branch");
+  });
+
+  it("restores a runner's agent-derived folder when switching away and back with no saved key", async () => {
+    const secondFolderRunner = {
+      ...controller,
+      key: "opaque-runner-b",
+      name: "Runner B",
+      dataUrl: "/fixture/runner-b",
+      selectionFields: { runner: "runner-b" },
+      launchFields: { runner: "runner-b" },
+    };
+    const emptyFolderRunner = {
+      ...controller,
+      key: "opaque-runner-empty",
+      name: "Empty Runner",
+      dataUrl: "/fixture/runner-empty",
+      selectionFields: { runner: "runner-empty" },
+      launchFields: { runner: "runner-empty" },
+    };
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({
+            targets: [
+              controller,
+              repositoryTarget,
+              secondFolderRunner,
+              emptyFolderRunner,
+            ],
+          })
+        : fallback(url, opts)
+    );
+    const resolveDefaultCwd = (runnerId?: string) =>
+      runnerId === "controller"
+        ? "/local/from-agent"
+        : runnerId === "runner-b"
+          ? "/runner-b/from-agent"
+          : "";
+
+    const { result } = await setup({ resolveDefaultCwd });
+    expect(result.current.createCwd).toBe("/local/from-agent");
+
+    act(() => result.current.chooseTarget(repositoryTarget.key));
+    expect(result.current.createCwd).toBe("");
+
+    act(() => result.current.chooseTarget(controller.key));
+    expect(result.current.createCwd).toBe("/local/from-agent");
+
+    act(() => result.current.chooseTarget(secondFolderRunner.key));
+    expect(result.current.createCwd).toBe("/runner-b/from-agent");
+
+    act(() => result.current.chooseTarget(emptyFolderRunner.key));
+    expect(result.current.createCwd).toBe("");
+  });
+
+  it("restores a Local source agent's projected directory when switching away and back with no saved key", async () => {
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({ targets: [controller, repositoryTarget] })
+        : url.startsWith("/api/v1/launch-targets/saved/agent/")
+          ? Promise.resolve({
+              targetKey: controller.key,
+              projectId: null,
+              directory: "/local/source-agent",
+            })
+          : fallback(url, opts)
+    );
+    const { result } = await setup({
+      sourceAgentId: "agt_local",
+      resolveDefaultCwd: () => "/ignored/unscoped",
+    });
+    await waitFor(() =>
+      expect(result.current.createCwd).toBe("/local/source-agent")
+    );
+
+    act(() => result.current.chooseTarget(repositoryTarget.key));
+    expect(result.current.createCwd).toBe("");
+
+    act(() => result.current.chooseTarget(controller.key));
+    expect(result.current.createCwd).toBe("/local/source-agent");
+  });
+
   it("keeps Local's remembered folder when launching a repository project on another runner", async () => {
     const project = {
       id: "project-a",

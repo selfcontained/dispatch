@@ -1335,24 +1335,34 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
     "create-agent-cwd"
   )) as HTMLInputElement;
   const machine = await screen.findByRole("combobox", { name: "Runs on" });
+  const submit = screen.getByTestId("create-agent-submit");
+  const addContext = screen.getByTestId("create-agent-with-context");
   await within(machine).findByText("Local");
-  // Local has no saved folder and no Local agents: must stay empty, never show ubu's checkout.
+  // Local has no saved folder and no Local agents: must stay empty, never show ubu's checkout,
+  // and keep Create agent / Add context disabled until a folder is chosen.
   expect(folder.value).toBe("");
   expect(screen.queryByText("Directory not found")).toBeNull();
+  expect(submit).toHaveProperty("disabled", true);
+  expect(addContext).toHaveProperty("disabled", true);
 
-  // Switching to Runner B shows Runner B's own remembered folder.
+  // Switching to Runner B shows Runner B's own remembered folder and enables submission.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: /Runner B/ }));
   await waitFor(() => expect(folder.value).toBe("/srv/runner-b"));
+  expect(submit).toHaveProperty("disabled", false);
+  expect(addContext).toHaveProperty("disabled", false);
 
   // Switching back to Local clears Runner B's path because Local still has no remembered folder.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: /Local/ }));
   await waitFor(() => expect(folder.value).toBe(""));
+  expect(submit).toHaveProperty("disabled", true);
+  expect(addContext).toHaveProperty("disabled", true);
 
   // Creating an agent on Local remembers Local's folder without touching Runner B's.
   fireEvent.change(folder, { target: { value: "/Users/dev/dispatch" } });
-  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  expect(submit).toHaveProperty("disabled", false);
+  fireEvent.click(submit);
   await waitFor(() =>
     expect(
       vi
