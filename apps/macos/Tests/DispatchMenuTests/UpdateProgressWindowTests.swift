@@ -110,7 +110,7 @@ final class UpdateProgressWindowTests: XCTestCase {
         driver.showReady(toInstallAndRelaunch: { replies.append($0) })
         XCTAssertEqual(replies, [.install], "The web confirm answers Sparkle at once")
         XCTAssertEqual(activityChecks, 0, "Busy work is left to the protected handoff, not a Mac prompt")
-        XCTAssertEqual(explicitInstalls, 1)
+        XCTAssertEqual(explicitInstalls, 0, "An automatic reply must not reset the retry budget like a click")
         let after = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(descendants)
             .compactMap { $0 as? NSButton }.filter { $0.accessibilityIdentifier() == "SUStatusInstallAndRelaunch" }.count
         XCTAssertEqual(after, visible, "No Sparkle install prompt opens")

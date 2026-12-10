@@ -154,13 +154,16 @@ final class UpdateUserDriver: SPUStandardUserDriver {
                     guard let self else { return }
                     // A long wait never installs without a fresh confirmation.
                     if waited { self.showReadyPrompt(reply, check: false) }
-                    else { self.beginProgress(); self.explicitInstall?(); reply(.install) }
+                    else { self.beginProgress(); self.recordHumanInstall(); reply(.install) }
                 }
             } else {
-                self.beginProgress(); self.explicitInstall?(); reply(.install)
+                self.beginProgress(); self.recordHumanInstall(); reply(.install)
             }
         }
     }
+    /// A remote cycle's reply is Dispatch answering for a web confirm, not a click
+    /// here: it must not reset the retry budget the confirm already started.
+    private func recordHumanInstall() { if !remoteCycle { explicitInstall?() } }
     private func hideSparklePrompt() { super.dismissUpdateInstallation() }
     private func beginProgress() {
         super.dismissUpdateInstallation()
