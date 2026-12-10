@@ -9,12 +9,11 @@ import {
 } from "../packages/runner-utils/src/shared/process/owned-processes.js";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-const DEFAULT_GRACE_MS = 5000;
+const DEFAULT_GRACE_MS = 15000;
 
 export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
   return {
     server: Math.max(4, Math.min(8, Math.floor(cpus / 2))),
-    web: Math.max(2, Math.min(3, Math.floor(cpus / 5))),
     runner: Math.max(2, Math.min(3, Math.floor(cpus / 5))),
   };
 }
@@ -22,6 +21,10 @@ export function resolveLaneWorkerCaps(cpus = availableParallelism()) {
 // Partition tests into three balanced lanes so web Vitest runs independently of
 // the runner package suites and the isolated server suite. Ordered C, B, A so
 // buffered output prints each lane whole in deterministic order.
+// Web intentionally keeps the bounded `maxWorkers: 2` from apps/web/vitest.config.ts
+// so shared hosts stay within memory headroom while server and runner are capped
+// via `pnpm --filter <pkg> run test --maxWorkers=<N>` (no `--`, which pnpm 9
+// forwards literally and Vitest ignores).
 export function buildDefaultLanes(cpus = availableParallelism()) {
   const caps = resolveLaneWorkerCaps(cpus);
   return [
@@ -42,32 +45,32 @@ export function buildDefaultLanes(cpus = availableParallelism()) {
         {
           name: "runner-protocol",
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner-protocol", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+          args: ["--filter", "@dispatch/runner-protocol", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
         },
         {
           name: "runner-client",
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner-client", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+          args: ["--filter", "@dispatch/runner-client", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
         },
         {
           name: "runner",
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+          args: ["--filter", "@dispatch/runner", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
         },
         {
           name: "runner-conformance",
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner-conformance", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+          args: ["--filter", "@dispatch/runner-conformance", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
         },
         {
           name: "runner-host",
           command: "pnpm",
-          args: ["--filter", "@dispatch/runner-host", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.runner)],
+          args: ["--filter", "@dispatch/runner-host", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.runner}`],
         },
         {
           name: "local-parity",
@@ -77,7 +80,7 @@ export function buildDefaultLanes(cpus = availableParallelism()) {
         {
           name: "browser-extension",
           command: "pnpm",
-          args: ["--filter", "@dispatch/browser-extension", "test"],
+          args: ["--filter", "@dispatch/browser-extension", "run", "test"],
         },
       ],
     },
@@ -88,8 +91,7 @@ export function buildDefaultLanes(cpus = availableParallelism()) {
         {
           name: "web",
           command: "pnpm",
-          args: ["--filter", "@dispatch/web", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.web)],
+          args: ["--filter", "@dispatch/web", "run", "test"],
         },
       ],
     },
@@ -100,8 +102,8 @@ export function buildDefaultLanes(cpus = availableParallelism()) {
         {
           name: "server",
           command: "pnpm",
-          args: ["--filter", "@dispatch/server", "test"],
-          concurrentArgs: ["--", "--maxWorkers", String(caps.server)],
+          args: ["--filter", "@dispatch/server", "run", "test"],
+          concurrentArgs: [`--maxWorkers=${caps.server}`],
         },
       ],
     },
@@ -281,17 +283,29 @@ export async function runLanes(options = {}) {
   let drainPromise = null;
   const signalHandlers = [];
 
+  function signalChildTree(child, signal) {
+    if (process.platform !== "win32" && child.pid) {
+      try {
+        process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // Fall back to signaling the direct child if the group is already gone.
+      }
+    }
+    try {
+      child.kill(signal);
+    } catch {
+      // Child may already have exited.
+    }
+  }
+
   const handleSignal = (signal) => {
     if (signalExitCode !== null) return;
     signalExitCode = signal === "SIGINT" ? 130 : 143;
     for (const child of activeChildren) {
-      try {
-        // Forward SIGTERM so wrappers like pnpm relay it to bash traps
-        // (e.g. server-tests-isolated.sh Docker Postgres teardown).
-        child.kill("SIGTERM");
-      } catch {
-        // Child may already have exited.
-      }
+      // Signal the detached process group so pnpm -> sh -c -> script all receive
+      // SIGTERM (e.g. server-tests-isolated.sh Docker Postgres teardown).
+      signalChildTree(child, "SIGTERM");
     }
     drainPromise = waitForOwnedDrain(owned.marker, activeChildren, graceMs);
   };
@@ -346,11 +360,7 @@ export async function runLanes(options = {}) {
     } finally {
       for (const child of activeChildren) {
         if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Already gone.
-          }
+          signalChildTree(child, "SIGKILL");
         }
       }
     }

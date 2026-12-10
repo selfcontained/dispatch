@@ -10,7 +10,9 @@ import {
 } from "../packages/runner-utils/src/shared/process/owned-processes.js";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-const DEFAULT_GRACE_MS = 5000;
+// Allow e2e-isolated.sh / server-tests-isolated.sh to run forward_and_wait
+// (~5s) plus docker compose down -v before escalating to SIGKILL.
+const DEFAULT_GRACE_MS = 15000;
 
 export const phases = [
   [
@@ -28,7 +30,7 @@ export const phases = [
   ),
 ];
 
-// Wave 1 overlaps fast static checks with build (~45s fail-fast barrier).
+// Wave 1 overlaps fast static checks with build (~45-60s fail-fast barrier).
 //   - prepare:runtime-assets runs once up front so check's tsc jobs never race
 //     with build's apps/web/dist output.
 //   - check defers @dispatch/site (astro check) behind a build-done marker so
@@ -103,6 +105,22 @@ function onceStreamEnd(stream) {
   });
 }
 
+function signalChildTree(child, signal) {
+  if (process.platform !== "win32" && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Fall back to signaling the direct child if the group is already gone.
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Child may already have exited.
+  }
+}
+
 function resolveGraceMs(graceMs, env) {
   if (typeof graceMs === "number" && Number.isFinite(graceMs) && graceMs >= 0) {
     return graceMs;
@@ -136,7 +154,7 @@ async function waitForOwnedDrain(marker, activeChildren, graceMs) {
 function runPhaseCommand(
   name,
   [command, ...args],
-  { env, extraEnv, buffered, activeChildren, isAborted }
+  { env, extraEnv, buffered, activeChildren, isAborted, stdout, stderr }
 ) {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -150,31 +168,35 @@ function runPhaseCommand(
         : undefined;
     if (laneTimingFile) phaseEnv.DISPATCH_TEST_LANES_TIMINGS = laneTimingFile;
 
+    const inheritStdio =
+      !buffered && stdout === process.stdout && stderr === process.stderr;
     const chunks = [];
     const child = spawn(command, args, {
       env: phaseEnv,
       detached: process.platform !== "win32",
-      stdio: buffered ? ["ignore", "pipe", "pipe"] : "inherit",
+      stdio: inheritStdio ? "inherit" : ["ignore", "pipe", "pipe"],
     });
     activeChildren.add(child);
-    if (buffered) {
-      child.stdout?.on("data", (data) =>
-        chunks.push({ stream: "stdout", data })
-      );
-      child.stderr?.on("data", (data) =>
-        chunks.push({ stream: "stderr", data })
-      );
+    if (!inheritStdio) {
+      child.stdout?.on("data", (data) => {
+        if (buffered) chunks.push({ stream: "stdout", data });
+        else stdout.write(data);
+      });
+      child.stderr?.on("data", (data) => {
+        if (buffered) chunks.push({ stream: "stderr", data });
+        else stderr.write(data);
+      });
     }
-    const streamsEnd = buffered
-      ? Promise.all([onceStreamEnd(child.stdout), onceStreamEnd(child.stderr)])
-      : Promise.resolve();
+    const streamsEnd = inheritStdio
+      ? Promise.resolve()
+      : Promise.all([onceStreamEnd(child.stdout), onceStreamEnd(child.stderr)]);
 
     let settled = false;
     const finish = async (status) => {
       if (settled) return;
       settled = true;
       activeChildren.delete(child);
-      if (buffered && !isAborted()) {
+      if (!inheritStdio && !isAborted()) {
         await Promise.race([
           streamsEnd,
           new Promise((r) => setTimeout(r, 500)),
@@ -189,7 +211,7 @@ function runPhaseCommand(
       const message = `${error.message}\n`;
       if (buffered)
         chunks.push({ stream: "stderr", data: Buffer.from(message) });
-      else process.stderr.write(message);
+      else stderr.write(message);
       void finish(1);
     });
     child.on("exit", (code, signal) => {
@@ -266,11 +288,9 @@ export async function runPhases(options = {}) {
     signalExitCode = signal === "SIGINT" ? 130 : 143;
     signalBuildDone("failed");
     for (const child of activeChildren) {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Child may already have exited.
-      }
+      // Signal the detached process group so pnpm -> sh -c -> script all receive
+      // SIGTERM (e.g. e2e-isolated.sh Docker teardown and test-lanes.mjs).
+      signalChildTree(child, "SIGTERM");
     }
     drainPromise = waitForOwnedDrain(owned.marker, activeChildren, graceMs);
   };
@@ -296,7 +316,6 @@ export async function runPhases(options = {}) {
         `\n==================== CI phase ${name} ====================\n`
       );
       flushChunks(result.chunks, stdout, stderr);
-      recordTiming(timingFile, result);
     }
   };
 
@@ -327,6 +346,8 @@ export async function runPhases(options = {}) {
           buffered: false,
           activeChildren,
           isAborted: () => signalExitCode !== null,
+          stdout,
+          stderr,
         });
         completedByName.set(name, result);
         printPhaseTiming(result, stdout);
@@ -339,6 +360,7 @@ export async function runPhases(options = {}) {
 
       const startReady = () => {
         if (signalExitCode !== null) return;
+        const ready = [];
         for (const [name, cmd] of pending) {
           const deps = dependencies[name] ?? [];
           if (
@@ -352,7 +374,26 @@ export async function runPhases(options = {}) {
             continue;
           }
           if (!deps.every((dep) => completedByName.has(dep))) continue;
+          ready.push([name, cmd]);
+        }
+        if (ready.length === 0) return;
+
+        // Stream solo phases (e.g. test, test:e2e) live so cancellation or
+        // CI timeouts never discard logs; buffer only concurrent waves.
+        const solo = running.size === 0 && ready.length === 1;
+        if (!solo) {
+          stdout.write(
+            `\n==> Starting parallel CI phases: ${ready.map(([name]) => name).join(", ")}\n`
+          );
+        }
+        for (const [name, cmd] of ready) {
           pending.delete(name);
+          if (solo) {
+            flushedNames.add(name);
+            stdout.write(
+              `\n==================== CI phase ${name} ====================\n`
+            );
+          }
           const extraEnv =
             overlapCheckAndBuild && name === "check"
               ? {
@@ -363,15 +404,18 @@ export async function runPhases(options = {}) {
           const p = runPhaseCommand(name, cmd, {
             env: owned.env,
             extraEnv,
-            buffered: true,
+            buffered: !solo,
             activeChildren,
             isAborted: () => signalExitCode !== null,
+            stdout,
+            stderr,
           }).then((result) => {
             if (name === "build") {
               signalBuildDone(result.status === 0 ? "done" : "failed");
             }
             running.delete(name);
             completedByName.set(name, result);
+            recordTiming(timingFile, result);
             return result;
           });
           running.set(name, p);
@@ -387,7 +431,7 @@ export async function runPhases(options = {}) {
         startReady();
       }
 
-      // Flush any remaining completed phases in canonical phase order.
+      // Flush any remaining buffered phases in canonical phase order.
       flushBatch(phaseList.map(([name]) => name));
     }
     if (drainPromise) await drainPromise;
@@ -405,11 +449,7 @@ export async function runPhases(options = {}) {
     } finally {
       for (const child of activeChildren) {
         if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Already gone.
-          }
+          signalChildTree(child, "SIGKILL");
         }
       }
     }

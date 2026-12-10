@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -27,32 +34,62 @@ function nodeTarget(name, script) {
   };
 }
 
-test("CHECK_TARGETS covers all 19 workspace and test typecheck projects", () => {
-  const names = CHECK_TARGETS.map((target) => target.name);
-  assert.equal(names.length, 19);
-  for (const expected of [
-    "@dispatch/runner-utils",
-    "@dispatch/runner-protocol",
-    "@dispatch/runner-protocol (portable)",
-    "@dispatch/runner-protocol (test)",
-    "@dispatch/runner-client",
-    "@dispatch/runner-client (test)",
-    "@dispatch/runner",
-    "@dispatch/runner (test)",
-    "@dispatch/runner-conformance",
-    "@dispatch/runner-conformance (test)",
-    "@dispatch/shared",
-    "@dispatch/runner-host",
-    "@dispatch/runner-host (test)",
-    "@dispatch/server",
-    "@dispatch/server (test-support)",
-    "@dispatch/web",
-    "@dispatch/site",
-    "@dispatch/browser-extension",
-    "runner-tunnel",
-  ]) {
-    assert.ok(names.includes(expected), `missing check target: ${expected}`);
+test("CHECK_TARGETS covers every workspace package.json check script without drift", () => {
+  const repoRoot = process.cwd();
+  const normalizeProject = (cwd, args) => {
+    const pIndex = args.indexOf("-p");
+    const project = pIndex >= 0 ? args[pIndex + 1] : "tsconfig.json";
+    return path.resolve(cwd, project);
+  };
+
+  const configuredTscProjects = new Set(
+    CHECK_TARGETS.filter((t) => path.basename(t.command) === "tsc").map((t) =>
+      normalizeProject(t.cwd, t.args)
+    )
+  );
+  const configuredCommands = new Set(
+    CHECK_TARGETS.map((t) => `${t.command} ${(t.args ?? []).join(" ")}`)
+  );
+
+  const expectedTscProjects = [];
+  for (const parent of ["apps", "packages"]) {
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const pkgDir = path.resolve(repoRoot, parent, entry.name);
+      const pkgPath = path.join(pkgDir, "package.json");
+      if (!existsSync(pkgPath)) continue;
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+      const checkScript = pkg.scripts?.check;
+      if (!checkScript) continue;
+      for (const segment of checkScript.split("&&").map((s) => s.trim())) {
+        if (segment.startsWith("tsc")) {
+          const tokens = segment.split(/\s+/).slice(1);
+          expectedTscProjects.push(normalizeProject(pkgDir, tokens));
+        } else if (segment.startsWith("astro check")) {
+          assert.ok(
+            configuredCommands.has("pnpm run check:site"),
+            `missing astro check target for ${pkg.name}`
+          );
+        }
+      }
+    }
   }
+
+  const rootPkg = JSON.parse(readFileSync("package.json", "utf8"));
+  for (const [key, script] of Object.entries(rootPkg.scripts ?? {})) {
+    if (!key.startsWith("check:") || !script.startsWith("tsc")) continue;
+    const tokens = script.split(/\s+/).slice(1);
+    expectedTscProjects.push(normalizeProject(repoRoot, tokens));
+  }
+
+  assert.equal(expectedTscProjects.length, 18);
+  for (const project of expectedTscProjects) {
+    assert.ok(
+      configuredTscProjects.has(project),
+      `workspace check project missing from CHECK_TARGETS: ${path.relative(repoRoot, project)}`
+    );
+  }
+  assert.equal(CHECK_TARGETS.length, 19);
   assert.equal(resolveConcurrency({}, 16), 4);
   assert.equal(resolveConcurrency({}, 8), 2);
   assert.equal(resolveConcurrency({}, 4), 2);

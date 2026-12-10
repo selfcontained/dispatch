@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import test from "node:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -195,6 +204,119 @@ test("CI phase DAG overlaps independent phases, buffers output whole, and gates 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("solo phases stream live and record timings as each phase completes", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-stream-"));
+  const timingFile = path.join(dir, "timings.jsonl");
+  const seenWhileRunning = path.join(dir, "seen.txt");
+  const streamChunks = [];
+  const stdout = new PassThrough();
+  stdout.on("data", (chunk) => streamChunks.push(chunk.toString("utf8")));
+  const stderr = new PassThrough();
+
+  try {
+    const result = await runPhases({
+      phases: [
+        ["fast", [process.execPath, "-e", `console.log("FAST-DONE");`]],
+        [
+          "slow",
+          [
+            process.execPath,
+            "-e",
+            `const fs = require("node:fs");
+             setTimeout(() => {
+               const recorded = fs.existsSync(${JSON.stringify(timingFile)})
+                 ? fs.readFileSync(${JSON.stringify(timingFile)}, "utf8")
+                 : "";
+               fs.writeFileSync(${JSON.stringify(seenWhileRunning)}, recorded);
+             }, 120);`,
+          ],
+        ],
+        [
+          "solo",
+          [
+            process.execPath,
+            "-e",
+            `console.log("SOLO-FIRST");
+             setTimeout(() => console.log("SOLO-SECOND"), 80);`,
+          ],
+        ],
+      ],
+      dependencies: { fast: [], slow: [], solo: ["fast", "slow"] },
+      env: {},
+      stdout,
+      stderr,
+      timingFile,
+    });
+
+    assert.equal(result.status, 0);
+    // `fast` timing was recorded before `slow` finished (not deferred to flush).
+    assert.match(readFileSync(seenWhileRunning, "utf8"), /"name":"fast"/);
+    // `solo` streamed its first chunk separately from its second chunk.
+    const firstIdx = streamChunks.findIndex((c) => c.includes("SOLO-FIRST"));
+    const secondIdx = streamChunks.findIndex((c) => c.includes("SOLO-SECOND"));
+    assert.ok(firstIdx >= 0 && secondIdx > firstIdx, streamChunks.join("|"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(
+  "SIGINT reaches wrapped sh -c phase scripts so cleanup traps run to completion",
+  { skip: process.platform === "win32", timeout: 10000 },
+  async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ci-phases-signal-"));
+    const runnerPath = path.join(dir, "run.mjs");
+    const innerScript = path.join(dir, "inner.sh");
+    const readyFile = path.join(dir, "ready");
+    const cleanedFile = path.join(dir, "cleaned");
+
+    writeFileSync(
+      innerScript,
+      `#!/bin/sh
+trap 'sleep 0.1; echo cleaned > ${cleanedFile}; exit 0' TERM INT
+echo ready > ${readyFile}
+sleep 30 &
+wait $!
+`,
+      { mode: 0o755 }
+    );
+    writeFileSync(
+      runnerPath,
+      `
+import { runPhases } from ${JSON.stringify(new URL("./ci-phases.mjs", import.meta.url).href)};
+const { status } = await runPhases({
+  phases: [["wrapped", ["sh", "-c", ${JSON.stringify(`"${innerScript}"`)}]]],
+  dependencies: { wrapped: [] },
+  prepareRuntimeAssets: false,
+  graceMs: 3000,
+});
+process.exitCode = status;
+`
+    );
+
+    let wrapper;
+    try {
+      wrapper = spawn(process.execPath, [runnerPath], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const start = Date.now();
+      while (!existsSync(readyFile) && Date.now() - start < 4000) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(existsSync(readyFile), "wrapped phase script did not start");
+
+      const exited = once(wrapper, "exit");
+      wrapper.kill("SIGINT");
+      const [code] = await exited;
+      assert.equal(code, 130);
+      assert.equal(readFileSync(cleanedFile, "utf8").trim(), "cleaned");
+    } finally {
+      if (wrapper && wrapper.exitCode === null) wrapper.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+);
 
 test("native witnesses stay out of ordinary CI and run at release verification", () => {
   const root = JSON.parse(readFileSync("package.json"));

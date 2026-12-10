@@ -193,6 +193,22 @@ async function waitForMarkerFile(markerFile, isAborted) {
   return "aborted";
 }
 
+function signalChildTree(child, signal) {
+  if (process.platform !== "win32" && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Fall back to signaling the direct child.
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Child may already have exited.
+  }
+}
+
 export async function runChecks(options = {}) {
   const env = options.env ?? process.env;
   const targets = options.targets ?? CHECK_TARGETS;
@@ -223,11 +239,7 @@ export async function runChecks(options = {}) {
     if (signalExitCode !== null) return;
     signalExitCode = signal === "SIGINT" ? 130 : 143;
     for (const child of activeChildren) {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Child may already have exited.
-      }
+      signalChildTree(child, "SIGTERM");
     }
   };
   for (const signal of SIGNALS) {
@@ -316,11 +328,7 @@ export async function runChecks(options = {}) {
     } finally {
       for (const child of activeChildren) {
         if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Already gone.
-          }
+          signalChildTree(child, "SIGKILL");
         }
       }
     }

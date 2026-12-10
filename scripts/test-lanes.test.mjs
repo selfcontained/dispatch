@@ -91,11 +91,52 @@ test("DEFAULT_LANES partitions server into lane A, web into lane B, and other gr
   );
   assert.deepEqual(resolveLaneWorkerCaps(16), {
     server: 8,
-    web: 3,
     runner: 3,
   });
-  assert.deepEqual(resolveLaneWorkerCaps(8), { server: 4, web: 2, runner: 2 });
-  assert.deepEqual(resolveLaneWorkerCaps(4), { server: 4, web: 2, runner: 2 });
+  assert.deepEqual(resolveLaneWorkerCaps(8), { server: 4, runner: 2 });
+  assert.deepEqual(resolveLaneWorkerCaps(4), { server: 4, runner: 2 });
+
+  // pnpm 9 forwards `--` literally to scripts, causing Vitest to ignore flags
+  // after it. Verify no lane step injects `--` and worker caps reach Vitest.
+  for (const lane of DEFAULT_LANES) {
+    for (const step of lane.commands) {
+      assert.equal(
+        (step.args ?? []).includes("--"),
+        false,
+        `${step.name} args must not contain --`
+      );
+      assert.equal(
+        (step.concurrentArgs ?? []).includes("--"),
+        false,
+        `${step.name} concurrentArgs must not contain --`
+      );
+    }
+  }
+  const serverStep = DEFAULT_LANES.find((l) => l.id === "laneA").commands[0];
+  assert.match(serverStep.concurrentArgs?.[0] ?? "", /^--maxWorkers=\d+$/);
+  const webStep = DEFAULT_LANES.find((l) => l.id === "laneB").commands[0];
+  assert.equal(webStep.concurrentArgs, undefined);
+
+  // Guard against drift between package.json's test:runner-packages and laneC.
+  const rootPkg = JSON.parse(readFileSync("package.json", "utf8"));
+  const runnerPkgFilters = [
+    ...rootPkg.scripts["test:runner-packages"].matchAll(
+      /--filter\s+(\S+)\s+test/g
+    ),
+  ].map((m) => m[1]);
+  const laneCFilters = DEFAULT_LANES.find((l) => l.id === "laneC")
+    .commands.filter((c) => c.args?.[0] === "--filter")
+    .map((c) => c.args[1]);
+  for (const pkg of runnerPkgFilters) {
+    assert.ok(
+      laneCFilters.includes(pkg),
+      `test:runner-packages entry ${pkg} missing from laneC`
+    );
+  }
+  const laneCRunnerOrder = laneCFilters.filter((pkg) =>
+    runnerPkgFilters.includes(pkg)
+  );
+  assert.deepEqual(laneCRunnerOrder, runnerPkgFilters);
 });
 
 test("both lanes run concurrently, pass, record timings, and print lane B then lane A without interleaving", async () => {
