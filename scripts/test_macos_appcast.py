@@ -501,6 +501,17 @@ class MajorGateTests(unittest.TestCase):
             add([], item(V2_BUILD, '3.0.0'))
         self.assertEqual(add([], item(V2_BUILD, '2.0.0'))[0]['build'], V2_BUILD)
 
+    def test_build_numbers_and_minimums_share_one_range_table(self):
+        def built(version):
+            return subprocess.run(['node', str(appcast.ROOT / 'scripts/macos-build-number.mjs'), version, '47545232204', '1'],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        v1, v2, v3 = built('1.8.4'), built('2.0.0-beta.6'), built('3.0.0')
+        found = self.elements([item(v1, '1.8.4'), item(v2, '2.0.0'), item(v3, '3.0.0')])
+        self.assertTrue(is_major_upgrade(v1, found['2.0.0']))
+        self.assertFalse(is_major_upgrade(v2, found['2.0.0']))
+        self.assertTrue(is_major_upgrade(v2, found['3.0.0']))
+        self.assertFalse(is_major_upgrade(v3, found['3.0.0']))
+
     def test_a_live_build_from_before_the_ranges_still_parses(self):
         legacy = item(V1_BUILD, '2.0.0')
         self.assertEqual(parse(render([legacy])), [legacy])
@@ -604,7 +615,7 @@ class PublicationTests(unittest.TestCase):
                 return target.read_bytes() if target.exists() else None
             with patch.object(appcast, 'ROOT', root), patch.object(appcast.subprocess, 'run', side_effect=run), patch.object(appcast, 'fetch_public', side_effect=fetch), patch('sys.argv', ['publisher', 'publish', '--v2', '--item', str(metadata)]):
                 for number in (1, 2, 3):
-                    entry = item(f'{number}.1', '2.0.0')
+                    entry = item(f'{appcast.MAJOR_BUILD_OFFSET + number}.1', '2.0.0')
                     if number < 3:
                         entry['tag'] = f'v2.0.0-beta.{number}'
                     metadata.write_text(json.dumps(entry))
