@@ -365,17 +365,22 @@ export function AgentsView({
     refreshFiles,
   });
 
-  const resolveCreateDefaultCwd = useCallback((): string => {
-    const activeCwd = agentProjectRoot(selectedAgent);
-    if (activeCwd) return activeCwd;
-    const lastUsedCwd = window.localStorage
-      .getItem("dispatch:lastUsedAgentCwd")
-      ?.trim();
-    if (lastUsedCwd) return lastUsedCwd;
-    const latestAgentCwd = agentProjectRoot(agents[0]);
-    if (latestAgentCwd) return latestAgentCwd;
-    return "";
-  }, [agents, selectedAgent]);
+  const resolveCreateDefaultCwd = useCallback(
+    (runnerId?: string): string => {
+      if (!runnerId) return "";
+      if (selectedAgent?.runnerId === runnerId) {
+        const activeCwd = agentProjectRoot(selectedAgent);
+        if (activeCwd) return activeCwd;
+      }
+      for (const agent of agents) {
+        if (agent.runnerId !== runnerId) continue;
+        const cwd = agentProjectRoot(agent);
+        if (cwd) return cwd;
+      }
+      return "";
+    },
+    [agents, selectedAgent]
+  );
 
   const openCreateDialog = useCallback((typeOverride?: AgentType) => {
     setRequestedCreateType(typeOverride ?? null);

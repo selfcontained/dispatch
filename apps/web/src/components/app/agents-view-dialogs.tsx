@@ -23,7 +23,7 @@ type AgentsViewDialogsProps = {
   createOpen: boolean;
   initialAgentType: AgentType | null;
   onCreateOpenChange: (open: boolean) => void;
-  resolveCreateDefaultCwd: () => string;
+  resolveCreateDefaultCwd: (runnerId?: string) => string;
   onAgentCreated: (agent: Agent, agentType: AgentType) => Promise<void>;
   deleteConfirmOpen: boolean;
   deleteTarget: Agent | null;

@@ -14,7 +14,6 @@ import {
   createUseWorktreePrefAtom,
 } from "@/lib/store";
 
-export const LAST_USED_CWD_KEY = "dispatch:lastUsedAgentCwd";
 export const LAST_USED_TYPE_KEY = "dispatch:lastUsedAgentType";
 export const CWD_HISTORY_KEY = "dispatch:cwdHistory";
 export const CWD_HISTORY_USAGE_KEY = "dispatch:cwdHistoryUsage";
@@ -31,10 +30,6 @@ type ProjectHistoryOption = {
 export function readStoredString(key: string): string {
   if (typeof window === "undefined") return "";
   return window.localStorage.getItem(key)?.trim() ?? "";
-}
-
-export function readLastUsedCwd(): string {
-  return readStoredString(LAST_USED_CWD_KEY) || "~/";
 }
 
 export function readLastUsedAgentType(): AgentType | null {

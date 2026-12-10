@@ -19,6 +19,7 @@ import { createStore, Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
+import { createAgentLastCwdAtomFamily } from "@/lib/store";
 import { api } from "@/lib/api";
 import { RunnerRepositoryPicker } from "./runner-repository-picker";
 import { CreateAgentDialog } from "./create-agent-dialog";
@@ -55,6 +56,8 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   localStorage.clear();
+  createAgentLastCwdAtomFamily.setShouldRemove(() => true);
+  createAgentLastCwdAtomFamily.setShouldRemove(null);
   vi.resetAllMocks();
 });
 
@@ -1216,4 +1219,159 @@ it("names what a discard would lose", () => {
   expect(describeDraft("do it", 2, 1)).toBe(
     "Your instructions, 2 files and 1 link"
   );
+});
+
+it("keeps Local's Folder field free of another runner's checkout path and restores each runner's own folder on switch", async () => {
+  const store = createStore();
+  const ubuCheckout =
+    "/var/lib/dispatch-runner/runner/sessions/agt_ubu123/checkout";
+  localStorage.setItem("dispatch:lastUsedAgentCwd", ubuCheckout);
+  store.set(createAgentLastCwdAtomFamily("runner-b-choice"), "/srv/runner-b");
+
+  const localTarget = {
+    key: "controller-choice",
+    name: "Local",
+    status: "online",
+    location: { folders: true },
+    dataUrl: "/fixture/controller",
+    pathInfoUrl: "/api/v1/system/path-info?runner=local",
+    pathCompletionsUrl: "/api/v1/system/path-completions?runner=local",
+    branchesUrl: "/fixture/controller/branches",
+    defaultBaseBranch: "main",
+    launchFields: {},
+    selectionFields: { runner: "local" },
+  };
+  const ubuTarget = {
+    key: "ubu-choice",
+    name: "ubu",
+    status: "online",
+    location: {
+      folders: false,
+      projects: [
+        {
+          id: "p1",
+          name: "Dispatch",
+          repoRoot: null,
+          repository: "https://github.com/example/dispatch.git",
+        },
+      ],
+    },
+    dataUrl: "/fixture/ubu",
+    branchesUrl: "/fixture/ubu/branches",
+    defaultBaseBranch: "",
+    launchFields: { runner: "ubu" },
+    selectionFields: { runner: "ubu" },
+  };
+  const runnerBTarget = {
+    key: "runner-b-choice",
+    name: "Runner B",
+    status: "online",
+    location: { folders: true },
+    dataUrl: "/fixture/runner-b",
+    pathInfoUrl: "/api/v1/system/path-info?runner=runner-b",
+    pathCompletionsUrl: "/api/v1/system/path-completions?runner=runner-b",
+    branchesUrl: "/fixture/runner-b/branches",
+    defaultBaseBranch: "main",
+    launchFields: { runner: "runner-b" },
+    selectionFields: { runner: "runner-b" },
+  };
+
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path === "/api/v1/launch-targets")
+      return { targets: [localTarget, ubuTarget, runnerBTarget] };
+    if (path.startsWith("/fixture/") && path.includes("/branches?"))
+      return { branches: ["main"], defaultBranch: "main" };
+    if (path.startsWith("/fixture/")) {
+      const target = new URL(path, "http://fixture");
+      return {
+        catalog,
+        agentTypes: [...types],
+        engineOptions: [],
+        directory: "",
+        personasUrl: "/api/v1/personas?fixture=1",
+        branchesUrl: `${target.pathname}/branches`,
+        defaults: {
+          preferenceKey: target.pathname,
+          baseBranch: "main",
+          launchFields: {},
+        },
+      };
+    }
+    if (path === "/api/v1/projects") return [];
+    if (path.startsWith("/api/v1/personas?")) return { personas: [] };
+    if (path.includes("/path-info?"))
+      return { exists: true, isDirectory: true, isGitRepo: true };
+    if (path === "/api/v1/agents" && init?.method === "POST")
+      return { agent: { id: "agt_local_new", type: "claude" } };
+    return { projects: [] };
+  });
+
+  const renderDialog = () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Provider store={store}>
+          <MemoryRouter initialEntries={["/agents"]}>
+            <CreateAgentDialog
+              open
+              enabledAgentTypes={[...types]}
+              initialAgentType="claude"
+              setOpen={vi.fn()}
+              resolveDefaultCwd={(runnerId) =>
+                runnerId === "ubu" ? ubuCheckout : ""
+              }
+              onCreated={vi.fn().mockResolvedValue(undefined)}
+            />
+          </MemoryRouter>
+        </Provider>
+      </QueryClientProvider>
+    );
+  };
+
+  renderDialog();
+  const folder = (await screen.findByTestId(
+    "create-agent-cwd"
+  )) as HTMLInputElement;
+  const machine = await screen.findByRole("combobox", { name: "Runs on" });
+  await within(machine).findByText("Local");
+  // Local has no saved folder and no Local agents: must stay empty, never show ubu's checkout.
+  expect(folder.value).toBe("");
+  expect(screen.queryByText("Directory not found")).toBeNull();
+
+  // Switching to Runner B shows Runner B's own remembered folder.
+  fireEvent.keyDown(machine, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: /Runner B/ }));
+  await waitFor(() => expect(folder.value).toBe("/srv/runner-b"));
+
+  // Switching back to Local clears Runner B's path because Local still has no remembered folder.
+  fireEvent.keyDown(machine, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: /Local/ }));
+  await waitFor(() => expect(folder.value).toBe(""));
+
+  // Creating an agent on Local remembers Local's folder without touching Runner B's.
+  fireEvent.change(folder, { target: { value: "/Users/dev/dispatch" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.some(
+          ([path, init]) => path === "/api/v1/agents" && init?.method === "POST"
+        )
+    ).toBe(true)
+  );
+
+  // Reopening on Local restores Local's folder, and switching to Runner B restores Runner B's.
+  cleanup();
+  renderDialog();
+  const reopenedFolder = (await screen.findByTestId(
+    "create-agent-cwd"
+  )) as HTMLInputElement;
+  await waitFor(() => expect(reopenedFolder.value).toBe("/Users/dev/dispatch"));
+  const reopenedMachine = screen.getByRole("combobox", { name: "Runs on" });
+  fireEvent.keyDown(reopenedMachine, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: /Runner B/ }));
+  await waitFor(() => expect(reopenedFolder.value).toBe("/srv/runner-b"));
 });

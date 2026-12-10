@@ -3,14 +3,18 @@ import {
   useLaunchTargetData,
 } from "@/hooks/use-launch-targets";
 import type { Effort } from "@dispatch/shared";
-import { useAtom } from "jotai";
+import { atom, useAtom } from "jotai";
 import { useProjects } from "@/hooks/use-projects";
-import { createAgentLocationPrefAtom } from "@/lib/store";
+import {
+  createAgentLastCwdAtomFamily,
+  createAgentLocationPrefAtom,
+} from "@/lib/store";
 import {
   type ClipboardEvent,
   type FormEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,10 +25,8 @@ import {
 } from "@/components/app/create-agent-dialog-clipboard";
 import {
   CONTEXT_PROMPT_ID,
-  LAST_USED_CWD_KEY,
   LAST_USED_TYPE_KEY,
   readLastUsedAgentType,
-  readLastUsedCwd,
   useCwdHistory,
   useCreateAgentPrefs,
 } from "@/components/app/create-agent-dialog-utils";
@@ -32,15 +34,19 @@ import { type Agent } from "@/components/app/types";
 import { useStartupAttachments } from "@/components/app/use-startup-attachments";
 import { useAgentModelCatalog } from "@/hooks/use-agent-model-catalog";
 
-import { useSystemDefaults } from "@/hooks/use-system-defaults";
 import { type AgentType } from "@/lib/agent-types";
 import { api } from "@/lib/api";
+
+const emptyLastCwdAtom = atom(
+  () => "",
+  () => {}
+);
 
 type UseCreateAgentFormOptions = {
   sourceAgentId?: string;
   enabledAgentTypes: AgentType[];
   initialAgentType: AgentType | null;
-  resolveDefaultCwd: () => string;
+  resolveDefaultCwd: (runnerId?: string) => string;
   initialProjectId?: string | null;
   /**
    * Creating for a task: the server briefs the agent on it and assigns it,
@@ -135,33 +141,39 @@ export function useCreateAgentForm({
         ? "claude"
         : enabledAgentTypes[0]!;
   });
-  const [folderCwd, setCreateCwd] = useState(() => {
-    if (sourceAgentId) return "";
-    const resolved = resolveDefaultCwd().trim();
-    return resolved || readLastUsedCwd();
-  });
-  const sourceInitialized = useRef<string | null>(null);
-  const folderEdited = useRef(false);
-  useEffect(() => {
-    if (
-      launch.changed ||
-      sourceInitialized.current === sourceAgentId ||
-      folderEdited.current
-    )
-      return;
-    if (sourceAgentId && launch.projection.data) {
-      sourceInitialized.current = sourceAgentId;
-      setCreateCwd(launch.projection.data.directory);
-    }
-  }, [sourceAgentId, launch.projection.data, launch.changed]);
+  const targetKey = launch.key;
+  const targetRunnerId = launch.target?.selectionFields?.runner;
+  const targetSupportsFolders = launch.target?.location.folders !== false;
+  const runnerLastCwdAtom = useMemo(
+    () =>
+      targetKey ? createAgentLastCwdAtomFamily(targetKey) : emptyLastCwdAtom,
+    [targetKey]
+  );
+  const [savedRunnerCwd, setSavedRunnerCwd] = useAtom(runnerLastCwdAtom);
+  const [folderDraft, setFolderDraft] = useState<{
+    targetKey: string | undefined;
+    value: string;
+  } | null>(null);
+  const hasFolderDraft =
+    folderDraft !== null &&
+    (folderDraft.targetKey === targetKey ||
+      (folderDraft.targetKey === undefined && !launch.changed));
+  const defaultFolderCwd =
+    !launch.target || !targetSupportsFolders
+      ? ""
+      : sourceAgentId && !launch.changed
+        ? (launch.projection.data?.directory ?? "")
+        : launch.changed
+          ? savedRunnerCwd.trim()
+          : savedRunnerCwd.trim() || resolveDefaultCwd(targetRunnerId).trim();
+  const folderCwd = hasFolderDraft ? folderDraft.value : defaultFolderCwd;
   const createCwd =
     project && !project.repoRoot
       ? ""
       : (project?.repoRoot ??
-        (sourceAgentId && launch.projection.isPending ? "" : folderCwd));
-  const [createCwdInitialized, setCreateCwdInitialized] = useState(
-    () => createCwd.trim().length > 0
-  );
+        (sourceAgentId && !launch.changed && launch.projection.isPending
+          ? ""
+          : folderCwd));
   const [createWorktreeBranch, setCreateWorktreeBranch] = useState("");
   const [validatedCwd, setValidatedCwd] = useState<ValidatedCwd | null>(null);
   const validatedCwdRef = useRef<ValidatedCwd | null>(null);
@@ -317,23 +329,6 @@ export function useCreateAgentForm({
   useEffect(() => {
     setCreateWorktreeBranch("");
   }, [createCwd]);
-
-  const { data: systemDefaults, isError: systemDefaultsError } =
-    useSystemDefaults();
-  useEffect(() => {
-    if (createCwdInitialized || sourceAgentId) return;
-    if (systemDefaults) {
-      setCreateCwd(systemDefaults.homeDir);
-      setCreateCwdInitialized(true);
-    } else if (systemDefaultsError) {
-      setCreateCwdInitialized(true);
-    }
-  }, [
-    createCwdInitialized,
-    sourceAgentId,
-    systemDefaults,
-    systemDefaultsError,
-  ]);
 
   useEffect(() => {
     if (!targetData.info && enabledAgentTypes.includes(createType)) return;
@@ -510,11 +505,15 @@ export function useCreateAgentForm({
               body: JSON.stringify(payloadBase),
             });
 
+        if (!createProjectId && cwd && targetKey && targetSupportsFolders) {
+          setSavedRunnerCwd(cwd);
+        }
         if (typeof window !== "undefined") {
-          window.localStorage.setItem(LAST_USED_CWD_KEY, cwd);
           window.localStorage.setItem(LAST_USED_TYPE_KEY, createType);
         }
-        addCwdHistory(cwd);
+        if (!createProjectId && cwd && targetSupportsFolders) {
+          addCwdHistory(cwd);
+        }
         await onCreated(payload.agent, createType);
       } catch (err) {
         setSubmitError(err ?? new Error("The agent wasn’t created."));
@@ -527,6 +526,9 @@ export function useCreateAgentForm({
       explicitBaseBranch,
       launch.target?.launchFields,
       launch.target?.pathInfoUrl,
+      targetKey,
+      targetSupportsFolders,
+      setSavedRunnerCwd,
       targetData.defaultBaseBranch,
       projectRepository,
       locationReady,
@@ -561,9 +563,10 @@ export function useCreateAgentForm({
     workloadEffort,
     engines: targetData.info?.engineOptions ?? null,
     chooseTarget: (key: string) => {
+      if (key === launch.key) return;
       launch.choose(key);
+      setFolderDraft(null);
       if (sourceAgentId) {
-        setCreateCwd("");
         setLocationChoice({ projectId: null });
       }
     },
@@ -583,8 +586,7 @@ export function useCreateAgentForm({
     setCreateType,
     createCwd,
     setCreateCwd: (value: string) => {
-      folderEdited.current = true;
-      setCreateCwd(value);
+      setFolderDraft({ targetKey, value });
     },
     createUseWorktree,
     setCreateUseWorktree,

@@ -180,6 +180,14 @@ export const createAgentLocationPrefAtom = atomWithLocalStorage<{
       (value.projectId === null ||
         (typeof value.projectId === "string" && value.projectId.length > 0))),
 });
+
+// Per-runner last-used folder for the Create Agent dialog, keyed by opaque
+// launch target key so one runner's path never leaks onto another.
+export const createAgentLastCwdAtomFamily = atomFamily((targetKey: string) =>
+  atomWithLocalStorage<string>(`dispatch:lastUsedAgentCwd:${targetKey}`, "", {
+    validate: (value): value is string => typeof value === "string",
+  })
+);
 // The right-hand drawer's width, dragged by its left edge. One width for the
 // client: the sidebar and every agent's thread drawer share it. null until
 // someone resizes it, so the default in drawer-constants stays the default.

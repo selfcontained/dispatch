@@ -10,13 +10,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONTEXT_PROMPT_ID,
   CWD_HISTORY_KEY,
-  LAST_USED_CWD_KEY,
   LAST_USED_TYPE_KEY,
 } from "@/components/app/create-agent-dialog-utils";
 import type { Agent } from "@/components/app/types";
 import type { AgentType } from "@/lib/agent-types";
 import {
   createAgentEffortPrefAtom,
+  createAgentLastCwdAtomFamily,
   createAgentModelPrefAtom,
   createAgentLocationPrefAtom,
   createPersonaPrefAtom,
@@ -80,7 +80,7 @@ type SetupOverrides = Partial<{
   initialAgentType: AgentType | null;
   initialProjectId: string | null;
   task: { id: string; title: string; projectId: string } | null;
-  resolveDefaultCwd: () => string;
+  resolveDefaultCwd: (runnerId?: string) => string;
   onCreated: (agent: Agent, agentType: AgentType) => Promise<void>;
 }>;
 
@@ -247,6 +247,7 @@ afterEach(() => {
   createPersonaPrefAtom.setShouldRemove(null);
   for (const family of [
     createAgentEffortPrefAtom,
+    createAgentLastCwdAtomFamily,
     createAgentModelPrefAtom,
     createBaseBranchPrefAtom,
     createFullAccessPrefAtom,
@@ -569,16 +570,21 @@ describe("agent type seeding", () => {
 });
 
 describe("cwd seeding", () => {
-  it("uses the trimmed resolveDefaultCwd value", async () => {
-    const { result } = await setup({
-      resolveDefaultCwd: () => "  /repo/spaced  ",
-    });
+  it("uses the trimmed resolveDefaultCwd value for the selected runner", async () => {
+    const resolveDefaultCwd = vi.fn((runnerId?: string) =>
+      runnerId === "controller" ? "  /repo/spaced  " : ""
+    );
+    const { result } = await setup({ resolveDefaultCwd });
     expect(result.current.createCwd).toBe("/repo/spaced");
+    expect(resolveDefaultCwd).toHaveBeenCalledWith("controller");
   });
 
   it("keeps main’s accepted directory inputs unchanged", async () => {
     const locator = "/srv/linux/checkout";
-    window.localStorage.setItem(LAST_USED_CWD_KEY, locator);
+    window.localStorage.setItem(
+      `dispatch:lastUsedAgentCwd:${controller.key}`,
+      JSON.stringify(locator)
+    );
     const { result } = await setup({ resolveDefaultCwd: () => locator });
     expect(result.current.createCwd).toBe(locator);
     act(() => result.current.setCreateCwd(locator));
@@ -587,15 +593,151 @@ describe("cwd seeding", () => {
     expect(result.current.locationReady).toBe(true);
   });
 
-  it("falls back to the stored last-used cwd, then to ~/", async () => {
-    window.localStorage.setItem(LAST_USED_CWD_KEY, "/last/used");
-    const stored = await setup({ resolveDefaultCwd: () => "" });
-    expect(stored.result.current.createCwd).toBe("/last/used");
-    stored.unmount();
-
-    window.localStorage.clear();
+  it("recalls the selected runner's stored folder, ignores legacy unkeyed and other runners' folders, and stays empty when none exists", async () => {
+    window.localStorage.setItem(
+      "dispatch:lastUsedAgentCwd",
+      "/var/lib/dispatch-runner/runner/sessions/agt_ubu/checkout"
+    );
+    window.localStorage.setItem(
+      `dispatch:lastUsedAgentCwd:${repositoryTarget.key}`,
+      JSON.stringify(
+        "/var/lib/dispatch-runner/runner/sessions/agt_ubu/checkout"
+      )
+    );
     const bare = await setup({ resolveDefaultCwd: () => "" });
-    expect(bare.result.current.createCwd).toBe("~/");
+    expect(bare.result.current.createCwd).toBe("");
+    bare.unmount();
+
+    window.localStorage.setItem(
+      `dispatch:lastUsedAgentCwd:${controller.key}`,
+      JSON.stringify("/last/used/local")
+    );
+    createAgentLastCwdAtomFamily.setShouldRemove(() => true);
+    createAgentLastCwdAtomFamily.setShouldRemove(null);
+    const stored = await setup({ resolveDefaultCwd: () => "" });
+    expect(stored.result.current.createCwd).toBe("/last/used/local");
+  });
+
+  it("switches to each runner's own remembered folder or stays empty", async () => {
+    const secondFolderRunner = {
+      ...controller,
+      key: "opaque-runner-b",
+      name: "Runner B",
+      dataUrl: "/fixture/runner-b",
+      selectionFields: { runner: "runner-b" },
+      launchFields: { runner: "runner-b" },
+    };
+    const thirdFolderRunner = {
+      ...controller,
+      key: "opaque-runner-c",
+      name: "Runner C",
+      dataUrl: "/fixture/runner-c",
+      selectionFields: { runner: "runner-c" },
+      launchFields: { runner: "runner-c" },
+    };
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({
+            targets: [controller, secondFolderRunner, thirdFolderRunner],
+          })
+        : fallback(url, opts)
+    );
+    window.localStorage.setItem(
+      `dispatch:lastUsedAgentCwd:${controller.key}`,
+      JSON.stringify("/local/repo")
+    );
+    window.localStorage.setItem(
+      `dispatch:lastUsedAgentCwd:${thirdFolderRunner.key}`,
+      JSON.stringify("/runner-c/repo")
+    );
+
+    const { result } = await setup({ resolveDefaultCwd: () => "" });
+    expect(result.current.createCwd).toBe("/local/repo");
+
+    act(() => result.current.chooseTarget(secondFolderRunner.key));
+    expect(result.current.createCwd).toBe("");
+
+    act(() => result.current.chooseTarget(thirdFolderRunner.key));
+    expect(result.current.createCwd).toBe("/runner-c/repo");
+
+    act(() => result.current.chooseTarget(controller.key));
+    expect(result.current.createCwd).toBe("/local/repo");
+  });
+
+  it("restores Local's remembered folder when switching from a projected remote agent", async () => {
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({ targets: [controller, repositoryTarget] })
+        : url.startsWith("/api/v1/launch-targets/saved/agent/")
+          ? Promise.resolve({
+              targetKey: repositoryTarget.key,
+              projectId: "project-a",
+              directory: "",
+            })
+          : fallback(url, opts)
+    );
+    jotaiStore.set(createAgentLastCwdAtomFamily(controller.key), "/local/repo");
+
+    const { result } = await setup({
+      sourceAgentId: "agt_ubu",
+      resolveDefaultCwd: () =>
+        "/var/lib/dispatch-runner/runner/sessions/agt_ubu/checkout",
+    });
+    await waitFor(() =>
+      expect(result.current.launch.key).toBe(repositoryTarget.key)
+    );
+    expect(result.current.createProjectId).toBe("project-a");
+
+    act(() => result.current.chooseTarget(controller.key));
+    expect(result.current.createProjectId).toBeNull();
+    expect(result.current.createCwd).toBe("/local/repo");
+  });
+
+  it("keeps Local's remembered folder when launching a repository project on another runner", async () => {
+    const project = {
+      id: "project-a",
+      repoRoot: null,
+      repository: "https://github.com/org/repo",
+    };
+    queryClient.setQueryData(["projects"], [project]);
+    queryClient.setQueryDefaults(["projects"], { staleTime: Infinity });
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((url, opts) =>
+      url === "/api/v1/launch-targets"
+        ? Promise.resolve({
+            targets: [
+              controller,
+              {
+                ...repositoryTarget,
+                status: "online",
+                location: { folders: false, projects: [project] },
+              },
+            ],
+          })
+        : url === "/api/v1/projects"
+          ? Promise.resolve([project])
+          : fallback(url, opts)
+    );
+    jotaiStore.set(createAgentLastCwdAtomFamily(controller.key), "/local/repo");
+
+    const { result } = await setup({ resolveDefaultCwd: () => "" });
+    expect(result.current.createCwd).toBe("/local/repo");
+
+    act(() => {
+      result.current.chooseTarget(repositoryTarget.key);
+      result.current.setCreateProjectId(project.id);
+    });
+    await waitFor(() => expect(result.current.locationReady).toBe(true));
+    await act(async () => result.current.handleSubmit(submitEvent()));
+
+    expect(jotaiStore.get(createAgentLastCwdAtomFamily(controller.key))).toBe(
+      "/local/repo"
+    );
+    expect(
+      jotaiStore.get(createAgentLastCwdAtomFamily(repositoryTarget.key))
+    ).toBe("");
   });
 });
 
@@ -1046,9 +1188,14 @@ describe("handleSubmit", () => {
     });
 
     await act(async () => result.current.handleSubmit(submitEvent()));
-    expect(window.localStorage.getItem(LAST_USED_CWD_KEY)).toBe(
-      "/repo/created"
-    );
+    expect(
+      JSON.parse(
+        window.localStorage.getItem(
+          `dispatch:lastUsedAgentCwd:${controller.key}`
+        ) ?? "null"
+      )
+    ).toBe("/repo/created");
+    expect(window.localStorage.getItem("dispatch:lastUsedAgentCwd")).toBeNull();
     expect(window.localStorage.getItem(LAST_USED_TYPE_KEY)).toBe("codex");
     expect(
       JSON.parse(window.localStorage.getItem(CWD_HISTORY_KEY) ?? "[]")[0]
@@ -1069,7 +1216,9 @@ describe("handleSubmit", () => {
     expect(result.current.submitError).toEqual(new Error("boom"));
     expect(toastErrorMock).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem(LAST_USED_CWD_KEY)).toBeNull();
+    expect(
+      window.localStorage.getItem(`dispatch:lastUsedAgentCwd:${controller.key}`)
+    ).toBeNull();
     expect(result.current.creating).toBe(false);
   });
 

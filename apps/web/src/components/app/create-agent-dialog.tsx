@@ -51,7 +51,7 @@ type CreateAgentDialogProps = {
   enabledAgentTypes: AgentType[];
   initialAgentType: AgentType | null;
   setOpen: (open: boolean) => void;
-  resolveDefaultCwd: () => string;
+  resolveDefaultCwd: (runnerId?: string) => string;
   onCreated: (agent: Agent, agentType: AgentType) => Promise<void>;
   /** Creating for a task: briefed on it, assigned to it, in its project. */
   task?: { id: string; title: string; projectId: string } | null;
@@ -107,7 +107,7 @@ function CreateAgentDialogContent({
     ...agentListQuery,
     enabled: false,
   });
-  const { project, projectId } = useProjectScope();
+  const { projectId } = useProjectScope();
   const form = useCreateAgentForm({
     sourceAgentId:
       !task && agents.some((agent) => agent.id === agentId)
@@ -115,7 +115,7 @@ function CreateAgentDialogContent({
         : undefined,
     enabledAgentTypes,
     initialAgentType,
-    resolveDefaultCwd: () => project?.repoRoot ?? resolveDefaultCwd(),
+    resolveDefaultCwd,
     initialProjectId: projectId,
     task,
     onCreated,
