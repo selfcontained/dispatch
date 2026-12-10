@@ -434,7 +434,19 @@ export function parseEngineInventory(
     )
       return null;
     seen.add(id as RunnerEngine);
+    const { path, unsupported } = item as Record<string, unknown>;
+    // Kept so a push matches the server's own read of the same inventory,
+    // which stores both: dropping them made each sample a change. A
+    // malformed one is left out rather than refusing the whole push.
+    const keptPath =
+      path === null || (typeof path === "string" && path.length <= 4096)
+        ? { path }
+        : {};
+    const keptUnsupported = isUnsupportedReasons(unsupported)
+      ? { unsupported }
+      : {};
     entries.push({
+      ...keptPath,
       id: id as RunnerEngine,
       label,
       installed,
@@ -445,10 +457,27 @@ export function parseEngineInventory(
       ...(compatibilityError !== undefined
         ? { compatibilityError: compatibilityError as string }
         : {}),
+      ...keptUnsupported,
       actions,
     });
   }
   return entries;
+}
+
+function isUnsupportedReasons(
+  value: unknown
+): value is NonNullable<EngineInventoryEntry["unsupported"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const reasons = Object.entries(value);
+  return (
+    reasons.length <= 16 &&
+    reasons.every(
+      ([key, reason]) =>
+        /^[A-Za-z_]{1,40}$/.test(key) &&
+        typeof reason === "string" &&
+        reason.length <= 1000
+    )
+  );
 }
 
 export type EngineUpdateOperation = {

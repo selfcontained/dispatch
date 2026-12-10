@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it } from "vitest";
 import { refreshRunnerQueries } from "./runner-cache";
 
@@ -112,4 +112,23 @@ it("rereads everything when the change names no report", () => {
     "runner-installer",
     ...engineKeys.map((key) => key[0]),
   ]);
+});
+
+it("fetches the runner list once for one health sample", async () => {
+  const client = new QueryClient();
+  let fetches = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: ["runners"],
+    queryFn: async () => {
+      fetches += 1;
+      return [];
+    },
+  });
+  const stop = observer.subscribe(() => undefined);
+  await observer.refetch();
+  fetches = 0;
+  await refreshRunnerQueries(client, "health");
+  expect(fetches).toBe(1);
+  stop();
+  client.clear();
 });
