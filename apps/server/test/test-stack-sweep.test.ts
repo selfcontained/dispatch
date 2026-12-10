@@ -63,7 +63,9 @@ describe("test stack sweep selection", () => {
   it("only ever considers dispatch-e2e-* and dispatch-servertest-* projects", () => {
     for (const name of [
       "dispatch-dev-agt_50ff36bc3629",
-      "dispatch-dev-test-11916-1790775408446",
+      "dispatch-dev-test-11916-179077540844", // 12-digit epoch
+      "dispatch-dev-dev-dispatch-1a2b3c4d",
+      "dispatch-dev-test",
       "dispatch-ci-46801740521",
       "dispatch-e2e-12-34-extra",
       "dispatch-e2e-0-1",
@@ -85,6 +87,20 @@ describe("test stack sweep selection", () => {
     // A running pid may be a reused one, but keeping it can only leak.
     expect(decide("dispatch-e2e-200-1").action).toBe("keep");
     expect(decide("dispatch-e2e-400-1").action).toBe("keep");
+  });
+
+  it("sweeps the retired dispatch-dev test stacks by the pid in their name", () => {
+    expect(decide("dispatch-dev-test-999-1790775408446")).toMatchObject({
+      action: "remove",
+      reason: "owner exited",
+    });
+    expect(decide("dispatch-dev-test-100-1790775408446").action).toBe("keep");
+    expect(
+      decide("dispatch-dev-test-999-1790775408446", [""], {
+        ...host,
+        seesAllOwners: false,
+      }).action
+    ).toBe("keep");
   });
 
   it("keeps every unlabelled stack when this sweeper cannot see all owners", () => {
