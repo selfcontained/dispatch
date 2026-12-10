@@ -716,7 +716,11 @@ describe("AgentsView dialogs", () => {
     Object.assign(H.state, {
       agents: [
         ubuAgent,
-        makeAgent({ id: "a3", cwd: "/repos/newest-local", runnerId: "runner-a" }),
+        makeAgent({
+          id: "a3",
+          cwd: "/repos/newest-local",
+          runnerId: "runner-a",
+        }),
       ],
       validatedSelectedAgentId: null,
       selectedAgent: null,

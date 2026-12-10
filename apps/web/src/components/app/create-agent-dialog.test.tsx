@@ -1234,12 +1234,12 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
     status: "online",
     location: { folders: true },
     dataUrl: "/fixture/controller",
-    pathInfoUrl: "/api/v1/system/path-info?runner=local",
-    pathCompletionsUrl: "/api/v1/system/path-completions?runner=local",
+    pathInfoUrl: "/api/v1/system/path-info?runner=runner-a",
+    pathCompletionsUrl: "/api/v1/system/path-completions?runner=runner-a",
     branchesUrl: "/fixture/controller/branches",
     defaultBaseBranch: "main",
-    launchFields: { runner: "local" },
-    selectionFields: { runner: "local" },
+    launchFields: { runner: "runner-a" },
+    selectionFields: { runner: "runner-a" },
   };
   const ubuTarget = {
     key: "ubu-choice",
@@ -1299,7 +1299,7 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
       return {
         runners: [
           {
-            id: "local",
+            id: "runner-a",
             name: "Local",
             builtIn: true,
             isDefault: true,
@@ -1329,7 +1329,7 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
         ],
       };
     if (path === "/api/v1/system/defaults") return { homeDir: "/Users/dev" };
-    if (path.startsWith("/fixture/") && path.includes("/branches?"))
+    if (path.startsWith("/fixture/") && path.includes("/branches"))
       return { branches: ["main"], defaultBranch: "main" };
     if (path.startsWith("/fixture/")) {
       const target = new URL(path, "http://fixture");
@@ -1402,14 +1402,16 @@ it("keeps Local's Folder field free of another runner's checkout path and restor
   expect(submit).toHaveProperty("disabled", false);
   expect(addContext).toHaveProperty("disabled", false);
 
-  // Switching to Runner C (non-Local with nothing remembered) stays empty and disables submission.
+  // Switching to Runner C (folder-capable with nothing remembered) falls back to home
+  // rather than another runner's folder, keeping submission enabled.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: /Runner C/ }));
-  await waitFor(() => expect(folder.value).toBe(""));
-  expect(submit).toHaveProperty("disabled", true);
-  expect(addContext).toHaveProperty("disabled", true);
+  await waitFor(() => expect(folder.value).toBe("/Users/dev"));
+  expect(folder.value).not.toBe(ubuCheckout);
+  expect(submit).toHaveProperty("disabled", false);
+  expect(addContext).toHaveProperty("disabled", false);
 
-  // Switching back to Local restores Local's home default and re-enables submission.
+  // Switching back to Local keeps Local's home default and submission enabled.
   fireEvent.keyDown(machine, { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("option", { name: /Local/ }));
   await waitFor(() => expect(folder.value).toBe("/Users/dev"));

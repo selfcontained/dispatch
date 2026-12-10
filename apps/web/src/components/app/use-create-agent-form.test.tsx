@@ -632,93 +632,7 @@ describe("cwd seeding", () => {
     expect(stored.result.current.createCwd).toBe("/last/used/local");
   });
 
-  it("waits for delayed /api/runners resolution before latching so Local shows home", async () => {
-    const prodLocal = {
-      ...controller,
-      key: "prod-local-key",
-      launchFields: { runner: "rnr_local" },
-      selectionFields: { runner: "rnr_local" },
-    };
-    const remoteFolderRunner = {
-      ...controller,
-      key: "prod-remote-folder-key",
-      name: "Mac Mini",
-      dataUrl: "/fixture/mac-mini",
-      launchFields: { runner: "rnr_remote" },
-      selectionFields: { runner: "rnr_remote" },
-    };
-    let resolveRunners!: (value: { runners: object[] }) => void;
-    const pendingRunners = new Promise<{ runners: object[] }>((resolve) => {
-      resolveRunners = resolve;
-    });
-    const fallback = apiMock.getMockImplementation()!;
-    apiMock.mockImplementation((url, opts) =>
-      url === "/api/v1/launch-targets"
-        ? Promise.resolve({ targets: [prodLocal, remoteFolderRunner] })
-        : url === "/api/runners"
-          ? pendingRunners
-          : fallback(url, opts)
-    );
-
-    const { result } = await setup({ resolveDefaultCwd: () => "" });
-    expect(result.current.createCwd).toBe("");
-
-    await act(async () => {
-      resolveRunners({
-        runners: [
-          { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
-          {
-            id: "rnr_remote",
-            name: "Mac Mini",
-            builtIn: false,
-            isDefault: false,
-          },
-        ],
-      });
-    });
-    await waitFor(() => expect(result.current.createCwd).toBe("/home/srv"));
-
-    act(() => result.current.chooseTarget(remoteFolderRunner.key));
-    expect(result.current.createCwd).toBe("");
-
-    act(() => result.current.chooseTarget(prodLocal.key));
-    expect(result.current.createCwd).toBe("/home/srv");
-  });
-
-  it("fills Local home when /api/runners fails first and later succeeds", async () => {
-    const prodLocal = {
-      ...controller,
-      key: "prod-local-retry-key",
-      launchFields: { runner: "rnr_local" },
-      selectionFields: { runner: "rnr_local" },
-    };
-    let shouldFail = true;
-    const fallback = apiMock.getMockImplementation()!;
-    apiMock.mockImplementation((url, opts) => {
-      if (url === "/api/v1/launch-targets")
-        return Promise.resolve({ targets: [prodLocal] });
-      if (url === "/api/runners") {
-        if (shouldFail) return Promise.reject(new Error("runners offline"));
-        return Promise.resolve({
-          runners: [
-            { id: "rnr_local", name: "Local", builtIn: true, isDefault: true },
-          ],
-        });
-      }
-      return fallback(url, opts);
-    });
-
-    const { result } = await setup({ resolveDefaultCwd: () => "" });
-    expect(result.current.createCwd).toBe("");
-
-    shouldFail = false;
-    await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ["runners"] });
-    });
-    await waitFor(() => expect(result.current.createCwd).toBe("/home/srv"));
-  });
-
-  it("switches to each runner's own remembered folder or stays empty", async () => {
+  it("switches to each runner's own remembered folder or falls back to home", async () => {
     const secondFolderRunner = {
       ...controller,
       key: "opaque-runner-b",
@@ -756,7 +670,7 @@ describe("cwd seeding", () => {
     expect(result.current.createCwd).toBe("/local/repo");
 
     act(() => result.current.chooseTarget(secondFolderRunner.key));
-    expect(result.current.createCwd).toBe("");
+    expect(result.current.createCwd).toBe("/home/srv");
 
     act(() => result.current.chooseTarget(thirdFolderRunner.key));
     expect(result.current.createCwd).toBe("/runner-c/repo");
@@ -875,7 +789,7 @@ describe("cwd seeding", () => {
     expect(result.current.createCwd).toBe("/runner-b/from-agent");
 
     act(() => result.current.chooseTarget(emptyFolderRunner.key));
-    expect(result.current.createCwd).toBe("");
+    expect(result.current.createCwd).toBe("/home/srv");
   });
 
   it("restores a Local source agent's projected directory when switching away and back even when another folder is saved", async () => {

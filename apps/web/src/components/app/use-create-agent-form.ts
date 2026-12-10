@@ -194,10 +194,7 @@ export function useCreateAgentForm({
     value: string;
   } | null>(null);
   const defaultReady = Boolean(
-    targetKey &&
-    launch.target &&
-    projectionReady &&
-    !waitingForHomeDir
+    targetKey && launch.target && projectionReady && !waitingForHomeDir
   );
   const isLatchedForTarget =
     latchedDefault !== null && latchedDefault.targetKey === targetKey;
