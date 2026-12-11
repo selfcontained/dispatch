@@ -130,7 +130,7 @@ export function StopTurnButton({
     <IconButton
       ref={triggerRef}
       size="icon-round"
-      className="bg-surface-hover hover:bg-muted disabled:pointer-events-auto"
+      className="rounded-md bg-surface-hover hover:bg-muted disabled:pointer-events-auto"
       onClick={single ? () => stop(single) : undefined}
       disabled={turns.length === 0 || singleState === "stopping"}
       data-testid="chat-stop-turn"

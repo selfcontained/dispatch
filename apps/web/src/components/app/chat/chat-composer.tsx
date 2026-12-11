@@ -1485,7 +1485,7 @@ export function ChatComposer({
 
             <div className="chat-composer-details">
               <div
-                className="min-h-0 overflow-hidden flex items-center justify-between gap-2 px-1.5 pb-1.5"
+                className="min-h-0 overflow-hidden flex items-end justify-between gap-2 px-1.5 pb-1.5"
                 data-testid="chat-composer-controls"
               >
                 <div className="flex min-w-0 items-center gap-2">
