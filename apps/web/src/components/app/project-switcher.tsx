@@ -225,7 +225,7 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="w-full justify-start gap-2 px-2 text-body-sm font-normal text-foreground"
+                className="w-full justify-start gap-2 text-body-sm font-normal text-foreground"
                 onClick={() => {
                   setOpen(false);
                   setManage(true);
