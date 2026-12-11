@@ -63,17 +63,22 @@ for (const viewport of [
         .getByRole("button", { name: "Open sidebar", exact: true })
         .click();
     }
-    await page.getByRole("button", { name: "Filter by project" }).click();
-    await expectInsideViewport(page.getByRole("menu"), viewport.height);
+    await page.getByRole("combobox", { name: "Filter by project" }).click();
+    await expectInsideViewport(
+      page.getByRole("combobox", { name: "Find a project" }),
+      viewport.height
+    );
     await page
-      .getByRole("menuitem", { name: "Manage projects" })
+      .getByRole("button", { name: "Manage projects" })
       .scrollIntoViewIfNeeded();
     await expectInsideViewport(
-      page.getByRole("menuitem", { name: "Manage projects" }),
+      page.getByRole("button", { name: "Manage projects" }),
       viewport.height
     );
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(
+      page.getByRole("combobox", { name: "Find a project" })
+    ).toHaveCount(0);
     await page.getByTestId("create-agent-button").click();
     await page.getByTestId("create-agent-model").click();
     await expectInsideViewport(page.getByRole("listbox"), viewport.height);
@@ -186,13 +191,18 @@ test("phone overlays respect nonzero safe areas, including an upward PR popover"
     await page
       .getByRole("button", { name: "Open sidebar", exact: true })
       .click();
-    await page.getByRole("button", { name: "Filter by project" }).click();
-    await expectInsideViewport(page.getByRole("menu"), height, top, bottom);
+    await page.getByRole("combobox", { name: "Filter by project" }).click();
+    await expectInsideViewport(
+      page.getByRole("combobox", { name: "Find a project" }),
+      height,
+      top,
+      bottom
+    );
     await page
-      .getByRole("menuitem", { name: "Manage projects" })
+      .getByRole("button", { name: "Manage projects" })
       .scrollIntoViewIfNeeded();
     await expectInsideViewport(
-      page.getByRole("menuitem", { name: "Manage projects" }),
+      page.getByRole("button", { name: "Manage projects" }),
       height,
       top,
       bottom

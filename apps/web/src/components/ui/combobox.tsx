@@ -173,6 +173,8 @@ export function ComboboxContent({
   inputProps,
   panel,
   footer,
+  side,
+  avoidCollisions,
   className,
   children,
 }: {
@@ -193,6 +195,9 @@ export function ComboboxContent({
   panel?: React.ReactNode;
   /** Sits under the list, outside it, so Enter reaches its own buttons. */
   footer?: React.ReactNode;
+  /** Pin the side, as for a picker at the top of a sidebar, with `avoidCollisions={false}`. */
+  side?: "top" | "bottom";
+  avoidCollisions?: boolean;
   className?: string;
   children?: React.ReactNode;
 }): JSX.Element {
@@ -202,6 +207,8 @@ export function ComboboxContent({
     <PopoverContent
       ref={content}
       align="start"
+      side={side}
+      avoidCollisions={avoidCollisions}
       collisionPadding={8}
       className={cn(
         "flex w-[max(var(--radix-popover-trigger-width),14rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0",

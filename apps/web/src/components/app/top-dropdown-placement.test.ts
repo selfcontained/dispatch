@@ -17,7 +17,7 @@ describe("top sidebar dropdown placement", () => {
       const visit = (node: ts.Node) => {
         if (ts.isJsxOpeningElement(node)) {
           const tag = node.tagName.getText(source);
-          if (tag === "DropdownMenuContent")
+          if (tag === "DropdownMenuContent" || tag === "ComboboxContent")
             menus.push(
               node.attributes.properties.map((prop) => prop.getText(source))
             );

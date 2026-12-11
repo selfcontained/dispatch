@@ -151,6 +151,15 @@ function LocationProbe() {
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
   Element.prototype.hasPointerCapture = () => false;
+  // The project picker's cmdk list measures itself.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
 });
 afterEach(() => {
   cleanup();
@@ -175,7 +184,8 @@ it("resolves a task deep link, then clears it when the user changes projects", a
   expect(screen.queryByText("Views")).toBeNull();
   expect(screen.queryByText("Working now")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Second" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Filter by project" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Second" }));
   await waitFor(() =>
     expect(screen.getByTestId("location").textContent).toContain("project=p2")
   );

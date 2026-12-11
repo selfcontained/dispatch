@@ -15,8 +15,8 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProjectSwitcher } from "./project-switcher";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { ProjectSwitcher, projectAgentSummaries } from "./project-switcher";
 
 const { projects } = vi.hoisted(() => ({
   projects: [
@@ -40,6 +40,18 @@ vi.mock("@/hooks/use-projects", async () => {
   };
 });
 
+beforeAll(() => {
+  // cmdk measures its list and scrolls the picked row, which jsdom lacks.
+  Element.prototype.scrollIntoView = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+});
 afterEach(cleanup);
 
 let goBack: () => void = () => {};
@@ -60,6 +72,7 @@ function mount(path: string) {
     ["agents"],
     [
       { id: "a1", projectId: "pa" },
+      { id: "a2", projectId: "pa", currentTurn: { blockId: "t" } },
       { id: "b1", projectId: "pb" },
     ]
   );
@@ -82,10 +95,15 @@ function mount(path: string) {
   );
 }
 
+function open() {
+  fireEvent.click(screen.getByRole("combobox", { name: "Filter by project" }));
+}
+
 function choose(name: string) {
-  const trigger = screen.getByRole("button", { name: "Filter by project" });
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-  fireEvent.click(screen.getByRole("menuitem", { name }));
+  open();
+  fireEvent.click(
+    screen.getByRole("option", { name: new RegExp(`^${name}\\b`) })
+  );
 }
 
 const href = () => screen.getByTestId("location").textContent;
@@ -117,39 +135,63 @@ describe("project switcher", () => {
   });
 });
 
-describe("dropdown keyboard navigation", () => {
-  it.each(["pointer", "Enter", " ", "ArrowDown"])(
-    "wraps and selects after opening with %s",
-    async (opening) => {
-      mount("/tasks?project=pa");
-      const trigger = screen.getByRole("button", { name: "Filter by project" });
-      trigger.focus();
-      if (opening === "pointer")
-        fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-      else fireEvent.keyDown(trigger, { key: opening });
-      const items = await screen.findAllByRole("menuitem");
-      const press = async (key: string) => {
-        fireEvent.keyDown(document.activeElement!, { key });
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 5));
-        });
-      };
-      if (document.activeElement === screen.getByRole("menu"))
-        await press("ArrowDown");
-      await waitFor(() => expect(document.activeElement).toBe(items[0]));
-      for (const item of items.slice(1)) {
-        await press("ArrowDown");
-        expect(document.activeElement).toBe(item);
-      }
-      await press("ArrowDown");
-      expect(document.activeElement).toBe(items[0]);
-      await press("ArrowUp");
-      expect(document.activeElement).toBe(items.at(-1));
-      await press("ArrowDown");
-      await press("Enter");
-      expect(href()).toBe("/tasks?project=");
-      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-      await waitFor(() => expect(document.activeElement).toBe(trigger));
-    }
-  );
+describe("project picker", () => {
+  it("matches the trigger width and finds a project by typing", async () => {
+    mount("/automations?project=pa");
+    const trigger = screen.getByRole("combobox", { name: "Filter by project" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "b" });
+    const search = await screen.findByRole("combobox", {
+      name: "Find a project",
+    });
+    expect(search).toHaveProperty("value", "b");
+    expect(screen.getByRole("dialog").className).toContain(
+      "w-[var(--radix-popover-trigger-width)]"
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: /^Alpha/ })).toBeNull()
+    );
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(href()).toBe("/automations?project=pb");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows each project's agent count and whether any is working", () => {
+    mount("/agents?project=pa");
+    open();
+    expect(
+      screen.getByRole("option", { name: "All projects, 3 agents, 1 working" })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Alpha, 2 agents, 1 working" })
+    ).toHaveProperty("ariaChecked", "true");
+    expect(screen.getByRole("option", { name: "Beta, 1 agent" })).toBeTruthy();
+  });
+
+  it("opens Manage projects from the footer", async () => {
+    mount("/agents");
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Manage projects" }));
+    expect(
+      await screen.findByRole("heading", { name: "Projects" })
+    ).toBeTruthy();
+  });
+});
+
+describe("projectAgentSummaries", () => {
+  it("counts sidebar cards and working agents, sub agents under their card", () => {
+    const summaries = projectAgentSummaries([
+      { id: "r", projectId: "pa" },
+      {
+        id: "c",
+        parentAgentId: "r",
+        projectId: "pb",
+        currentTurn: {} as never,
+      },
+      { id: "x", projectId: null },
+    ]);
+    expect(summaries.get("pa")).toEqual({ agents: 1, working: 1 });
+    expect(summaries.get("pb")).toBeUndefined();
+    expect(summaries.get("")).toEqual({ agents: 2, working: 1 });
+  });
 });
