@@ -42,7 +42,7 @@ final class SettingsWindowController: NSWindowController {
     private let fingerprintToggle = NSButton(title: "Show", target: nil, action: nil)
     private var fingerprintRow: NSView?
     private var trustButtons: [NSButton] = []
-    private let channelFooter = Form.note()
+    private let channelFooter = Form.note("Stable gets promoted releases. Preview gets early releases.")
 
     init(configuration: Configuration) {
         self.configuration = configuration; displayedURL = configuration.serverURL; fields = SetupFields(configuration: configuration)
@@ -240,20 +240,11 @@ final class SettingsWindowController: NSWindowController {
         footer.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true
         return section
     }
-    /// The v2 line shows only while v2 is the selected channel.
-    private func showChannelFooter(_ selected: UpdateChannel) {
-        channelFooter.stringValue = "Stable gets promoted releases. Preview gets early releases."
-            + (selected == .v2 ? "\nv2 beta. " + V2Crossing.channelNote : "")
-    }
     func refreshChannel() {
-        let selected = updateChannels.get()
-        channel.selectItem(at: UpdateChannel.allCases.firstIndex(of: selected) ?? 0)
-        showChannelFooter(selected)
+        channel.selectItem(at: UpdateChannel.allCases.firstIndex(of: updateChannels.get()) ?? 0)
     }
     @objc private func changeChannel() {
-        let selected = UpdateChannel.allCases[max(channel.indexOfSelectedItem, 0)]
-        updateChannels.set(selected)
-        showChannelFooter(selected)
+        updateChannels.set(UpdateChannel.allCases[max(channel.indexOfSelectedItem, 0)])
     }
     @objc private func changeLogin() { onLoginChange?() }
     @objc private func changeServerLogin() { onServerLoginChange?(serverLogin.state == .on) }

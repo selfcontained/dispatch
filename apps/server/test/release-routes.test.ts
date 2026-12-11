@@ -381,7 +381,7 @@ describe("release metadata route handling", () => {
     });
     expect(bad.statusCode).toBe(400);
 
-    // This fixture models a plain build, regardless of the checkout version.
+    // The v2 beta channel is closed: it can no longer be chosen.
     const v2 = await ctx.app.inject({
       method: "POST",
       url: "/api/v1/release/channel",
@@ -389,7 +389,6 @@ describe("release metadata route handling", () => {
       payload: { channel: "v2" },
     });
     expect(v2.statusCode).toBe(400);
-    expect(v2.json().error).toContain("v2 beta build");
     const kept = await ctx.app.inject({
       method: "GET",
       url: "/api/v1/release/channel",
@@ -398,56 +397,23 @@ describe("release metadata route handling", () => {
     expect(kept.json()).toEqual({ channel: "preview" });
   });
 
-  it.each([
-    { version: "1.8.2", allowsV2: false },
-    { version: "2.0.0-beta.1", allowsV2: true },
-    { version: "2.0.0-beta.12", allowsV2: true },
-    { version: "2.0.0", allowsV2: false },
-  ])(
-    "gates the v2 channel for build $version",
-    async ({ version, allowsV2 }) => {
+  it.each(["1.8.2", "2.0.0-beta.20", "2.0.0"])(
+    "refuses the closed v2 channel and beta targets on build %s",
+    async (version) => {
       buildVersion.value = version;
       const headers = { cookie: sessionCookie };
-      await ctx.app.inject({
-        method: "POST",
-        url: "/api/v1/release/channel",
-        headers,
-        payload: { channel: "preview" },
-      });
       const saved = await ctx.app.inject({
         method: "POST",
         url: "/api/v1/release/channel",
         headers,
         payload: { channel: "v2" },
       });
-      expect(saved.statusCode).toBe(allowsV2 ? 200 : 400);
-      if (!allowsV2) expect(saved.json().error).toContain("v2 beta build");
-      const channel = await ctx.app.inject({
-        method: "GET",
-        url: "/api/v1/release/channel",
-        headers,
-      });
-      expect(channel.json()).toEqual({ channel: allowsV2 ? "v2" : "preview" });
-    }
-  );
-
-  it.each(["stable", "preview", "v2"])(
-    "rejects beta targets on a plain build regardless of the saved channel (%s)",
-    async (channel) => {
-      buildVersion.value = "1.0.0";
-      const headers = { cookie: sessionCookie };
-      const saved = await ctx.app.inject({
-        method: "POST",
-        url: "/api/v1/release/channel",
-        headers,
-        payload: { channel },
-      });
-      expect(saved.statusCode).toBe(channel === "v2" ? 400 : 200);
+      expect(saved.statusCode).toBe(400);
       const result = await ctx.app.inject({
         method: "POST",
         url: "/api/v1/release/update",
         headers,
-        payload: { tag: "v2.0.0-beta.12" },
+        payload: { tag: "v2.0.0-beta.21" },
       });
       expect(result.statusCode).toBe(400);
     }

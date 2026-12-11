@@ -13,7 +13,6 @@ import {
 import { clearCachesAndReload, reloadApp } from "@/lib/pwa-update";
 import {
   cleanError,
-  effectiveReleaseChannel,
   type AppVersionInfo,
 } from "@/components/app/release-utils";
 import { useAutoSave } from "@/hooks/use-auto-save";
@@ -83,17 +82,13 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     setAutoUpdateMode(mode);
   });
   const shownChannel = channelSave.value("channel", channel);
-  const effectiveChannel = effectiveReleaseChannel(
-    versionInfo?.version,
-    shownChannel
-  );
   const { save: saveChannel } = channelSave;
   const { save: saveMode } = modeSave;
   const cachedInfoQuery = useCachedReleaseInfo();
   const cachedSnapshot = cachedInfoQuery.data?.snapshot ?? null;
 
   const cachedSnapshotForChannel =
-    cachedSnapshot && cachedSnapshot.channel === effectiveChannel
+    cachedSnapshot && cachedSnapshot.channel === shownChannel
       ? cachedSnapshot
       : null;
   const displayInfo: ReleaseInfo | ReleaseInfoSnapshot | null =
@@ -246,11 +241,7 @@ export function useReleaseUpdates(stream: UseReleaseStreamResult) {
     retryVersionInfo: () => void versionQuery.refetch(),
     notesExpanded,
     setNotesExpanded,
-    channel:
-      effectiveChannel === "v2" &&
-      effectiveReleaseChannel(versionInfo?.version, "stable") !== "v2"
-        ? ("preview" as const)
-        : effectiveChannel,
+    channel: shownChannel,
     channelStatus: channelSave.status("channel"),
     autoUpdateMode: modeSave.value("mode", autoUpdateMode),
     autoUpdateStatus: modeSave.status("mode"),

@@ -21,11 +21,15 @@ final class UpdateChannelTests: XCTestCase {
         XCTAssertEqual(UpdateChannel.current(defaults: store, buildDefault: "preview"), .stable)
     }
 
+    func testTheClosedV2BetaChannelFollowsPreview() {
+        let store = defaults()
+        store.set("v2", forKey: UpdateChannel.defaultsKey)
+        XCTAssertEqual(UpdateChannel.current(defaults: store, buildDefault: "stable"), .preview)
+        XCTAssertEqual(UpdateChannel.allCases, [.stable, .preview])
+        XCTAssertNil(UpdateChannel(rawValue: "v2"))
+    }
+
     func testOnlyPreviewAllowsTheTaggedChannel() {
-        XCTAssertEqual(UpdateChannel.v2.sparkleChannels, [])
-        XCTAssertEqual(UpdateChannel.v2.feedURLString(v2Feed: "beta-feed"), "beta-feed")
-        XCTAssertNil(UpdateChannel.preview.feedURLString(v2Feed: "beta-feed"))
-        XCTAssertNil(UpdateChannel.stable.feedURLString(v2Feed: "beta-feed"))
         XCTAssertEqual(UpdateChannel.preview.sparkleChannels, ["preview"])
         XCTAssertEqual(UpdateChannel.stable.sparkleChannels, [])
     }

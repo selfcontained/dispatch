@@ -2,15 +2,15 @@
 import { pathToFileURL } from "node:url";
 
 // Each major owns its own build range, starting at (major - 1) * this offset and
-// independent of beta/final or feed. The appcast sets each item's
+// independent of feed. The appcast sets each item's
 // sparkle:minimumAutoupdateVersion to its range start, so Sparkle never
 // auto-installs across a major (scripts/macos_appcast.py MAJOR_BUILD_OFFSET).
 export const MAJOR_BUILD_OFFSET = 1_000_000_000_000n;
 const MAX_COMPONENT = 9_223_372_036_854_775_807n;
 
 export function macosBuildNumber(version, runId, attempt) {
-  if (!/^[1-9]\d*\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(version))
-    throw new Error("Expected a release version X.Y.Z or X.Y.Z-beta.N");
+  if (!/^[1-9]\d*\.\d+\.\d+$/.test(version))
+    throw new Error("Expected a release version X.Y.Z");
   const positive = (value) => {
     if (typeof value !== "string" || !/^[1-9]\d*$/.test(value))
       throw new Error("Run ID and attempt must be positive integer strings");

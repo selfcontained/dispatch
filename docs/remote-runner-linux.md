@@ -107,10 +107,9 @@ for arch in x64 arm64; do
 done
 ```
 
-The copied installer command uses the controller's exact release tag, including
-the suffix on a v2 beta controller. A runner on `2.0.0-beta.9` can update to
-`2.0.0-beta.10` and then to `2.0.0`. A controller on an earlier beta cannot
-downgrade that runner.
+The copied installer command uses the controller's exact release tag. A runner
+left on a `2.0.0-beta.N` build ranks below `2.0.0` and updates with its
+controller. An older controller cannot downgrade a runner.
 
 For a manual installation, set `tag` to the exact published release:
 

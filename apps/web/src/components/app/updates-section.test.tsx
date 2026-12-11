@@ -130,7 +130,7 @@ function renderSection(): void {
 }
 
 it.each(["stable", "preview"] as const)(
-  "shows a background beta update with saved channel %s without a manual check",
+  "shows a background update on saved channel %s without a manual check",
   async (channel) => {
     const { useReleaseUpdates: realHook } = await vi.importActual<
       typeof import("@/hooks/use-release-updates")
@@ -138,15 +138,15 @@ it.each(["stable", "preview"] as const)(
     hookMock.mockImplementation(realHook);
     const { api } = await import("@/lib/api");
     vi.mocked(api).mockImplementation(async (path) => {
-      if (path === "/api/v1/app/version") return { version: "2.0.0-beta.3" };
+      if (path === "/api/v1/app/version") return { version: "2.0.0" };
       if (path === "/api/v1/release/channel") return { channel };
       if (path === "/api/v1/release/auto-update-mode") return { mode: "check" };
       if (path === "/api/v1/release/cached-info")
         return {
           snapshot: makeInfo({
-            channel: "v2",
-            currentTag: "v2.0.0-beta.3",
-            latestTag: "v2.0.0-beta.4",
+            channel,
+            currentTag: "v2.0.0",
+            latestTag: "v2.0.1",
           }),
         };
       if (path.includes("recovery")) return [];
@@ -154,7 +154,13 @@ it.each(["stable", "preview"] as const)(
     });
     renderSection();
     expect(await screen.findByTestId("update-button")).toBeTruthy();
-    expect(screen.getByText("v2 beta")).toBeTruthy();
+    // The v2 beta channel is closed: only the two normal channels remain.
+    expect(screen.queryByText("v2 beta")).toBeNull();
+    expect(
+      screen.getByRole("radio", {
+        name: channel === "stable" ? "Stable" : "Preview",
+      })
+    ).toBeTruthy();
     expect(
       vi
         .mocked(api)
@@ -259,7 +265,7 @@ describe("installing an available update", () => {
 
   it("asks before updating from 1.x onto v2, and only then updates", async () => {
     stubHook({
-      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+      displayInfo: makeInfo({ latestTag: "v2.0.0", channel: "preview" }),
     });
     renderSection();
 
@@ -272,10 +278,8 @@ describe("installing an available update", () => {
       "Rolling back requires the backup, kept 30 days"
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update to v2.0.0-beta.1" })
-    );
-    expect(handlers.handleUpdate).toHaveBeenCalledWith("v2.0.0-beta.1");
+    fireEvent.click(screen.getByRole("button", { name: "Update to v2.0.0" }));
+    expect(handlers.handleUpdate).toHaveBeenCalledWith("v2.0.0");
     await waitFor(() =>
       expect(screen.queryByTestId("v2-update-confirm")).toBeNull()
     );
@@ -315,7 +319,7 @@ describe("installing an available update", () => {
 
   it("does nothing when the v2 confirmation is cancelled", async () => {
     stubHook({
-      displayInfo: makeInfo({ latestTag: "v2.0.0-beta.1", channel: "v2" }),
+      displayInfo: makeInfo({ latestTag: "v2.0.0", channel: "preview" }),
     });
     renderSection();
 

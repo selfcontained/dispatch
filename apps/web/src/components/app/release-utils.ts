@@ -1,4 +1,3 @@
-import { betaReleaseTag } from "@dispatch/shared";
 import type {
   ReleaseJob,
   ReleaseProgress,
@@ -197,14 +196,6 @@ export function shortReleaseLabel(
 ): string | null {
   const match = /^v?(\d+)\.(\d+)\.\d+/.exec(tag?.trim() ?? "");
   return match ? `v${match[1]}.${match[2]}` : null;
-}
-
-// Beta builds always follow v2, regardless of the saved preference.
-export function effectiveReleaseChannel(
-  version: string | null | undefined,
-  channel: "stable" | "preview" | "v2"
-): "stable" | "preview" | "v2" {
-  return betaReleaseTag.test(`v${version}`) ? "v2" : channel;
 }
 
 /** `v2.0.0` and `2.0.0` name the same release. */

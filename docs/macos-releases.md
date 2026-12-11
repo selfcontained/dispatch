@@ -9,13 +9,6 @@ data folder, and processes.
 
 ## Channels
 
-The temporary **v2 beta** choice follows its own signed feed at
-`https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml` with no extra Sparkle channels. It is removed when v2 reaches preview. Installing v2 migrates your database and merges projects that use the same repository. Returning to 1.8.x requires restoring a backup.
-
-The Mac picker always shows **v2 beta** because the app cannot tell whether a beta exists. Publish the signed v2 feed before shipping the bridge. An empty signed feed is sufficient. A missing feed causes an update error when someone selects v2.
-
-Remove the `v2` case from `UpdateChannel` in the final 2.0.0 Mac app. As long as the case exists, a Mac with a saved v2 preference keeps reading the v2 feed.
-
 Stable and Preview share the main Sparkle appcast:
 
 - `https://dispatch.berad.dev/updates/macos/appcast-arm64.xml`
@@ -45,8 +38,7 @@ app's first launch migrates the old service, data folder and database
 ([details](macos-app.md#migrating-a-pre-release-install)).
 
 On Linux, the installer offers Stable and Preview for plain version tags.
-An existing bridge install can also opt into v2 beta in Settings → Updates
-once a beta with a server artifact is published.
+The v2 beta channel is closed; see [Closing the v2 beta](#closing-the-v2-beta).
 
 ## Workflows
 
@@ -57,7 +49,7 @@ is allowed only from `main`.
 It verifies, builds the Bun binaries and the Mac app, smoke-tests both, creates one GitHub **prerelease**
 with both assets, and only then adds the Mac build to the appcast on the
 preview channel. The Mac build number is `build_id.github.run_attempt`.
-For release major >= 2 (beta and final alike), `build_id` is
+For release major >= 2, `build_id` is
 `github.run_id + 1000000000000`; 1.x retains the unmodified run ID.
 `scripts/macos-build-number.mjs` owns this calculation using BigInt, rejects
 components above signed Int64, and supplies the same identity to packaging,
@@ -76,9 +68,8 @@ that bound; a fixed offset cannot outrank arbitrarily large future legacy IDs.
 Recovery treats builds as opaque equality identities. Crossing retention reads
 marketing versions, and expiry uses dates. A restore copies the old bundle and
 state, permits the old build after terminal recovery, and selects Stable as
-documented in the restore guide. The stable and v2 feeds are pruned independently;
-a lower restored bundle build therefore does not remove the retained pre-v2 point
-or require a feed downgrade.
+documented in the restore guide. A restored lower build needs no feed
+downgrade: it simply sees newer items again.
 
 A rerun of the same release replaces that release's older build.
 
@@ -130,8 +121,9 @@ Both share the `dispatch-release` concurrency group and never cancel each
 other. The appcast is read back from the domain before every change; a
 network, auth, or schema failure stops publication, and only a confirmed 404
 starts an empty appcast. The publisher refuses a build that is not newer than
-everything live, writes the current appcast as one Worker deployment, and verifies
-the public bytes afterwards.
+everything live, writes the current appcast and its
+[v2 path](#closing-the-v2-beta) as one Worker deployment, and verifies both
+public files afterwards.
 
 ## Hosting and credentials
 
@@ -233,34 +225,49 @@ running/stopped update validation is recorded above.
 The hosting change passed 20 focused publisher/domain tests, type checks,
 formatting, 169 E2E tests (8 skipped, one worker), and two source reviews.
 
-## v2 beta releases
+## Closing the v2 beta
 
-1. Merge the bridge PR to main before tagging the first beta so main’s release tooling ignores suffixed tags.
-2. Cut `v2.0.0-beta.1` from the runner branch to create the v2 Worker and publish its first feed.
-3. Release the bridge on main once the feed is live so Macs that select “v2 beta” can fetch it immediately.
+Dispatch 2.0 shipped first as `v2.0.0-beta.N` from the runner branch, on a
+separate signed feed at `/updates/v2/macos/appcast-arm64.xml`. 2.0.x now ships
+from `main` like any release: Preview, then promotion to Stable. The beta
+workflow mode, beta tags and the `dispatch-update-feeds-v2` Worker are gone.
 
-From the repository, cut the next beta with:
+Two kinds of Mac still read the v2 path:
 
-```sh
-gh workflow run release.yml --ref agt_6500d94e4ff5/agent-4e4ff5 -f version=beta
-```
+- **2.0 betas**, whatever their channel: the beta builds baked that URL in.
+- **1.x installs that picked "v2 beta"**.
 
-The runner branch publishes the usual signed assets in a GitHub prerelease tagged
-`v2.0.0-beta.N`. Beta Macs use the untagged newest build in
-`https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml` regardless of their channel preference.
-The `dispatch-update-feeds-v2` Worker serves its own asset directory. Cloudflare's
-[route matching rules](https://developers.cloudflare.com/workers/configuration/routing/routes/#matching-behavior)
-give `dispatch.berad.dev/updates/v2/*` precedence over `dispatch.berad.dev/updates/*`.
+Neither allows extra Sparkle channels. So every publish and promotion also
+writes the v2 path from the main Worker, signed on its own: the same items, with
+every 2.x build untagged. Beta Macs install each 2.x release silently as soon as
+it reaches Preview. That's the same major, a higher build, and above the 2.x
+`minimumAutoupdateVersion`. Once on a release build they read the main feed. 1.x
+Macs are offered 2.x behind the usual major-version ask.
 
-After releasing plain `v2.0.0` from main, download that run's macOS artifact and
-run this command from a checkout containing the v2 publisher, in the usual
-authenticated feed-publishing environment, with the artifact extracted to `macos/`:
+A saved `v2` channel, on the Mac or the server, now reads as Preview.
 
-```sh
-python3 scripts/macos_appcast.py publish --v2 --item macos/macos-item.json
-```
+Every publish and promotion verifies both public files byte for byte. While the
+old `dispatch-update-feeds-v2` Worker exists, its more specific `/updates/v2/*`
+route serves the last beta there. So **any appcast write from `main` fails**:
+release and promote alike, 1.8.x included. A rerun can't recover a failed
+publish, because the build is already in the main feed.
 
-That build embeds the normal feed URL. Keep the v2 Worker and this final item
-available for Macs still running a beta. Remove beta dispatch, tag routing,
-version mapping and v2 publication support when retiring the channel. Remove
-the Worker, route and `apps/update-feeds-v2` after ending migration support.
+Order of the switch-over:
+
+1. Merge the runner branch to `main`.
+2. Delete the old Worker immediately before dispatching the first release or
+   promotion from `main`:
+
+   ```sh
+   pnpm --filter @dispatch/site exec wrangler delete --name dispatch-update-feeds-v2
+   ```
+
+   The v2 path returns 404 until that job deploys. Background checks retry
+   later; a manual check shows an error.
+
+3. Cut the first 2.x release from `main`. Any bump turns `2.0.0-beta.N` into
+   `2.0.0`. Its publish job writes both feed paths to the main Worker.
+4. Check that `https://dispatch.berad.dev/updates/v2/macos/appcast-arm64.xml`
+   lists the 2.x release untagged.
+
+Keep writing the v2 path for as long as 1.x installs might still read it.

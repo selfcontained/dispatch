@@ -1,7 +1,7 @@
 import { isMajorCrossing } from "./release-utils";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { effectiveReleaseChannel, type AppVersionInfo } from "./release-utils";
+import type { AppVersionInfo } from "./release-utils";
 import { useAtomValue, useSetAtom } from "jotai";
 import { useNavigate } from "react-router-dom";
 import { ArrowDownToLine } from "lucide-react";
@@ -77,8 +77,6 @@ export function ReleaseAvailableToast(): null {
       versionInfo.updateOwner !== "macos-app" &&
       snapshot !== null &&
       snapshot.updateAvailable &&
-      snapshot.channel ===
-        effectiveReleaseChannel(versionInfo.version, snapshot.channel) &&
       tag !== null &&
       // A new major is offered by the banner instead, and never in one click.
       !isMajorCrossing(currentTag, tag) &&
