@@ -46,7 +46,7 @@ const NOT_RUNNING = "Start the agent to change its model";
 
 /** Every agent control: muted, filled only on hover or press. */
 export const QUIET =
-  "px-2 text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:pointer-events-auto";
+  "text-muted-foreground hover:bg-surface-hover hover:text-foreground disabled:pointer-events-auto";
 
 function useAgentControls(agentId: string, agent: Agent, active: boolean) {
   const catalog = useAgentModelCatalogData();

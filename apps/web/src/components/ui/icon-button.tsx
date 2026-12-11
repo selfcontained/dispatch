@@ -8,7 +8,13 @@ export interface IconButtonProps extends Omit<ButtonProps, "size" | "title"> {
   label: string;
   tooltip?: React.ReactNode;
   side?: HintProps["side"];
-  size?: "icon-xs" | "icon-sm" | "icon-md" | "icon-nav" | "icon-round";
+  size?:
+    | "icon-xs"
+    | "icon-sm"
+    | "icon-md"
+    | "icon-nav"
+    | "icon-round"
+    | "icon-send";
 }
 
 const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
