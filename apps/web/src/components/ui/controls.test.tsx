@@ -63,6 +63,13 @@ it("keeps compact text and icon buttons fixed on touch with an invisible target"
   }
 });
 
+it("keeps field md buttons at px-3 on touch to match Input and SelectTrigger", () => {
+  render(<Button variant="field">Default</Button>);
+  const classes = screen.getByRole("button").className.split(" ");
+  expect(classes).toContain("pointer-coarse:px-3");
+  expect(classes).not.toContain("pointer-coarse:px-5");
+});
+
 it("keeps a trigger's open state through IconButton and Hint", () => {
   render(
     <>

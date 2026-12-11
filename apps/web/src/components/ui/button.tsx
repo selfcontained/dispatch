@@ -94,6 +94,8 @@ const buttonVariants = cva(
       { wrap: true, size: "xs", class: "min-h-6" },
       { wrap: true, size: "sm", class: "min-h-7" },
       { wrap: true, size: "md", class: "min-h-9" },
+      // Field buttons sit among Input and SelectTrigger, which keep px-3 on touch.
+      { variant: "field", size: "md", class: "pointer-coarse:px-3" },
       {
         variant: "ghost",
         tone: "primary",
