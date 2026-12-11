@@ -1,26 +1,31 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { panelFrame } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import {
-  ChevronDown,
-  Layers,
-  Plus,
-  Check,
-  Settings,
-  Pencil,
-} from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Layers, Plus, Settings, Pencil } from "lucide-react";
 import {
   useProjectSelection,
   useProjects,
   type Project,
 } from "@/hooks/use-projects";
+import { agentListQuery } from "@/hooks/use-agents";
 import type { Agent } from "./types";
-import { agentScopeProjectId } from "@/lib/agent-lineage";
+import {
+  agentScopeProjectId,
+  cachedAgentLineage,
+  projectScopeByAgentId,
+} from "@/lib/agent-lineage";
+import { TurnGlyph } from "./chat/turn/activity-block";
 import { ProjectIcon } from "./project-location";
 import { ProjectEditor } from "./project-editor";
 import { Button } from "@/components/ui/button";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxItem,
+  ComboboxTrigger,
+} from "@/components/ui/combobox";
 import {
   Dialog,
   DialogBody,
@@ -31,15 +36,91 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
 import { AsyncBoundary } from "@/components/ui/async-boundary";
 import { EmptyState } from "@/components/ui/empty-state";
+
+type ProjectAgentSummary = { agents: number; working: number };
+const ALL = "";
+/** The All row's picker value: no project id can take it. */
+const ALL_ROW = "__all__";
+
+/**
+ * Per project (and "" for all): the sidebar cards listed under it, and how
+ * many of its agents, sub agents included, are mid-turn right now.
+ */
+export function projectAgentSummaries(
+  agents: readonly Pick<
+    Agent,
+    "id" | "parentAgentId" | "projectId" | "currentTurn"
+  >[]
+): Map<string, ProjectAgentSummary> {
+  const scope = projectScopeByAgentId(agents);
+  const summaries = new Map<string, ProjectAgentSummary>();
+  const bump = (
+    agent: (typeof agents)[number],
+    key: keyof ProjectAgentSummary
+  ) => {
+    for (const id of [ALL, scope.get(agent.id) ?? null]) {
+      if (id === null) continue;
+      const summary = summaries.get(id) ?? { agents: 0, working: 0 };
+      summary[key] += 1;
+      summaries.set(id, summary);
+    }
+  };
+  for (const agent of cachedAgentLineage(agents).topLevel)
+    bump(agent, "agents");
+  for (const agent of agents) if (agent.currentTurn) bump(agent, "working");
+  return summaries;
+}
+
+/** The right edge of a row: the turn glyph while any agent works, then the count. */
+function AgentSummary({ summary }: { summary?: ProjectAgentSummary }) {
+  if (!summary?.agents && !summary?.working) return null;
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 pr-2 text-body-sm tabular-nums text-muted-foreground">
+      {summary.working > 0 && (
+        <TurnGlyph
+          summary={{ done: false, failed: false, interrupted: false }}
+        />
+      )}
+      {summary.agents}
+    </span>
+  );
+}
+
+/** A project's color, kept quiet: its initial when it has no logo. */
+function ProjectMark({ project }: { project: Project }) {
+  return (
+    <ProjectIcon
+      project={project}
+      className="h-4 w-4"
+      fallback={
+        <span style={{ color: project.color }}>
+          {project.name.slice(0, 1).toUpperCase()}
+        </span>
+      }
+    />
+  );
+}
+
+/** The highlight and the check take the row's project color. */
+const projectRow =
+  "gap-2 data-[selected=true]:bg-[color-mix(in_srgb,var(--project-color)_16%,transparent)] [&>svg:first-child]:text-[var(--project-color)]";
+
+/** A faint wash of the chosen project's color from the trigger's left edge. */
+function projectWash(color: string): CSSProperties {
+  return {
+    backgroundImage: `linear-gradient(90deg, color-mix(in srgb, ${color} 14%, transparent), transparent 75%)`,
+  };
+}
+
+function summaryLabel(name: string, summary?: ProjectAgentSummary) {
+  const parts = [name];
+  if (summary?.agents)
+    parts.push(`${summary.agents} agent${summary.agents === 1 ? "" : "s"}`);
+  if (summary?.working) parts.push(`${summary.working} working`);
+  return parts.join(", ");
+}
 
 /**
  * Sections whose content is per project (Tasks) pass `allowAll={false}`:
@@ -53,6 +134,16 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
   const queryClient = useQueryClient();
   const trigger = useRef<HTMLButtonElement>(null);
   const projectsQuery = useProjects();
+  // App keeps the agent list live; this only reads it.
+  const { data: agents } = useQuery<Agent[]>({
+    ...agentListQuery,
+    enabled: false,
+  });
+  const summaries = useMemo(
+    () => projectAgentSummaries(agents ?? []),
+    [agents]
+  );
+  const [open, setOpen] = useState(false);
   const [manage, setManage] = useState(false);
   const [edit, setEdit] = useState<Project | "new" | null>(null);
   const select = (id?: string) => {
@@ -92,17 +183,18 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
   };
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+      <Combobox open={open} onOpenChange={setOpen}>
+        <ComboboxTrigger asChild>
           <Button
             ref={trigger}
             size="sm"
             className="w-full min-w-0 justify-between text-muted-foreground hover:text-foreground"
             aria-label="Filter by project"
+            style={project ? projectWash(project.color) : undefined}
           >
             <span className="flex min-w-0 items-center gap-2">
               {project ? (
-                <ProjectIcon project={project} className="h-4 w-4" />
+                <ProjectMark project={project} />
               ) : (
                 <Layers className="h-4 w-4 shrink-0" />
               )}
@@ -111,51 +203,78 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
                   (allowAll ? "All projects" : "Choose a project")}
               </span>
             </span>
-            <ChevronDown className="text-muted-foreground" />
+            <ChevronDown
+              className={cn(
+                "text-muted-foreground transition-transform",
+                open && "rotate-180"
+              )}
+            />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          loop
+        </ComboboxTrigger>
+        <ComboboxContent
+          label="Find a project"
+          placeholder="Find a project…"
+          emptyMessage="No projects match."
+          value={project?.id ?? (allowAll ? ALL_ROW : undefined)}
           side="bottom"
           avoidCollisions={false}
-          align="start"
-          className="project-filter-menu w-[var(--radix-dropdown-menu-trigger-width)] min-w-0"
+          className="w-[var(--radix-popover-trigger-width)]"
+          footer={
+            <div className="shrink-0 border-t border-border-subtle p-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-2 text-body-sm font-normal text-foreground"
+                onClick={() => {
+                  setOpen(false);
+                  setManage(true);
+                }}
+              >
+                <Settings />
+                Manage projects
+              </Button>
+            </div>
+          }
         >
           {allowAll && (
-            <>
-              <DropdownMenuItem
-                className="flex items-center gap-2 text-foreground"
-                onSelect={() => select()}
-              >
-                <span className="min-w-0 flex-1 truncate">All projects</span>
-                {!project && <Check className="h-3.5 w-3.5 shrink-0" />}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
+            <ComboboxItem
+              value={ALL_ROW}
+              keywords={["All projects"]}
+              aria-label={summaryLabel("All projects", summaries.get(ALL))}
+              selected={!project}
+              onSelect={() => select()}
+              className="gap-2"
+            >
+              <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">All projects</span>
+              <AgentSummary summary={summaries.get(ALL)} />
+            </ComboboxItem>
           )}
           {projects.map((p) => (
-            <DropdownMenuItem
+            <ComboboxItem
               key={p.id}
-              className="flex items-center gap-2 text-foreground"
+              // Names repeat; the id keeps each row its own pick.
+              value={p.id}
+              keywords={[p.name]}
+              aria-label={summaryLabel(p.name, summaries.get(p.id))}
+              selected={p.id === project?.id}
               onSelect={() => select(p.id)}
+              className={projectRow}
+              style={{ "--project-color": p.color } as CSSProperties}
             >
-              <ProjectIcon project={p} className="h-4 w-4" />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              {p.id === project?.id && (
-                <Check className="h-3.5 w-3.5 shrink-0" />
-              )}
-            </DropdownMenuItem>
+              <ProjectMark project={p} />
+              <span
+                className="min-w-0 flex-1 truncate"
+                title={p.repoRoot ?? undefined}
+              >
+                {p.name}
+              </span>
+              <AgentSummary summary={summaries.get(p.id)} />
+            </ComboboxItem>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="flex items-center gap-2 text-foreground"
-            onSelect={() => setManage(true)}
-          >
-            <Settings className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 truncate">Manage projects</span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </ComboboxContent>
+      </Combobox>
       <Dialog open={manage && !edit} onOpenChange={setManage}>
         <DialogContent
           onCloseAutoFocus={(event) => {
