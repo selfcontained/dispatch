@@ -1362,6 +1362,43 @@ describe("createMcpHandlers", () => {
           })
         );
       });
+      it("reads a task persona from the project folder as a working tree", async () => {
+        const { launchPersonaScope } =
+          await import("../src/personas/persona-scope.js");
+        vi.mocked(launchPersonaScope).mockClear();
+        await handlers
+          .launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_parent",
+            persona: "mine",
+          })
+          .catch(() => {});
+        const [, scope] = vi.mocked(launchPersonaScope).mock.calls.at(-1)!;
+        expect(scope).toMatchObject({ cwd: "/repo", source: "workspace" });
+        expect(scope.projectRoot).toBeUndefined();
+      });
+      it("keeps a projectless template's saved runner", async () => {
+        deps.templateService.getTemplate.mockResolvedValue({
+          ...templateRecord(),
+          ...resolveSavedTarget("/repo", { runner: "runner-test" }),
+        });
+        await handlers.launchAgent("agt_test1", {
+          name: "Builder",
+          prompt: "work",
+          projectId: "proj_repo",
+          templateId: "tmpl_123",
+          child: false,
+        });
+        expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cwd: "",
+            placement: placementForRunner("runner-test"),
+            projectId: "proj_repo",
+            fromProject: true,
+          })
+        );
+      });
       it("refuses an unknown project", async () => {
         await expect(
           handlers.launchAgent("agt_test1", {

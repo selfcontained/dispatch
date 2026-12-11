@@ -483,16 +483,18 @@ async function handleLaunchAgent(
       : null;
   const launchPlacement =
     explicitPlacement ??
-    (templateTarget
-      ? targetPlacement(templateTarget)
+    // A template keeps its saved runner, launched into a project or not.
+    (input.cwd === undefined && template
+      ? targetPlacement(template)
       : (parent.placement ?? defaultRunnerPlacement()));
   const selectedPersona = input.persona
     ? await resolvePersona(
         project && !templateTarget
-          ? // As the UI reads a project: its folder, else its repository.
+          ? // As the manager reads the launch: the project's folder as a
+            // working tree, else its repository.
             launchPersonaScope(deps.agentManager, {
               placement: launchPlacement,
-              projectRoot: project.folder ?? undefined,
+              cwd: project.folder ?? undefined,
               repository: project.repository,
               source: "workspace",
             })
