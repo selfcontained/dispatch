@@ -187,6 +187,7 @@ export type McpRouteDeps = {
   mcpClearActivePersonality: unknown;
   mcpLaunchAgent: unknown;
   mcpListLaunchRunners: unknown;
+  mcpListLaunchProjects?: unknown;
   mcpArchiveAgent: unknown;
   mcpJobComplete: unknown;
   mcpJobFailed: unknown;
@@ -515,6 +516,7 @@ export async function serveAgentMcp(
     clearActivePersonality: deps.mcpClearActivePersonality,
     launchAgent: deps.mcpLaunchAgent,
     listLaunchRunners: deps.mcpListLaunchRunners,
+    listLaunchProjects: deps.mcpListLaunchProjects,
     archiveAgent: deps.mcpArchiveAgent,
     // list_agents takes the caller's repository key, not its host root.
     listAgentsForAgent: (id: string) =>

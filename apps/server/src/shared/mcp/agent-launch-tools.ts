@@ -29,6 +29,8 @@ export type LaunchAgentInput = {
   templateId?: string;
   templateArgs?: Record<string, string>;
   cwd?: string;
+  /** A project from list_projects, launched into as the UI's project choice. */
+  projectId?: string;
   runner?: string;
   child?: boolean;
   /**
@@ -42,6 +44,7 @@ export type LaunchAgentInput = {
 export type AgentLaunchToolsContext = {
   agentId: string;
   listLaunchRunners?: () => Promise<unknown>;
+  listLaunchProjects?: () => Promise<unknown>;
   launchAgent?: (
     agentId: string,
     input: LaunchAgentInput
@@ -73,6 +76,28 @@ export function registerAgentLaunchTools(
       }
     );
   }
+  if (allowed.has("list_projects") && context.listLaunchProjects) {
+    server.registerTool(
+      "list_projects",
+      {
+        description:
+          "List project ids, names, and each project's repository URL or folder, for launch_agent projectId.",
+        inputSchema: {},
+      },
+      async () => {
+        try {
+          const projects = await context.listLaunchProjects!();
+          return {
+            content: [
+              { type: "text" as const, text: JSON.stringify(projects) },
+            ],
+          };
+        } catch (error) {
+          return toToolError(error);
+        }
+      }
+    );
+  }
   if (!allowed.has("launch_agent") || !context.launchAgent) return;
 
   const agentId = context.agentId;
@@ -87,6 +112,7 @@ export function registerAgentLaunchTools(
         "— it owns a home stream: coordinate with post using agentHome and to set to its id, and list_agents to check status. " +
         "By default the new agent is your child and appears under your card in the sidebar; " +
         "pass child: false to launch it as its own top-level agent instead. " +
+        "Pass projectId (from list_projects) to launch into a project as the UI does. " +
         "A child's files are readable here via ownerAgentId on list_files, " +
         "and it can read yours the same way — neither side needs to relay file paths. " +
         "Pass persona (a slug from list_personas) to launch it as that persona — a reviewer, a QA tester, whatever the persona defines — " +
@@ -190,6 +216,13 @@ export function registerAgentLaunchTools(
           .describe(
             "Working directory for the new agent. Defaults to the template’s directory when supplied, otherwise the parent’s working directory. Project template directories cannot be overridden."
           ),
+        projectId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Project from list_projects to launch into, as the UI does: a fresh checkout of its repository, or its folder. Not with cwd. A child stays in its parent's project; pass child: false to launch into another project."
+          ),
         child: z
           .boolean()
           .optional()
@@ -219,6 +252,7 @@ export function registerAgentLaunchTools(
           "templateId",
           "templateArgs",
           "cwd",
+          "projectId",
           "runner",
           "child",
           "persona",

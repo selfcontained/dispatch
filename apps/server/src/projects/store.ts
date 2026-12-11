@@ -27,6 +27,19 @@ export class ProjectStore {
     return result.rows;
   }
 
+  /** What a launch names a project by: its id, and its repository or folder. */
+  async listLaunchTargets() {
+    const result = await this.pool.query<{
+      id: string;
+      name: string;
+      repository: string | null;
+      folder: string | null;
+    }>(
+      "SELECT id, name, repository, repo_root AS folder FROM projects ORDER BY name, id"
+    );
+    return result.rows;
+  }
+
   async get(id: string): Promise<ProjectRecord | null> {
     return (
       (

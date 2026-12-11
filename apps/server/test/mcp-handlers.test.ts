@@ -1210,6 +1210,179 @@ describe("createMcpHandlers", () => {
         })
       );
     });
+    describe("projectId", () => {
+      const projects: Record<string, Record<string, unknown>> = {
+        proj_parent: { id: "proj_parent", name: "Parent", repoRoot: "/repo" },
+        proj_repo: { id: "proj_repo", name: "Repo", repoRoot: null },
+      };
+      beforeEach(() => {
+        deps.pool.query.mockImplementation(
+          async (sql: string, params?: unknown[]) => {
+            const id = String(params?.[0]);
+            if (
+              sql.includes("FROM projects WHERE id") &&
+              sql.includes("repository")
+            )
+              return { rows: [{ url: `https://github.com/org/${id}` }] };
+            if (sql.includes("FROM projects WHERE id"))
+              return { rows: projects[id] ? [projects[id]] : [] };
+            if (sql.includes("FROM projects"))
+              return {
+                rows: [
+                  {
+                    id: "proj_parent",
+                    name: "Parent",
+                    repository: null,
+                    folder: "/repo",
+                  },
+                ],
+              };
+            return { rows: [] };
+          }
+        );
+      });
+      it.each(["local", "runner-test"])(
+        "launches into a project on %s as the UI's create route does",
+        async (runner) => {
+          await handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+            child: false,
+            runner,
+            type: "codex",
+            model: "gpt-5.5",
+            useWorktree: true,
+            createNewBranch: true,
+            baseBranch: "main",
+            worktreeBranch: "topic",
+            fullAccess: true,
+          });
+          const input = deps.agentManager.createAgent.mock.lastCall![0];
+          expect(input).toMatchObject({
+            cwd: "",
+            projectId: "proj_repo",
+            fromProject: true,
+            placement: placementForRunner(runner),
+            type: "codex",
+            model: "gpt-5.5",
+            useWorktree: true,
+            createNewBranch: true,
+            baseBranch: "main",
+            worktreeBranch: "topic",
+            launchedByAgentId: "agt_test1",
+          });
+          expect(input.parentAgentId).toBeUndefined();
+          expect(input.repository).toBeUndefined();
+          expect(input.launcherFolder).toBeUndefined();
+        }
+      );
+      it("launches a child into its parent's own project", async () => {
+        await handlers.launchAgent("agt_test1", {
+          name: "Builder",
+          prompt: "work",
+          projectId: "proj_parent",
+        });
+        expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cwd: "",
+            projectId: "proj_parent",
+            fromProject: true,
+            parentAgentId: "agt_test1",
+          })
+        );
+      });
+      it("refuses a child in another project", async () => {
+        await expect(
+          handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+          })
+        ).rejects.toThrow(
+          "A child stays in its parent's project; pass child: false to launch into another project."
+        );
+        expect(deps.agentManager.createAgent).not.toHaveBeenCalled();
+      });
+      it("refuses cwd with projectId", async () => {
+        await expect(
+          handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+            cwd: "/repo",
+            child: false,
+          })
+        ).rejects.toThrow("Choose a project or a folder, not both.");
+        expect(deps.agentManager.createAgent).not.toHaveBeenCalled();
+      });
+      it("refuses a template from another project", async () => {
+        deps.templateService.getTemplate.mockResolvedValue({
+          ...templateRecord({ projectId: "proj_parent" }),
+          ...resolveSavedTarget("", {
+            runner: "runner-test",
+            projectId: "proj_parent",
+          }),
+        });
+        await expect(
+          handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_repo",
+            templateId: "tmpl_123",
+            child: false,
+          })
+        ).rejects.toThrow(/Template tmpl_123 belongs to another project/);
+        expect(deps.agentManager.createAgent).not.toHaveBeenCalled();
+      });
+      it("launches a template of the same project at its saved target", async () => {
+        deps.templateService.getTemplate.mockResolvedValue({
+          ...templateRecord({ projectId: "proj_repo", useWorktree: true }),
+          ...resolveSavedTarget("", {
+            runner: "runner-test",
+            projectId: "proj_repo",
+          }),
+        });
+        await handlers.launchAgent("agt_test1", {
+          name: "Builder",
+          prompt: "work",
+          projectId: "proj_repo",
+          templateId: "tmpl_123",
+          child: false,
+        });
+        expect(deps.agentManager.createAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            cwd: "",
+            placement: placementForRunner("runner-test"),
+            projectId: "proj_repo",
+            fromProject: true,
+            repository: {},
+            useWorktree: true,
+            templateId: "tmpl_123",
+          })
+        );
+      });
+      it("refuses an unknown project", async () => {
+        await expect(
+          handlers.launchAgent("agt_test1", {
+            name: "Builder",
+            prompt: "work",
+            projectId: "proj_missing",
+            child: false,
+          })
+        ).rejects.toThrow(/Project proj_missing not found/);
+      });
+      it("lists projects with their repository or folder", async () => {
+        await expect(handlers.listLaunchProjects()).resolves.toEqual([
+          {
+            id: "proj_parent",
+            name: "Parent",
+            repository: null,
+            folder: "/repo",
+          },
+        ]);
+      });
+    });
     it("surfaces existing target-resolution errors without falling back", async () => {
       deps.agentManager.createAgent.mockRejectedValue(
         new Error("Choose a project to launch on this runner.")

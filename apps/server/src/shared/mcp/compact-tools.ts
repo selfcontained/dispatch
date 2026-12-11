@@ -80,6 +80,7 @@ export const COMPACT_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   // Agents
   list_runners:
     "List available runners and their status before choosing launch_agent runner.",
+  list_projects: "List project ids, names and repositories or folders.",
   list_agents:
     "List agents with ids, names, statuses and lineage (parentAgentId, relation).",
   launch_agent:

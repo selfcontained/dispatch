@@ -28,6 +28,7 @@ launch_agent  prompt, ... (see the tool schema for the full option set)
 ```
 
 Use `list_runners` to discover runner IDs, status and reported load; pass `runner` to select placement (review personas stay on your runner).
+Use `list_projects` and pass `projectId` (not `cwd`) to launch into a project as the UI does; for another project, pass `child: false`.
 
 The prompt is the child's entire world. Write it as a standalone briefing:
 

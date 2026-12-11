@@ -369,6 +369,55 @@ async function handleJobLog(
   return { runId: run.id, status: run.status };
 }
 
+/**
+ * The project a launch names, checked as the UI's create route checks it:
+ * a project or a folder, a template of that project or of none, and a
+ * child in its parent's project.
+ */
+async function projectLaunch(
+  deps: CreateMcpHandlersDeps,
+  parent: { projectId?: string | null },
+  input: LaunchAgentInput,
+  template: { projectId?: string | null } | null,
+  child: boolean
+) {
+  const projectId = input.projectId!;
+  const admission = admitLaunch({
+    phase: "api",
+    caller: "createAgent",
+    projectTarget: false,
+    cwd: input.cwd,
+    projectId,
+  });
+  if (!admission.ok)
+    throw new AgentError(
+      `${admission.message} Pass projectId or cwd.`,
+      admission.statusCode
+    );
+  if (template?.projectId && template.projectId !== projectId)
+    throw new AgentError(
+      `Template ${input.templateId} belongs to another project; pass that project's id or a template of project ${projectId}.`,
+      400
+    );
+  const store = new ProjectStore(deps.pool);
+  const project = await store.get(projectId);
+  if (!project)
+    throw new AgentError(
+      `Project ${projectId} not found. list_projects names the projects.`,
+      404
+    );
+  if (child && (parent.projectId ?? null) !== projectId)
+    throw new AgentError(
+      "A child stays in its parent's project; pass child: false to launch into another project.",
+      400
+    );
+  return {
+    id: project.id,
+    folder: project.repoRoot,
+    repository: async () => (await store.getRepository(project.id))?.url,
+  };
+}
+
 /** A saved target's project and checkout; the cwd stays the template's. */
 function savedTarget(target: Parameters<typeof savedLaunchTarget>[0]) {
   const { cwd: _cwd, ...rest } = savedLaunchTarget(target);
@@ -388,10 +437,13 @@ async function handleLaunchAgent(
   if (input.templateId && !template) {
     throw new Error(`Template ${input.templateId} not found.`);
   }
+  const child = input.child !== false;
+  const project = input.projectId
+    ? await projectLaunch(deps, parent, input, template, child)
+    : null;
   const { directory: parentCwd, location } = sessionLaunchTarget(parent);
   const { crossRunner, placement: explicitPlacement } =
     await resolveMcpRunnerTarget(deps.agentManager, parent, input);
-  const child = input.child !== false;
   let admissionInput = {
     caller: child ? "mcpChild" : "mcpIndependent",
     sourceWorkdir: parentCwd,
@@ -425,7 +477,10 @@ async function handleLaunchAgent(
   const persona = input.persona ?? template?.persona ?? undefined;
   // A template launches at its saved location; a folder is a path on the
   // caller's machine.
-  const templateTarget = input.cwd === undefined && template ? template : null;
+  const templateTarget =
+    input.cwd === undefined && template && (!project || template.projectId)
+      ? template
+      : null;
   const launchPlacement =
     explicitPlacement ??
     (templateTarget
@@ -433,24 +488,32 @@ async function handleLaunchAgent(
       : (parent.placement ?? defaultRunnerPlacement()));
   const selectedPersona = input.persona
     ? await resolvePersona(
-        cwd === parentCwd
-          ? personaScopeFor({ manager: deps.agentManager, agent: parent })
-          : // The target's runner (D7): a folder on the caller's, else the
-            // template project's repository read on that runner.
+        project && !templateTarget
+          ? // As the UI reads a project: its folder, else its repository.
             launchPersonaScope(deps.agentManager, {
               placement: launchPlacement,
-              cwd,
+              projectRoot: project.folder ?? undefined,
+              repository: project.repository,
               source: "workspace",
-              repository:
-                input.cwd === undefined && template?.projectId
-                  ? async () =>
-                      (
-                        await new ProjectStore(deps.pool).getRepository(
-                          template.projectId!
-                        )
-                      )?.url
-                  : null,
-            }),
+            })
+          : cwd === parentCwd
+            ? personaScopeFor({ manager: deps.agentManager, agent: parent })
+            : // The target's runner (D7): a folder on the caller's, else the
+              // template project's repository read on that runner.
+              launchPersonaScope(deps.agentManager, {
+                placement: launchPlacement,
+                cwd,
+                source: "workspace",
+                repository:
+                  input.cwd === undefined && template?.projectId
+                    ? async () =>
+                        (
+                          await new ProjectStore(deps.pool).getRepository(
+                            template.projectId!
+                          )
+                        )?.url
+                    : null,
+              }),
         persona!
       )
     : null;
@@ -463,9 +526,9 @@ async function handleLaunchAgent(
       throw new Error(
         "Review personas cannot be combined with templateId. Launch the template directly or launch the review persona without a template."
       );
-    if (input.cwd && input.cwd !== parentCwd) {
+    if ((input.cwd && input.cwd !== parentCwd) || project) {
       throw new Error(
-        "Review personas run in the parent workspace; omit cwd for a review launch."
+        "Review personas run in the parent workspace; omit cwd and projectId for a review launch."
       );
     }
     // A persona launch is an ordinary child launch with a profile applied:
@@ -625,9 +688,11 @@ async function handleLaunchAgent(
   const agent = await deps.agentManager.createAgent({
     name: input.name,
     type: agentType as (typeof CLI_AGENT_TYPES)[number],
-    cwd,
+    // As the UI launches a project: no folder, the project names it.
+    cwd: project && !templateTarget ? "" : cwd,
     // As the UI launches a template: its project on its runner, if any.
     ...(templateTarget && savedTarget({ ...templateTarget, useWorktree })),
+    ...(project && { projectId: project.id, fromProject: true }),
     placement: launchPlacement,
     fullAccess,
     model,
@@ -1173,6 +1238,8 @@ export function createMcpHandlers(deps: CreateMcpHandlersDeps) {
     ) => handleJobLog(deps, agentId, input),
 
     listLaunchRunners: () => listLaunchRunners(deps.agentManager),
+
+    listLaunchProjects: () => new ProjectStore(deps.pool).listLaunchTargets(),
 
     launchAgent: (agentId: string, input: LaunchAgentInput) =>
       handleLaunchAgent(deps, agentId, input),

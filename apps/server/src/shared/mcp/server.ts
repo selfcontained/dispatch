@@ -109,6 +109,7 @@ const AGENT_TOOLS = new Set([
   "get_pull_request_risk",
   "launch_agent",
   "list_runners",
+  "list_projects",
   "launch_owner_reviews",
   "archive_agent",
   "post",
@@ -180,6 +181,7 @@ const JOB_TOOLS = new Set([
   "list_agents",
   "launch_agent",
   "list_runners",
+  "list_projects",
   "launch_owner_reviews",
   "archive_agent",
   "post",
@@ -387,6 +389,7 @@ export type McpRequestContext = UsageCallbacks & {
   setActivePersonality?: (id: string) => Promise<void>;
   clearActivePersonality?: () => Promise<void>;
   listLaunchRunners?: () => Promise<unknown>;
+  listLaunchProjects?: () => Promise<unknown>;
   launchAgent?: (
     agentId: string,
     input: {
@@ -402,6 +405,7 @@ export type McpRequestContext = UsageCallbacks & {
       templateId?: string;
       templateArgs?: Record<string, string>;
       cwd?: string;
+      projectId?: string;
       runner?: string;
       child?: boolean;
     }
@@ -689,6 +693,7 @@ export async function createDispatchMcpServer(
       agentId: context.agent.id,
       launchAgent: context.launchAgent,
       listLaunchRunners: context.listLaunchRunners,
+      listLaunchProjects: context.listLaunchProjects,
     });
   }
 

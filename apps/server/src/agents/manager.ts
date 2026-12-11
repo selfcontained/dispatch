@@ -320,6 +320,12 @@ type CreateAgentInput = {
   startupReferences?: StartupReference[];
   templateId?: string;
   projectId?: string | null;
+  /**
+   * The launch named `projectId` as its location, as the UI's project
+   * choice does: it starts from the project, never the launcher's folder or
+   * checkout. A child stays in its parent's project either way.
+   */
+  fromProject?: boolean;
   repository?: unknown;
 };
 
@@ -2763,8 +2769,11 @@ export class AgentManager {
     // The launcher's folder is its session's, a child's or not; a template's
     // own checkout (it names a repository) is not (T36).
     const launcherId = input.launchedByAgentId ?? input.parentAgentId;
+    // A launch from a project starts from the project, never its launcher.
+    const fromProject = input.fromProject === true && !checkoutOwner;
     const launcher =
       launcherId &&
+      !fromProject &&
       !(input.templateId !== undefined && input.repository !== undefined)
         ? launcherId === parent?.id
           ? parent
@@ -2850,8 +2859,12 @@ export class AgentManager {
       projectRepository = project.repository;
 
       // A direct project launch starts at the project root. Children keep
-      // the folder selected by the parent launch.
-      if (directorySource && !input.parentAgentId && projectRoot) {
+      // the folder selected by the parent launch, unless launched from it.
+      if (
+        directorySource &&
+        (!input.parentAgentId || fromProject) &&
+        projectRoot
+      ) {
         input.cwd = projectRoot;
       }
     }
@@ -2863,7 +2876,7 @@ export class AgentManager {
         projectRepository &&
         !projectRoot &&
         !input.cwd &&
-        !input.parentAgentId
+        (!input.parentAgentId || fromProject)
       );
     const unscoped = !input.projectId && !input.parentAgentId;
     // Membership inherited from a parent (including no project) and
@@ -3076,7 +3089,7 @@ export class AgentManager {
       directory?.git.status === "ok" &&
       directory.git.value === null &&
       projectRoot &&
-      !input.parentAgentId &&
+      (!input.parentAgentId || input.fromProject) &&
       input.useWorktree === undefined
     )
       input.useWorktree = false;
