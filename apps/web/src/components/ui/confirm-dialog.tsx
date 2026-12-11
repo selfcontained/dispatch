@@ -167,7 +167,7 @@ function ConfirmContent({
       }}
       {...(description ? {} : { "aria-describedby": undefined })}
     >
-      <DialogHeader className="pr-0 pointer-coarse:pr-0">
+      <DialogHeader className="pr-0">
         <AlertDialogTitle>{title}</AlertDialogTitle>
         {typeof description === "string" ? (
           <AlertDialogDescription>{description}</AlertDialogDescription>

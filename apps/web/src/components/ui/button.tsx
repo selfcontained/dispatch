@@ -10,12 +10,15 @@ import { Spinner } from "./spinner";
 export const touchTarget =
   "relative pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 pointer-coarse:after:content-['']";
 
-// Keep the visible height on touch and extend the hit area to 44px across the
-// full width of the button.
-const textSize = cn(
+// Compact text sizes keep their visible height on touch and use an invisible
+// 44px tap area across the button's full width. `md` grows visibly on touch
+// for full-width and page-level controls.
+const compactTextSize = cn(
   touchTarget,
   "gap-1.5 [&>svg]:size-icon-md pointer-coarse:after:min-w-full"
 );
+const textSize =
+  "gap-1.5 [&>svg]:size-icon-md pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 const iconSize = "shrink-0 p-0";
 
 // Each size owns height, padding, type, icon and touch target. Call sites
@@ -47,14 +50,11 @@ const buttonVariants = cva(
         info: "",
       },
       size: {
-        xs: cn(textSize, "h-6 px-2 text-body-sm"),
-        sm: cn(textSize, "h-7 px-2 text-body-md"),
-        md: cn(textSize, "h-8 px-3 text-body-md"),
+        xs: cn(compactTextSize, "h-6 px-2 text-body-sm"),
+        sm: cn(compactTextSize, "h-7 px-2 text-body-md"),
+        md: cn(textSize, "h-9 px-3 text-body-md pointer-coarse:px-5"),
         "icon-xs": cn(iconSize, touchTarget, "size-6 [&>svg]:size-icon-sm"),
-        "icon-sm": cn(
-          iconSize,
-          "size-7 [&>svg]:size-icon-md pointer-coarse:size-11"
-        ),
+        "icon-sm": cn(iconSize, touchTarget, "size-7 [&>svg]:size-icon-md"),
         // The composer's round buttons: small to see, 44px to tap.
         "icon-round": cn(
           iconSize,
@@ -72,10 +72,7 @@ const buttonVariants = cva(
           "relative h-7 min-w-0 gap-1.5 px-2 text-label-sm font-normal [&>svg]:size-icon-sm",
           "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2 pointer-coarse:after:content-['']"
         ),
-        "icon-md": cn(
-          iconSize,
-          "size-8 [&>svg]:size-icon-lg pointer-coarse:size-11"
-        ),
+        "icon-md": cn(iconSize, touchTarget, "size-8 [&>svg]:size-icon-lg"),
         // Sidebar navigation grows below the app's 768px mobile breakpoint.
         "icon-nav": cn(
           iconSize,
@@ -96,7 +93,7 @@ const buttonVariants = cva(
     compoundVariants: [
       { wrap: true, size: "xs", class: "min-h-6" },
       { wrap: true, size: "sm", class: "min-h-7" },
-      { wrap: true, size: "md", class: "min-h-8" },
+      { wrap: true, size: "md", class: "min-h-9" },
       {
         variant: "ghost",
         tone: "primary",

@@ -208,6 +208,7 @@ export function SecuritySettings({
             description="You’ll need the password to get back in."
           >
             <Button
+              size="sm"
               variant="danger"
               onClick={async () => {
                 setLogoutError(undefined);

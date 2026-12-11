@@ -81,7 +81,7 @@ export function AgentsViewHeader({
               <CountBubble
                 tone="info"
                 count={unseenFileCount + openInputCount}
-                className="absolute -right-1 -top-1 pointer-coarse:right-0.5 pointer-coarse:top-0.5"
+                className="absolute -right-1 -top-1"
                 data-testid="toggle-drawer-badge"
               />
             ) : null}

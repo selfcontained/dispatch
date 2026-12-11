@@ -242,11 +242,16 @@ export function SlackAppSection() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              <Button disabled={action.isPending} onClick={() => run("test")}>
+              <Button
+                size="sm"
+                disabled={action.isPending}
+                onClick={() => run("test")}
+              >
                 <Radio aria-hidden="true" />
                 Send test
               </Button>
               <Button
+                size="sm"
                 variant="ghost"
                 disabled={action.isPending}
                 onClick={() => {

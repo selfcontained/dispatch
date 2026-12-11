@@ -63,6 +63,7 @@ export function BrowserExtensionSetupCard({
           <div className="flex flex-wrap gap-2">
             <Button
               asChild
+              size="sm"
               variant="primary"
               onClick={() => setShowInstallGuide(true)}
             >
@@ -73,6 +74,7 @@ export function BrowserExtensionSetupCard({
             </Button>
             <Button
               type="button"
+              size="sm"
               variant="ghost"
               onClick={() => setShowInstallGuide((visible) => !visible)}
               aria-expanded={showInstallGuide}
@@ -89,6 +91,7 @@ export function BrowserExtensionSetupCard({
         {hasConnections && (
           <Button
             type="button"
+            size="sm"
             onClick={() => setShowInstallGuide((visible) => !visible)}
             aria-expanded={showInstallGuide}
           >

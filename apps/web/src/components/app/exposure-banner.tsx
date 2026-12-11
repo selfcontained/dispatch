@@ -28,7 +28,7 @@ export function ExposureBanner() {
       </span>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
-          <Button size="sm" className="shrink-0">
+          <Button size="xs" className="shrink-0">
             Set password
           </Button>
         </DialogTrigger>

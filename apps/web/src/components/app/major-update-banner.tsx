@@ -80,7 +80,7 @@ function MajorUpdateBannerFor({
       </Badge>
       <span className="min-w-0 flex-1">A new major version is available.</span>
       <Button
-        size="sm"
+        size="xs"
         className="shrink-0"
         onClick={() => navigate("/settings/updates")}
       >

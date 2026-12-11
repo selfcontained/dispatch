@@ -392,7 +392,6 @@ export function AgentListContent({
       <SidebarTop
         action={
           <SplitButton
-            size="sm"
             variant="primary"
             className="flex-1"
             onClick={() => onOpenCreateDialog(defaultCreateType)}

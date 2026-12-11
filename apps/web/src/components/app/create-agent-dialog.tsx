@@ -168,7 +168,7 @@ function CreateAgentDialogContent({
     >
       {form.step === "config" ? (
         <>
-          <DialogHeader className="h-8 flex-row items-center gap-0 space-y-0 pointer-coarse:pr-9 sm:gap-2">
+          <DialogHeader className="h-8 flex-row items-center gap-0 space-y-0 sm:gap-2">
             <DialogTitle className="shrink-0">New agent</DialogTitle>
             <LaunchTargetError
               compact

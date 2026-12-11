@@ -187,7 +187,6 @@ export function ProjectSwitcher({ allowAll = true }: { allowAll?: boolean }) {
         <ComboboxTrigger asChild>
           <Button
             ref={trigger}
-            size="sm"
             className="w-full min-w-0 justify-between text-muted-foreground hover:text-foreground"
             aria-label="Filter by project"
             style={project ? projectWash(project.color) : undefined}

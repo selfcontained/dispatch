@@ -216,6 +216,7 @@ export function SlackAnswerersCard({
             here.
           </span>
           <Button
+            size="sm"
             disabled={action.isPending || !!missingLinkScopes?.length}
             onClick={() => run("link")}
           >

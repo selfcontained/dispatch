@@ -35,10 +35,10 @@ export function CertificateTrustSettings(): JSX.Element | null {
         label="Trust this server"
         description="Once on each device, to avoid certificate warnings. On iPhone and iPad, install the profile and enable full trust in Settings."
       >
-        <Button asChild wrap>
+        <Button asChild size="sm" wrap>
           <a href="/trust">Set up certificate trust</a>
         </Button>
-        <Button asChild wrap>
+        <Button asChild size="sm" wrap>
           <a href="/trust/dispatch.mobileconfig">
             Download Apple trust profile
           </a>

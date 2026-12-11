@@ -253,7 +253,7 @@ function StatusToast({
   ) => (
     <Button
       type="button"
-      size="sm"
+      size="xs"
       variant={variant}
       onClick={(event) => {
         onClick(event);

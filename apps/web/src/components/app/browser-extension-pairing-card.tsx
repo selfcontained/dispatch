@@ -124,6 +124,7 @@ export function BrowserExtensionPairingCard({
               )}
               <Button
                 type="button"
+                size="sm"
                 variant="primary"
                 onClick={onApprove}
                 disabled={approvalState === "approving"}

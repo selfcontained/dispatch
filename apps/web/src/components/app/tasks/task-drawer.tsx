@@ -591,12 +591,14 @@ export function TaskDetailPanel({
                           />
                           <div className="flex gap-2">
                             <Button
+                              size="sm"
                               variant="ghost"
                               onClick={() => setAddingLink(false)}
                             >
                               Cancel
                             </Button>
                             <Button
+                              size="sm"
                               onClick={() => {
                                 if (linkLabel && linkUrl)
                                   void actions.update

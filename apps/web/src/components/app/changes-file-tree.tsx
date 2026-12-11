@@ -105,7 +105,12 @@ export function FileTree({
       className="flex shrink-0 flex-col border-r border-border-subtle bg-surface-subtle overflow-hidden transition-[width] duration-200 ease-in-out"
       style={{ width: open ? "14rem" : "2.25rem" }}
     >
-      <div className="shrink-0 flex items-center border-b border-border-subtle bg-surface-subtle">
+      <div
+        className={cn(
+          "shrink-0 flex items-center border-b border-border-subtle bg-surface-subtle",
+          !open && "justify-center"
+        )}
+      >
         {open && (
           <span className="flex-1 px-3 py-2 section-label whitespace-nowrap">
             {formatCount(files.length, "file")} changed
@@ -117,7 +122,7 @@ export function FileTree({
           label={open ? "Hide file tree" : "Show file tree"}
           aria-expanded={open}
           onClick={onToggleOpen}
-          className={cn("rounded-none", !open && "w-full")}
+          className="rounded-none"
         >
           {open ? <PanelLeftClose /> : <PanelLeftOpen />}
         </IconButton>

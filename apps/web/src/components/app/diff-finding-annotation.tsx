@@ -148,6 +148,7 @@ export function InlineFindingAnnotation({
             ) : null}
             <Button
               type="button"
+              size="sm"
               variant="ghost"
               className="ml-auto text-body-sm"
               data-testid="diff-finding-open"

@@ -314,7 +314,7 @@ function AgentHistoryList({
                                   )}
                                 </IconButton>
                               ) : (
-                                <span className="w-7 flex-shrink-0 pointer-coarse:w-11" />
+                                <span className="w-7 flex-shrink-0" />
                               )}
                               <AgentSessionLink
                                 agentId={agent.id}

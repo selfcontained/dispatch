@@ -137,7 +137,7 @@ const DialogContent = React.forwardRef<
                 label="Close"
                 disabled={busy}
                 className={cn(
-                  "absolute right-3 top-3 z-sticky pointer-coarse:right-1.5 pointer-coarse:top-1.5",
+                  "absolute right-3 top-3 z-sticky",
                   phone === "fill" &&
                     "max-md:top-[max(0.75rem,var(--safe-area-top))]"
                 )}
@@ -159,7 +159,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex min-w-0 shrink-0 flex-col space-y-1.5 pr-8 text-left pointer-coarse:pr-11",
+      "flex min-w-0 shrink-0 flex-col space-y-1.5 pr-8 text-left",
       className
     )}
     {...props}

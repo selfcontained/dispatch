@@ -185,7 +185,7 @@ function TasksContent({ projectId }: { projectId: string }) {
       <SidebarTop
         scope={<ProjectSwitcher allowAll={false} />}
         action={
-          <Button size="sm" variant="primary" onClick={() => startNewTask()}>
+          <Button variant="primary" onClick={() => startNewTask()}>
             <Plus />
             New task
           </Button>

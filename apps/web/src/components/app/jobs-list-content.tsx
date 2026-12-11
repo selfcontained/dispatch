@@ -38,7 +38,6 @@ export function JobListContent({
       <SidebarTop
         action={
           <Button
-            size="sm"
             variant="primary"
             onClick={openAddJob}
             data-testid="add-job-button"

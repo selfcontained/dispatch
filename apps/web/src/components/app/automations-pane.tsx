@@ -113,11 +113,7 @@ function TemplateListContent({
     <div className="flex min-h-0 flex-1 flex-col">
       <SidebarTop
         action={
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => setShowCreate(true)}
-          >
+          <Button variant="primary" onClick={() => setShowCreate(true)}>
             <FormInput />
             New template
           </Button>
