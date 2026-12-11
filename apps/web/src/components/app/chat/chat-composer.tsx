@@ -1556,6 +1556,7 @@ export function ChatComposer({
                               disabled={!canSend}
                               size="icon-round"
                               className={cn(
+                                "max-md:size-10 max-md:[&>svg]:size-6",
                                 !canSend &&
                                   "bg-surface-hover disabled:opacity-100 text-muted-foreground/veil"
                               )}
